@@ -95,6 +95,14 @@ export class Pathfinder {
   private fullVer = 0;
   private dirty: { ver: number; b: { x0: number; z0: number; x1: number; z1: number } }[] = [];
 
+  /** 디버그: 막힌 칸의 까닭 (0 통과, 1 물·급경사, 2 건물, 3 담장) */
+  blockKind(c: number): number {
+    this.sync();
+    if (this.terrainBlock[c]) return 1;
+    const o = this.occ.ownerOf(c);
+    return o > 0 ? 2 : o < 0 ? 3 : 0;
+  }
+
   center(c: number): Pt {
     const i = c % this.n, j = (c / this.n) | 0;
     return [-this.half + (i + 0.5) * this.cell, -this.half + (j + 0.5) * this.cell];
@@ -181,6 +189,14 @@ export class Pathfinder {
     if (cost[c] !== Infinity) return c;
     const owner = this.occ.ownerOf(c);
     const n = this.n;
+    // 건물 안: 출입구 앞(출입로 가운데)으로 나간다 — 집 뒤 담장 사이 같은 막힌 틈으로 나오지 않게
+    const fp = owner > 0 ? this.occ.footprintOf(owner) : undefined;
+    if (fp && fp.clear.length) {
+      let x = 0, z = 0;
+      for (const q of fp.clear) { x += q[0]; z += q[1]; }
+      const d = this.cellOf(x / fp.clear.length, z / fp.clear.length);
+      if (d >= 0 && cost[d] !== Infinity) return d;
+    }
     const seen = new Set<number>([c]);
     let frontier = [c];
     for (let ring = 0; ring < MOVEMENT.path.exitRings && frontier.length; ring++) {

@@ -4,7 +4,7 @@ import { PLOT_RULES, plotType, wallRank, type PlotTypeId } from '../data/plots';
 import { roadGrade } from '../data/roads';
 import type { BuildingState } from '../entities/Building';
 import { localToWorld } from '../entities/BuildingLayout';
-import { bboxOf, narrowest, pointInPoly, polyInside, polysOverlap, samplesIn, selfIntersects, type Box } from '../core/geom';
+import { bboxOf, narrowest, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, selfIntersects, type Box } from '../core/geom';
 import { buildPoly, emptyWall, migratePlots, polyArea, type P2, type PlotEdge, type PlotState } from '../entities/Plot';
 import { nearestOnPoly, pointAt } from '../entities/Road';
 import type { Footprint, Occupancy } from './Occupancy';
@@ -129,7 +129,11 @@ export class PlotSystem {
     for (let i = 0; i < k; i++) {
       const sh = this.shape(edgeId, lo + ((hi - lo) * i) / k, lo + ((hi - lo) * (i + 1)) / k, side, depth);
       if (!sh) continue;
-      out.push({ ...sh, ...this.evaluate(sh.poly, type) });
+      const ev = this.evaluate(sh.poly, type);
+      // 안쪽으로 굽은 길: 직각 옆 변끼리 만나면 이웃 필지와 겹친다
+      const prev = out[out.length - 1];
+      if (ev.ok && prev && polysOverlap(offsetPoly(sh.poly, -PLOT_RULES.touchTol), prev.poly)) { ev.ok = false; ev.reason = '이웃 필지와 겹침 (깊이를 줄이세요)'; }
+      out.push({ ...sh, ...ev });
     }
     return out;
   }
@@ -148,8 +152,9 @@ export class PlotSystem {
         if (!t.inBounds(x, z, 2)) return '맵 밖';
         if (t.isWater(x, z)) return '물이 있음';
       }
-      const bb = bboxOf(poly);
-      for (const q of this.plots) if (q.id !== opts.ignore && polysOverlap(poly, q.poly, bb, this.box(q.poly))) return '다른 부지와 겹침';
+      // 이웃 부지와 변을 맞댄 것은 겹침이 아니다 → 살짝 줄여서 본다
+      const bb = bboxOf(poly), shrunk = offsetPoly(poly, -PLOT_RULES.touchTol);
+      for (const q of this.plots) if (q.id !== opts.ignore && polysOverlap(shrunk, q.poly, bb, this.box(q.poly))) return '다른 부지와 겹침';
       for (const s of this.occ.index.query(bb, ['core'])) {
         if (opts.allow?.has(s.owner)) continue;
         if (polysOverlap(poly, s.pts, bb, s.box)) return '건물과 겹침';
@@ -362,6 +367,8 @@ export class PlotSystem {
       const m = PLOT_RULES.buildMargin;
       if (!fp.core.every((c) => polyInside(c, p.poly, m)) || !polyInside(fp.eave, p.poly)) return { ok: false, reason: '부지 경계를 넘음' };
       if (this.plots.some((q) => q !== p && polysOverlap(fp.clear, q.poly))) return { ok: false, reason: '출입구가 다른 부지로 막힘' };
+      // 출입구 앞은 담장 자리(clearMargin)를 비워야 문에서 집까지 다닐 수 있다
+      if (!polyInside(fp.clear, p.poly, PLOT_RULES.clearMargin)) return { ok: false, reason: '출입구 앞이 부지 경계(담장 자리)에 막힘' };
       return { ok: true, reason: '', plot: p };
     }
     if (touch.length > 1) return { ok: false, reason: '부지 경계를 넘음' };

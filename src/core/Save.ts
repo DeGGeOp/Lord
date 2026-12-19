@@ -9,8 +9,9 @@ import type { GameState } from './GameState';
  * 저장 파일 형식. version이 바뀌면 migrateSave에서 예전 형식을 끌어올린다.
  * 1: 건물·일꾼·자원 노드·길 (부지·가구 없음)
  * 2: + 부지(담장 구간 진행 포함)·가구·부부
+ * 3: 건물 rot = 라디안 (예전 0~3 = 90° 단위), 부지 = 꼭짓점·변 (예전 꺾은선은 migratePlots가 바꾼다)
  */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export interface SaveData {
   version: number;
@@ -60,7 +61,8 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextUid: r.nextUid ?? Math.max(0, ...r.buildings.map((b) => b.uid)) + 1,
     nextUnitId: r.nextUnitId ?? Math.max(0, ...units.map((u) => u.id)) + 1,
     faction: r.faction,
-    buildings: r.buildings,
+    // v3 전: rot 0~3 (90° 단위) → 라디안
+    buildings: (r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings,
     units,
     nodes: Array.isArray(r.nodes) ? r.nodes : [],
     roads: r.roads ?? null,

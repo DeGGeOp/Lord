@@ -63,7 +63,8 @@ import { SettingsPanel } from './ui/SettingsPanel';
 import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
 import { migrateHouseholds } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
-import { pointInPoly } from './core/geom';
+import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn } from './core/geom';
+import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
 import { subPerimeter } from './entities/Plot';
 import { RESOURCES } from './data/resources';
@@ -677,12 +678,28 @@ function loadGame(raw: unknown): string | null {
   state.nextUnitId = Math.max(d.nextUnitId, ...state.units.map((u) => u.id + 1), 1);
   state.households = migrateHouseholds(d.households);
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
+  warnOverlaps();
   homes.reset();
   pathfinder.invalidate();
   link.invalidate();
   game.bus.emit('plots:changed', { id: 0 });
   wallView.changed();
   return null;
+}
+/** 불러온 뒤 겹침 검사 — 예전 세이브를 바꾼 결과가 겹쳐도 오류 없이 불러오고 콘솔 경고만 */
+function warnOverlaps() {
+  const bs = state.buildings;
+  for (const b of bs) {
+    const fp = occupancy.footprintOf(b.uid);
+    if (!fp) continue;
+    const hit = fp.core.map((c) => occupancy.firstHit(c, ['core'], b.uid)).find((h) => h && h.owner > b.uid);
+    if (hit) console.warn(`[불러오기] 건물 #${b.uid}(${b.defId})와 #${hit.owner}의 몸채가 겹침`);
+    const p = plots.plot(b.plot);
+    if (p && !fp.core.every((c) => polyInside(c, p.poly, 0))) console.warn(`[불러오기] 건물 #${b.uid}가 부지 #${p.id} 경계를 넘음`);
+  }
+  const ps = plots.plots;
+  for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++)
+    if (polysOverlap(offsetPoly(ps[i].poly, -PLOT_RULES.touchTol), ps[j].poly)) console.warn(`[불러오기] 부지 #${ps[i].id}와 #${ps[j].id}가 겹침`);
 }
 dev.onSave = () => { saveGame(); labels.flash('<b>저장했다</b>', 'info', cam.target.clone(), 1.6); };
 dev.onLoad = () => {
@@ -692,6 +709,85 @@ dev.onLoad = () => {
   labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);
 };
 dev.onBirthSpeed = (x) => { homes.speed = x; };
+// ── 디버그: 점유·길찾기 ──
+const occView = new OccDebugView(terrain, occupancy, pathfinder);
+rig.scene.add(occView.group);
+dev.onOccView = (on) => occView.setOcc(on);
+dev.onGridView = (on) => occView.setGrid(on);
+/**
+ * 시험 장면: (cx, cz)를 지나는 S자 곡선 길 + 양쪽 자동 분할 부지 + 부지마다 초가집을 정면 기준 15°씩 더 돌려 앉힘 + 울타리·돌담 완공.
+ * 돌린 집 사이·담장 사이로 길찾기가 지나가는지 본다.
+ */
+function occTest(cx = cam.target.x, cz = cam.target.z) {
+  select(null); selectPlot(null);
+  // 지형이 받아 주는 가장 가까운 자리 (경사·물이면 둘레로 옮겨 본다)
+  const curve = (x: number, z: number): [number, number][] => [[x - 60, z], [x - 30, z + 18], [x, z + 10], [x + 30, z - 14], [x + 60, z - 4]];
+  let ctrl: [number, number][] | null = null;
+  for (let r = 0; r <= 8 && !ctrl; r++) for (let k = 0; k < Math.max(1, r * 8) && !ctrl; k++) {
+    const a = (k / Math.max(1, r * 8)) * Math.PI * 2, x = cx + Math.cos(a) * r * 30, z = cz + Math.sin(a) * r * 30;
+    if (roadNet.plan(curve(x, z), 'medium').ok) { ctrl = curve(x, z); cx = x; cz = z; }
+  }
+  if (!ctrl) return { plots: 0, placed: 0, x: cx, z: cz };
+  const ids = roadNet.commit(ctrl, 'medium');
+  const made: number[] = [];
+  for (const id of ids) {
+    const e = roadNet.edge(id);
+    if (!e) continue;
+    const L = roadNet.length(e);
+    for (const side of [1, -1]) for (const d of plots.drafts(id, 2, L - 2, side, 20, 'commoner', 16)) if (d.ok) made.push(plots.create('commoner', d).id);
+  }
+  const def = Registry.building('choga_house');
+  const variants = def.variants?.map((v) => v.id) ?? ['ilja'];
+  let placed = 0;
+  made.forEach((pid, k) => {
+    const p = plots.plot(pid)!;
+    const variantId = variants[k % variants.length];
+    const fp0 = occupancy.footprint(def, variantId, 100 + k, 0, 0, 0);
+    const [fx, fz] = plots.frontDir(p);
+    const n = fp0.layout.entrance.n;
+    const rot = Math.atan2(fx, fz) - Math.atan2(n[0], n[1]) + ((k % 5) - 2) * (15 * Math.PI) / 180;
+    const [ox, oz] = PlotRenderer.center(p);
+    const tries = samplesIn(p.poly, 1).sort((a, b) => Math.hypot(a[0] - ox, a[1] - oz) - Math.hypot(b[0] - ox, b[1] - oz));
+    for (const [x, z] of tries) {
+      const fp = occupancy.footprint(def, variantId, 100 + k, x, z, rot);
+      const ev = occupancy.evaluate(fp);
+      if (!ev.ok || plots.fit(fp).plot?.id !== pid) continue;
+      const b = build('choga_house', variantId, 100 + k, fp, ev.baseY);
+      b.plot = pid;
+      construction.skipTo(b, 99);
+      placed++;
+      break;
+    }
+    setWall(p, k % 3 === 2 ? 'stonewall' : 'fence');
+  });
+  walls.completeAll();
+  game.bus.emit('plots:changed', { id: 0 });
+  cam.lookAt(cx, cz);
+  return { plots: made.length, placed, x: cx, z: cz };
+}
+dev.onOccTest = () => {
+  const r = occTest();
+  dev.setPerf(`부지 ${r.plots} · 집 ${r.placed}`);
+};
+/** 배치 판정 시간: 카메라 주변 무작위 자리 200곳에서 (몸채·처마 점유 + 부지 규칙) */
+function placementPerf() {
+  const def = Registry.building('choga_house');
+  const rnd = mulberry32(5);
+  const t0 = performance.now();
+  const N = 200;
+  for (let i = 0; i < N; i++) {
+    const x = cam.target.x + (rnd() - 0.5) * 120, z = cam.target.z + (rnd() - 0.5) * 120;
+    const fp = occupancy.footprint(def, 'giyeok', 1, x, z, rnd() * Math.PI * 2);
+    occupancy.evaluate(fp);
+    plots.fit(fp);
+  }
+  const ms = (performance.now() - t0) / N;
+  return { ms, buildings: state.buildings.length, plots: plots.plots.length, walls: plots.plots.filter((p) => p.wall.type !== 'none').length };
+}
+dev.onPerf = () => {
+  const r = placementPerf();
+  dev.setPerf(`판정 ${r.ms.toFixed(3)}ms/회 · 건물 ${r.buildings} · 부지 ${r.plots} · 담장 ${r.walls}`);
+};
 dev.onWallsDone = () => walls.completeAll();
 dev.onCouple = () => {
   const id = plotPanel.shown;
@@ -828,6 +924,7 @@ game.addFrameUpdater({
     vehicles.frame(dt, cam.camera);
     roadView.frame(dt);
     wallView.frame(dt);
+    occView.frame(dt, cam.target.x, cam.target.z);
     fieldView.frame();
     updateWallStall(dt);
     updateLinkIcons(dt);
@@ -857,7 +954,7 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  game, state, Registry, build, terrain, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
+  game, state, Registry, build, terrain, renderer, rig, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

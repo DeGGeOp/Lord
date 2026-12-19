@@ -41,8 +41,14 @@ export class ConstructionDebug {
   onCouple: () => void = () => {};
   onSave: () => void = () => {};
   onLoad: () => void = () => {};
+  onOccView: (on: boolean) => void = () => {};
+  onGridView: (on: boolean) => void = () => {};
+  onOccTest: () => void = () => {};
+  onPerf: () => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   private radiusRow: HTMLElement;
+  /** 판정 시간 표시 */
+  setPerf(txt: string) { this.el.querySelector<HTMLElement>('[data-perfv]')!.innerHTML = txt; }
   private radiusIn: HTMLInputElement;
   private sel: BuildingState | undefined;
 
@@ -89,6 +95,11 @@ export class ConstructionDebug {
         </span></div>
       <div class="dbg-grid"><button class="btn" data-act="walls">모든 담장 완공</button><button class="btn" data-act="couple">선택 부지에 부부</button></div>
       <div class="dbg-grid"><button class="btn" data-act="save">저장</button><button class="btn" data-act="load">불러오기</button></div>
+      <div class="dbg-sec">점유·길찾기</div>
+      <label class="dbg-row chk"><span>점유 영역 (몸채 빨강·처마 노랑·출입 파랑)</span><input type="checkbox" data-occ></label>
+      <label class="dbg-row chk"><span>길찾기 격자 (막힌 칸, 화면 가운데 60m)</span><input type="checkbox" data-pgrid></label>
+      <div class="dbg-grid"><button class="btn" data-act="occtest">곡선 길 분할·15° 회전 장면</button><button class="btn" data-act="perf">배치 판정 시간</button></div>
+      <div class="dbg-hint" data-perfv></div>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
       <label class="dbg-row hidden" data-radrow><span>채집 구역 반경 (m)</span><input type="number" min="2" max="80" step="1" data-radius style="width:4.5em"></label>
@@ -141,6 +152,10 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="walls"]')!.addEventListener('click', () => this.onWallsDone());
     this.el.querySelector('[data-act="couple"]')!.addEventListener('click', () => this.onCouple());
     this.el.querySelector('[data-act="save"]')!.addEventListener('click', () => this.onSave());
+    this.el.querySelector<HTMLInputElement>('[data-occ]')!.addEventListener('change', (e) => this.onOccView((e.target as HTMLInputElement).checked));
+    this.el.querySelector<HTMLInputElement>('[data-pgrid]')!.addEventListener('change', (e) => this.onGridView((e.target as HTMLInputElement).checked));
+    this.el.querySelector('[data-act="occtest"]')!.addEventListener('click', () => this.onOccTest());
+    this.el.querySelector('[data-act="perf"]')!.addEventListener('click', () => this.onPerf());
     this.el.querySelector('[data-act="load"]')!.addEventListener('click', () => this.onLoad());
     this.el.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.onReset());
     this.el.querySelector('[data-act="gallery"]')!.addEventListener('click', () => this.onGallery());
