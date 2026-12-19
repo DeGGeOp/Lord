@@ -1,0 +1,147 @@
+import { Registry } from '../core/Registry';
+import { resolveVariant } from '../data/buildings/types';
+import { HOUSEHOLD } from '../data/households';
+import { PLOT_TYPES, WALL_ORDER, plotType, wallDef, wallRank, type PlotTypeId, type WallId } from '../data/plots';
+import { RESOURCES, type ResourceId } from '../data/resources';
+import type { PlotState } from '../entities/Plot';
+import type { HouseholdSystem } from '../systems/HouseholdSystem';
+import { isChild } from '../systems/People';
+import type { PlotSystem } from '../systems/PlotSystem';
+import type { WallSystem } from '../systems/WallSystem';
+
+const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
+const STATUS = { building: '건설 중', stalled: '자재 부족', complete: '완공' } as const;
+const ROLE: Record<string, string> = { child: '아이', villager: '주민', gather: '채집', haul: '운반', cart: '수레꾼' };
+
+/** 부지를 클릭하면 뜨는 패널: 종류·넓이·담장·건물·가구 */
+export class PlotPanel {
+  readonly el: HTMLDivElement;
+  private body: HTMLDivElement;
+  private acc = 0;
+  private id: number | null = null;
+  private lastHtml = '';
+  /** 문 옮기기 중 (main이 지도 클릭을 받아 옮긴다) */
+  gateMode = false;
+  onClose: () => void = () => {};
+  onType: (id: number, type: PlotTypeId) => void = () => {};
+  onWall: (id: number, wall: WallId) => void = () => {};
+  onGate: (id: number, on: boolean) => void = () => {};
+  onDelete: (id: number) => void = () => {};
+  onCouple: (id: number) => void = () => {};
+
+  constructor(root: HTMLElement, private plots: PlotSystem, private walls: WallSystem, private homes: HouseholdSystem) {
+    this.el = document.createElement('div');
+    this.el.className = 'bpanel ppanel hanji hidden';
+    this.el.innerHTML = `<span class="close" title="닫기 (Esc)">✕</span><div class="body"></div>`;
+    this.body = this.el.querySelector('.body')!;
+    this.el.querySelector('.close')!.addEventListener('click', () => this.onClose());
+    this.body.addEventListener('pointerdown', (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      if (!t || this.id == null || (t as HTMLButtonElement).disabled) return;
+      e.preventDefault();
+      const id = this.id, v = t.dataset.v!;
+      switch (t.dataset.act) {
+        case 'type': this.onType(id, v as PlotTypeId); break;
+        case 'wall': this.onWall(id, v as WallId); break;
+        case 'gate': this.gateMode = !this.gateMode; this.onGate(id, this.gateMode); break;
+        case 'del': this.onDelete(id); break;
+        case 'couple': this.onCouple(id); break;
+      }
+      this.acc = 1;
+    });
+    root.appendChild(this.el);
+  }
+
+  show(id: number | null) {
+    if (id !== this.id && this.gateMode) { this.gateMode = false; if (this.id != null) this.onGate(this.id, false); }
+    this.id = id;
+    this.el.classList.toggle('hidden', id == null);
+    this.acc = 1;
+  }
+  get shown() { return this.id; }
+
+  update(dt: number) {
+    if (this.id == null) return;
+    const p = this.plots.plot(this.id);
+    if (!p) { this.onClose(); return; }
+    if ((this.acc += dt) < 0.2) return;
+    this.acc = 0;
+    const html = this.html(p);
+    if (html === this.lastHtml) return;
+    this.lastHtml = html;
+    // 바뀐 줄만 갈아 끼운다 (나이·출산 시각이 계속 바뀌어도 버튼은 그대로 — 누르는 중에 사라지지 않게)
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html.trim();
+    const next = [...tpl.content.children];
+    const cur = [...this.body.children];
+    next.forEach((el, i) => {
+      const old = cur[i];
+      if (!old) this.body.appendChild(el);
+      else if (old.outerHTML !== el.outerHTML) old.replaceWith(el);
+    });
+    for (let i = next.length; i < cur.length; i++) cur[i].remove();
+  }
+
+  private html(p: PlotState): string {
+    const t = plotType(p.type);
+    const types = PLOT_TYPES.map((x) => {
+      const why = x.id === p.type ? null : this.plots.canBe(p, x.id);
+      return `<button class="btn ${x.id === p.type ? 'on' : ''}" data-act="type" data-v="${x.id}" ${why ? `disabled title="${why}"` : ''}>${x.name.replace(/ 부지$/, '')}</button>`;
+    }).join('');
+    const walls = WALL_ORDER.map((w) => {
+      const low = wallRank(w) < wallRank(t.minWall);
+      return `<button class="btn ${w === p.wall.type ? 'on' : ''}" data-act="wall" data-v="${w}" ${low ? `disabled title="${t.name} 부지는 ${wallDef(t.minWall).name} 이상"` : ''}>${wallDef(w).name}</button>`;
+    }).join('');
+    let wallInfo = '';
+    if (p.wall.type !== 'none') {
+      const prog = this.walls.progress(p);
+      const miss = this.walls.stalled(p);
+      const done = this.walls.complete(p);
+      wallInfo = `
+        <div class="bp-row"><span>담장 공사</span><span>${done ? '완공' : `${Math.floor(prog * 100)}%`}</span></div>
+        <div class="bar"><i style="width:${prog * 100}%"></i></div>
+        ${miss && !done ? `<div class="bp-sub bp-full">멈춤 · ${Object.entries(miss).map(([k, v]) => `${resName[k as ResourceId]} ${Math.ceil(v ?? 0)}`).join(' · ')} 부족</div>` : ''}
+        <div class="bp-row"><span>${wallDef(p.wall.type).gate.name}</span><span><button class="btn ${this.gateMode ? 'on' : ''}" data-act="gate">${this.gateMode ? '옮기는 중 · 끝내기' : '문 옮기기'}</button></span></div>
+        ${this.gateMode ? '<div class="bp-sub">담장 가까이를 눌러 끌면 문이 따라온다. 옮긴 문은 다시 세운다.</div>' : ''}`;
+    }
+    const bs = this.plots.buildingsIn(p.id);
+    const bRows = bs.map((b) => {
+      const def = Registry.building(b.defId);
+      const v = def.variants ? ` · ${resolveVariant(def, b.variantId).name}` : '';
+      const cap = def.role?.type === 'housing' ? ` · ${this.homes.houseCapacity(b)}명` : '';
+      return `<li>${def.name}${v}${cap}<span class="muted"> ${STATUS[b.status]}</span></li>`;
+    }).join('') || '<li class="muted">없음</li>';
+    let home = '';
+    if (t.residential) {
+      const h = this.homes.ofPlot(p.id);
+      const cap = this.homes.capacity(p);
+      const why = this.homes.unlivable(p);
+      if (h) {
+        const ms = this.homes.members(h).sort((a, b) => (b.age ?? 0) - (a.age ?? 0));
+        const rows = ms.map((u) => `<li>${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${isChild(u) ? '아이' : ROLE[u.role] ?? u.role}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
+        home = `
+          <div class="bp-head pp-sub"><span class="bp-name">${h.surname}${HOUSEHOLD.nameSuffix}</span><span class="bp-var">가구</span></div>
+          <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}</span></div>
+          <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
+          <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
+          <ul class="pp-list">${rows}</ul>`;
+      } else {
+        home = `<div class="bp-row"><span>가구</span><span class="muted">${why ?? '빈 집 · 이주를 기다림'}</span></div>`;
+      }
+      home += `<div class="bp-row"><span></span><span><button class="btn small" data-act="couple" ${why ? `disabled title="${why}"` : ''}>디버그: 부부 넣기</button></span></div>`;
+    }
+    return `
+      <div class="bp-head">
+        <span class="bp-name">${t.name}</span><span class="bp-var">#${p.id}${p.auto ? ' · 자동' : ''}</span>
+        <span class="bp-status ${this.plots.connected(p) ? 's-complete' : 's-stalled'}">${this.plots.connected(p) ? '길에 닿음' : '길 없음'}</span>
+      </div>
+      <div class="bp-row"><span>넓이</span><span>${Math.round(p.area)}㎡${t.minArea ? ` (최소 ${t.minArea}㎡)` : ''}</span></div>
+      <div class="bp-row"><span>종류</span><span class="seg">${types}</span></div>
+      <div class="bp-row"><span>담장</span><span class="seg">${walls}</span></div>
+      ${wallInfo}
+      <div class="bp-row"><span>건물</span><span>${bs.length}채</span></div>
+      <ul class="pp-list">${bRows}</ul>
+      ${home}
+      <div class="bp-row pp-foot"><span></span><span><button class="btn" data-act="del" ${bs.length ? 'disabled title="건물을 먼저 허물어야 함"' : ''}>부지 허물기</button></span></div>`;
+  }
+}

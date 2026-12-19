@@ -56,6 +56,11 @@ import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
 import { ConstructionDebug } from './ui/ConstructionDebug';
 import { WorldLabels } from './ui/WorldLabels';
+import { HouseholdSystem } from './systems/HouseholdSystem';
+import { PlotPanel } from './ui/PlotPanel';
+import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
+import { migrateHouseholds } from './entities/Household';
+import { WALL_RULES } from './data/plots';
 import { RESOURCES } from './data/resources';
 
 const SEED = Number(new URLSearchParams(location.search).get('seed')) || 20261219;
@@ -158,6 +163,8 @@ game.addSystem(walls);
 const wallView = new WallRenderer(terrain, plots, walls);
 rig.scene.add(wallView.group);
 game.bus.on('wall:progress', () => wallView.changed());
+const homes = new HouseholdSystem(state, plots, walls, faction, game.bus);
+game.addSystem(homes);
 /** 담장 종류 정하기 (패널) — 담장 자리의 나무·바위를 치운다 */
 function setWall(p: PlotState, type: import('./data/plots').WallId): string | null {
   const why = walls.setWall(p, type);
@@ -294,13 +301,34 @@ panel.onAssign = (uid, d) => gather.assign(uid, d);
 panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
 
-/** 부지 고르기 (패널은 B3) */
+/** 부지 고르기 → 부지 패널 */
+const plotPanel = new PlotPanel(ui, plots, walls, homes);
+/** 문 옮기기 중인 부지 (패널 '문 옮기기'), 끌고 있는가 */
+let gatePlot: number | null = null;
+let gateDrag = false;
 function selectPlot(id: number | null) {
   plotView.select(id);
-  onPlotSelect(id);
+  plotPanel.show(id);
+  if (id == null) gatePlot = null;
 }
-let onPlotSelect: (id: number | null) => void = () => {};
+function plotFlash(id: number, why: string, cls = 'warn') {
+  const p = plots.plot(id);
+  if (!p) return;
+  const [x, z] = PlotRenderer.center(p);
+  labels.flash(`<b>${why}</b>`, cls, new THREE.Vector3(x, terrain.heightAt(x, z) + 2, z), 2);
+}
+plotPanel.onClose = () => selectPlot(null);
+plotPanel.onType = (id, t) => { const why = plots.setType(id, t); if (why) plotFlash(id, why); };
+plotPanel.onWall = (id, w) => {
+  const p = plots.plot(id);
+  const why = p ? setWall(p, w) : '부지 없음';
+  if (why) plotFlash(id, why);
+};
+plotPanel.onGate = (id, on) => { gatePlot = on ? id : null; gateDrag = false; };
+plotPanel.onDelete = (id) => { const why = plots.remove(id); if (why) plotFlash(id, why); else selectPlot(null); };
+plotPanel.onCouple = (id) => { const why = homes.addCouple(id); plotFlash(id, why ?? '부부가 들어왔다', why ? 'warn' : 'info'); };
 const select = (uid: number | null) => {
+  if (uid != null) selectPlot(null);
   buildings.select(uid, state.buildings);
   const b = uid != null ? state.building(uid) : undefined;
   panel.show(b);
@@ -372,6 +400,7 @@ const removeAll = () => {
   joinTest.stop();
   roadNet.clear();
   plots.clear();
+  state.households = [];
   pathfinder.invalidate();
   state.units = [];
   haul.enabled = true; carts.enabled = true;
@@ -572,6 +601,68 @@ cam.lookAt(first?.x ?? 0, first?.z ?? 0);
 cam.setView({ distance: 30, pitch: 0.6 }, true);
 if (first) select(first.uid);
 
+// ── 저장·불러오기 ─────────────────────
+function saveGame(): SaveData {
+  const d = serialize(state);
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } catch { /* 저장 공간 없음 */ }
+  return d;
+}
+/** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
+function loadGame(raw: unknown): string | null {
+  const d = migrateSave(raw);
+  if (!d) return '저장 데이터가 없음';
+  if (d.seed && d.seed !== state.seed) return `다른 지형 (?seed=${d.seed} 으로 열어야 함)`;
+  placer.cancel(); roadTool.cancel(); plotTool.cancel();
+  removeAll();
+  state.faction = d.faction;
+  for (const [id, amt] of d.nodes) {
+    const n = state.node(id);
+    if (!n || n.amount === amt) continue;
+    n.amount = amt;
+    natureMesh.setAmount(id, amt);
+  }
+  roadNet.load(d.roads);
+  for (const raw of d.buildings) {
+    const b = migrateBuilding(raw);
+    state.buildings.push(b);
+    occupancy.occupy(b.uid, occupancy.footprint(Registry.building(b.defId), b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot));
+  }
+  state.nextUid = Math.max(d.nextUid, ...state.buildings.map((b) => b.uid + 1));
+  plots.load(d.plots);
+  state.nextPlotId = Math.max(state.nextPlotId, d.nextPlotId);
+  // 예전 세이브: 부지 없는 집 → 자동 민가 부지, 부지 없는 생산 건물 → 자동 생산 부지
+  for (const b of state.buildings) {
+    if (b.plot != null && plots.plot(b.plot)) continue;
+    b.plot = undefined;
+    const allowed = Registry.building(b.defId).allowedPlots;
+    if (allowed?.length) plotAround(b, allowed[0]);
+  }
+  state.units = d.units;
+  state.nextUnitId = Math.max(d.nextUnitId, ...state.units.map((u) => u.id + 1), 1);
+  state.households = migrateHouseholds(d.households);
+  state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
+  homes.reset();
+  pathfinder.invalidate();
+  link.invalidate();
+  game.bus.emit('plots:changed', { id: 0 });
+  wallView.changed();
+  return null;
+}
+dev.onSave = () => { saveGame(); labels.flash('<b>저장했다</b>', 'info', cam.target.clone(), 1.6); };
+dev.onLoad = () => {
+  let raw: unknown = null;
+  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'); } catch { raw = null; }
+  const why = loadGame(raw);
+  labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);
+};
+dev.onBirthSpeed = (x) => { homes.speed = x; };
+dev.onWallsDone = () => walls.completeAll();
+dev.onCouple = () => {
+  const id = plotPanel.shown;
+  if (id == null) { labels.flash('<b>부지를 먼저 고르세요</b>', 'warn', cam.target.clone(), 1.6); return; }
+  plotPanel.onCouple(id);
+};
+
 // ── 입력 ─────────────────────────────
 const setSpeed = (s: number) => { game.speed = s; hud.setSpeed(s); };
 hud.onSpeed = setSpeed;
@@ -590,7 +681,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') help.classList.toggle('hidden');
   if (e.code === 'F3') { e.preventDefault(); debug.el.classList.toggle('hidden'); }
   if (e.code === 'F4') { e.preventDefault(); dev.el.classList.toggle('hidden'); }
-  if (e.code === 'Escape') select(null);
+  if (e.code === 'Escape') { if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; } else { select(null); selectPlot(null); } }
 });
 
 let down: { x: number; y: number } | null = null;
@@ -601,8 +692,20 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   if (roadTool.press(e.shiftKey)) down = null;
   // 부지: 누르고 길을 따라 끌기 → 놓고 깊이 → 클릭
   else if (plotTool.press()) down = null;
+  // 문 옮기기: 담장 가까이 눌러 끌기
+  else if (gatePlot != null && dragGate(e.clientX, e.clientY, true)) down = null;
 });
-window.addEventListener('mouseup', (e) => { if (e.button === 0) { roadTool.release(); plotTool.release(); } });
+function dragGate(cx: number, cy: number, start: boolean): boolean {
+  const p = gatePlot != null ? plots.plot(gatePlot) : undefined;
+  const g = cam.pickGround(cx, cy);
+  if (!p || !g || p.wall.type === 'none') return false;
+  const r = walls.nearestS(p, g.x, g.z);
+  if (start && r.d > WALL_RULES.gatePick) return false;
+  gateDrag = true;
+  if (Math.abs(r.s - p.wall.gate) > 0.25) walls.moveGate(p, r.s);
+  return true;
+}
+window.addEventListener('mouseup', (e) => { if (e.button === 0) { roadTool.release(); plotTool.release(); gateDrag = false; } });
 let rdown: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) rdown = { x: e.clientX, y: e.clientY }; });
 renderer.domElement.addEventListener('mouseup', (e) => {
@@ -640,6 +743,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   placer.move(p);
   roadTool.move(p, e.shiftKey);
   plotTool.move(p);
+  if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
   hover = p
     ? `${p.x.toFixed(1)}, ${p.z.toFixed(1)} · 높이 ${terrain.heightAt(p.x, p.z).toFixed(1)} · 경사 ${terrain.slopeAt(p.x, p.z).toFixed(2)}${terrain.isWater(p.x, p.z) ? ' · 물' : ''}`
     : '-';
@@ -660,6 +764,8 @@ function updateBufferHud(dt: number) {
     per.set(def.name, (per.get(def.name) ?? 0) + (b.buffer?.[buf.resource] ?? 0));
     sums.set(buf.resource, per);
   }
+  const pop = homes.totals();
+  hud.setPopulation(pop.residents, pop.cap, state.units.filter((u) => u.role === 'gather' || u.role === 'haul' || u.role === 'cart').length);
   for (const r of RESOURCES) {
     hud.setResource(r.id, stock.total(r.id));
     const per = sums.get(r.id);
@@ -683,6 +789,7 @@ game.addFrameUpdater({
     updateLinkIcons(dt);
     drawPaths();
     if (nodeDirty) { nodeDirty = false; showSelArea(); }
+    plotPanel.update(dt);
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
     renderer.render(rig.scene, cam.camera);
     labels.update(dt, cam.camera, window.innerWidth, window.innerHeight);
@@ -706,7 +813,7 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  game, state, plots, plotView, plotTool, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
+  game, state, Registry, build, plots, plotView, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

@@ -36,6 +36,11 @@ export class ConstructionDebug {
   onWireframe: (on: boolean) => void = () => {};
   onShowPaths: (on: boolean) => void = () => {};
   /** 짐 보기: 자원·양(0~1 비율)·방향(라디안)·자동 회전 */
+  onBirthSpeed: (x: number) => void = () => {};
+  onWallsDone: () => void = () => {};
+  onCouple: () => void = () => {};
+  onSave: () => void = () => {};
+  onLoad: () => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   private radiusRow: HTMLElement;
   private radiusIn: HTMLInputElement;
@@ -76,6 +81,13 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
       <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>
       <label class="dbg-row chk"><span>일꾼 경로 보기</span><input type="checkbox" data-paths></label>
+      <div class="dbg-sec">부지·가구 <span class="muted">(담장 배속은 건설 배속과 같다)</span></div>
+      <div class="dbg-row"><span>혼인·출산 배속</span>
+        <span class="seg" data-g="birth">
+          <button class="btn on" data-v="1">1×</button><button class="btn" data-v="10">10×</button><button class="btn" data-v="60">60×</button>
+        </span></div>
+      <div class="dbg-grid"><button class="btn" data-act="walls">모든 담장 완공</button><button class="btn" data-act="couple">선택 부지에 부부</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="save">저장</button><button class="btn" data-act="load">불러오기</button></div>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
       <label class="dbg-row hidden" data-radrow><span>채집 구역 반경 (m)</span><input type="number" min="2" max="80" step="1" data-radius style="width:4.5em"></label>
@@ -119,6 +131,15 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="delete"]')!.addEventListener('click', () => {
       if (this.sel) construction.remove(this.sel.uid);
     });
+    this.el.querySelectorAll<HTMLButtonElement>('[data-g="birth"] button').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.onBirthSpeed(Number(b.dataset.v));
+        this.el.querySelectorAll('[data-g="birth"] button').forEach((x) => x.classList.toggle('on', x === b));
+      }));
+    this.el.querySelector('[data-act="walls"]')!.addEventListener('click', () => this.onWallsDone());
+    this.el.querySelector('[data-act="couple"]')!.addEventListener('click', () => this.onCouple());
+    this.el.querySelector('[data-act="save"]')!.addEventListener('click', () => this.onSave());
+    this.el.querySelector('[data-act="load"]')!.addEventListener('click', () => this.onLoad());
     this.el.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.onReset());
     this.el.querySelector('[data-act="gallery"]')!.addEventListener('click', () => this.onGallery());
     this.el.querySelector('[data-act="people"]')!.addEventListener('click', () => this.onPeople());

@@ -1,0 +1,74 @@
+import type { BuildingState } from '../entities/Building';
+import type { Household } from '../entities/Household';
+import type { PlotState } from '../entities/Plot';
+import type { RoadState } from '../entities/Road';
+import type { UnitStateData } from '../entities/Unit';
+import type { GameState } from './GameState';
+
+/**
+ * 저장 파일 형식. version이 바뀌면 migrateSave에서 예전 형식을 끌어올린다.
+ * 1: 건물·일꾼·자원 노드·길 (부지·가구 없음)
+ * 2: + 부지(담장 구간 진행 포함)·가구·부부
+ */
+export const SAVE_VERSION = 2;
+
+export interface SaveData {
+  version: number;
+  seed: number;
+  nextUid: number;
+  nextUnitId: number;
+  faction?: string;
+  buildings: BuildingState[];
+  units: UnitStateData[];
+  /** 자원 노드: [id, 남은 양] (지형·노드 배치는 seed로 다시 만든다) */
+  nodes: [number, number][];
+  roads: RoadState | null;
+  plots: PlotState[];
+  nextPlotId: number;
+  households: Household[];
+  nextHouseholdId: number;
+}
+
+export function serialize(state: GameState): SaveData {
+  const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+  return {
+    version: SAVE_VERSION,
+    seed: state.seed,
+    nextUid: state.nextUid,
+    nextUnitId: state.nextUnitId,
+    faction: state.faction,
+    buildings: copy(state.buildings),
+    units: copy(state.units),
+    nodes: state.nodes.map((n) => [n.id, n.amount]),
+    roads: copy(state.roads),
+    plots: copy(state.plots),
+    nextPlotId: state.nextPlotId,
+    households: copy(state.households),
+    nextHouseholdId: state.nextHouseholdId,
+  };
+}
+
+/** 예전 형식 → 지금 형식 (없는 칸은 빈 값). 부지 없는 집 처리는 불러오는 쪽(main)에서 */
+export function migrateSave(raw: unknown): SaveData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<SaveData>;
+  if (!Array.isArray(r.buildings)) return null;
+  const units = Array.isArray(r.units) ? r.units : [];
+  return {
+    version: SAVE_VERSION,
+    seed: r.seed ?? 0,
+    nextUid: r.nextUid ?? Math.max(0, ...r.buildings.map((b) => b.uid)) + 1,
+    nextUnitId: r.nextUnitId ?? Math.max(0, ...units.map((u) => u.id)) + 1,
+    faction: r.faction,
+    buildings: r.buildings,
+    units,
+    nodes: Array.isArray(r.nodes) ? r.nodes : [],
+    roads: r.roads ?? null,
+    plots: (r.version ?? 1) >= 2 && Array.isArray(r.plots) ? r.plots : [],
+    nextPlotId: r.nextPlotId ?? 1,
+    households: (r.version ?? 1) >= 2 && Array.isArray(r.households) ? r.households : [],
+    nextHouseholdId: r.nextHouseholdId ?? 1,
+  };
+}
+
+export const SAVE_KEY = 'sangryang.save';

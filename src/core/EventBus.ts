@@ -23,6 +23,8 @@ export interface GameEvents {
   'plots:changed': { id: number };
   /** 담장 구간 공정이 진행됨 (겉모습 갱신) */
   'wall:progress': { plot: number };
+  'household:born': { household: number; unit: number };
+  'household:arrived': { household: number };
   /** 지형 높이가 바뀜 (길 평탄화) */
   'terrain:changed': { x0: number; z0: number; x1: number; z1: number };
 }

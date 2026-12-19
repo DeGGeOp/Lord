@@ -1,0 +1,48 @@
+/**
+ * 가구·출생·분가·이주 수치. 시간은 모두 '햇수' (POPULATION.yearsPerSecond: 실제 1분 = 1년).
+ * 식량·만족도는 아직 없어서 1로 둔 자리값 — 붙으면 여기 함수만 바꾼다.
+ */
+export const HOUSEHOLD = {
+  /** 혼인 나이 (이 나이 이상, 짝이 없는 남녀) */
+  marriageAge: 17,
+  /** 혼인 짝 찾기를 하는 간격 (년) */
+  marriageInterval: 1,
+  /** 짝 찾기 한 번에 혼인이 성사될 확률 */
+  marriageChance: 0.5,
+  /** 출산 확인 간격 (년) — 부부마다 따로 센다 */
+  birthInterval: 2,
+  /** 출산 확인 한 번에 아이가 생길 확률 (세력 수정자 'birth.chance', 식량·만족도 배율을 거친다) */
+  birthChance: 0.6,
+  /** 이 나이를 넘은 아내는 아이를 낳지 않는다 */
+  maxMotherAge: 42,
+  /** 혼인한 부부가 첫 출산 확인까지 기다리는 햇수 */
+  firstBirthWait: 1,
+
+  /** 분가: 짝 없는 성인 자녀가 이 나이가 되면 빈 집으로 나가 새 가구를 꾸린다 */
+  leaveAge: 22,
+  /** 분가·이주 확인 간격 (년) */
+  moveInterval: 0.5,
+
+  /** 이주: 만족도가 이 값 이상이고 빈 거주 부지(완공된 집)가 있으면 새 가구가 들어온다 */
+  immigrationSatisfaction: 0.5,
+  /** 이주 확인 간격 (년) */
+  immigrationInterval: 0.5,
+  /** 처음 이주까지 기다리는 햇수 (집이 막 완공된 뒤) */
+  immigrationWait: 0.08,
+  /** 이주 가구가 길에 이어진 부지에만 들어오는가 */
+  immigrationNeedsRoad: true,
+  /** 이주 부부 나이 (남, 여) */
+  coupleAge: { m: [22, 38] as [number, number], f: [19, 34] as [number, number] },
+  /** 이주 가구가 데려오는 아이 수, 나이 */
+  kids: [0, 3] as [number, number],
+  kidAge: [1, 13] as [number, number],
+  /** 성씨 (뽑는 비중이 높은 순으로 여러 번 적어도 된다) */
+  surnames: ['김', '김', '김', '이', '이', '박', '박', '최', '정', '강', '조', '윤', '장', '임', '한', '오', '서', '신', '권', '황', '안', '송', '홍', '전'],
+  /** 가구 이름 꼴: 성씨 + 이 말 */
+  nameSuffix: '씨네',
+};
+
+/** 식량 배율 (식량 시스템 전 자리값) */
+export const foodFactor = () => 1;
+/** 만족도 0~1 (만족도 시스템 전 자리값) */
+export const satisfaction = () => 1;

@@ -1,0 +1,365 @@
+import type { EventBus } from '../core/EventBus';
+import type { System } from '../core/Game';
+import type { GameState } from '../core/GameState';
+import { Registry } from '../core/Registry';
+import { resolveVariant } from '../data/buildings/types';
+import { HOUSEHOLD, foodFactor, satisfaction } from '../data/households';
+import { plotType, wallRank } from '../data/plots';
+import { POPULATION } from '../data/population';
+import type { BuildingState } from '../entities/Building';
+import type { Couple, Household } from '../entities/Household';
+import type { PlotState } from '../entities/Plot';
+import type { UnitStateData } from '../entities/Unit';
+import type { FactionController } from './FactionController';
+import { isChild, newPerson } from './People';
+import type { PlotSystem } from './PlotSystem';
+import { doorPoint } from './Stockpile';
+import type { WallSystem } from './WallSystem';
+
+const RESIDENT = (u: UnitStateData) => u.role === 'villager' || u.role === 'child';
+
+/**
+ * 가구: 거주 부지 하나 = 가구 하나. 주민(villager·child)은 모두 한 가구에 속한다.
+ * - 최대 인원 = 부지 안 완공된 집들의 수용 인원 합 (변형 데이터, 세력 수정자 'housing.capacity')
+ * - 부부마다 따로 출산 확인 — 가구가 최대 미만일 때만 (세력 수정자 'birth.chance', 식량·만족도 배율)
+ * - 혼인: 짝 없는 성인 남녀 (형제·부모 자식 사이는 안 됨) → 남편 가구로 (자리가 없으면 아내 가구로)
+ * - 분가: 가득 찬 가구의 자녀 부부, 나이 찬 짝 없는 자녀 → 빈 집 부지에 새 가구 / 자리 있는 민가 / 아니면 그대로
+ * - 이주: 만족도가 높고 빈 거주 부지가 있으면 새 가구 (부부 + 아이)
+ * - 양반가 등 담장이 필요한 부지는 담장이 다 지어져야 들어온다
+ * - 부지나 집이 없어지면 가구는 떠난다
+ * 수치는 data/households.ts
+ */
+export class HouseholdSystem implements System {
+  readonly name = 'households';
+  /** 디버그: 혼인·출산·분가·이주 시간 배속 */
+  speed = 1;
+  private marryT = 0;
+  private moveT = 0;
+  private immT = HOUSEHOLD.immigrationInterval - HOUSEHOLD.immigrationWait;
+  private rand = Math.random;
+
+  constructor(
+    private state: GameState,
+    private plots: PlotSystem,
+    private walls: WallSystem,
+    private faction: FactionController,
+    private bus: EventBus,
+  ) {}
+
+  get list(): Household[] { return this.state.households; }
+  get(id: number | undefined) { return id == null ? undefined : this.list.find((h) => h.id === id); }
+  ofPlot(plotId: number) { return this.list.find((h) => h.plot === plotId); }
+  name_(h: Household) { return h.surname + HOUSEHOLD.nameSuffix; }
+
+  /** 부지 안의 완공된 집 */
+  houses(p: PlotState): BuildingState[] {
+    return this.plots.buildingsIn(p.id).filter((b) => b.status === 'complete' && Registry.building(b.defId).role?.type === 'housing');
+  }
+
+  /** 집 한 채의 수용 인원 (변형 → 역할 → 세력 수정자) */
+  houseCapacity(b: BuildingState): number {
+    const def = Registry.building(b.defId);
+    const role = def.role;
+    const base = resolveVariant(def, b.variantId).capacity ?? (role?.type === 'housing' ? role.capacity : 0);
+    return Math.max(0, Math.round(this.faction.apply('housing.capacity', base)));
+  }
+
+  capacity(p: PlotState): number { return this.houses(p).reduce((a, b) => a + this.houseCapacity(b), 0); }
+
+  /** 사람이 살 수 있는 부지인가 (거주 부지 · 완공된 집 · 필요한 담장 완공) — 아니면 까닭 */
+  unlivable(p: PlotState): string | null {
+    const t = plotType(p.type);
+    if (!t.residential) return '거주 부지가 아님';
+    if (!this.houses(p).length) return '완공된 집이 없음';
+    if (t.minWall !== 'none' && (wallRank(p.wall.type) < wallRank(t.minWall) || !this.walls.complete(p))) return '담장이 다 지어져야 들어옴';
+    return null;
+  }
+
+  members(h: Household): UnitStateData[] {
+    const out: UnitStateData[] = [];
+    for (const id of h.members) { const u = this.unit(id); if (u) out.push(u); }
+    return out;
+  }
+
+  private unit(id: number | undefined) { return id == null ? undefined : this.state.units.find((u) => u.id === id); }
+
+  /** 다음 출산 상태 (패널용) */
+  birthStatus(h: Household): string {
+    const p = this.plots.plot(h.plot);
+    if (!p) return '-';
+    if (h.members.length >= this.capacity(p)) return '가득 차서 멈춤';
+    const ok = h.couples.filter((c) => (this.unit(c.f)?.age ?? 99) <= HOUSEHOLD.maxMotherAge);
+    if (!ok.length) return h.couples.length ? '아이 낳을 부부 없음' : '부부 없음';
+    const w = Math.min(...ok.map((c) => c.wait));
+    return `가능 · 다음 확인 ${Math.max(0, w / POPULATION.yearsPerSecond / this.speed).toFixed(0)}초 뒤`;
+  }
+
+  /** 주민 수 / 최대 (거주할 수 있는 부지들) */
+  totals(): { residents: number; cap: number } {
+    let residents = 0, cap = 0;
+    for (const h of this.list) residents += h.members.length;
+    for (const p of this.plots.plots) if (!this.unlivable(p)) cap += this.capacity(p);
+    return { residents, cap };
+  }
+
+  update(dt: number): void {
+    const years = dt * POPULATION.yearsPerSecond * this.speed;
+    this.adoptOrphans();
+    this.cleanup();
+    this.births(years);
+    if ((this.marryT += years) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
+    if ((this.moveT += years) >= HOUSEHOLD.moveInterval) { this.moveT = 0; this.moveOut(); }
+    if ((this.immT += years) >= HOUSEHOLD.immigrationInterval) { this.immT = 0; this.immigrate(); }
+  }
+
+  // ── 가구 만들기·옮기기 ─────────────────
+
+  create(plot: PlotState, surname: string): Household {
+    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [] };
+    this.list.push(h);
+    this.changed(plot.id);
+    return h;
+  }
+
+  /** 사람을 가구에 넣는다 (예전 가구에서 빼고, 그 부지의 집 문 앞을 돌아다니는 중심으로) */
+  join(u: UnitStateData, h: Household) {
+    const old = this.get(u.household);
+    if (old && old !== h) {
+      old.members = old.members.filter((id) => id !== u.id);
+      this.changed(old.plot);
+    }
+    u.household = h.id;
+    if (!h.members.includes(u.id)) h.members.push(u.id);
+    this.home(u, h);
+    this.changed(h.plot);
+  }
+
+  private home(u: UnitStateData, h: Household) {
+    const p = this.plots.plot(h.plot);
+    const hs = p ? this.houses(p) : [];
+    if (!hs.length) return;
+    const b = hs.find((x) => x.uid === u.home) ?? hs[u.id % hs.length];
+    u.home = b.uid;
+    const [x, z] = doorPoint(b, 2);
+    u.cx = x; u.cz = z;
+  }
+
+  private changed(plot: number) { this.bus.emit('plots:changed', { id: plot }); }
+
+  private person(kind: 'adult' | 'child', h: Household, sex: 'm' | 'f' | null, age: number, at: [number, number]): UnitStateData {
+    const p = newPerson('migrant', this.rand);
+    const u: UnitStateData = {
+      id: this.state.nextUnitId++, role: kind === 'child' ? 'child' : 'villager', home: -1,
+      x: at[0] + (this.rand() - 0.5) * 1.5, z: at[1] + (this.rand() - 0.5) * 1.5,
+      state: 'idle', timer: this.rand() * 2, sex: sex ?? p.sex, age, seed: p.seed, surname: h.surname,
+    };
+    this.state.units.push(u);
+    this.join(u, h);
+    return u;
+  }
+
+  private wed(m: UnitStateData, f: UnitStateData, h: Household) {
+    m.spouse = f.id; f.spouse = m.id;
+    h.couples.push({ m: m.id, f: f.id, since: 0, wait: HOUSEHOLD.firstBirthWait });
+  }
+
+  private pick<T>(a: readonly T[]): T { return a[Math.floor(this.rand() * a.length)]; }
+  private between([a, b]: readonly [number, number]) { return a + this.rand() * (b - a); }
+
+  /** 빈 거주 부지 (살 수 있고 가구가 없음) */
+  vacant(needRoad = false): PlotState[] {
+    return this.plots.plots.filter((p) => !this.unlivable(p) && !this.ofPlot(p.id) && (!needRoad || this.plots.connected(p)));
+  }
+
+  /** 새 가구 이주: 부부 + 아이 (디버그 '부부 넣기'도 씀) */
+  settle(p: PlotState, kids = true): Household {
+    const H = HOUSEHOLD;
+    const h = this.ofPlot(p.id) ?? this.create(p, this.pick(H.surnames));
+    const b = this.houses(p)[0];
+    const at = b ? doorPoint(b, 2) : [p.poly[0][0], p.poly[0][1]] as [number, number];
+    const m = this.person('adult', h, 'm', this.between(H.coupleAge.m), at);
+    const f = this.person('adult', h, 'f', this.between(H.coupleAge.f), at);
+    m.surname = h.surname;
+    f.surname = this.pick(H.surnames);
+    this.wed(m, f, h);
+    if (kids) {
+      const n = Math.round(this.between(H.kids));
+      for (let i = 0; i < n; i++) {
+        const c = this.person('child', h, null, Math.max(0.5, Math.min(this.between(H.kidAge), f.age! - 16)), at);
+        c.mother = f.id; c.father = m.id;
+        if (!isChild(c)) c.role = 'villager';
+      }
+    }
+    return h;
+  }
+
+  /** 디버그: 부지에 성인 부부를 넣는다 (가득 차도 넣는다) */
+  addCouple(plotId: number): string | null {
+    const p = this.plots.plot(plotId);
+    if (!p) return '부지 없음';
+    const why = this.unlivable(p);
+    if (why) return why;
+    this.settle(p, false);
+    return null;
+  }
+
+  // ── 주기 처리 ─────────────────────────
+
+  /** 가구 없는 주민 (예전 세이브·가구 시스템 전 아이): 집이 선 부지의 가구로 */
+  private adoptOrphans() {
+    const gone = new Set<number>();
+    for (const u of this.state.units) {
+      if (!RESIDENT(u) || u.home < 0 || this.get(u.household)) continue;
+      u.household = undefined;
+      const b = this.state.building(u.home);
+      const p = b?.plot != null ? this.plots.plot(b.plot) : undefined;
+      if (!p || this.unlivable(p)) { if (!b) gone.add(u.id); continue; }
+      const h = this.ofPlot(p.id) ?? this.create(p, u.surname ?? this.pick(HOUSEHOLD.surnames));
+      u.surname ??= h.surname;
+      this.join(u, h);
+    }
+    if (gone.size) this.state.units = this.state.units.filter((u) => !gone.has(u.id));
+  }
+
+  /** 부지·집이 없어진 가구는 떠난다, 없는 사람은 명단에서 뺀다 */
+  private cleanup() {
+    const ids = new Set(this.state.units.map((u) => u.id));
+    const leave = new Set<number>();
+    for (const h of [...this.list]) {
+      const p = this.plots.plot(h.plot);
+      if (!p || this.unlivable(p)) {
+        for (const id of h.members) leave.add(id);
+        this.drop(h);
+        continue;
+      }
+      const n = h.members.length;
+      h.members = h.members.filter((id) => ids.has(id));
+      h.couples = h.couples.filter((c) => ids.has(c.m) && ids.has(c.f) && h.members.includes(c.m) && h.members.includes(c.f));
+      if (!h.members.length) { this.drop(h); continue; }
+      if (n !== h.members.length) this.changed(h.plot);
+      // 집 하나가 헐리면 남은 집으로
+      const hs = this.houses(p);
+      for (const u of this.members(h)) if (!hs.some((b) => b.uid === u.home)) this.home(u, h);
+    }
+    if (leave.size) {
+      this.state.units = this.state.units.filter((u) => !leave.has(u.id));
+      for (const u of this.state.units) if (u.spouse != null && leave.has(u.spouse)) u.spouse = undefined;
+    }
+  }
+
+  private drop(h: Household) {
+    this.state.households = this.list.filter((x) => x !== h);
+    this.changed(h.plot);
+  }
+
+  private births(years: number) {
+    const H = HOUSEHOLD;
+    for (const h of this.list) {
+      const p = this.plots.plot(h.plot)!;
+      const cap = this.capacity(p);
+      for (const c of h.couples) {
+        c.since += years;
+        c.wait -= years;
+        if (c.wait > 0) continue;
+        c.wait = H.birthInterval;
+        if (h.members.length >= cap) continue;
+        const f = this.unit(c.f);
+        if (!f || (f.age ?? 0) > H.maxMotherAge) continue;
+        const chance = this.faction.apply('birth.chance', H.birthChance) * foodFactor() * satisfaction();
+        if (this.rand() >= chance) continue;
+        this.born(h, c, f);
+      }
+    }
+  }
+
+  private born(h: Household, c: Couple, f: UnitStateData) {
+    const father = this.unit(c.m);
+    const u = this.person('child', h, null, POPULATION.newbornAge, [f.x, f.z]);
+    u.mother = c.f; u.father = c.m;
+    u.surname = father?.surname ?? h.surname;
+    this.bus.emit('household:born', { household: h.id, unit: u.id });
+  }
+
+  private related(a: UnitStateData, b: UnitStateData) {
+    const same = (x?: number, y?: number) => x != null && x === y;
+    return same(a.mother, b.mother) || same(a.father, b.father) ||
+      a.mother === b.id || a.father === b.id || b.mother === a.id || b.father === a.id;
+  }
+
+  private single(u: UnitStateData) {
+    return u.role === 'villager' && u.household != null && u.spouse == null && (u.age ?? 0) >= HOUSEHOLD.marriageAge;
+  }
+
+  private marry() {
+    const H = HOUSEHOLD;
+    const singles = this.state.units.filter((u) => this.single(u) && this.get(u.household));
+    const men = singles.filter((u) => u.sex === 'm');
+    const women = singles.filter((u) => u.sex === 'f');
+    for (const m of men) {
+      if (this.rand() >= H.marriageChance) continue;
+      const i = women.findIndex((f) => f.spouse == null && !this.related(m, f));
+      if (i < 0) continue;
+      const f = women.splice(i, 1)[0];
+      const hm = this.get(m.household)!, hf = this.get(f.household)!;
+      // 남편 가구에 자리가 있으면 그리로, 없으면 아내 가구로 (둘 다 없으면 남편 가구 — 분가를 기다린다)
+      const room = (h: Household, add: number) => h.members.length + add <= this.capacity(this.plots.plot(h.plot)!);
+      const h = hm === hf || room(hm, 1) || !room(hf, 1) ? hm : hf;
+      if (m.household !== h.id) this.join(m, h);
+      if (f.household !== h.id) this.join(f, h);
+      this.wed(m, f, h);
+      this.changed(h.plot);
+    }
+  }
+
+  /** 가구의 '자녀' (부모가 같은 가구에 있음) */
+  private isChildOf(u: UnitStateData, h: Household) {
+    return (u.mother != null && h.members.includes(u.mother)) || (u.father != null && h.members.includes(u.father));
+  }
+
+  private moveOut() {
+    const H = HOUSEHOLD;
+    for (const h of [...this.list]) {
+      const p = this.plots.plot(h.plot);
+      if (!p) continue;
+      const full = h.members.length >= this.capacity(p);
+      const people = this.members(h);
+      // 가득 찬 가구의 자녀 부부 → 빈 집 부지에 새 가구 (어린 아이들 데리고)
+      if (full) {
+        const c = h.couples.find((c) => { const m = this.unit(c.m), f = this.unit(c.f); return (m && this.isChildOf(m, h)) || (f && this.isChildOf(f, h)); });
+        const to = c && this.vacant()[0];
+        if (c && to) {
+          const m = this.unit(c.m)!, f = this.unit(c.f)!;
+          const nh = this.create(to, m.surname ?? h.surname);
+          const kids = people.filter((u) => isChild(u) && (u.mother === f.id || u.father === m.id));
+          h.couples = h.couples.filter((x) => x !== c);
+          for (const u of [m, f, ...kids]) this.join(u, nh);
+          nh.couples.push(c);
+          continue;
+        }
+      }
+      // 짝 없는 성인 자녀 → 빈 집 부지에 새 가구 / 가구가 가득 찼으면 자리 있는 다른 민가로 / 아니면 그대로
+      const u = people.find((u) => u.spouse == null && !isChild(u) && this.isChildOf(u, h) && ((u.age ?? 0) >= H.leaveAge || full));
+      if (!u) continue;
+      const to = this.vacant()[0];
+      if (to) { this.join(u, this.create(to, u.surname ?? h.surname)); continue; }
+      if (!full) continue;
+      const other = this.list.find((x) => x !== h && plotType(this.plots.plot(x.plot)!.type).id === 'commoner' &&
+        x.members.length < this.capacity(this.plots.plot(x.plot)!));
+      if (other) this.join(u, other);
+    }
+  }
+
+  private immigrate() {
+    if (satisfaction() < HOUSEHOLD.immigrationSatisfaction) return;
+    const p = this.vacant(HOUSEHOLD.immigrationNeedsRoad)[0];
+    if (!p) return;
+    const h = this.settle(p);
+    this.bus.emit('household:arrived', { household: h.id });
+  }
+
+  /** 불러오기 뒤 (타이머 초기화) */
+  reset() {
+    this.marryT = 0; this.moveT = 0;
+    this.immT = HOUSEHOLD.immigrationInterval - HOUSEHOLD.immigrationWait;
+  }
+}
