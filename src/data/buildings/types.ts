@@ -12,9 +12,35 @@ export interface StageDef {
 export type BuildingRole =
   | { type: 'hq'; capacity?: number }
   | { type: 'housing'; capacity: number }
-  | { type: 'production'; output: ResourceId; rate: number; workers: number }
+  | {
+    type: 'production'; output: ResourceId; rate: number; workers: number;
+    /**
+     * 임시 저장: 이 건물이 만든 자원만 소량 쌓아 둔다 (창고와 다름, HUD 총량에 안 셈).
+     * 운반 일꾼이 창고로 날라 간다. 가득 차면 생산이 멈춘다.
+     */
+    buffer?: BufferSpec;
+  }
   | { type: 'storage'; capacity: number }
   | { type: 'military'; trains: string };
+
+export interface BufferSpec {
+  resource: ResourceId;
+  capacity: number;
+}
+
+/** 배치 조건 */
+export interface PlacementRule {
+  /** 이 거리(m) 안에 이 자원 노드가 있어야 한다 (점유 영역 가장자리 기준) */
+  near?: { kind: 'rock' | 'tree'; radius: number };
+  /** near 대신 이 경사 이상인 산비탈이 근처(near.radius)에 있어도 된다 */
+  orSlope?: number;
+  /** 조건을 못 채울 때 고스트에 띄울 사유 */
+  message?: string;
+  /** 작업 터(yard 소품) 칸의 경사 한도 — 경사면에 붙여 지을 수 있게 완화 (기본 0.5) */
+  yardSlope?: number;
+  /** 고스트 기본 회전: 작업 터가 가장 가까운 노드를 향하게 */
+  faceNearest?: boolean;
+}
 
 /**
  * 창호/벽 종류
@@ -94,15 +120,20 @@ export interface PropDef {
   stage?: StageId;
   /** 같은 단계 안의 순서 */
   order?: number;
-  /** 이 자원 재고에 따라 양이 늘고 준다 */
+  /** 이 자원 재고에 따라 양이 늘고 준다 (건물 역할에 buffer가 있으면 그 건물의 저장량을 따른다) */
   stock?: ResourceId;
+  /** 건물 안 소품: 기단 윗면(흙바닥)에 놓는다 */
+  onFloor?: boolean;
+  /** 작업 터 소품: 배치 경사 검사를 placement.yardSlope로 완화하고, 기본 회전의 기준이 된다 */
+  yard?: boolean;
 }
 
 export type PropKind =
   | 'logCrib' | 'woodpile' | 'choppingBlock' | 'chest' | 'logPile'
   | 'rockPile' | 'workbench' | 'splitStone' | 'jige'
   | 'canopy' | 'flagPole' | 'paving'
-  | 'cliff' | 'pit' | 'derrick' | 'lever' | 'wedgedBoulder' | 'stoneStack' | 'outcrop';
+  | 'cliff' | 'derrick' | 'wedgedBoulder' | 'stoneStack'
+  | 'sleepers' | 'toolStone' | 'stretcher' | 'rubble';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -135,6 +166,8 @@ export interface HanokSpec {
     left?: BayKind[];
     right?: BayKind[];
   };
+  /** 벽 아래쪽 막돌 쌓기 (이 높이까지 돌벽, 그 위는 흙벽). 벽 단계에서 흙벽보다 먼저 한 켜씩 쌓인다 */
+  wallBase?: { height: number; course?: number };
   /** 정면에서 개방할 칸. style: open(벽 없음) | liftedDoors(들어열개를 들어 올림) */
   openBays?: { front: number[]; style?: 'open' | 'liftedDoors'; signboard?: boolean };
   chimney?: boolean;
@@ -164,13 +197,16 @@ export interface BuildingDef {
    * 메쉬를 늘리지 않으므로 서까래 간격·점유 격자가 어긋나지 않는다.
    */
   sizeScale?: number;
+  /** 배치 조건 (바위 근처 등) */
+  placement?: PlacementRule;
   /** 출입구 방향 — 이 앞은 소품·다른 건물이 막지 않는다 */
   entrance?: 'front' | 'back' | 'left' | 'right';
   /** 개발자 메뉴·건설 메뉴에 노출 여부 */
   buildable?: boolean;
 }
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays'>> & {
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase'>> & {
+  wallBase: HanokSpec['wallBase'];
   walls: NonNullable<HanokSpec['walls']>;
   palette: NonNullable<HanokSpec['palette']>;
   bayWidths: NonNullable<HanokSpec['bayWidths']>;
@@ -235,6 +271,7 @@ export function resolveSpec(def: BuildingDef): ResolvedSpec {
     eaveCover: (v.eaveCover ?? S.eaveCover) * k,
     walls: v.walls ?? {},
     openBays: v.openBays,
+    wallBase: v.wallBase && { ...v.wallBase, height: v.wallBase.height * k },
     chimney: v.chimney ?? straw,
     steps: v.steps ?? !straw,
     palette: v.palette ?? {},
@@ -307,4 +344,9 @@ export function buildingStages(def: BuildingDef, variantId?: string): StageDef[]
 
 export function totalWork(def: BuildingDef): number {
   return def.stages.reduce((a, s) => a + s.work, 0);
+}
+
+/** 건물의 임시 저장 설정 (없으면 undefined) */
+export function bufferOf(def: BuildingDef): BufferSpec | undefined {
+  return def.role.type === 'production' ? def.role.buffer : undefined;
 }

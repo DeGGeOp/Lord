@@ -3,7 +3,7 @@ import './ui/hanji.css';
 import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
-import { pickVariant, variantsOf } from './data/buildings/types';
+import { bufferOf, pickVariant, variantsOf } from './data/buildings/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
@@ -41,7 +41,7 @@ const nature = generateNature(terrain);
 // ── 시스템 ───────────────────────────
 const construction = new ConstructionSystem(state, game.bus);
 const crew = new DebugCrewSystem(state, construction);
-const occupancy = new Occupancy(terrain);
+const occupancy = new Occupancy(terrain, nature);
 game.addSystem(construction);
 game.addSystem(crew);
 
@@ -108,7 +108,8 @@ function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = 
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2;
       const x = Math.round(Math.cos(a) * r * 12), z = Math.round(Math.sin(a) * r * 12);
-      const fp = occupancy.footprint(def, variantId, seed, x, z, 0);
+      const rot = occupancy.faceRotation(def, variantId, seed, x, z);
+      const fp = occupancy.footprint(def, variantId, seed, x, z, rot);
       const ev = occupancy.evaluate(fp);
       if (ev.ok) return build(defId, variantId, seed, fp, ev.baseY);
     }
@@ -168,6 +169,7 @@ dev.onGallery = () => {
     const b = build(def.id, v.id, seed, fp, ev.baseY);
     b.crew = 0;
     construction.setProgress(b, dev.galleryProgress);
+    setBuffer(b, dev.bufferFraction);
     gallery.push(b.uid);
   });
   cam.lookAt(0, bestZ);
@@ -179,6 +181,12 @@ dev.onGalleryProgress = (p) => {
     if (b) construction.setProgress(b, p);
   }
 };
+/** 임시 저장이 있는 건물의 저장량을 용량 비율로 맞춘다 (디버그) */
+function setBuffer(b: BuildingState, f: number) {
+  const buf = bufferOf(Registry.building(b.defId));
+  if (buf) b.buffer = { ...b.buffer, [buf.resource]: Math.round(f * buf.capacity) };
+}
+dev.onBuffer = (f) => { for (const b of state.buildings) setBuffer(b, f); };
 dev.onStock = (f) => {
   buildings.stock.set('wood', f);
   buildings.stock.set('stone', f);
@@ -244,10 +252,32 @@ renderer.domElement.addEventListener('mousemove', (e) => {
     : '-';
 });
 
+// HUD: 창고 총량에 넣지 않는 임시 저장량을 따로 표시 ("석재 12 (+채석장 4)")
+let bufAcc = 1;
+function updateBufferHud(dt: number) {
+  if ((bufAcc += dt) < 0.25) return;
+  bufAcc = 0;
+  const sums = new Map<string, Map<string, number>>();
+  for (const b of state.buildings) {
+    if (b.status !== 'complete') continue;
+    const def = Registry.building(b.defId);
+    const buf = bufferOf(def);
+    if (!buf) continue;
+    const per = sums.get(buf.resource) ?? new Map<string, number>();
+    per.set(def.name, (per.get(def.name) ?? 0) + (b.buffer?.[buf.resource] ?? 0));
+    sums.set(buf.resource, per);
+  }
+  for (const r of RESOURCES) {
+    const per = sums.get(r.id);
+    hud.setExtra(r.id, per ? `(${[...per].map(([n, v]) => `+${n} ${Math.floor(v)}`).join(', ')})` : '');
+  }
+}
+
 // ── 프레임 ───────────────────────────
 game.addFrameUpdater({
   frame(dt) {
     cam.update(dt);
+    updateBufferHud(dt);
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);

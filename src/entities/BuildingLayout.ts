@@ -70,6 +70,8 @@ export interface PlacedProp {
   def: PropDef;
   x: number;
   z: number;
+  /** 놓이는 높이 (기단 위 소품은 기단 높이) */
+  y: number;
   /** 라디안 */
   rot: number;
   rect: Rect;
@@ -99,6 +101,10 @@ export interface Layout {
   occupancy: Rect[];
   /** 비워 둘 출입 통로 */
   clearance: Rect[];
+  /** 작업 터(yard 소품) 영역 — 배치 경사 검사를 완화한다 */
+  yard: Rect[];
+  /** 건물 중심에서 작업 터 쪽 방향 (단위 벡터, 작업 터가 없으면 undefined) */
+  yardDir?: P2;
   /** 점유 영역의 외접 사각형 */
   site: Rect;
   entrance: { p: P2; n: P2; width: number };
@@ -308,12 +314,13 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   flagPole: () => [0.7, 0.7],
   paving: (p) => [p.w ?? 6, p.d ?? 4],
   cliff: (p) => [p.w ?? 7, (p.d ?? 3.5) + 0.8],
-  pit: (p) => [p.w ?? 6, p.d ?? 4.5],
   derrick: (p) => [(p.r ?? 1.35) * 2.6, (p.r ?? 1.35) * 2.2],
-  lever: () => [3.2, 1.2],
   wedgedBoulder: (p) => [(p.s ?? 1.7) * 2.1, (p.s ?? 1.7) * 1.3],
   stoneStack: () => [2.8, 1.4],
-  outcrop: (p) => [p.w ?? 6, (p.d ?? 4.5) + 0.6],
+  sleepers: (p) => [p.w ?? 5, p.d ?? 1.8],
+  toolStone: () => [1.1, 0.9],
+  stretcher: (p) => [p.len ?? 2.2, 0.8],
+  rubble: (p) => [p.w ?? 4, p.d ?? 2.4],
 };
 
 export function propSize(def: PropDef): [number, number] {
@@ -646,7 +653,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const [w, d] = propSize(p);
     const c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
     const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
-    return { def: p, x, z, rot, rect: { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd } };
+    return { def: p, x, y: p.onFloor ? spec.foundation.height : 0, z, rot, rect: { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd } };
   });
 
   /* 8. 출입구 */
@@ -716,6 +723,22 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     if (p.def.kind !== 'paving' && rectsOverlap(p.rect, lane)) console.warn(`[layout] ${def.id}: 소품 ${p.def.kind}이(가) 출입구를 막습니다`);
   }
 
+  // 작업 터
+  const yardProps = props.filter((p) => p.def.yard);
+  const yard = yardProps.map((p) => p.rect);
+  let yardDir: P2 | undefined;
+  if (yardProps.length) {
+    // 큰 소품(채석 면 등)에 무게를 더 준 중심
+    let sx2 = 0, sz2 = 0, sw = 0;
+    for (const p of yardProps) {
+      const w = (p.rect.x1 - p.rect.x0) * (p.rect.z1 - p.rect.z0);
+      sx2 += p.x * w; sz2 += p.z * w; sw += w;
+    }
+    const dx = sx2 / sw - center[0], dz = sz2 / sw - center[1];
+    const l = Math.hypot(dx, dz) || 1;
+    yardDir = [dx / l, dz / l];
+  }
+
   const vary = {
     straw: 0.88 + rand() * 0.27,
     rope: 0.82 + rand() * 0.33,
@@ -725,7 +748,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
 
   return {
     variant, spec, maruSpec, masses, outline, pillars, facades, cells, foundation, foundationRects,
-    maru, doors: resolveDoors(facades), maruHeight, props, occupancy, clearance, site, entrance, chimney, center, vary,
+    maru, doors: resolveDoors(facades), maruHeight, props, occupancy, clearance, yard, yardDir, site, entrance, chimney, center, vary,
   };
 }
 

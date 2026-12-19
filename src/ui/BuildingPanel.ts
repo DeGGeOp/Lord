@@ -1,5 +1,5 @@
 import { Registry } from '../core/Registry';
-import { resolveVariant } from '../data/buildings/types';
+import { bufferOf, resolveVariant } from '../data/buildings/types';
 import { RESOURCES, type ResourceId } from '../data/resources';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
@@ -52,6 +52,20 @@ export class BuildingPanel {
       return `<span class="mat ${ok ? 'ok' : ''}">${resName[k as ResourceId]} <b>${Math.floor(have)}</b>/${need}</span>`;
     }).join('') || '<span class="muted">필요 없음</span>';
     const stage = c.stage(b);
+    // 임시 저장 (채석장 헛간 등)
+    const buf = bufferOf(def);
+    let bufHtml = '';
+    if (buf) {
+      const amt = b.buffer?.[buf.resource] ?? 0;
+      const full = amt >= buf.capacity - 1e-6;
+      const workers = def.role.type === 'production' ? def.role.workers : 0;
+      bufHtml = `
+        <div class="bp-row"><span>임시 저장 (${resName[buf.resource]})</span><span>${Math.floor(amt)} / ${buf.capacity}${full ? ' · <b class="bp-full">가득 참</b>' : ''}</span></div>
+        <div class="bar buf"><i style="width:${(amt / buf.capacity) * 100}%"></i></div>
+        <div class="bp-row"><span>채석 인원</span><span>0 / ${workers}명</span></div>
+        <div class="bp-row"><span>운반</span><span class="muted">${full ? '창고로 날라야 함 — ' : ''}일꾼이 아직 없음</span></div>
+        <div class="bp-sub">창고와 달리 이 건물이 캔 ${resName[buf.resource]}만 잠깐 쌓아 둔다. 가득 차면 채석이 멈춘다.</div>`;
+    }
     this.body.innerHTML = `
       <div class="bp-head">
         <span class="bp-name">${def.name}</span><span class="bp-hanja">${def.hanja ?? ''}</span>${def.variants ? `<span class="bp-var">${resolveVariant(def, b.variantId).name}</span>` : ''}
@@ -67,6 +81,7 @@ export class BuildingPanel {
         <div class="mats">${mats}</div>
         <div class="bp-row"><span>노동</span><span>${b.stageWork.toFixed(1)} / ${stage.work}</span></div>
         <div class="bp-row"><span>투입 인원</span><span>${b.crew}명</span></div>` : `<div class="bp-sub">공사가 끝나 가동 중이다.</div>`}
+      ${b.status === 'complete' ? bufHtml : ''}
     `;
   }
 }

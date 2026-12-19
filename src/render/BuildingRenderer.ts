@@ -5,6 +5,7 @@ import { boundarySegments, getLayout, rectToWorld } from '../entities/BuildingLa
 import type { ResourceId } from '../data/resources';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import { RESOURCES } from '../data/resources';
+import { bufferOf } from '../data/buildings/types';
 import type { WorldLabels } from '../ui/WorldLabels';
 import { Terrain } from '../world/Terrain';
 import { BuildingVisual } from './BuildingVisual';
@@ -74,6 +75,16 @@ export class BuildingRenderer {
       alive.add(b.uid);
       const v = this.visuals.get(b.uid) ?? this.create(b);
       for (const [res, f] of this.stock) v.setStock(res, f);
+      // 임시 저장이 있는 건물: 그 자원 더미는 이 건물의 저장량을 따른다 (비면 받침목만)
+      const buf = bufferOf(v.def);
+      if (buf) {
+        const amt = b.buffer?.[buf.resource] ?? 0;
+        v.setStock(buf.resource, amt / buf.capacity);
+        const fk = `full${b.uid}`;
+        if (b.status === 'complete' && amt >= buf.capacity - 1e-6) {
+          this.labels.set(fk, `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
+        } else this.labels.remove(fk);
+      }
       v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
       v.frame(dt);
       // 자재 부족 표시
@@ -93,6 +104,7 @@ export class BuildingRenderer {
         v.dispose();
         this.visuals.delete(uid);
         this.labels.remove(`stall${uid}`);
+        this.labels.remove(`full${uid}`);
         if (this.selected === uid) this.select(null, buildings);
       }
     }

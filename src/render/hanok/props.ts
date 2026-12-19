@@ -276,34 +276,6 @@ const GENS: Record<PropKind, PropGen> = {
     }
   },
 
-  /** 낮은 채석 구덩이: 각진 돌 둑 두 단(바깥 높고 안 낮음) + 파 낸 바닥 + 금 그어 떼어 내는 중인 돌 */
-  pit(c) {
-    const w = c.params.w ?? 6, d = c.params.d ?? 4.5, gate = c.params.gate ?? 1.5;
-    c.part({ geom: 'box', mat: 'soil', matrix: boxAt(0, G + 0.012, 0, w - 0.5, 0.024, d - 0.5), appear: 'fade', order: 2000 });
-    let o = 2001;
-    for (const [inset, hgt, thick] of [[0, 0.75, 0.6], [0.62, 0.36, 0.5]] as const) {
-      const W = w - inset * 2, D = d - inset * 2;
-      const sides: [number, number, number, number, boolean][] = [
-        [0, -D / 2, W, 0, true], [0, D / 2, W, 0, true], [-W / 2, 0, D, Math.PI / 2, false], [W / 2, 0, D, Math.PI / 2, false],
-      ];
-      sides.forEach(([cx, cz, len, ry], si) => {
-        const nb = Math.max(2, Math.round(len / 1.05));
-        for (let i = 0; i < nb; i++) {
-          const u = -len / 2 + (len * (i + 0.5)) / nb;
-          if (si === 1 && Math.abs(u) < gate / 2) continue;           // 앞쪽 드나드는 길
-          const x = ry ? cx : cx + u, z = ry ? cz + u : cz;
-          const hh = hgt + c.jitter(0.1);
-          block(c, x, G, z, len / nb - 0.05, hh, thick, ry + c.jitter(0.05), { order: o++ });
-        }
-      });
-    }
-    // 바닥에 금 그어 반쯤 떼어 낸 블록들
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
-      if (c.rand() < 0.25) continue;
-      block(c, -0.95 + i * 0.95, G + 0.02, -0.4 + j * 0.75, 0.88, 0.32 + c.jitter(0.04), 0.68, 0, { mat: 'stone', order: o++ });
-    }
-  },
-
   /** 돌을 들어 올리는 삼각 지주와 도르래, 매달린 돌 */
   derrick(c) {
     const h = c.params.h ?? 4.3, r = c.params.r ?? 1.35;
@@ -323,17 +295,6 @@ const GENS: Record<PropKind, PropGen> = {
     // 끌어당기는 줄과 말뚝
     c.part({ geom: 'box', mat: 'rope', matrix: seg(V(-0.2, py, 0), V(-r * 1.25, G + 0.45, 0.2), 0.035, 0.035), appear: 'fade', order: 2016 });
     c.part({ geom: 'box', mat: 'stake', matrix: boxAt(-r * 1.25, G + 0.3, 0.2, 0.1, 0.6, 0.1, 0.2), appear: 'rise', order: 2017 });
-  },
-
-  /** 받침돌 위 지렛대로 큰 돌 한쪽을 들어 올렸다 */
-  lever(c) {
-    const m = new THREE.Matrix4().makeRotationZ(0.16);
-    m.scale(V(1.3, 0.72, 0.95));
-    m.setPosition(0.9, G + 0.38, 0);
-    c.part({ geom: 'box', mat: 'rock', matrix: m, tint: 0.86, appear: 'drop', dropH: 0.5 });
-    lump(c, V(0.05, G, 0), 0.36, 3, 'fieldstone');
-    log(c, V(0.35, G + 0.1, 0.02), V(-1.45, G + 0.95, 0.06), 0.11, 'wood');
-    c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0.3, G + 0.07, 0.3, 0.22, 0.1, 0.18, 0.2), appear: 'fade' });
   },
 
   /** 쐐기를 박아 쪼개다 만 큰 바위 + 기대 놓은 메 */
@@ -383,33 +344,54 @@ const GENS: Record<PropKind, PropGen> = {
       const [sw, sh, sd] = sizes[g];
       c.part({
         geom: 'box', mat: g === 0 ? 'rock' : 'stone',
-        matrix: boxAt(x + c.jitter(0.03), G + sh * (layer + 0.5), z + c.jitter(0.02), sw * 0.55 + c.jitter(0.04), sh, sd + c.jitter(0.04), Math.PI / 2 + c.jitter(0.1)),
+        matrix: boxAt(x + c.jitter(0.03), G + (c.params.base ?? 0) + sh * (layer + 0.5), z + c.jitter(0.02), sw * 0.55 + c.jitter(0.04), sh, sd + c.jitter(0.04), Math.PI / 2 + c.jitter(0.1)),
         tint: 0.84 + c.jitter(0.1), appear: 'drop', dropH: 0.4, stockRank: rank,
       });
     });
   },
 
-  /** 둥근 바위 언덕: 큰 바위 덩어리가 뭉쳐 있고, 앞쪽은 두 단으로 각지게 잘라 냈다 */
-  outcrop(c) {
-    const w = c.params.w ?? 6, d = c.params.d ?? 4.5, h = c.params.h ?? 2.8;
-    const n = 8;
+
+  /** 받침목(침목): 흙바닥 위에 나란히 깐 굵은 각목 — 그 위에 돌을 쌓는다 */
+  sleepers(c) {
+    const w = c.params.w ?? 5, d = c.params.d ?? 1.8, n = c.params.n ?? 4;
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + c.jitter(0.3);
-      const rr = i === 0 ? 0 : 0.55 + c.rand() * 0.25;
-      const x = Math.cos(a) * rr * (w / 2 - 1), z = -0.3 + Math.sin(a) * rr * (d / 2 - 1) * 0.8 - (Math.sin(a) > 0 ? 0.4 : 0);
-      const s = (i === 0 ? h * 1.25 : h * (0.7 + c.rand() * 0.3));
-      lump(c, V(x, G - 0.1, z), s, i, i % 3 ? 'rock' : 'fieldstone', { order: 2000 + i }, [1.3, 0.95, 1.1]);
+      const x = -w / 2 + 0.2 + (i * (w - 0.4)) / Math.max(1, n - 1);
+      c.part({ geom: 'box', mat: 'rawWood', matrix: boxAt(x + c.jitter(0.05), G + 0.08, c.jitter(0.05), 0.2, 0.16, d, c.jitter(0.04)), tint: 0.85 + c.jitter(0.08), appear: 'drop', dropH: 0.4 });
     }
-    for (let t = 0; t < 2; t++) {
-      const zf = d / 2 - 0.4 - t * 0.75, nb = 4 - t;
-      for (let i = 0; i < nb; i++) {
-        const cw = (w * 0.55) / nb;
-        const x = -w * 0.275 + cw * (i + 0.5) + t * 0.2;
-        const top = h * (0.32 + t * 0.3) + c.jitter(0.1);
-        block(c, x, G, zf - 0.6, cw + 0.04, top, 1.2, c.jitter(0.03), { order: 2100 + t * 10 + i });
-      }
+  },
+
+  /** 정·망치를 올려 둔 받침돌 */
+  toolStone(c) {
+    lump(c, V(0, G, 0), 0.85, 6, 'fieldstone', {}, [1.1, 0.75, 0.9]);
+    c.part({ geom: 'box', mat: 'stone', matrix: boxAt(0, G + 0.5, 0, 0.62, 0.08, 0.5, 0.2), appear: 'drop', dropH: 0.3 });
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(-0.12, G + 0.56, 0.05, 0.3, 0.03, 0.03, 0.5), appear: 'fade' });
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(0.08, G + 0.56, -0.1, 0.24, 0.025, 0.025, -0.2), appear: 'fade' });
+    c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0.12, G + 0.57, 0.1, 0.42, 0.04, 0.04, -0.6), appear: 'fade' });
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(0.3, G + 0.6, -0.02, 0.09, 0.09, 0.18, -0.6), appear: 'fade' });
+  },
+
+  /** 들것: 두 장대 사이에 가로대를 대고 돌 몇 개를 얹었다 */
+  stretcher(c) {
+    const L = c.params.len ?? 2.2;
+    for (const z of [-0.32, 0.32]) log(c, V(-L / 2, G + 0.1, z), V(L / 2, G + 0.1, z), 0.07, 'wood');
+    for (let i = 0; i < 5; i++) {
+      const x = -L / 2 + 0.45 + (i * (L - 0.9)) / 4;
+      c.part({ geom: 'box', mat: 'wood', matrix: boxAt(x, G + 0.14, 0, 0.06, 0.04, 0.72), appear: 'fade' });
     }
-    for (let i = 0; i < 2; i++) block(c, -0.8 + i * 1.3, G, d / 2 + 0.3, 0.8, 0.4, 0.6, c.jitter(0.3), { mat: 'stone', order: 2200 + i });
+    for (let i = 0; i < 3; i++) block(c, -0.3 + i * 0.32, G + 0.16, c.jitter(0.1), 0.3, 0.2, 0.26, c.rand() * 3, { mat: 'stone', appear: 'drop' });
+  },
+
+  /** 돌 부스러기: 작업 터와 헛간 사이에 흩어진 조각 */
+  rubble(c) {
+    const w = c.params.w ?? 4, d = c.params.d ?? 2.4, n = c.params.n ?? 24;
+    for (let i = 0; i < n; i++) {
+      const sz = 0.08 + c.rand() * 0.16;
+      c.part({
+        geom: 'box', mat: i % 3 ? 'rock' : 'stone',
+        matrix: boxAt(c.jitter(w / 2), G + sz * 0.3, c.jitter(d / 2), sz * (1 + c.rand()), sz * 0.6, sz, c.rand() * 3),
+        tint: 0.8 + c.jitter(0.12), appear: 'fade', stagger: 0.02,
+      });
+    }
   },
 };
 
@@ -428,7 +410,7 @@ export function generateProps(ctx: GenCtx, props: PlacedProp[], seed: number) {
   let order = 0;
   props.forEach((pp, pi) => {
     const rotM = new THREE.Matrix4().makeRotationY(pp.rot);
-    const xf = rotM.clone().setPosition(pp.x, 0, pp.z);
+    const xf = rotM.clone().setPosition(pp.x, pp.y, pp.z);
     const p = pp.def;
     const pc: PropCtx = {
       params: p.params ?? {},

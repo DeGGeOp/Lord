@@ -138,3 +138,6 @@ export default def;
 
 마루가 있는 건물은 **모든 문 앞에 마루**가 있어야 합니다. 툇마루 칸에는 문 칸이 자동으로 포함되고, 그래도 빈 문 앞에는 쪽마루가 붙습니다. 개발자 도구에서 '건물 갤러리'를 열면 모든 건물·변형을 검사해 위반이 있으면 콘솔에 경고합니다.
 초가 비율(기둥 높이·물매·처마·볏짚 두께)은 `src/data/buildings/types.ts`의 `CHOGA_STYLE`에서 조정합니다.
+
+임시 저장(특정 자원만 소량 보관)은 역할 데이터로 표현합니다: `role: { type: 'production', output: 'stone', rate: 0.8, workers: 2, buffer: { resource: 'stone', capacity: 12 } }`.
+배치 조건은 `placement: { near: { kind: 'rock', radius: 10 }, orSlope: 0.32, yardSlope: 0.95, faceNearest: true }`, 벽 아래 막돌은 `visual.wallBase: { height: 1.05 }` 입니다.

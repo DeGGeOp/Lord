@@ -24,6 +24,8 @@ export class PlacementTool {
   private variantId = '';
   private seed = 1;
   private rot = 0;
+  /** R로 직접 돌렸으면 자동 방향(작업 터 → 가장 가까운 바위)을 끈다 */
+  private manualRot = false;
   private at: { x: number; z: number } | null = null;
   private last: { fp: Footprint; ev: Evaluation } | null = null;
   onPlace: (p: Placement) => void = () => {};
@@ -33,6 +35,7 @@ export class PlacementTool {
 
   start(defId: string) {
     this.def = Registry.building(defId);
+    this.manualRot = false;
     this.newRoll();
     this.active = true;
     this.onChange(true);
@@ -59,6 +62,7 @@ export class PlacementTool {
     if (!this.active || !this.def) return false;
     if (e.code === 'KeyR') {
       this.rot = (this.rot + (e.shiftKey ? 3 : 1)) % 4;
+      this.manualRot = true;
       this.refresh();
       return true;
     }
@@ -97,6 +101,9 @@ export class PlacementTool {
     if (!this.active || !this.def) return;
     this.ghost.setModel(this.def, this.variantId, this.seed);
     if (!this.at) { this.ghost.hide(); return; }
+    if (!this.manualRot && this.def.placement?.faceNearest) {
+      this.rot = this.occ.faceRotation(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
+    }
     const fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
     const ev = this.occ.evaluate(fp);
     this.last = { fp, ev };

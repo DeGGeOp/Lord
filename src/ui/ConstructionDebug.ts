@@ -15,6 +15,8 @@ export class ConstructionDebug {
   onGallery: () => void = () => {};
   onGalleryProgress: (p: number) => void = () => {};
   onStock: (f: number) => void = () => {};
+  /** 임시 저장량(채석장 헛간 등) 0~1 */
+  onBuffer: (f: number) => void = () => {};
   private sel: BuildingState | undefined;
 
   constructor(root: HTMLElement, private construction: ConstructionSystem, crew: DebugCrewSystem) {
@@ -37,6 +39,7 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
       <label class="dbg-slider"><span>진행도</span><input type="range" min="0" max="100" value="100" data-gp><b data-gpv>100%</b></label>
       <label class="dbg-slider"><span>소품 재고</span><input type="range" min="0" max="100" value="100" data-stock><b data-stv>100%</b></label>
+      <label class="dbg-slider"><span>채석장 저장량</span><input type="range" min="0" max="100" value="50" data-buf><b data-bufv>50%</b></label>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
       <div class="dbg-grid"><button class="btn" data-act="restart">처음부터</button><button class="btn" data-act="delete">허물기</button></div>
@@ -75,7 +78,14 @@ export class ConstructionDebug {
     gp.addEventListener('input', () => { gpv.textContent = `${gp.value}%`; this.onGalleryProgress(Number(gp.value) / 100); });
     const st = this.el.querySelector<HTMLInputElement>('[data-stock]')!, stv = this.el.querySelector('[data-stv]')!;
     st.addEventListener('input', () => { stv.textContent = `${st.value}%`; this.onStock(Number(st.value) / 100); });
+    const bf = this.el.querySelector<HTMLInputElement>('[data-buf]')!, bfv = this.el.querySelector('[data-bufv]')!;
+    bf.addEventListener('input', () => { bfv.textContent = `${bf.value}%`; this.onBuffer(Number(bf.value) / 100); });
     this.refresh();
+  }
+
+  /** 임시 저장량 슬라이더 현재 값 (0~1) */
+  get bufferFraction() {
+    return Number(this.el.querySelector<HTMLInputElement>('[data-buf]')!.value) / 100;
   }
 
   /** 갤러리 슬라이더 현재 값 (0~1) */

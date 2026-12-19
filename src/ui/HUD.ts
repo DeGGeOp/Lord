@@ -4,6 +4,7 @@ export interface HudResource { id: string; name: string; }
 export class HUD {
   readonly el: HTMLDivElement;
   private values = new Map<string, HTMLElement>();
+  private extras = new Map<string, HTMLElement>();
   private dateEl: HTMLElement;
   private popEl: HTMLElement;
   private speedBtns: HTMLButtonElement[] = [];
@@ -13,7 +14,7 @@ export class HUD {
     this.el = document.createElement('div');
     this.el.className = 'hud-top hanji';
     const res = resources
-      .map((r) => `<span class="r"><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span></span>`)
+      .map((r) => `<span class="r"><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span><span class="x" data-x="${r.id}"></span></span>`)
       .join('');
     this.el.innerHTML = `
       <span class="hud-title">上樑 · 상량</span>
@@ -30,6 +31,7 @@ export class HUD {
       </span>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
+    this.el.querySelectorAll<HTMLElement>('[data-x]').forEach((e) => this.extras.set(e.dataset.x!, e));
     this.dateEl = this.el.querySelector('[data-date]')!;
     this.popEl = this.el.querySelector('[data-pop]')!;
     this.speedBtns = [...this.el.querySelectorAll<HTMLButtonElement>('[data-s]')];
@@ -39,6 +41,11 @@ export class HUD {
   setResource(id: string, v: number) {
     const e = this.values.get(id);
     if (e) e.textContent = String(Math.floor(v));
+  }
+  /** 총량에 넣지 않는 곳에 있는 양 (예: "+채석장 4") — 빈 문자열이면 숨김 */
+  setExtra(id: string, text: string) {
+    const e = this.extras.get(id);
+    if (e && e.textContent !== text) e.textContent = text;
   }
   setPopulation(n: number, cap: number) { this.popEl.textContent = `${n}/${cap}`; }
   setDate(text: string) { this.dateEl.textContent = text; }

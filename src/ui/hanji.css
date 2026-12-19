@@ -186,3 +186,8 @@ html, body {
 .dbg-slider input { flex: 1; accent-color: var(--accent); }
 .dbg-slider b { min-width: 34px; text-align: right; font-weight: 400; }
 .dbg-hint { font-size: 11px; color: var(--ink-soft); margin-top: 4px; line-height: 1.4; }
+
+.hud-top .r .x { margin-left: 3px; font-size: 11px; opacity: 0.75; }
+.hud-top .r .x:empty { display: none; }
+.bp-full { color: #9b2c1f; }
+.bar.buf i { background: #7d7466; }

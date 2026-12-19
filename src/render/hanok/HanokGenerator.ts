@@ -442,6 +442,12 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const thick = 0.14;
     type Side = { o: THREE.Vector3; t: THREE.Vector3; n: THREE.Vector3; f: Facade };
     let oSill = 0, oLath = 10000, oClay = 20000, oWin = 40000;
+    // 막돌 벽: 하방 다음, 외엮기·흙벽보다 먼저. 모든 면을 한 켜씩 돌아가며 쌓는다
+    const wb = s.wallBase;
+    const yBaseTop = wb ? y0 + wb.height : y0;
+    const courseH = wb?.course ?? 0.2;
+    const nCourse = wb ? Math.max(1, Math.round(wb.height / courseH)) : 0;
+    const oStone = Array.from({ length: nCourse }, (_, c) => 5000 + c * 800);
     const at = (sd: Side, along: number, y: number, off = 0) =>
       sd.o.clone().addScaledVector(sd.t, along).addScaledVector(sd.n, off).setY(y);
 
@@ -464,6 +470,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           appear: 'drop', dropH: 0.6,
         });
         if (kind === 'lifted') { liftedDoors(sd, a0, a1); continue; }
+        if (wb && (kind === 'wall' || kind === 'window')) rubbleWall(sd, a0, a1);
         let open: [number, number, number, number] | null = null;
         const mid = (a0 + a1) / 2;
         if (kind === 'door') {
@@ -471,7 +478,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           open = [mid - w / 2, mid + w / 2, y0, y1 - 0.32];
         } else if (kind === 'window') {
           const w = Math.min(0.85, a1 - a0 - 0.5);
-          open = [mid - w / 2, mid + w / 2, y0 + 0.75, Math.min(y1 - 0.3, y0 + 1.5)];
+          const q0 = Math.max(y0 + 0.75, yBaseTop + 0.12);
+          open = [mid - w / 2, mid + w / 2, q0, Math.min(y1 - 0.3, Math.max(q0 + 0.5, y0 + 1.5))];
         } else if (kind === 'tallDoor') {
           open = [a0, a1, y0, y1];
         }
@@ -484,7 +492,10 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           if (q0 - y0 > 0.05) rects.push([p0, p1, y0, q0]);
           if (y1 - q1 > 0.05) rects.push([p0, p1, q1, y1]);
         }
-        for (const [r0, r1, h0, h1] of rects) {
+        for (const [r0, r1, hh0, h1] of rects) {
+          // 막돌 벽 위로만 흙벽
+          const h0 = kind === 'wall' || kind === 'window' ? Math.max(hh0, yBaseTop) : hh0;
+          if (h1 - h0 < 0.05) continue;
           // 외엮기: 욋가지를 세로로 촘촘히, 가로로 몇 줄
           const nV = Math.max(1, Math.floor((r1 - r0) / 0.17));
           for (let k = 0; k < nV; k++) {
@@ -529,6 +540,27 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           board(1.7, 0.66, 0.07, 0, 'signboard', 0);
           board(1.46, 0.44, 0.02, 0.04, 'ridgePlaster', 1);
           board(1.2, 0.08, 0.02, 0.055, 'signboard', 2);
+        }
+      }
+    }
+
+    /** 막돌 쌓기: 크기가 조금씩 다른 돌을 켜마다 엇갈려 놓는다 */
+    function rubbleWall(sd: Side, a0: number, a1: number) {
+      for (let c = 0; c < nCourse; c++) {
+        const yc = y0 + (c + 0.5) * (wb!.height / nCourse);
+        const h = (wb!.height / nCourse) * (0.92 + jitter(0.06));
+        let u = a0 - (c % 2 ? 0.18 : 0);
+        while (u < a1 - 0.05) {
+          const w = 0.3 + rand() * 0.22;
+          const u0 = Math.max(a0, u), u1 = Math.min(a1, u + w);
+          if (u1 - u0 > 0.06) {
+            add({
+              stage: 'walls', order: oStone[c]++, geom: 'box', mat: 'fieldstone',
+              matrix: boxBasis(at(sd, (u0 + u1) / 2, yc + jitter(0.015), jitter(0.02)), sd.t, sd.n, u1 - u0 - 0.025, h, 0.3 + jitter(0.03)),
+              tint: 0.8 + jitter(0.14), appear: 'drop', dropH: 0.3,
+            });
+          }
+          u += w;
         }
       }
     }

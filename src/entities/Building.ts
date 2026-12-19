@@ -1,6 +1,6 @@
 import type { ResourceId } from '../data/resources';
 import { Registry } from '../core/Registry';
-import { resolveVariant } from '../data/buildings/types';
+import { bufferOf, resolveVariant } from '../data/buildings/types';
 
 export type BuildingStatus = 'building' | 'stalled' | 'complete';
 
@@ -32,6 +32,8 @@ export interface BuildingState {
   variantId?: string;
   /** 모양 차이를 만드는 시드 (없으면 uid) */
   seed?: number;
+  /** 임시 저장량 (역할에 buffer가 있는 건물: 채석장 헛간의 석재 등) */
+  buffer?: Partial<Record<ResourceId, number>>;
 }
 
 /**
@@ -47,5 +49,14 @@ export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; def
     // 변형이 없던 예전 세이브 → 첫 변형(초가집은 일자집), 바뀐 id는 aliases로 찾는다
     variantId: resolveVariant(Registry.building(raw.defId), raw.variantId).id,
     seed: raw.seed ?? raw.uid,
+    // 저장량은 그대로 두되 용량을 넘지 않게 (모델이 바뀌어도 진행 단계·저장량 유지)
+    buffer: clampBuffer(raw.defId, raw.buffer),
   } as BuildingState;
+}
+
+function clampBuffer(defId: string, buf?: Partial<Record<ResourceId, number>>) {
+  const spec = bufferOf(Registry.building(defId));
+  if (!spec) return buf;
+  const v = Math.max(0, Math.min(spec.capacity, buf?.[spec.resource] ?? 0));
+  return { ...buf, [spec.resource]: v };
 }
