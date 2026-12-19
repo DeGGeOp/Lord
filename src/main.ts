@@ -20,6 +20,8 @@ import { CartSystem } from './systems/CartSystem';
 import { SpeedTest } from './systems/SpeedTest';
 import { RoadJoinTest } from './systems/RoadJoinTest';
 import { PlotSystem } from './systems/PlotSystem';
+import { WallSystem } from './systems/WallSystem';
+import { WallRenderer } from './render/WallRenderer';
 import { PlotRenderer } from './render/PlotRenderer';
 import { PlotBar, PlotTool } from './ui/PlotTool';
 import type { PlotTypeId } from './data/plots';
@@ -151,6 +153,49 @@ roadNet.blockAt = (x, z) => (plots.plotOfCell(occupancy.cellOf(x, z)) ? '부지�
 link.plotLinked = (b) => { const p = plots.plot(b.plot); return !!p && plots.connected(p); };
 const plotView = new PlotRenderer(terrain, plots, occupancy);
 rig.scene.add(plotView.group);
+const walls = new WallSystem(plots, crew, stock, game.bus);
+game.addSystem(walls);
+const wallView = new WallRenderer(terrain, plots, walls);
+rig.scene.add(wallView.group);
+game.bus.on('wall:progress', () => wallView.changed());
+/** 담장 종류 정하기 (패널) — 담장 자리의 나무·바위를 치운다 */
+function setWall(p: PlotState, type: import('./data/plots').WallId): string | null {
+  const why = walls.setWall(p, type);
+  if (why || type === 'none') return why;
+  const w = walls.path(p);
+  for (const n of nature) {
+    if (n.amount <= 0) continue;
+    for (let i = 0; i < w.pts.length; i++) {
+      const [ax, az] = w.pts[i], [bx, bz] = w.pts[(i + 1) % w.pts.length];
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((n.x - ax) * dx + (n.z - az) * dz) / L2));
+      if (Math.hypot(ax + dx * t - n.x, az + dz * t - n.z) < 1 + 0.6 * n.scale) { n.amount = 0; natureMesh.hide(n.id); break; }
+    }
+  }
+  return null;
+}
+/** 담장 공사가 자재 부족으로 멈춘 부지 위에 표시 */
+const wallStallKeys = new Set<string>();
+let wallStallAcc = 0;
+function updateWallStall(dt: number) {
+  if ((wallStallAcc += dt) < 0.5) return;
+  wallStallAcc = 0;
+  const now = new Set<string>();
+  for (const p of plots.plots) {
+    if (p.wall.type === 'none' || walls.complete(p)) continue;
+    const miss = walls.stalled(p);
+    if (!miss) continue;
+    const k = `wallStall${p.id}`;
+    now.add(k);
+    const [x, z] = PlotRenderer.center(p);
+    const pos = new THREE.Vector3(x, terrain.heightAt(x, z) + 3, z);
+    const names = Object.keys(miss).map((r) => RESOURCES.find((q) => q.id === r)?.name ?? r).join('·');
+    labels.set(k, `<b>담장 공사 멈춤</b><span>${names} 부족</span>`, 'warn', () => pos);
+  }
+  for (const k of wallStallKeys) if (!now.has(k)) labels.remove(k);
+  wallStallKeys.clear();
+  for (const k of now) wallStallKeys.add(k);
+}
 const plotTool = new PlotTool(roadNet, plots, plotView, terrain, labels, rig.scene);
 const plotBar = new PlotBar(toolbars);
 plotBar.onPick = (t) => {
@@ -179,7 +224,7 @@ function plotLabels() {
 }
 const plotLabelKeys = new Set<string>();
 const plotTypeName = (p: PlotState) => ({ commoner: '민가', gentry: '양반가', work: '생산' } as Record<PlotTypeId, string>)[p.type];
-game.bus.on('plots:changed', () => { plotView.changed(); link.invalidate(); plotLabels(); });
+game.bus.on('plots:changed', () => { plotView.changed(); wallView.changed(); link.invalidate(); plotLabels(); });
 placer.plotFit = (fp) => plots.fit(fp);
 placer.onFit = (fit) => { if (fit?.auto) plotView.showDrafts([{ ...fit.auto, ok: true, reason: '', area: 0, cells: plots.polyCells(fit.auto.poly) }]); else if (!plotTool.active) plotView.hideDrafts(); };
 placer.plotRot = (x, z, fp) => {
@@ -633,6 +678,8 @@ game.addFrameUpdater({
     people.frame(dt, cam.camera);
     vehicles.frame(dt, cam.camera);
     roadView.frame(dt);
+    wallView.frame(dt);
+    updateWallStall(dt);
     updateLinkIcons(dt);
     drawPaths();
     if (nodeDirty) { nodeDirty = false; showSelArea(); }
@@ -659,7 +706,7 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  game, state, plots, plotView, plotTool, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
+  game, state, plots, plotView, plotTool, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

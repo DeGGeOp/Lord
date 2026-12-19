@@ -98,6 +98,13 @@ export const WALLS: WallDef[] = [
 ];
 export const wallDef = (id: WallId) => WALLS.find((w) => w.id === id) ?? WALLS[0];
 
+export const WALL_RULES = {
+  /** 담장마다 붙는 가상 인부 수 (건물 공사와 같은 배속·자동 공급) */
+  crew: 2,
+  /** 문 위치를 옮길 때 클릭이 경계에서 이 거리 안이어야 (m) */
+  gatePick: 4,
+};
+
 export const WALL_LOOK = {
   /** 담 지붕: 양반가는 기와, 그 밖은 이엉(볏짚) */
   capByPlot: { gentry: 'tile', commoner: 'thatch', work: 'thatch' } as Record<PlotTypeId, 'tile' | 'thatch'>,
