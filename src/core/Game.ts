@@ -1,0 +1,61 @@
+import { EventBus } from './EventBus';
+
+/** 시뮬레이션 시스템 공통 인터페이스. 로직은 고정 틱으로만 돈다. */
+export interface System {
+  readonly name: string;
+  update(dt: number): void;
+}
+
+/** 렌더 쪽 업데이트(카메라, 애니메이션 등). 매 프레임, 실제 경과 시간으로 돈다. */
+export interface FrameUpdatable {
+  frame(dt: number, alpha: number): void;
+}
+
+/**
+ * 게임 루프.
+ * - 시뮬레이션: 고정 틱(기본 10Hz) × 게임 속도 배율
+ * - 렌더: requestAnimationFrame, 틱 사이 보간값(alpha) 전달
+ */
+export class Game {
+  readonly bus = new EventBus();
+  readonly tickRate = 10;
+  /** 0 = 일시정지, 1/2/3 = 배속 */
+  speed = 1;
+  tick = 0;
+
+  private systems: System[] = [];
+  private frameUpdaters: FrameUpdatable[] = [];
+  private acc = 0;
+  private last = 0;
+  private running = false;
+
+  addSystem(s: System) { this.systems.push(s); }
+  addFrameUpdater(f: FrameUpdatable) { this.frameUpdaters.push(f); }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    requestAnimationFrame(this.loop);
+  }
+
+  private loop = (now: number) => {
+    if (!this.running) return;
+    // 탭 전환 등으로 생긴 큰 공백은 잘라낸다
+    const frameDt = Math.min((now - this.last) / 1000, 0.25);
+    this.last = now;
+
+    const step = 1 / this.tickRate;
+    this.acc += frameDt * this.speed;
+    let guard = 0;
+    while (this.acc >= step && guard++ < 30) {
+      for (const s of this.systems) s.update(step);
+      this.tick++;
+      this.bus.emit('game:tick', { dt: step, tick: this.tick });
+      this.acc -= step;
+    }
+    const alpha = this.acc / step;
+    for (const f of this.frameUpdaters) f.frame(frameDt, alpha);
+    requestAnimationFrame(this.loop);
+  };
+}

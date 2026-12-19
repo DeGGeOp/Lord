@@ -1,0 +1,46 @@
+/** 상단 HUD. 1단계에서는 자리만 잡아 두고, 자원·시간 시스템이 붙으면 값이 채워진다. */
+export interface HudResource { id: string; name: string; }
+
+export class HUD {
+  readonly el: HTMLDivElement;
+  private values = new Map<string, HTMLElement>();
+  private dateEl: HTMLElement;
+  private popEl: HTMLElement;
+  private speedBtns: HTMLButtonElement[] = [];
+  onSpeed: (s: number) => void = () => {};
+
+  constructor(root: HTMLElement, resources: readonly HudResource[]) {
+    this.el = document.createElement('div');
+    this.el.className = 'hud-top hanji';
+    const res = resources
+      .map((r) => `<span class="r"><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span></span>`)
+      .join('');
+    this.el.innerHTML = `
+      <span class="hud-title">分裂朝鮮 · 분열된 조선</span>
+      <span class="hud-res">${res}</span>
+      <span class="hud-sep"></span>
+      <span class="r">인구 <b data-pop>0</b></span>
+      <span class="hud-sep"></span>
+      <span class="hud-date" data-date>1년 봄 1일</span>
+      <span class="hud-speed">
+        <button class="btn" data-s="0" title="일시정지 (Space)">❚❚</button>
+        <button class="btn on" data-s="1">1×</button>
+        <button class="btn" data-s="2">2×</button>
+        <button class="btn" data-s="3">3×</button>
+      </span>`;
+    root.appendChild(this.el);
+    this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
+    this.dateEl = this.el.querySelector('[data-date]')!;
+    this.popEl = this.el.querySelector('[data-pop]')!;
+    this.speedBtns = [...this.el.querySelectorAll<HTMLButtonElement>('[data-s]')];
+    this.speedBtns.forEach((b) => b.addEventListener('click', () => this.onSpeed(Number(b.dataset.s))));
+  }
+
+  setResource(id: string, v: number) {
+    const e = this.values.get(id);
+    if (e) e.textContent = String(Math.floor(v));
+  }
+  setPopulation(n: number, cap: number) { this.popEl.textContent = `${n}/${cap}`; }
+  setDate(text: string) { this.dateEl.textContent = text; }
+  setSpeed(s: number) { this.speedBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.s) === s)); }
+}

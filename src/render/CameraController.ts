@@ -1,0 +1,165 @@
+import * as THREE from 'three';
+import { clamp } from '../core/rng';
+import { Terrain } from '../world/Terrain';
+
+export interface CameraLimits {
+  minDistance: number;
+  maxDistance: number;
+  /** 수평에서 잰 각도(rad). 낮을수록 지평선 쪽 */
+  minPitch: number;
+  maxPitch: number;
+}
+
+/**
+ * RTS 카메라.
+ * - WASD/방향키 또는 화면 가장자리: 이동
+ * - 마우스 휠: 줌 / Q·E: 회전 / 가운데 버튼 드래그: 회전·기울기
+ * - 오른쪽 버튼 드래그: 지면 잡고 끌기
+ * 목표값으로 부드럽게 수렴한다(감쇠).
+ */
+export class CameraController {
+  readonly camera: THREE.PerspectiveCamera;
+  readonly target = new THREE.Vector3();
+  distance = 120;
+  yaw = Math.PI * 0.25;
+  pitch = 0.85;
+  edgeScroll = true;
+
+  private goal = { x: 0, z: 0, distance: 120, yaw: Math.PI * 0.25, pitch: 0.85 };
+  private keys = new Set<string>();
+  private mouse = { x: -1, y: -1, inside: false };
+  private drag: { button: number; x: number; y: number } | null = null;
+  private limits: CameraLimits = {
+    minDistance: 14, maxDistance: 320,
+    minPitch: THREE.MathUtils.degToRad(22), maxPitch: THREE.MathUtils.degToRad(80),
+  };
+
+  constructor(private terrain: Terrain, private dom: HTMLElement) {
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 9000);
+    this.bind();
+    this.apply();
+  }
+
+  private bind() {
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => { this.keys.clear(); this.drag = null; });
+
+    const el = this.dom;
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1 || e.button === 2) {
+        e.preventDefault();
+        this.drag = { button: e.button, x: e.clientX, y: e.clientY };
+      }
+    });
+    window.addEventListener('mouseup', () => { this.drag = null; });
+    window.addEventListener('mousemove', (e) => {
+      this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.inside = true;
+      if (!this.drag) return;
+      const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
+      this.drag.x = e.clientX; this.drag.y = e.clientY;
+      if (this.drag.button === 1) {
+        this.goal.yaw -= dx * 0.005;
+        this.goal.pitch = clamp(this.goal.pitch + dy * 0.004, this.limits.minPitch, this.limits.maxPitch);
+      } else {
+        // 화면 픽셀 → 지면 거리 환산 (거리 비례)
+        const k = this.goal.distance * 0.0018;
+        this.panLocal(-dx * k, dy * k / Math.sin(this.pitch));
+      }
+    });
+    document.addEventListener('mouseleave', () => { this.mouse.inside = false; });
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const f = Math.exp(e.deltaY * 0.0012);
+      this.goal.distance = clamp(this.goal.distance * f, this.limits.minDistance, this.limits.maxDistance);
+    }, { passive: false });
+  }
+
+  /** 카메라 기준(화면 좌우/앞뒤)으로 목표를 이동 */
+  private panLocal(right: number, forward: number) {
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    // 카메라는 목표에서 (sin, cos) 방향 뒤쪽에 있으므로 앞 = -(sin, cos)
+    this.goal.x += right * cos - forward * sin;
+    this.goal.z += -right * sin - forward * cos;
+    const h = this.terrain.half - 10;
+    this.goal.x = clamp(this.goal.x, -h, h);
+    this.goal.z = clamp(this.goal.z, -h, h);
+  }
+
+  lookAt(x: number, z: number) {
+    this.goal.x = x; this.goal.z = z;
+  }
+
+  resize(w: number, h: number) {
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  update(dt: number) {
+    const k = this.keys;
+    const speed = this.goal.distance * 1.1 * dt;
+    let right = 0, fwd = 0;
+    if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1;
+    if (k.has('KeyD') || k.has('ArrowRight')) right += 1;
+    if (k.has('KeyA') || k.has('ArrowLeft')) right -= 1;
+    if (this.edgeScroll && this.mouse.inside && !this.drag && document.hasFocus()) {
+      const m = 10, w = window.innerWidth, h = window.innerHeight;
+      if (this.mouse.x <= m) right -= 1;
+      if (this.mouse.x >= w - m) right += 1;
+      if (this.mouse.y <= m) fwd += 1;
+      if (this.mouse.y >= h - m) fwd -= 1;
+    }
+    if (right || fwd) this.panLocal(right * speed, fwd * speed);
+    if (k.has('KeyQ')) this.goal.yaw += 1.6 * dt;
+    if (k.has('KeyE')) this.goal.yaw -= 1.6 * dt;
+    if (k.has('PageUp')) this.goal.pitch = clamp(this.goal.pitch + dt, this.limits.minPitch, this.limits.maxPitch);
+    if (k.has('PageDown')) this.goal.pitch = clamp(this.goal.pitch - dt, this.limits.minPitch, this.limits.maxPitch);
+
+    // 감쇠 수렴 (프레임레이트 독립)
+    const a = 1 - Math.exp(-dt * 10);
+    this.target.x += (this.goal.x - this.target.x) * a;
+    this.target.z += (this.goal.z - this.target.z) * a;
+    this.distance += (this.goal.distance - this.distance) * a;
+    this.yaw += (this.goal.yaw - this.yaw) * a;
+    this.pitch += (this.goal.pitch - this.pitch) * a;
+    this.apply(dt);
+  }
+
+  private apply(dt = 1) {
+    const groundY = Math.max(this.terrain.heightAt(this.target.x, this.target.z), 0);
+    // 목표 높이도 부드럽게 따라가 언덕 넘을 때 덜컥거리지 않게
+    this.target.y += (groundY - this.target.y) * (1 - Math.exp(-dt * 6));
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const cam = this.camera.position;
+    cam.set(
+      this.target.x + Math.sin(this.yaw) * cp * this.distance,
+      this.target.y + sp * this.distance,
+      this.target.z + Math.cos(this.yaw) * cp * this.distance,
+    );
+    // 지형 뚫고 들어가지 않게
+    const floor = Math.max(this.terrain.heightAt(cam.x, cam.z), 0) + 3;
+    if (cam.y < floor) cam.y = floor;
+    this.camera.lookAt(this.target);
+  }
+
+  /** 화면 좌표 → 지면 좌표 */
+  pickGround(clientX: number, clientY: number): THREE.Vector3 | null {
+    const rect = this.dom.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    const hit = this.terrain.raycast(o.x, o.y, o.z, d.x, d.y, d.z);
+    return hit ? new THREE.Vector3(hit.x, hit.y, hit.z) : null;
+  }
+
+  get mousePos() { return this.mouse; }
+}

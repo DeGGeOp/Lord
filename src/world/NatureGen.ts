@@ -1,0 +1,55 @@
+import { mulberry32, Noise2D } from '../core/rng';
+import type { ResourceNode } from '../entities/ResourceNode';
+import { Terrain } from './Terrain';
+
+/** 지형 위에 나무와 바위를 배치한다 (시드 결정론적). */
+export function generateNature(terrain: Terrain): ResourceNode[] {
+  const rand = mulberry32(terrain.seed ^ 0x9e3779b9);
+  const forest = new Noise2D(terrain.seed + 101);
+  const nodes: ResourceNode[] = [];
+  let id = 1;
+  const half = terrain.half - 4;
+  const spawnClear = 38; // 시작 지점(맵 중앙) 주변은 비워 둔다
+
+  // 나무: 숲 노이즈가 높은 곳에 군락
+  for (let k = 0; k < 26000 && nodes.length < 3200; k++) {
+    const x = (rand() * 2 - 1) * half;
+    const z = (rand() * 2 - 1) * half;
+    if (Math.hypot(x, z) < spawnClear) continue;
+    const h = terrain.heightAt(x, z);
+    if (h < 0.9 || h > 52) continue;
+    const slope = terrain.slopeAt(x, z);
+    if (slope > 0.9) continue;
+    const f = forest.fbm(x * 0.018, z * 0.018, 3) + (h > 8 ? 0.25 : 0);
+    if (f < 0.12 + rand() * 0.25) continue;
+    // 높은 곳일수록 소나무
+    const pine = h > 10 ? rand() < 0.9 : rand() < 0.55;
+    nodes.push({
+      id: id++, kind: 'tree', variant: pine ? 0 : 1, x, z,
+      rot: rand() * Math.PI * 2,
+      scale: 0.75 + rand() * 0.6,
+      amount: 20,
+    });
+  }
+
+  // 바위: 산자락(경사 중간)과 강가
+  for (let k = 0; k < 8000 && nodes.filter((n) => n.kind === 'rock').length < 420; k++) {
+    const x = (rand() * 2 - 1) * half;
+    const z = (rand() * 2 - 1) * half;
+    if (Math.hypot(x, z) < spawnClear) continue;
+    const h = terrain.heightAt(x, z);
+    if (h < 0.5) continue;
+    const slope = terrain.slopeAt(x, z);
+    const nearMountain = slope > 0.25 && slope < 1.1 && h < 40;
+    const clusters = forest.noise(x * 0.03 + 50, z * 0.03) > 0.35;
+    if (!nearMountain && !clusters) continue;
+    if (rand() < 0.5) continue;
+    nodes.push({
+      id: id++, kind: 'rock', variant: 0, x, z,
+      rot: rand() * Math.PI * 2,
+      scale: 0.6 + rand() * 1.6,
+      amount: 40,
+    });
+  }
+  return nodes;
+}

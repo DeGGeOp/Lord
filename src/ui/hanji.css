@@ -1,0 +1,97 @@
+/* 한지 느낌 UI. 외부 이미지 없이 그라데이션으로 섬유 질감을 흉내 낸다. */
+:root {
+  --paper: #efe7d3;
+  --paper-dark: #e2d7bd;
+  --ink: #2f2a24;
+  --ink-soft: #6b5f4e;
+  --border: #9c8a6c;
+  --accent: #8e2f25;      /* 인주(印朱) */
+  --accent-soft: #b9574a;
+  --font: "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: #e8e1cf; color: var(--ink);
+  font-family: var(--font);
+  user-select: none;
+}
+#app { position: fixed; inset: 0; }
+#app canvas { display: block; }
+#ui { position: fixed; inset: 0; pointer-events: none; }
+#ui > * { pointer-events: auto; }
+
+.hanji {
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(255,255,255,.55), transparent 60%),
+    repeating-linear-gradient(83deg, rgba(120,100,70,.035) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-12deg, rgba(120,100,70,.03) 0 1px, transparent 1px 7px),
+    linear-gradient(180deg, var(--paper), var(--paper-dark));
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 6px 18px rgba(60,45,25,.22);
+  border-radius: 3px;
+}
+
+/* ── 상단 HUD ───────────────────────── */
+.hud-top {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 18px;
+  padding: 6px 18px; font-size: 14px; white-space: nowrap;
+}
+.hud-title {
+  font-weight: 700; letter-spacing: .15em; color: var(--accent);
+  padding-right: 14px; border-right: 1px solid var(--border);
+}
+.hud-res { display: flex; gap: 14px; }
+.hud-res .r { display: flex; align-items: baseline; gap: 5px; }
+.hud-res .r .k { color: var(--ink-soft); font-size: 12px; }
+.hud-res .r .v { font-weight: 700; min-width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
+.hud-sep { width: 1px; align-self: stretch; background: var(--border); }
+.hud-date { color: var(--ink); }
+.hud-speed { display: flex; gap: 3px; }
+.btn {
+  font-family: var(--font); font-size: 12px; color: var(--ink);
+  background: transparent; border: 1px solid var(--border); border-radius: 2px;
+  padding: 2px 7px; cursor: pointer;
+}
+.btn:hover { background: rgba(142,47,37,.08); }
+.btn.on { background: var(--accent); color: #f6efe0; border-color: var(--accent); }
+
+/* ── 조작법 ─────────────────────────── */
+.help {
+  position: absolute; left: 10px; bottom: 10px; padding: 10px 14px;
+  font-size: 12.5px; line-height: 1.7; max-width: 260px;
+}
+.help h3 { margin: 0 0 4px; font-size: 13px; color: var(--accent); letter-spacing: .1em; }
+.help kbd {
+  font-family: var(--font); font-size: 11px; padding: 0 4px;
+  border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 2px; background: #f8f2e4;
+}
+.help .close { position: absolute; top: 4px; right: 8px; cursor: pointer; color: var(--ink-soft); }
+
+/* ── 디버그 ─────────────────────────── */
+.debug {
+  position: absolute; right: 10px; bottom: 10px; padding: 8px 12px;
+  font: 11.5px/1.55 ui-monospace, Menlo, Consolas, monospace; color: var(--ink-soft);
+  min-width: 190px;
+}
+.debug b { color: var(--ink); font-weight: 600; }
+.hidden { display: none !important; }
+
+/* ── 시작 제목 ─────────────────────── */
+.title-card {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px;
+  background: radial-gradient(ellipse at center, rgba(239,231,211,.92), rgba(232,225,207,.98));
+  transition: opacity 1.4s ease; pointer-events: none;
+}
+.title-card .main { font-size: 54px; letter-spacing: .35em; color: var(--ink); font-weight: 700; }
+.title-card .sub { font-size: 15px; letter-spacing: .3em; color: var(--ink-soft); }
+.title-card .seal {
+  margin-top: 8px; width: 44px; height: 44px; border: 3px solid var(--accent);
+  color: var(--accent); display: grid; place-items: center; font-size: 13px; font-weight: 700;
+  transform: rotate(-4deg); line-height: 1.05; text-align: center;
+}
+.title-card.fade { opacity: 0; }
