@@ -139,6 +139,11 @@ html, body {
 .dbg-row.chk { cursor: pointer; }
 .dbg .seg { display: flex; align-items: center; gap: 4px; }
 .dbg .seg b { min-width: 18px; text-align: center; }
+.dbg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dbg-tabs .btn { padding: 4px 6px; }
+.dbg-body { max-height: calc(100vh - 220px); overflow-y: auto; }
+.dbg-group { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(156,138,108,.5); }
+.dbg-group [data-selinfo] { display: block; font-size: 11.5px; margin-bottom: 4px; }
 .dbg-sec { margin: 9px 0 4px; font-weight: 700; border-top: 1px solid rgba(156,138,108,.5); padding-top: 7px; }
 .dbg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px; }
 .dbg-grid.stages { grid-template-columns: 1fr; gap: 3px; }

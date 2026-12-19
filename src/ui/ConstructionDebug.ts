@@ -52,6 +52,7 @@ export class ConstructionDebug {
     const defs = Registry.buildings();
     this.el.innerHTML = `
       <div class="dbg-title">개발자 도구 <span class="muted">F4</span></div>
+      <div class="dbg-sec">기본 설정</div>
       <div class="dbg-row"><span>건설 배속</span>
         <span class="seg" data-g="speed">
           <button class="btn on" data-v="1">1×</button><button class="btn" data-v="5">5×</button><button class="btn" data-v="20">20×</button>
@@ -95,6 +96,7 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="reset">전체 초기화</button></div>
     `;
     root.appendChild(this.el);
+    this.collapse();
     this.stageBox = this.el.querySelector('[data-stages]')!;
     this.crewEl = this.el.querySelector('[data-crewv]')!;
     this.selInfo = this.el.querySelector('[data-selinfo]')!;
@@ -176,6 +178,55 @@ export class ConstructionDebug {
   /** 갤러리 슬라이더 현재 값 (0~1) */
   get galleryProgress() {
     return Number(this.el.querySelector<HTMLInputElement>('[data-gp]')!.value) / 100;
+  }
+
+  /**
+   * 구역 접기: 구역 제목(.dbg-sec)을 버튼 줄로 모으고, 누른 구역 하나만 아래에 펼친다 (다시 누르면 닫힘).
+   * 마지막으로 연 구역은 기억한다.
+   */
+  private collapse() {
+    const KEY = 'sangryang.dbg.open';
+    const tabs = document.createElement('div');
+    tabs.className = 'dbg-tabs';
+    const body = document.createElement('div');
+    body.className = 'dbg-body';
+    const groups: { btn: HTMLButtonElement; box: HTMLDivElement; name: string }[] = [];
+    let box: HTMLDivElement | null = null;
+    for (const el of [...this.el.children]) {
+      if (el.classList.contains('dbg-title')) continue;
+      if (el.classList.contains('dbg-sec')) {
+        const name = (el.firstChild?.textContent ?? '').trim();
+        const hint = el.querySelector('.muted:not([data-selinfo])');
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = name;
+        box = document.createElement('div');
+        box.className = 'dbg-group hidden';
+        if (hint) { const h = document.createElement('div'); h.className = 'dbg-hint'; h.append(...hint.childNodes); box.appendChild(h); hint.remove(); }
+        // '선택한 건물' 옆 정보 표시는 펼친 구역 위에 그대로 둔다
+        const info = el.querySelector('[data-selinfo]');
+        if (info) box.prepend(info);
+        el.remove();
+        tabs.appendChild(btn);
+        body.appendChild(box);
+        groups.push({ btn, box, name });
+        continue;
+      }
+      if (box) box.appendChild(el);
+    }
+    const open = (name: string | null) => {
+      for (const g of groups) {
+        const on = g.name === name;
+        g.box.classList.toggle('hidden', !on);
+        g.btn.classList.toggle('on', on);
+      }
+      try { localStorage.setItem(KEY, name ?? ''); } catch { /* 없음 */ }
+    };
+    for (const g of groups) g.btn.addEventListener('click', () => open(g.btn.classList.contains('on') ? null : g.name));
+    this.el.append(tabs, body);
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(KEY); } catch { /* 없음 */ }
+    open(saved && groups.some((g) => g.name === saved) ? saved : null);
   }
 
   setSelected(b: BuildingState | undefined) {
