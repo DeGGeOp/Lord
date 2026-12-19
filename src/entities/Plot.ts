@@ -1,5 +1,6 @@
 import type { ResourceId } from '../data/resources';
-import { PLOT_TYPES, WALLS, type PlotTypeId, type WallId } from '../data/plots';
+import { PLOT_RULES, PLOT_TYPES, WALLS, type PlotTypeId, type WallId } from '../data/plots';
+import { quadPts } from '../core/geom';
 
 export type P2 = [number, number];
 
@@ -22,11 +23,23 @@ export interface WallState {
   segs: WallSeg[];
 }
 
+/**
+ * 부지 변: 곧은 변 / 곡선 변(2차 곡선 조절점) / 길을 따르는 변(길 간선 s0..s1을 side 쪽으로 띄운 꺾은선).
+ * 길 변의 pts는 시작 꼭짓점 ~ 끝 꼭짓점을 포함한다. road가 없어진 길이면 pts 그대로 고정.
+ */
+export type PlotEdge =
+  | { k: 'line' }
+  | { k: 'curve'; c: P2 }
+  | { k: 'road'; road: number; s0: number; s1: number; side: number; pts: P2[] };
+
 /** 부지. 순수 데이터 — 저장 대상 */
 export interface PlotState {
   id: number;
   type: PlotTypeId;
-  /** 경계 (반시계/시계 어느 쪽이든) — 0번째 변이 길 쪽 정면 */
+  /** 꼭짓점 — verts[i] → verts[i+1]이 edges[i]. 0번째 변이 길 쪽 정면 */
+  verts: P2[];
+  edges: PlotEdge[];
+  /** (계산값) 변을 꺾은선으로 풀어 낸 경계 — 판정·담장·그리기는 이것을 쓴다 */
   poly: P2[];
   /** 정면 점 수 (poly 앞쪽 n개가 정면 꺾은선) */
   frontN: number;
@@ -38,6 +51,38 @@ export interface PlotState {
 }
 
 export const emptyWall = (): WallState => ({ type: 'none', gate: 0, segs: [] });
+
+/** 꼭짓점·변 → 경계 꺾은선 (곡선은 curveStep으로 나눔). frontN = 0번째 변의 점 수 */
+export function buildPoly(verts: P2[], edges: PlotEdge[]): { poly: P2[]; frontN: number } {
+  const poly: P2[] = [];
+  let frontN = 2;
+  for (let i = 0; i < verts.length; i++) {
+    const a = verts[i], b = verts[(i + 1) % verts.length], e = edges[i] ?? { k: 'line' };
+    let pts: P2[];
+    if (e.k === 'curve') {
+      const L = Math.hypot(e.c[0] - a[0], e.c[1] - a[1]) + Math.hypot(b[0] - e.c[0], b[1] - e.c[1]);
+      pts = quadPts(a, e.c, b, Math.max(2, Math.ceil(L / PLOT_RULES.curveStep)));
+    } else if (e.k === 'road' && e.pts.length >= 2) pts = [a, ...e.pts.slice(1, -1), b];
+    else pts = [a, b];
+    poly.push(...pts.slice(0, -1));
+    if (i === 0) frontN = pts.length;
+  }
+  return { poly, frontN };
+}
+
+/** 꺾은선 단순화 (더글라스-포이커) */
+export function simplify(pts: P2[], tol: number): P2[] {
+  if (pts.length <= 2) return pts.slice();
+  const [a, b] = [pts[0], pts[pts.length - 1]];
+  let best = -1, bi = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1;
+    const d = Math.abs((pts[i][0] - a[0]) * dz - (pts[i][1] - a[1]) * dx) / L;
+    if (d > best) { best = d; bi = i; }
+  }
+  if (best <= tol) return [a, b];
+  return [...simplify(pts.slice(0, bi + 1), tol).slice(0, -1), ...simplify(pts.slice(bi), tol)];
+}
 
 /** 넓이 (신발끈 공식) */
 export function polyArea(poly: P2[]) {
@@ -82,9 +127,16 @@ export function perimeter(poly: P2[]) {
 
 /** 닫힌 둘레의 [s0, s1] 부분 꺾은선 */
 export function subPerimeter(poly: P2[], acc: number[], s0: number, s1: number): P2[] {
+  const L = acc[acc.length - 1];
   const a = alongPerimeter(poly, acc, s0), b = alongPerimeter(poly, acc, s1);
   const out: P2[] = [[a.x, a.z]];
-  for (let i = 0; i < poly.length; i++) if (acc[i] > s0 + 1e-6 && acc[i] < s1 - 1e-6) out.push(poly[i]);
+  // s가 둘레를 넘어가면(한 바퀴 돌아 이어지는 구간) 다음 바퀴의 꼭짓점도
+  for (let lap = Math.floor(s0 / L) - 1; lap <= Math.floor(s1 / L) + 1; lap++) {
+    for (let i = 0; i < poly.length; i++) {
+      const s = acc[i] + lap * L;
+      if (s > s0 + 1e-6 && s < s1 - 1e-6) out.push(poly[i]);
+    }
+  }
   out.push([b.x, b.z]);
   return out;
 }
@@ -109,7 +161,19 @@ export function migratePlots(raw: unknown): PlotState[] {
     const type = PLOT_TYPES.some((t) => t.id === p.type) ? p.type! : 'commoner';
     const w = p.wall;
     const wall: WallState = w && WALLS.some((x) => x.id === w.type) ? { type: w.type, gate: w.gate ?? 0, segs: Array.isArray(w.segs) ? w.segs.map((s) => ({ ...s, delivered: s.delivered ?? {} })) : [] } : emptyWall();
-    out.push({ id: p.id, type, poly: p.poly as P2[], frontN: p.frontN ?? 2, area: polyArea(p.poly as P2[]), wall, auto: p.auto });
+    let verts: P2[], edges: PlotEdge[];
+    if (Array.isArray(p.verts) && Array.isArray(p.edges) && p.verts.length >= 3 && p.edges.length === p.verts.length) {
+      verts = p.verts as P2[]; edges = p.edges as PlotEdge[];
+    } else {
+      // 예전(꺾은선만 저장): 정면 꺾은선은 고정된 길 변, 나머지는 단순화한 꼭짓점
+      const poly = p.poly as P2[], fn = Math.max(2, Math.min(poly.length - 1, p.frontN ?? 2));
+      const front = poly.slice(0, fn);
+      const rest = simplify([poly[fn - 1], ...poly.slice(fn), poly[0]], PLOT_RULES.simplify).slice(1, -1);
+      verts = [front[0], front[fn - 1], ...rest];
+      edges = verts.map((_, i) => (i === 0 && fn > 2 ? { k: 'road', road: -1, s0: 0, s1: 0, side: 1, pts: front } : { k: 'line' }) as PlotEdge);
+    }
+    const { poly, frontN } = buildPoly(verts, edges);
+    out.push({ id: p.id, type, verts, edges, poly, frontN, area: polyArea(poly), wall, auto: p.auto });
   }
   return out;
 }

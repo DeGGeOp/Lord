@@ -1,32 +1,32 @@
 import * as THREE from 'three';
 import { PLOT_RULES, plotType } from '../data/plots';
 import type { P2, PlotState } from '../entities/Plot';
-import type { PlotDraft, PlotSystem } from '../systems/PlotSystem';
-import type { Occupancy } from '../systems/Occupancy';
+import type { PlotDraft, PlotHandle, PlotSystem } from '../systems/PlotSystem';
 import type { Terrain } from '../world/Terrain';
+import { PolyOverlay } from './PolyOverlay';
 
 /**
  * 부지 그리기.
- * - 경계: 바닥에 옅은 선 (지형을 따라) + 모서리 말뚝
- * - 오버레이(켜기/끄기): 종류별 색 칸
- * - 고른 부지는 칸을 옅게 칠한다
- * - 그리는 중인 부지 후보 (초록 = 가능, 빨강 = 불가)
+ * - 경계: 바닥에 옅은 선 (지형을 따라) + 꼭짓점 말뚝
+ * - 오버레이(켜기/끄기): 종류별 색 다각형
+ * - 고른 부지는 옅게 칠하고, 고칠 수 있으면 꼭짓점(큰)·변 가운데(작은) 핸들
+ * - 그리는 중인 부지 후보 (초록 = 가능, 빨강 = 불가), 자유 그리기 꺾은선
  */
 export class PlotRenderer {
   readonly group = new THREE.Group();
   private lines: THREE.LineSegments;
   private stakes: THREE.InstancedMesh;
-  private overlay: THREE.Mesh;
-  private sel: THREE.Mesh;
-  private draftLines: THREE.LineSegments;
-  private draftCells: THREE.Mesh;
+  private overlay: PolyOverlay;
+  private sel: PolyOverlay;
+  private drafts: PolyOverlay;
+  private handleMesh: THREE.InstancedMesh;
   private m = new THREE.Matrix4();
   overlayOn = false;
   selected: number | null = null;
 
-  constructor(private terrain: Terrain, private plots: PlotSystem, private occ: Occupancy) {
-    const lineMat = () => new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false });
-    this.lines = new THREE.LineSegments(new THREE.BufferGeometry(), lineMat());
+  constructor(private terrain: Terrain, private plots: PlotSystem) {
+    const lineMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false });
+    this.lines = new THREE.LineSegments(new THREE.BufferGeometry(), lineMat);
     this.lines.renderOrder = 4;
     this.lines.frustumCulled = false;
     this.group.add(this.lines);
@@ -35,24 +35,17 @@ export class PlotRenderer {
     this.stakes.castShadow = true;
     this.stakes.frustumCulled = false;
     this.group.add(this.stakes);
-    const cellMat = (op: number) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: op, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
-    this.overlay = new THREE.Mesh(new THREE.BufferGeometry(), cellMat(PLOT_RULES.overlayOpacity));
-    this.overlay.renderOrder = 3;
-    this.overlay.visible = false;
-    this.overlay.frustumCulled = false;
-    this.group.add(this.overlay);
-    this.sel = new THREE.Mesh(new THREE.BufferGeometry(), cellMat(0.22));
-    this.sel.renderOrder = 3;
-    this.sel.frustumCulled = false;
-    this.group.add(this.sel);
-    this.draftLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true }));
-    this.draftLines.renderOrder = 6;
-    this.draftLines.frustumCulled = false;
-    this.group.add(this.draftLines);
-    this.draftCells = new THREE.Mesh(new THREE.BufferGeometry(), cellMat(0.35));
-    this.draftCells.renderOrder = 3;
-    this.draftCells.frustumCulled = false;
-    this.group.add(this.draftCells);
+    this.overlay = new PolyOverlay(terrain, PLOT_RULES.lineLift - 0.06, PLOT_RULES.overlayOpacity, true);
+    this.overlay.group.visible = false;
+    this.sel = new PolyOverlay(terrain, PLOT_RULES.lineLift - 0.06, 0.22, true);
+    this.drafts = new PolyOverlay(terrain, PLOT_RULES.lineLift, 0.3, false);
+    this.group.add(this.overlay.group, this.sel.group, this.drafts.group);
+    const hm = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true });
+    this.handleMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), hm, 512);
+    this.handleMesh.count = 0;
+    this.handleMesh.renderOrder = 7;
+    this.handleMesh.frustumCulled = false;
+    this.group.add(this.handleMesh);
   }
 
   private y(x: number, z: number) { return Math.max(this.terrain.heightAt(x, z), 0.05) + PLOT_RULES.lineLift; }
@@ -71,36 +64,6 @@ export class PlotRenderer {
     }
   }
 
-  /** 칸 사각형들 */
-  private cells(list: { cells: number[]; color: THREE.Color }[]): THREE.BufferGeometry {
-    const pos: number[] = [], col: number[] = [];
-    const h = this.occ.cell / 2 - 0.05;
-    for (const { cells, color } of list)
-      for (const c of cells) {
-        const [x, z] = this.occ.center(c);
-        const p = [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]].map(([a, b]) => [a, this.y(a, b) - 0.06, b]);
-        pos.push(...p[0], ...p[2], ...p[1], ...p[0], ...p[3], ...p[2]);
-        for (let k = 0; k < 6; k++) col.push(color.r, color.g, color.b);
-      }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    return g;
-  }
-
-  /** 모서리: 많이 꺾이는 꼭짓점 */
-  private corners(poly: P2[]): P2[] {
-    const out: P2[] = [];
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[(i + poly.length - 1) % poly.length], b = poly[i], c = poly[(i + 1) % poly.length];
-      const ux = b[0] - a[0], uz = b[1] - a[1], vx = c[0] - b[0], vz = c[1] - b[1];
-      const lu = Math.hypot(ux, uz), lv = Math.hypot(vx, vz);
-      if (lu < 1e-3 || lv < 1e-3) continue;
-      if ((ux * vx + uz * vz) / (lu * lv) < Math.cos(Math.PI / 6)) out.push(b);
-    }
-    return out;
-  }
-
   /** 부지가 바뀜 */
   changed() {
     const pos: number[] = [], col: number[] = [];
@@ -109,7 +72,7 @@ export class PlotRenderer {
     for (const p of this.plots.plots) {
       c.set(plotType(p.type).color).lerp(new THREE.Color(0xffffff), 0.35);
       this.outline(p.poly, c, pos, col);
-      for (const [x, z] of this.corners(p.poly)) {
+      for (const [x, z] of p.verts) {
         if (ns >= this.stakes.instanceMatrix.count) break;
         this.m.makeScale(1, PLOT_RULES.stakeHeight, 1).setPosition(x, this.terrain.heightAt(x, z), z);
         this.stakes.setMatrixAt(ns++, this.m);
@@ -121,36 +84,52 @@ export class PlotRenderer {
     this.lines.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     this.stakes.count = ns;
     this.stakes.instanceMatrix.needsUpdate = true;
-    this.overlay.geometry.dispose();
-    this.overlay.geometry = this.cells(this.plots.plots.map((p) => ({ cells: this.plots.cellsOf(p.id), color: new THREE.Color(plotType(p.type).color) })));
+    this.overlay.set(this.plots.plots.map((p) => ({ pts: p.poly, color: plotType(p.type).color, fill: true })));
     this.select(this.selected);
   }
 
-  setOverlay(on: boolean) { this.overlayOn = on; this.overlay.visible = on; }
+  setOverlay(on: boolean) { this.overlayOn = on; this.overlay.group.visible = on; this.sel.group.visible = !on; }
 
   select(id: number | null) {
     this.selected = id;
     const p = id ? this.plots.plot(id) : undefined;
-    this.sel.geometry.dispose();
-    this.sel.geometry = p ? this.cells([{ cells: this.plots.cellsOf(p.id), color: new THREE.Color(plotType(p.type).color) }]) : new THREE.BufferGeometry();
-    this.sel.visible = !!p && !this.overlayOn;
+    this.sel.set(p ? [{ pts: p.poly, color: plotType(p.type).color, fill: true }] : []);
+    this.sel.group.visible = !this.overlayOn;
+    this.showHandles(p && !p.auto ? this.plots.handles(p) : []);
+  }
+
+  /** 편집 핸들 (꼭짓점은 크게, 변 가운데는 작게; active = 잡고 있는 것) */
+  showHandles(hs: PlotHandle[], active?: PlotHandle | null) {
+    const col = new THREE.Color();
+    let n = 0;
+    for (const h of hs) {
+      if (n >= 512) break;
+      const r = h.kind === 'v' ? 0.32 : 0.22;
+      this.m.makeScale(r, r, r).setPosition(h.x, this.y(h.x, h.z) + 0.15, h.z);
+      this.handleMesh.setMatrixAt(n, this.m);
+      const on = active && active.kind === h.kind && active.i === h.i;
+      this.handleMesh.setColorAt(n, col.setHex(on ? 0xffd34a : h.kind === 'v' ? 0xf4ecd8 : 0x9fd0ff));
+      n++;
+    }
+    this.handleMesh.count = n;
+    this.handleMesh.instanceMatrix.needsUpdate = true;
+    if (this.handleMesh.instanceColor) this.handleMesh.instanceColor.needsUpdate = true;
   }
 
   /** 그리는 중인 부지 후보 */
-  showDrafts(drafts: PlotDraft[]) {
-    const pos: number[] = [], col: number[] = [];
-    const ok = new THREE.Color(0x9be08a), bad = new THREE.Color(0xe0604a);
-    for (const d of drafts) this.outline(d.poly, d.ok ? ok : bad, pos, col);
-    this.draftLines.geometry.dispose();
-    this.draftLines.geometry = new THREE.BufferGeometry();
-    this.draftLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.draftLines.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    this.draftCells.geometry.dispose();
-    this.draftCells.geometry = this.cells(drafts.map((d) => ({ cells: d.cells, color: d.ok ? ok : bad })));
-    this.draftLines.visible = this.draftCells.visible = drafts.length > 0;
+  showDrafts(drafts: (Pick<PlotDraft, 'poly' | 'ok'>)[]) {
+    this.drafts.set(drafts.map((d) => ({ pts: d.poly, color: d.ok ? 0x9be08a : 0xe0604a, fill: true })));
+    this.drafts.group.visible = drafts.length > 0;
   }
 
-  hideDrafts() { this.draftLines.visible = this.draftCells.visible = false; }
+  /** 자유 그리기: 찍은 점들 + 커서까지 (닫히면 채움) */
+  showFree(pts: P2[], ok: boolean, closed: boolean) {
+    this.drafts.set(pts.length ? [{ pts, color: ok ? 0x9be08a : 0xe0604a, fill: closed && pts.length >= 3, open: !closed }] : []);
+    this.drafts.group.visible = pts.length > 0;
+    this.showHandles(pts.map(([x, z], i) => ({ kind: 'v' as const, i, x, z })));
+  }
+
+  hideDrafts() { this.drafts.group.visible = false; }
 
   /** 부지 가운데 (라벨 위치) */
   static center(p: PlotState): P2 {

@@ -4,7 +4,7 @@ import type { ResourceId } from './resources';
  * 건축 부지.
  * 길을 따라 부지를 잡고 그 안에 건물을 짓는다. 넓이 단위는 ㎡(= 칸).
  */
-export type PlotTypeId = 'commoner' | 'gentry' | 'work';
+export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy';
 export type WallId = 'none' | 'fence' | 'stonewall';
 
 export interface PlotType {
@@ -18,12 +18,16 @@ export interface PlotType {
   residential: boolean;
   /** 지도 위 오버레이·경계선 색 */
   color: number;
+  /** 경작지 (건물을 지을 수 없음, 이랑·논두렁으로 채워 그린다 — 생산 규칙은 경제 단계) */
+  field?: 'furrow' | 'paddy';
 }
 
 export const PLOT_TYPES: PlotType[] = [
   { id: 'commoner', name: '민가 부지', minArea: 80, minWall: 'none', residential: true, color: 0xe0c070 },
   { id: 'gentry', name: '양반가 부지', minArea: 200, minWall: 'stonewall', residential: true, color: 0xb070d0 },
   { id: 'work', name: '생산 부지', minArea: 0, minWall: 'none', residential: false, color: 0x70a8d8 },
+  { id: 'dryfield', name: '밭', minArea: 60, minWall: 'none', residential: false, color: 0xb08a50, field: 'furrow' },
+  { id: 'paddy', name: '논', minArea: 120, minWall: 'none', residential: false, color: 0x6fb0a8, field: 'paddy' },
 ];
 export const plotType = (id: PlotTypeId) => PLOT_TYPES.find((t) => t.id === id) ?? PLOT_TYPES[0];
 
@@ -40,8 +44,20 @@ export const PLOT_RULES = {
   minFront: 4,
   minDepth: 6,
   maxDepth: 40,
-  /** 정면·뒷면 점 간격 (m) — 곡선 길을 따라간다 */
-  sampleStep: 2,
+  /** 정면 점 간격 (m) — 곡선 길을 따라간다 */
+  sampleStep: 1,
+  /** 곡선 변을 나누는 길이 (m) — 넓이·담장·판정은 이 꺾은선으로 */
+  curveStep: 1,
+  /** 가장 좁은 곳의 최소 폭 (m) */
+  minWidth: 3,
+  /** 길에 닿았다고 보는 거리: 부지 경계에서 길 가장자리까지 (m) */
+  touchRoad: 1,
+  /** 핸들을 잡는 거리 (m) */
+  handlePick: 1.3,
+  /** 자유 그리기: 첫 점에 이만큼 가까이 찍으면 닫힌다 (m) */
+  freeClose: 1.5,
+  /** 예전 세이브의 촘촘한 뒷변 점을 줄이는 허용 오차 (m) */
+  simplify: 0.3,
   /** 자동 분할 폭: 기본·최소·최대·휠 한 칸 (m) */
   split: { width: 16, min: 8, max: 40, step: 1 },
   /** 건물은 부지 경계에서 이만큼 안쪽에 (담장 자리, m) */
@@ -54,6 +70,15 @@ export const PLOT_RULES = {
   lineLift: 0.12,
   /** 오버레이 투명도 */
   overlayOpacity: 0.32,
+};
+
+/** 경작지 모양 */
+export const FIELD_LOOK = {
+  /** 밭 이랑 간격·두둑 폭·높이 (m) */
+  furrowGap: 0.9, ridgeWidth: 0.45, ridgeHeight: 0.12,
+  /** 논두렁 간격·폭·높이 (m), 가장자리 두렁 안쪽 들임 */
+  leveeGap: 9, leveeWidth: 0.5, leveeHeight: 0.18, edgeInset: 0.3,
+  colors: { soil: 0x7a5a38, ridge: 0x8e6a42, sprout: 0x7d9a48, water: 0x6b8f88, levee: 0x7d6a45 },
 };
 
 /** 담장 공정 한 단계: 1m당 노동·자재 */
@@ -107,10 +132,12 @@ export const WALL_RULES = {
 
 export const WALL_LOOK = {
   /** 담 지붕: 양반가는 기와, 그 밖은 이엉(볏짚) */
-  capByPlot: { gentry: 'tile', commoner: 'thatch', work: 'thatch' } as Record<PlotTypeId, 'tile' | 'thatch'>,
+  capByPlot: { dryfield: 'thatch', paddy: 'thatch', gentry: 'tile', commoner: 'thatch', work: 'thatch' } as Record<PlotTypeId, 'tile' | 'thatch'>,
   /** 울타리 말뚝 간격 (m), 돌 크기 (m) */
   postGap: 1,
   stone: 0.32,
+  /** 이어진 띠 부재(기초·담 몸·지붕·가로대)를 나누는 길이 — 지형을 따른다 (m) */
+  ribbonStep: 1,
   colors: { post: 0x6e5236, rail: 0x7d6040, wattle: 0x8f7a52, stone: 0x9a948a, stoneDark: 0x7f7a72, base: 0x8a7556, thatch: 0xc2a462, tile: 0x4d4f55, gate: 0x6a4a2e },
   /** 공정 중 구간 표시 (아직 안 지은 구간의 바닥 줄) */
   planned: 0xf0e0b0,

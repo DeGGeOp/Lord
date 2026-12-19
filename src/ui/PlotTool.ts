@@ -3,7 +3,8 @@ import { PLOT_RULES, PLOT_TYPES, plotType, type PlotTypeId } from '../data/plots
 import { roadGrade } from '../data/roads';
 import { nearestOnPoly } from '../entities/Road';
 import type { PlotRenderer } from '../render/PlotRenderer';
-import type { PlotDraft, PlotSystem } from '../systems/PlotSystem';
+import type { P2, PlotState } from '../entities/Plot';
+import type { PlotDraft, PlotHandle, PlotShape, PlotSystem } from '../systems/PlotSystem';
 import type { RoadNetwork } from '../systems/RoadNetwork';
 import type { Terrain } from '../world/Terrain';
 import type { WorldLabels } from './WorldLabels';
@@ -12,13 +13,19 @@ import type { WorldLabels } from './WorldLabels';
  * 부지 그리기 도구.
  * 1) 길 가장자리를 누르고 길을 따라 끌면 정면 폭 (곡선 길도 따라간다)
  * 2) 놓으면 안쪽으로 움직여 깊이를 정하고 클릭해서 확정
- * 자동 분할을 켜면 정면을 분할 폭(휠·막대)마다 여러 부지로 나눈다. Esc 취소.
+ * 자동 분할을 켜면 정면을 분할 폭(휠·막대)마다 여러 부지로 나눈다 (분할선은 길과 직각). Esc 취소.
+ * 자유 그리기: 점을 찍어 다각형 — 첫 점 가까이 찍기·Enter·더블클릭으로 닫는다, Backspace 한 점 지우기. 한 변은 길에 닿아야 함.
  */
 export class PlotTool {
   type: PlotTypeId | null = null;
   split = false;
   splitWidth = PLOT_RULES.split.width;
-  private phase: 'idle' | 'front' | 'depth' = 'idle';
+  /** 자유 그리기 */
+  free = false;
+  private pts: P2[] = [];
+  private freeShape: PlotShape | null = null;
+  private freeWhy = '';
+  private phase: 'idle' | 'front' | 'depth' | 'free' = 'idle';
   private edge = 0;
   private s0 = 0;
   private s1 = 0;
@@ -47,6 +54,7 @@ export class PlotTool {
   start(type: PlotTypeId) {
     this.type = type;
     this.phase = 'idle';
+    this.pts = [];
     this.onChange(type);
     this.refresh();
   }
@@ -55,7 +63,9 @@ export class PlotTool {
     if (!this.type) return;
     this.type = null;
     this.phase = 'idle';
+    this.pts = [];
     this.view.hideDrafts();
+    this.view.showHandles([]);
     this.marker.visible = false;
     this.labels.remove('plot');
     this.onChange(null);
@@ -64,10 +74,32 @@ export class PlotTool {
   key(e: KeyboardEvent): boolean {
     if (!this.type) return false;
     if (e.code === 'Escape') {
-      if (this.phase !== 'idle') { this.phase = 'idle'; this.refresh(); } else this.cancel();
+      if (this.phase !== 'idle') { this.phase = 'idle'; this.pts = []; this.view.showHandles([]); this.refresh(); } else this.cancel();
       return true;
     }
+    if (this.phase === 'free') {
+      if (e.code === 'Enter') { this.closeFree(); return true; }
+      if (e.code === 'Backspace') { e.preventDefault(); this.pts.pop(); if (!this.pts.length) { this.phase = 'idle'; this.view.showHandles([]); } this.refresh(); return true; }
+    }
     return false;
+  }
+
+  setFree(on: boolean) { this.free = on; this.phase = 'idle'; this.pts = []; this.view.showHandles([]); this.refresh(); }
+
+  dblclick() { if (this.phase === 'free') this.closeFree(); }
+
+  private closeFree() {
+    if (this.pts.length < 3) { this.flash('점을 3개 이상 찍으세요'); return; }
+    const r = this.plots.freeShape(this.pts);
+    if (!r.shape) { this.flash(r.reason); return; }
+    const ev = this.plots.evaluate(r.shape.poly, this.type!);
+    if (!ev.ok) { this.flash(ev.reason); return; }
+    const id = this.plots.create(this.type!, r.shape).id;
+    this.phase = 'idle';
+    this.pts = [];
+    this.view.showHandles([]);
+    this.onBuilt([id]);
+    this.refresh();
   }
 
   /** 휠: 분할 폭 (자동 분할을 켰을 때) — 처리했으면 true */
@@ -90,6 +122,7 @@ export class PlotTool {
   move(p: THREE.Vector3 | null) {
     if (!this.type) return;
     if (!p) { this.hover = null; this.refresh(); return; }
+    if (this.free) { this.hover = { x: p.x, z: p.z, hit: null }; this.refresh(); return; }
     const near = this.net.nearest(p.x, p.z, PLOT_RULES.pickRoad);
     this.hover = { x: p.x, z: p.z, hit: near ? { edge: near.edge.id, s: near.s, x: near.x, z: near.z } : null };
     const e = this.net.edge(this.edge);
@@ -113,6 +146,19 @@ export class PlotTool {
   /** 왼쪽 버튼 누름 — 처리했으면 true */
   press(): boolean {
     if (!this.type) return false;
+    if (this.free) {
+      const h = this.hover;
+      if (!h) return true;
+      const f = this.pts[0];
+      // 첫 점 가까이 = 닫기 (더블클릭의 두 번째 누름은 같은 자리 → 무시)
+      if (f && this.pts.length >= 3 && Math.hypot(h.x - f[0], h.z - f[1]) < PLOT_RULES.freeClose) { this.closeFree(); return true; }
+      const l = this.pts[this.pts.length - 1];
+      if (l && Math.hypot(h.x - l[0], h.z - l[1]) < 0.3) return true;
+      this.pts.push([h.x, h.z]);
+      this.phase = 'free';
+      this.refresh();
+      return true;
+    }
     if (this.phase === 'idle') {
       const h = this.hover?.hit;
       if (!h) return true;
@@ -156,8 +202,27 @@ export class PlotTool {
     this.labels.flash(`<b>${msg}</b>`, 'warn', new THREE.Vector3(h.x, this.terrain.heightAt(h.x, h.z) + 3, h.z), 1.8);
   }
 
+  private refreshFree() {
+    const t = plotType(this.type!), h = this.hover;
+    const pts = h && this.phase === 'free' ? [...this.pts, [h.x, h.z] as P2] : this.pts;
+    this.freeShape = null; this.freeWhy = '';
+    let area = 0;
+    if (pts.length >= 3) {
+      const r = this.plots.freeShape(pts);
+      this.freeShape = r.shape; this.freeWhy = r.reason;
+      if (r.shape) { const ev = this.plots.evaluate(r.shape.poly, this.type!); area = ev.area; if (!ev.ok) this.freeWhy = ev.reason; }
+    }
+    const ok = !!this.freeShape && !this.freeWhy;
+    this.view.showFree(pts, ok || pts.length < 3, pts.length >= 3);
+    if (!h) { this.labels.remove('plot'); return; }
+    const pos = new THREE.Vector3(h.x, this.terrain.heightAt(h.x, h.z) + 3.2, h.z);
+    const msg = this.phase !== 'free' ? '점을 찍어 그리기 (한 변은 길에 닿게)' : pts.length < 3 ? '점을 더 찍으세요' : this.freeWhy || '첫 점·Enter·더블클릭으로 닫기';
+    this.labels.set('plot', `<b>${t.name}${area ? ` ${Math.round(area)}㎡` : ''}</b><span>자유 · ${msg} · Backspace 한 점 지우기 · Esc</span>`, this.freeWhy ? 'ghost bad' : 'ghost', () => pos);
+  }
+
   private refresh() {
     if (!this.type) return;
+    if (this.free) { this.marker.visible = false; this.refreshFree(); return; }
     const t = plotType(this.type), h = this.hover;
     const hit = this.phase === 'idle' ? h?.hit : null;
     this.marker.visible = !!hit;
@@ -186,6 +251,7 @@ export class PlotBar {
   onSplit: (on: boolean) => void = () => {};
   onWidth: (w: number) => void = () => {};
   onOverlay: (on: boolean) => void = () => {};
+  onFree: (on: boolean) => void = () => {};
   private widthIn: HTMLInputElement;
   private widthOut: HTMLElement;
 
@@ -195,12 +261,14 @@ export class PlotBar {
     this.el.className = 'roadbar plotbar hanji';
     this.el.innerHTML = `<span class="rb-title">부지</span>`
       + PLOT_TYPES.map((t) => `<button class="btn" data-p="${t.id}" title="최소 ${t.minArea}㎡">${t.name.replace(' 부지', '')}</button>`).join('')
-      + `<span class="hud-sep"></span><label class="pb-split"><input type="checkbox" data-split> 자동 분할</label>`
+      + `<span class="hud-sep"></span><label class="pb-split" title="점을 찍어 자유 모양으로"><input type="checkbox" data-free> 자유</label>`
+      + `<label class="pb-split"><input type="checkbox" data-split> 자동 분할</label>`
       + `<input type="range" min="${S.min}" max="${S.max}" step="${S.step}" value="${S.width}" data-width><b data-wv>${S.width}m</b>`
       + `<span class="hud-sep"></span><button class="btn" data-ov title="부지 경계·종류·넓이">오버레이</button>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((b) => b.addEventListener('click', () => this.onPick(b.dataset.p as PlotTypeId)));
     this.el.querySelector<HTMLInputElement>('[data-split]')!.addEventListener('change', (e) => this.onSplit((e.target as HTMLInputElement).checked));
+    this.el.querySelector<HTMLInputElement>('[data-free]')!.addEventListener('change', (e) => this.onFree((e.target as HTMLInputElement).checked));
     this.widthIn = this.el.querySelector<HTMLInputElement>('[data-width]')!;
     this.widthOut = this.el.querySelector<HTMLElement>('[data-wv]')!;
     this.widthIn.addEventListener('input', () => this.onWidth(+this.widthIn.value));
@@ -213,4 +281,62 @@ export class PlotBar {
   }
 
   setWidth(w: number) { this.widthIn.value = String(w); this.widthOut.textContent = `${w}m`; }
+}
+
+/**
+ * 부지 고치기: 고른 부지의 꼭짓점·변 가운데 핸들을 끈다.
+ * 끄는 동안 바뀐 모양·넓이·판정을 보여 주고, 놓을 때 되면 적용·안 되면 되돌린다.
+ */
+export class PlotEditor {
+  private plot: PlotState | null = null;
+  private h: PlotHandle | null = null;
+  private shape: PlotShape | null = null;
+  private why = '';
+  /** 적용됨 (담장 다시 깔기 등) */
+  onEdit: (id: number) => void = () => {};
+
+  constructor(private plots: PlotSystem, private view: PlotRenderer, private terrain: Terrain, private labels: WorldLabels) {}
+
+  get dragging() { return !!this.h; }
+
+  /** 누름: 고른 부지의 핸들 가까이면 잡는다 */
+  press(id: number | null, x: number, z: number): boolean {
+    const p = id ? this.plots.plot(id) : undefined;
+    if (!p || p.auto) return false;
+    const h = this.plots.handleAt(p, x, z);
+    if (!h) return false;
+    this.plot = p; this.h = h; this.shape = null; this.why = '';
+    return true;
+  }
+
+  move(x: number, z: number) {
+    const p = this.plot, h = this.h;
+    if (!p || !h) return;
+    const sh = this.plots.dragged(p, h, x, z);
+    const ev = this.plots.evaluateEdit(p, sh);
+    this.shape = sh; this.why = ev.ok ? '' : ev.reason;
+    this.view.showDrafts([{ poly: sh.poly, ok: ev.ok }]);
+    const hs = this.plots.handles(sh);
+    this.view.showHandles(hs, hs.find((q) => q.kind === h.kind && q.i === h.i));
+    const pos = new THREE.Vector3(x, this.terrain.heightAt(x, z) + 3, z);
+    const what = h.kind === 'v' ? '꼭짓점' : '변 휘기';
+    this.labels.set('plotedit', `<b>${Math.round(ev.area)}㎡</b><span>${what}${this.why ? ` · ${this.why}` : ''}</span>`, this.why ? 'ghost bad' : 'ghost', () => pos);
+  }
+
+  release() {
+    const p = this.plot;
+    if (!p || !this.h) return;
+    const sh = this.shape, why = this.why;
+    this.plot = null; this.h = null; this.shape = null;
+    this.labels.remove('plotedit');
+    this.view.hideDrafts();
+    if (sh && !why) { this.plots.setShape(p.id, sh); this.onEdit(p.id); }
+    else {
+      this.view.select(this.view.selected);
+      if (why) {
+        const [x, z] = sh?.verts[0] ?? p.verts[0];
+        this.labels.flash(`<b>${why}</b>`, 'warn', new THREE.Vector3(x, this.terrain.heightAt(x, z) + 3, z), 1.8);
+      }
+    }
+  }
 }

@@ -212,3 +212,27 @@ export function quadPts(a: P2, c: P2, b: P2, n: number): P2[] {
   }
   return out;
 }
+
+/**
+ * 가장 좁은 곳의 폭 — 경계를 step 간격으로 다시 찍고, 둘레를 따라 skip 이상 떨어진 점끼리의 최소 거리.
+ * (촘촘한 곡선 꺾은선에서도 모서리 근처를 좁다고 잘못 보지 않는다)
+ */
+export function narrowest(p: readonly P2[], step: number, skip: number): number {
+  const q: P2[] = [], s: number[] = [];
+  let acc = 0;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const k = Math.max(1, Math.ceil(L / step));
+    for (let j = 0; j < k; j++) { q.push([a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k]); s.push(acc + (L * j) / k); }
+    acc += L;
+  }
+  let w = Infinity;
+  for (let i = 0; i < q.length; i++)
+    for (let j = i + 1; j < q.length; j++) {
+      const d = Math.min(s[j] - s[i], acc - (s[j] - s[i]));
+      if (d < skip) continue;
+      w = Math.min(w, Math.hypot(q[i][0] - q[j][0], q[i][1] - q[j][1]));
+    }
+  return w;
+}

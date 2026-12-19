@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../core/rng';
 import { WALL_LOOK, wallDef } from '../data/plots';
-import type { PlotState, WallSeg } from '../entities/Plot';
+import { subPerimeter, type P2, type PlotState, type WallSeg } from '../entities/Plot';
 import type { PlotSystem } from '../systems/PlotSystem';
 import type { WallSystem } from '../systems/WallSystem';
 import type { Terrain } from '../world/Terrain';
@@ -11,6 +11,7 @@ type Kind = 'post' | 'rail' | 'wattle' | 'base' | 'stone' | 'stoneDark' | 'thatc
 /**
  * 담장 그리기. 반복 부재(말뚝·가로대·싸리 판·돌·담 지붕·문)는 종류마다 InstancedMesh 하나.
  * 구간의 끝난 단계는 다 보이고, 지금 하는 단계는 진행만큼 앞에서부터 보인다.
+ * 이어지는 부재(기초·돌담 몸·담 지붕·가로대·싸리 판)는 담장 선을 따라 뽑은 띠 메시 — 곡선·모서리에서도 이음매 없이 굽는다.
  * 아직 시작하지 않은 구간은 바닥에 옅은 줄.
  */
 export class WallRenderer {
@@ -18,6 +19,9 @@ export class WallRenderer {
   private meshes = new Map<Kind, THREE.InstancedMesh>();
   private mats: Record<Kind, THREE.Matrix4[]> = { post: [], rail: [], wattle: [], base: [], stone: [], stoneDark: [], thatch: [], tile: [], gate: [] };
   private planned: THREE.LineSegments;
+  /** 띠 메시: 종류마다 하나 */
+  private ribbons = new Map<Kind, THREE.Mesh>();
+  private rib: Record<Kind, number[]> = { post: [], rail: [], wattle: [], base: [], stone: [], stoneDark: [], thatch: [], tile: [], gate: [] };
   private dirty = true;
   private acc = 0;
   private geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -35,6 +39,11 @@ export class WallRenderer {
       m.frustumCulled = false;
       this.meshes.set(k, m);
       this.group.add(m);
+      const r = new THREE.Mesh(new THREE.BufferGeometry(), m.material);
+      r.castShadow = r.receiveShadow = true;
+      r.frustumCulled = false;
+      this.ribbons.set(k, r);
+      this.group.add(r);
     }
     this.planned = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: WALL_LOOK.planned, transparent: true, opacity: 0.8 }));
     this.planned.frustumCulled = false;
@@ -58,7 +67,7 @@ export class WallRenderer {
   }
 
   private rebuild() {
-    for (const k of Object.keys(this.mats) as Kind[]) this.mats[k] = [];
+    for (const k of Object.keys(this.mats) as Kind[]) { this.mats[k] = []; this.rib[k] = []; }
     const lines: number[] = [];
     for (const p of this.plots.plots) {
       if (p.wall.type === 'none') continue;
@@ -92,12 +101,70 @@ export class WallRenderer {
       mm.count = list.length;
       mm.instanceMatrix.needsUpdate = true;
     }
+    for (const [k, r] of this.ribbons) {
+      r.geometry.dispose();
+      r.geometry = new THREE.BufferGeometry();
+      r.geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.rib[k], 3));
+      r.geometry.computeVertexNormals();
+    }
     this.planned.geometry.dispose();
     this.planned.geometry = new THREE.BufferGeometry();
     this.planned.geometry.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
   }
 
   private h(x: number, z: number) { return this.terrain.heightAt(x, z); }
+
+  /**
+   * 담장 선 [s0, s1]을 따라 뽑은 상자 띠 (바닥 = 지형 + y0, 높이 hgt, 두께 th).
+   * 꼭짓점에서는 마이터로 꺾고, 1m보다 긴 변은 잘게 나눠 지형을 따른다. 이웃 구간과 끝 법선이 같아 이음매가 없다.
+   */
+  private ribbon(kind: Kind, p: PlotState, s0: number, s1: number, y0: number, hgt: number, th: number) {
+    if (s1 - s0 < 0.02) return;
+    const w = this.walls.path(p);
+    const raw = subPerimeter(w.pts, w.acc, s0, s1);
+    const pts: P2[] = [];
+    for (let i = 0; i < raw.length - 1; i++) {
+      const a = raw[i], b = raw[i + 1];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / WALL_LOOK.ribbonStep));
+      for (let k = 0; k < n; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    }
+    pts.push(raw[raw.length - 1]);
+    if (pts.length < 2) return;
+    // 끝 법선은 둘레 위 앞뒤 점으로 (모서리에 걸리면 이등분선)
+    const dirAt = (s: number) => { const a = this.walls.at(p, s - 0.05), b = this.walls.at(p, s + 0.05); const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; return [(b.x - a.x) / l, (b.z - a.z) / l]; };
+    const off: P2[] = pts.map((q, i) => {
+      let dx: number, dz: number;
+      if (i === 0) [dx, dz] = dirAt(s0);
+      else if (i === pts.length - 1) [dx, dz] = dirAt(s1);
+      else {
+        const a = pts[i - 1], b = pts[i + 1];
+        const l1 = Math.hypot(q[0] - a[0], q[1] - a[1]) || 1, l2 = Math.hypot(b[0] - q[0], b[1] - q[1]) || 1;
+        dx = (q[0] - a[0]) / l1 + (b[0] - q[0]) / l2; dz = (q[1] - a[1]) / l1 + (b[1] - q[1]) / l2;
+        const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        // 마이터: 꺾인 반각만큼 늘린다
+        const cos = Math.max(0.35, (dx * (q[0] - a[0])) / l1 + (dz * (q[1] - a[1])) / l1);
+        return [(-dz * th) / 2 / cos, (dx * th) / 2 / cos];
+      }
+      return [(-dz * th) / 2, (dx * th) / 2];
+    });
+    const out = this.rib[kind];
+    const v = (i: number, side: number, top: boolean): number[] => {
+      const x = pts[i][0] + off[i][0] * side, z = pts[i][1] + off[i][1] * side;
+      const y = this.h(pts[i][0], pts[i][1]) + y0 + (top ? hgt : 0);
+      return [x, y, z];
+    };
+    const quad = (a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const L0t = v(i, 1, true), L1t = v(i + 1, 1, true), R0t = v(i, -1, true), R1t = v(i + 1, -1, true);
+      const L0b = v(i, 1, false), L1b = v(i + 1, 1, false), R0b = v(i, -1, false), R1b = v(i + 1, -1, false);
+      quad(L0t, R0t, R1t, L1t);
+      quad(L0b, L0t, L1t, L1b);
+      quad(R1b, R1t, R0t, R0b);
+    }
+    const e0 = 0, e1 = pts.length - 1;
+    quad(v(e0, -1, false), v(e0, -1, true), v(e0, 1, true), v(e0, 1, false));
+    quad(v(e1, 1, false), v(e1, 1, true), v(e1, -1, true), v(e1, -1, false));
+  }
 
   /** 단계 j가 보이는 비율 */
   private shown(p: PlotState, g: WallSeg, j: number) {
@@ -136,10 +203,10 @@ export class WallRenderer {
       const t = (c.i + 1) / c.n;
       const a = this.walls.at(p, g.s0 + (g.s1 - g.s0) * (c.i / c.n));
       if (t <= fPost + 1e-6 || fPost >= 1) this.put('post', a.x, this.h(a.x, a.z) - 0.05, a.z, c.yaw, 0.09, H + 0.05, 0.09);
-      const y = this.h(c.x, c.z);
-      if (t <= fRail + 1e-6) for (const hy of [0.35, 0.8]) this.put('rail', c.x, y + H * hy, c.z, c.yaw, c.len, 0.05, 0.05);
-      if (t <= fWeave + 1e-6) this.put('wattle', c.x, y + 0.08, c.z, c.yaw, c.len * 1.02, H * 0.78, 0.06);
     }
+    const len = g.s1 - g.s0;
+    if (fRail > 0) for (const hy of [0.35, 0.8]) this.ribbon('rail', p, g.s0, g.s0 + len * fRail, H * hy, 0.05, 0.05);
+    if (fWeave > 0) this.ribbon('wattle', p, g.s0, g.s0 + len * fWeave, 0.08, H * 0.78, 0.06);
     // 구간 끝 말뚝
     if (fPost >= 1) { const e = this.walls.at(p, g.s1); this.put('post', e.x, this.h(e.x, e.z) - 0.05, e.z, 0, 0.09, H + 0.05, 0.09); }
   }
@@ -164,12 +231,14 @@ export class WallRenderer {
     }
     const rand = mulberry32(Math.round(g.s0 * 100) + p.id * 977);
     // 기초
+    const len = g.s1 - g.s0;
     const fBase = this.shown(p, g, 0);
-    for (const c of this.pieces(p, g, 1)) if ((c.i + 1) / c.n <= fBase + 1e-6) this.put('base', c.x, this.h(c.x, c.z) - 0.06, c.z, c.yaw, c.len * 1.02, 0.16, T + 0.25);
-    // 돌 3켜
+    if (fBase > 0) this.ribbon('base', p, g.s0, g.s0 + len * fBase, -0.06, 0.16, T + 0.25);
+    // 돌 3켜: 이어진 담 몸(띠) + 겉에 돌 조각
     for (let k = 0; k < 3; k++) {
       const f = this.shown(p, g, 1 + k);
       if (f <= 0) continue;
+      this.ribbon('stoneDark', p, g.s0, g.s0 + len * f, 0.08 + k * courseH, courseH, T * 0.86);
       const ps = this.pieces(p, g, L.stone * 1.3);
       for (const c of ps) {
         if ((c.i + 1) / c.n > f + 1e-6) break;
@@ -180,11 +249,10 @@ export class WallRenderer {
     }
     // 담 지붕
     const fCap = this.shown(p, g, 4);
-    for (const c of this.pieces(p, g, 1)) {
-      if ((c.i + 1) / c.n > fCap + 1e-6) break;
-      const y = this.h(c.x, c.z) + 0.08 + 3 * courseH;
-      this.put(cap, c.x, y, c.z, c.yaw, c.len * 1.04, capH, T + 0.32);
-      if (cap === 'tile') this.put('tile', c.x, y + capH, c.z, c.yaw, c.len * 1.04, 0.08, 0.14);
+    if (fCap > 0) {
+      const y = 0.08 + 3 * courseH;
+      this.ribbon(cap, p, g.s0, g.s0 + len * fCap, y, capH, T + 0.32);
+      if (cap === 'tile') this.ribbon('tile', p, g.s0, g.s0 + len * fCap, y + capH, 0.08, 0.14);
     }
   }
 }

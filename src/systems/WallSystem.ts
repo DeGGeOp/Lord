@@ -21,21 +21,66 @@ export interface WallPath { pts: P2[]; acc: number[]; length: number }
  */
 export class WallSystem implements System {
   readonly name = 'walls';
-  private paths = new Map<number, { key: string; path: WallPath }>();
+  private paths = new Map<number, { poly: P2[]; inset: number; path: WallPath; gateOk: boolean[] | null }>();
+  /** main이 잇는다: 이 점이 길 가장자리에 닿는가 (문은 길에 닿는 변에만) */
+  roadNear: (x: number, z: number) => boolean = () => true;
 
   constructor(private plots: PlotSystem, private crew: DebugCrewSystem, private stock: Stockpile, private bus: EventBus) {}
 
   /** 담장 선 (캐시) */
   path(p: PlotState): WallPath {
     const def = wallDef(p.wall.type);
-    const key = `${def.inset}|${p.poly.length}|${p.poly[0]}|${p.poly[p.poly.length - 1]}`;
     const c = this.paths.get(p.id);
-    if (c && c.key === key) return c.path;
+    if (c && c.poly === p.poly && c.inset === def.inset) return c.path;
     const pts = inset(p.poly, def.inset);
     const acc = perimeter(pts);
     const path = { pts, acc, length: acc[acc.length - 1] };
-    this.paths.set(p.id, { key, path });
+    this.paths.set(p.id, { poly: p.poly, inset: def.inset, path, gateOk: null });
     return path;
+  }
+
+  /** 담장 선의 변마다 문을 둘 수 있는가 (부지 경계의 그 변이 길에 닿음) */
+  private gateOk(p: PlotState): boolean[] {
+    this.path(p);
+    const c = this.paths.get(p.id)!;
+    if (c.gateOk) return c.gateOk;
+    const n = p.poly.length;
+    const ok = p.poly.map((a, i) => {
+      const b = p.poly[(i + 1) % n];
+      return this.roadNear((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) || this.roadNear(a[0], a[1]) && this.roadNear(b[0], b[1]);
+    });
+    // 길에 닿은 변이 하나도 없으면 (길이 지워짐) 정면 변
+    if (!ok.some(Boolean)) for (let i = 0; i < Math.max(1, p.frontN - 1); i++) ok[i] = true;
+    return (c.gateOk = ok);
+  }
+
+  /** 문 가운데를 길에 닿는 변 위로 (문 폭 절반만큼 변 끝에서 띄움) */
+  clampGate(p: PlotState, s: number): number {
+    const w = this.path(p), ok = this.gateOk(p), L = w.length;
+    const half = Math.min(wallDef(p.wall.type).gate.width, L * 0.3) / 2;
+    s = ((s % L) + L) % L;
+    if (ok.every(Boolean)) return s;
+    // 이어진 '문 가능' 변들 → 둘레 구간 (닫히지 않은 변에서 시작해 한 바퀴)
+    const n = ok.length, i0 = ok.indexOf(false);
+    const runs: [number, number][] = [];
+    let cur: [number, number] | null = null;
+    for (let k = 1; k <= n; k++) {
+      const i = (i0 + k) % n, lap = Math.floor((i0 + k) / n);
+      const a = w.acc[i] + lap * L, b = w.acc[i + 1] + lap * L;
+      if (ok[i]) { if (cur) cur[1] = b; else cur = [a, b]; }
+      else if (cur) { runs.push(cur); cur = null; }
+    }
+    if (cur) runs.push(cur);
+    let best = s, bd = Infinity;
+    for (const [a0, b0] of runs) {
+      let a = a0 + half, b = b0 - half;
+      if (b < a) a = b = (a0 + b0) / 2;
+      for (let lap = -2; lap <= 2; lap++) {
+        const t = s + lap * L, c = Math.max(a, Math.min(b, t));
+        if (Math.abs(c - t) < bd) { bd = Math.abs(c - t); best = c; }
+      }
+    }
+    return ((best % L) + L) % L;
   }
 
   at(p: PlotState, s: number) { const w = this.path(p); return alongPerimeter(w.pts, w.acc, s); }
@@ -52,7 +97,7 @@ export class WallSystem implements System {
     if (p.wall.type === type) return null;
     p.wall = { type, gate: 0, segs: [] };
     this.paths.delete(p.id);
-    if (type !== 'none') { p.wall.gate = this.defaultGate(p); p.wall.segs = this.layout(p, p.wall.gate); }
+    if (type !== 'none') { p.wall.gate = this.clampGate(p, this.defaultGate(p)); p.wall.segs = this.layout(p, p.wall.gate); }
     this.bus.emit('wall:progress', { plot: p.id });
     this.bus.emit('plots:changed', { id: p.id });
     return null;
@@ -61,19 +106,40 @@ export class WallSystem implements System {
   /** 문 옮기기: 구간을 다시 나누고, 새 구간은 가운데가 속했던 옛 구간의 진행을 물려받는다 (문은 처음부터) */
   moveGate(p: PlotState, s: number) {
     if (p.wall.type === 'none') return;
-    const old = p.wall.segs;
+    s = this.clampGate(p, s);
+    if (Math.abs(s - p.wall.gate) < 1e-3) return;
     const L = this.path(p).length;
-    const segs = this.layout(p, s);
+    this.relayout(p, s, L, L);
+  }
+
+  /** 문 자리·둘레가 바뀜: 새 구간은 (둘레 비율로 옮긴) 가운데가 속했던 옛 구간의 진행을 물려받는다 (문은 처음부터) */
+  private relayout(p: PlotState, gate: number, oldL: number, L: number) {
+    const old = p.wall.segs;
+    const segs = this.layout(p, gate);
     for (const g of segs) {
       if (g.gate) continue;
-      const mid = ((g.s0 + g.s1) / 2) % L;
-      const o = old.find((x) => !x.gate && inRange(mid, x.s0, x.s1, L));
+      const mid = ((((g.s0 + g.s1) / 2) % L) / L) * oldL;
+      const o = old.find((x) => !x.gate && inRange(mid, x.s0, x.s1, oldL));
       if (o) { g.stage = o.stage; g.work = o.work; g.delivered = { ...o.delivered }; }
     }
-    p.wall.gate = ((s % L) + L) % L;
+    p.wall.gate = ((gate % L) + L) % L;
     p.wall.segs = segs;
     this.bus.emit('wall:progress', { plot: p.id });
   }
+
+  /** 부지 모양이 바뀜 (꼭짓점·변 끌기): 문은 둘레 비율대로 옮기고 길에 닿는 변으로, 구간은 진행을 물려받아 다시 나눈다 */
+  reshape(p: PlotState) {
+    const c = this.paths.get(p.id);
+    if (p.wall.type === 'none') { this.paths.delete(p.id); return; }
+    const oldL = c?.path.length ?? this.path(p).length;
+    const frac = oldL > 0 ? p.wall.gate / oldL : 0;
+    this.paths.delete(p.id);
+    const L = this.path(p).length;
+    this.relayout(p, this.clampGate(p, frac * L), oldL, L);
+  }
+
+  /** 길이 바뀜: 문 가능 변을 다시 */
+  roadsChanged() { for (const c of this.paths.values()) c.gateOk = null; }
 
   /** 둘레를 구간으로: 문 → 문 끝부터 한 바퀴 */
   private layout(p: PlotState, gate: number): WallSeg[] {
