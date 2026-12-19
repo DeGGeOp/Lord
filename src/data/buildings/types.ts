@@ -67,9 +67,17 @@ export interface VariantDef {
   name: string;
   weight: number;
   plan: PlanSpec;
+  /** 예전 id (세이브 호환) */
+  aliases?: string[];
   maru?: MaruSpec;
   /** 면 이름별 창호 (front, back, left, right / ㄱ자: wingInner, wingFront, outer, end) */
   walls?: Partial<Record<string, BayKind[]>>;
+  /** 이 변형만의 칸 너비 [정면, 측면] (ㄱ자: 측면 = 날개채 너비) */
+  bay?: [number, number];
+  /** 이 변형만의 칸별 너비. ㄱ자: front = 몸채 칸(모서리 칸 제외), wing = 날개채 칸 (모서리에서 바깥으로) */
+  bayWidths?: { front?: number[]; side?: number[]; wing?: number[] };
+  /** 이 변형만의 소품 (있으면 건물 props 대신 쓴다) */
+  props?: PropDef[];
 }
 
 /** 소품. 위치는 from으로 정한 기단 가장자리 기준 (z+ = 정면, x+ = 오른쪽) */
@@ -93,7 +101,8 @@ export interface PropDef {
 export type PropKind =
   | 'logCrib' | 'woodpile' | 'choppingBlock' | 'chest' | 'logPile'
   | 'rockPile' | 'workbench' | 'splitStone' | 'jige'
-  | 'canopy' | 'flagPole' | 'paving';
+  | 'canopy' | 'flagPole' | 'paving'
+  | 'cliff' | 'pit' | 'derrick' | 'lever' | 'wedgedBoulder' | 'stoneStack' | 'outcrop';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -103,7 +112,7 @@ export interface HanokSpec {
   /** 칸 너비 [정면, 측면] (m) */
   bay?: [number, number];
   /** 칸별 너비 (m). 정면은 왼쪽부터, 측면은 뒤에서 앞으로. 생략하면 bay 값 */
-  bayWidths?: { front?: number[]; side?: number[] };
+  bayWidths?: { front?: number[]; side?: number[]; wing?: number[] };
   pillarHeight?: number;
   pillarRadius?: number;
   foundation?: { height: number; margin: number; material: 'stone' | 'earth' };
@@ -113,6 +122,10 @@ export interface HanokSpec {
   overhang?: number;
   /** 추녀 끝 들림 (m) */
   lift?: number;
+  /** 볏짚 두께 배율 (초가) */
+  thatch?: number;
+  /** 마루 바깥으로 처마를 더 내미는 거리 (m) */
+  eaveCover?: number;
   /** 지붕 곡선: 초가는 볼록함, 기와는 오목함의 세기 */
   curve?: number;
   walls?: {
@@ -146,6 +159,11 @@ export interface BuildingDef {
   maru?: MaruSpec;
   /** 소품 */
   props?: PropDef[];
+  /**
+   * 크기 배율. 칸 폭·기둥 높이·기단·처마·마루·소품 위치에 곱한다 (부재 굵기는 그대로).
+   * 메쉬를 늘리지 않으므로 서까래 간격·점유 격자가 어긋나지 않는다.
+   */
+  sizeScale?: number;
   /** 출입구 방향 — 이 앞은 소품·다른 건물이 막지 않는다 */
   entrance?: 'front' | 'back' | 'left' | 'right';
   /** 개발자 메뉴·건설 메뉴에 노출 여부 */
@@ -159,23 +177,62 @@ export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWi
   openBays: HanokSpec['openBays'];
 };
 
-/** 지붕 형식별 기본 외형 */
+/**
+ * 초가 기본 비율. 정면에서 지붕 높이 : 몸채(기단 위~처마 아래) 높이 ≈ 1 : 1 을 목표로 맞춘 값.
+ * 여기 숫자를 바꾸면 모든 초가 건물(정의에서 따로 적지 않은 값)이 함께 바뀐다.
+ */
+export const CHOGA_STYLE = {
+  /** 칸 너비 [정면, 측면] (m) */
+  bay: [2.4, 2.3] as [number, number],
+  /** 기둥 높이 (주춧돌 위 ~ 보 아래) */
+  pillarHeight: 2.8,
+  /** 지붕 물매 — 클수록 용마루가 높다 */
+  pitch: 0.6,
+  /** 기본 처마 내밀기 */
+  overhang: 1.0,
+  /** 마루가 있으면 마루 바깥으로 처마를 이만큼 더 내민다 */
+  eaveCover: 0.5,
+  /** 볏짚 두께 배율 */
+  thatch: 1.3,
+  /** 둥근 정도 */
+  curve: 0.62,
+};
+
+/** 기와 기본 비율 */
+export const TILE_STYLE = {
+  bay: [2.7, 2.4] as [number, number],
+  pillarHeight: 2.9,
+  pitch: 0.62,
+  overhang: 1.15,
+  eaveCover: 0.32,
+  curve: 0.35,
+};
+
+/** 지붕 형식별 기본 외형 (sizeScale을 곱한 값) */
 export function resolveSpec(def: BuildingDef): ResolvedSpec {
   const v = def.visual;
   const straw = v.roof === 'choga';
+  const k = def.sizeScale ?? 1;
+  const S = straw ? CHOGA_STYLE : TILE_STYLE;
+  const bay = v.bay ?? S.bay;
+  const bw = v.bayWidths ?? {};
+  const scl = (a?: number[]) => a?.map((x) => x * k);
+  const fd = v.foundation ?? (straw
+    ? { height: 0.35, margin: 0.6, material: 'earth' as const }
+    : { height: 0.75, margin: 0.9, material: 'stone' as const });
   return {
     roof: v.roof,
-    bay: v.bay ?? (straw ? [2.4, 2.6] : [2.7, 2.4]),
-    bayWidths: v.bayWidths ?? {},
-    pillarHeight: v.pillarHeight ?? (straw ? 2.3 : 2.9),
+    bay: [bay[0] * k, bay[1] * k],
+    bayWidths: { front: scl(bw.front), side: scl(bw.side), wing: scl(bw.wing) },
+    pillarHeight: (v.pillarHeight ?? S.pillarHeight) * k,
     pillarRadius: v.pillarRadius ?? (straw ? 0.12 : 0.16),
-    foundation: v.foundation ?? (straw
-      ? { height: 0.35, margin: 0.6, material: 'earth' }
-      : { height: 0.75, margin: 0.9, material: 'stone' }),
-    pitch: v.pitch ?? (straw ? 0.68 : 0.62),
-    overhang: v.overhang ?? (straw ? 0.85 : 1.15),
-    lift: v.lift ?? (straw ? 0 : 0.45),
-    curve: v.curve ?? (straw ? 0.5 : 0.35),
+    foundation: { ...fd, height: fd.height * k, margin: fd.margin * k },
+    pitch: v.pitch ?? S.pitch,
+    overhang: (v.overhang ?? S.overhang) * k,
+    lift: (v.lift ?? (straw ? 0 : 0.45)) * k,
+    curve: v.curve ?? S.curve,
+    thatch: v.thatch ?? (straw ? CHOGA_STYLE.thatch : 1),
+    eaveCover: (v.eaveCover ?? S.eaveCover) * k,
     walls: v.walls ?? {},
     openBays: v.openBays,
     chimney: v.chimney ?? straw,
@@ -193,7 +250,7 @@ export function variantsOf(def: BuildingDef): VariantDef[] {
 /** id로 변형 찾기. 없거나 모르는 id면 첫 변형 (예전 세이브 호환) */
 export function resolveVariant(def: BuildingDef, id?: string): VariantDef {
   const list = variantsOf(def);
-  return list.find((v) => v.id === id) ?? list[0];
+  return list.find((v) => v.id === id) ?? list.find((v) => id && v.aliases?.includes(id)) ?? list[0];
 }
 
 /** 가중치 무작위 선택 (rand: 0~1) */

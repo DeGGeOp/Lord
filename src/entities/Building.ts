@@ -1,6 +1,6 @@
 import type { ResourceId } from '../data/resources';
 import { Registry } from '../core/Registry';
-import { variantsOf } from '../data/buildings/types';
+import { resolveVariant } from '../data/buildings/types';
 
 export type BuildingStatus = 'building' | 'stalled' | 'complete';
 
@@ -44,8 +44,8 @@ export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; def
     stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: 3,
     status: 'building', stallTime: 0,
     ...raw,
-    // 변형이 없던 예전 세이브 → 첫 변형(초가집은 일자집)
-    variantId: raw.variantId ?? variantsOf(Registry.building(raw.defId))[0].id,
+    // 변형이 없던 예전 세이브 → 첫 변형(초가집은 일자집), 바뀐 id는 aliases로 찾는다
+    variantId: resolveVariant(Registry.building(raw.defId), raw.variantId).id,
     seed: raw.seed ?? raw.uid,
   } as BuildingState;
 }

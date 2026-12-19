@@ -42,6 +42,19 @@ type PropGen = (c: PropCtx) => void;
 const log = (c: PropCtx, a: THREE.Vector3, b: THREE.Vector3, d: number, mat: MatKey = 'rawWood', extra: Partial<PartInput> = {}) =>
   c.part({ geom: 'log', mat, matrix: seg(a, b, d, d), tint: 0.9 + c.jitter(0.1), appear: 'drop', dropH: 0.6, ...extra });
 
+
+/** 시드 돌 한 덩이 (s = 지름 정도) */
+const lump = (c: PropCtx, p: THREE.Vector3, s: number, i: number, mat: MatKey = 'rock', extra: Partial<PartInput> = {}, k: [number, number, number] = [1.2, 0.8, 1]) => {
+  const m = new THREE.Matrix4().makeRotationY(c.rand() * 6.3);
+  m.scale(V(s * k[0], s * k[1], s * k[2]));
+  m.setPosition(p.x, p.y, p.z);
+  c.part({ geom: c.rock(i), mat, matrix: m, tint: 0.84 + c.jitter(0.1), appear: 'drop', dropH: 0.5, ...extra });
+};
+
+/** 각진 돌 블록 (깎인 면) — 기울기 rz(옆으로), ry(돌림) */
+const block = (c: PropCtx, x: number, y0: number, z: number, w: number, h: number, d: number, ry = 0, extra: Partial<PartInput> = {}) =>
+  c.part({ geom: 'box', mat: 'rock', matrix: boxAt(x, y0 + h / 2, z, w, h, d, ry), tint: 0.84 + c.jitter(0.08), appear: 'rise', dropH: 0.5, ...extra });
+
 const GENS: Record<PropKind, PropGen> = {
   /** 덕: 네 귀 말뚝 안에 통나무를 정(井)자로 엇갈려 쌓아 말린다 */
   logCrib(c) {
@@ -233,6 +246,170 @@ const GENS: Record<PropKind, PropGen> = {
         tint: 0.84 + c.jitter(0.12), appear: 'fade', stagger: 0.012,
       });
     }
+  },
+
+  /** 계단식으로 깎여 나간 바위 절벽: 앞(+z)이 깎인 면, 위로 갈수록 한 단씩 뒤로 물러난다 */
+  cliff(c) {
+    const w = c.params.w ?? 7, d = c.params.d ?? 3.5, h = c.params.h ?? 3.2, T = c.params.tiers ?? 3;
+    const th = h / T;
+    const n = Math.max(3, Math.round(w / 1.2));
+    for (let t = 0; t < T; t++) {
+      const zf = d / 2 - (t * d * 0.78) / T;
+      for (let i = 0; i < n; i++) {
+        const edge = i === 0 || i === n - 1;
+        if (edge && t === T - 1) continue;
+        const x0 = -w / 2 + (w * i) / n, x1 = -w / 2 + (w * (i + 1)) / n;
+        const zfront = zf - (edge ? 0.45 + c.rand() * 0.3 : c.rand() * 0.18);
+        const y0 = t * th - (t ? 0.04 : 0);
+        const top = (t + 1) * th + c.jitter(0.14) - (edge ? th * 0.35 : 0);
+        block(c, (x0 + x1) / 2 + c.jitter(0.03), G + y0, (zfront - d / 2) / 2, x1 - x0 + 0.05, top - y0, zfront + d / 2, c.jitter(0.04),
+          { tint: 0.8 + t * 0.06 + c.jitter(0.05), order: 2000 + t * 50 + i });
+      }
+    }
+    // 꼭대기의 자연 바위면, 발치의 부스러기
+    const m = Math.round(w / 1.3);
+    for (let i = 0; i < m; i++) {
+      lump(c, V(-w / 2 + 0.7 + (i * (w - 1.4)) / Math.max(1, m - 1) + c.jitter(0.2), G + h - 0.25, -d / 2 + 0.5 + c.rand() * 0.5), 1.0 + c.rand() * 0.5, i, 'fieldstone', { order: 2400 + i });
+    }
+    for (let i = 0; i < 7; i++) {
+      lump(c, V(c.jitter(w / 2 - 0.4), G, d / 2 + 0.2 + c.rand() * 0.6), 0.25 + c.rand() * 0.25, i + 1, 'rock', { order: 2500 + i });
+    }
+  },
+
+  /** 낮은 채석 구덩이: 각진 돌 둑 두 단(바깥 높고 안 낮음) + 파 낸 바닥 + 금 그어 떼어 내는 중인 돌 */
+  pit(c) {
+    const w = c.params.w ?? 6, d = c.params.d ?? 4.5, gate = c.params.gate ?? 1.5;
+    c.part({ geom: 'box', mat: 'soil', matrix: boxAt(0, G + 0.012, 0, w - 0.5, 0.024, d - 0.5), appear: 'fade', order: 2000 });
+    let o = 2001;
+    for (const [inset, hgt, thick] of [[0, 0.75, 0.6], [0.62, 0.36, 0.5]] as const) {
+      const W = w - inset * 2, D = d - inset * 2;
+      const sides: [number, number, number, number, boolean][] = [
+        [0, -D / 2, W, 0, true], [0, D / 2, W, 0, true], [-W / 2, 0, D, Math.PI / 2, false], [W / 2, 0, D, Math.PI / 2, false],
+      ];
+      sides.forEach(([cx, cz, len, ry], si) => {
+        const nb = Math.max(2, Math.round(len / 1.05));
+        for (let i = 0; i < nb; i++) {
+          const u = -len / 2 + (len * (i + 0.5)) / nb;
+          if (si === 1 && Math.abs(u) < gate / 2) continue;           // 앞쪽 드나드는 길
+          const x = ry ? cx : cx + u, z = ry ? cz + u : cz;
+          const hh = hgt + c.jitter(0.1);
+          block(c, x, G, z, len / nb - 0.05, hh, thick, ry + c.jitter(0.05), { order: o++ });
+        }
+      });
+    }
+    // 바닥에 금 그어 반쯤 떼어 낸 블록들
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+      if (c.rand() < 0.25) continue;
+      block(c, -0.95 + i * 0.95, G + 0.02, -0.4 + j * 0.75, 0.88, 0.32 + c.jitter(0.04), 0.68, 0, { mat: 'stone', order: o++ });
+    }
+  },
+
+  /** 돌을 들어 올리는 삼각 지주와 도르래, 매달린 돌 */
+  derrick(c) {
+    const h = c.params.h ?? 4.3, r = c.params.r ?? 1.35;
+    const apex = V(0, G + h, 0);
+    [0, 2.1, 4.2].forEach((a, i) => {
+      const f = V(Math.cos(a + 0.4) * r, G, Math.sin(a + 0.4) * r);
+      log(c, f, apex.clone().add(V(Math.cos(a + 0.4) * 0.06, 0.15, Math.sin(a + 0.4) * 0.06)), 0.15, 'rawWood', { order: 2000 + i });
+    });
+    c.part({ geom: 'cyl8', mat: 'rope', matrix: seg(apex.clone().add(V(0, -0.12, 0)), apex.clone().add(V(0, 0.12, 0)), 0.3, 0.3), appear: 'fade', order: 2010 });
+    const py = G + h - 0.42;
+    c.part({ geom: 'cyl8', mat: 'wood', matrix: seg(V(0, py, -0.05), V(0, py, 0.05), 0.4, 0.4), appear: 'fade', order: 2011 });
+    c.part({ geom: 'box', mat: 'iron', matrix: seg(V(0, py, 0), V(0, G + h - 0.1, 0), 0.04, 0.04), appear: 'fade', order: 2012 });
+    const hy = G + 1.25;
+    c.part({ geom: 'box', mat: 'rope', matrix: seg(V(0.2, py, 0), V(0.2, hy + 0.55, 0), 0.035, 0.035), appear: 'fade', order: 2013 });
+    for (const sz of [-0.28, 0.28]) c.part({ geom: 'box', mat: 'rope', matrix: seg(V(0.2, hy + 0.55, 0), V(0.2 + sz, hy + 0.3, sz * 0.8), 0.03, 0.03), appear: 'fade', order: 2014 });
+    block(c, 0.2, hy - 0.3, 0, 0.95, 0.6, 0.72, 0.3, { mat: 'stone', appear: 'drop', order: 2015 });
+    // 끌어당기는 줄과 말뚝
+    c.part({ geom: 'box', mat: 'rope', matrix: seg(V(-0.2, py, 0), V(-r * 1.25, G + 0.45, 0.2), 0.035, 0.035), appear: 'fade', order: 2016 });
+    c.part({ geom: 'box', mat: 'stake', matrix: boxAt(-r * 1.25, G + 0.3, 0.2, 0.1, 0.6, 0.1, 0.2), appear: 'rise', order: 2017 });
+  },
+
+  /** 받침돌 위 지렛대로 큰 돌 한쪽을 들어 올렸다 */
+  lever(c) {
+    const m = new THREE.Matrix4().makeRotationZ(0.16);
+    m.scale(V(1.3, 0.72, 0.95));
+    m.setPosition(0.9, G + 0.38, 0);
+    c.part({ geom: 'box', mat: 'rock', matrix: m, tint: 0.86, appear: 'drop', dropH: 0.5 });
+    lump(c, V(0.05, G, 0), 0.36, 3, 'fieldstone');
+    log(c, V(0.35, G + 0.1, 0.02), V(-1.45, G + 0.95, 0.06), 0.11, 'wood');
+    c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0.3, G + 0.07, 0.3, 0.22, 0.1, 0.18, 0.2), appear: 'fade' });
+  },
+
+  /** 쐐기를 박아 쪼개다 만 큰 바위 + 기대 놓은 메 */
+  wedgedBoulder(c) {
+    const s = c.params.s ?? 1.7;
+    for (const sx of [-1, 1]) {
+      const m = new THREE.Matrix4().makeRotationY(sx * 0.06);
+      m.scale(V(s * 0.62, s * 1.3, s * 1.15));
+      m.setPosition(sx * (s * 0.27 + 0.05), G, 0);
+      c.part({ geom: c.rock(2 + (sx > 0 ? 1 : 0)), mat: 'rock', matrix: m, tint: 0.88 + c.jitter(0.05), appear: 'drop', dropH: 0.6 });
+    }
+    c.part({ geom: 'box', mat: 'fieldstone', matrix: boxAt(0, G + s * 0.22, 0, 0.05, s * 0.4, s * 0.55), tint: 0.45, appear: 'fade' });
+    for (let i = 0; i < 4; i++) {
+      const z = -s * 0.22 + (i * s * 0.44) / 3;
+      c.part({ geom: 'box', mat: i % 2 ? 'wood' : 'iron', matrix: boxAt(0, G + s * 0.6, z, 0.08, 0.2, 0.11), appear: 'drop', dropH: 0.4 });
+    }
+    log(c, V(s * 0.95, G, 0.35), V(s * 0.62, G + 0.85, 0.25), 0.06, 'wood');
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(s * 0.95, G + 0.1, 0.35, 0.16, 0.16, 0.3), appear: 'fade' });
+  },
+
+  /** 크기별로 대충 쌓은 돌: 큰 것 · 중간 · 작은 것 세 무더기 (아래 켜부터 재고에 따라 늘고 준다) */
+  stoneStack(c) {
+    const sizes: [number, number, number][] = [[0.78, 0.42, 0.52], [0.52, 0.3, 0.36], [0.32, 0.2, 0.24]];
+    const counts = [c.params.big ?? 6, c.params.mid ?? 9, c.params.small ?? 14];
+    const xs = [-0.85, 0.15, 0.95];
+    // 무더기마다 3켜까지, 아래 켜가 가장 넓다 (켜 안에서는 z로 줄 세우고 넘치면 x로 한 줄 더)
+    const items: { g: number; layer: number; x: number; z: number }[] = [];
+    for (let g = 0; g < 3; g++) {
+      const n = counts[g];
+      const per = [Math.ceil(n * 0.45), Math.ceil(n * 0.33)];
+      const layerN = [per[0], Math.min(per[1], n - per[0]), Math.max(0, n - per[0] - per[1])];
+      const [sw, , sd] = sizes[g];
+      layerN.forEach((m, layer) => {
+        const cols = Math.min(m, 3), rows = Math.ceil(m / cols);
+        for (let i = 0; i < m; i++) {
+          const ci = i % cols, ri = Math.floor(i / cols);
+          items.push({
+            g, layer,
+            x: xs[g] + (ri - (rows - 1) / 2) * (sw * 0.55) + layer * 0.04,
+            z: (ci - (cols - 1) / 2) * (sd + 0.05),
+          });
+        }
+      });
+    }
+    items.sort((p, q) => p.layer - q.layer || p.g - q.g);
+    items.forEach(({ g, layer, x, z }, rank) => {
+      const [sw, sh, sd] = sizes[g];
+      c.part({
+        geom: 'box', mat: g === 0 ? 'rock' : 'stone',
+        matrix: boxAt(x + c.jitter(0.03), G + sh * (layer + 0.5), z + c.jitter(0.02), sw * 0.55 + c.jitter(0.04), sh, sd + c.jitter(0.04), Math.PI / 2 + c.jitter(0.1)),
+        tint: 0.84 + c.jitter(0.1), appear: 'drop', dropH: 0.4, stockRank: rank,
+      });
+    });
+  },
+
+  /** 둥근 바위 언덕: 큰 바위 덩어리가 뭉쳐 있고, 앞쪽은 두 단으로 각지게 잘라 냈다 */
+  outcrop(c) {
+    const w = c.params.w ?? 6, d = c.params.d ?? 4.5, h = c.params.h ?? 2.8;
+    const n = 8;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + c.jitter(0.3);
+      const rr = i === 0 ? 0 : 0.55 + c.rand() * 0.25;
+      const x = Math.cos(a) * rr * (w / 2 - 1), z = -0.3 + Math.sin(a) * rr * (d / 2 - 1) * 0.8 - (Math.sin(a) > 0 ? 0.4 : 0);
+      const s = (i === 0 ? h * 1.25 : h * (0.7 + c.rand() * 0.3));
+      lump(c, V(x, G - 0.1, z), s, i, i % 3 ? 'rock' : 'fieldstone', { order: 2000 + i }, [1.3, 0.95, 1.1]);
+    }
+    for (let t = 0; t < 2; t++) {
+      const zf = d / 2 - 0.4 - t * 0.75, nb = 4 - t;
+      for (let i = 0; i < nb; i++) {
+        const cw = (w * 0.55) / nb;
+        const x = -w * 0.275 + cw * (i + 0.5) + t * 0.2;
+        const top = h * (0.32 + t * 0.3) + c.jitter(0.1);
+        block(c, x, G, zf - 0.6, cw + 0.04, top, 1.2, c.jitter(0.03), { order: 2100 + t * 10 + i });
+      }
+    }
+    for (let i = 0; i < 2; i++) block(c, -0.8 + i * 1.3, G, d / 2 + 0.3, 0.8, 0.4, 0.6, c.jitter(0.3), { mat: 'stone', order: 2200 + i });
   },
 };
 

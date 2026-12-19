@@ -118,12 +118,14 @@ export default def;
 ```ts
   maru: { type: 'toet', bays: [1, 2] },       // 'toet' | 'daecheong' | 'jjok' | 'none'
   variants: [                                  // 무게(weight) 비율로 무작위 선택, Tab으로 바꿈
-    { id: 'ilja', name: '일자집', weight: 60, plan: { shape: 'rect', front: 3, side: 1 } },
-    { id: 'giyeok', name: 'ㄱ자집', weight: 20,
-      plan: { shape: 'L', main: [3, 1], wing: [2, 1], wingSide: 'right' } },
-    { id: 'tong', name: '트인 집', weight: 8, plan: { shape: 'rect', front: 4, side: 1, openBay: 1 } },
+    { id: 'ilja', name: '일자집', weight: 60, plan: { shape: 'rect', front: 3, side: 2 } },
+    { id: 'giyeok', name: 'ㄱ자집', weight: 16,                  // wingSide 'left' = ㄴ자집
+      plan: { shape: 'L', main: [5, 1], wing: [2, 1], wingSide: 'right' },
+      bay: [2.4, 3.0], bayWidths: { front: [2.6, 2.6, 3.0, 2.2], wing: [2.6, 2.6] } },
+    { id: 'tong', name: '트인 집', weight: 8, plan: { shape: 'rect', front: 4, side: 2, openBay: 1 } },
   ],
-  props: [                                     // 소품 (기본: 완공 때 하나씩 등장)
+  sizeScale: 1.1,                              // 크기 배율 (칸 폭·기둥·기단·처마에 곱함)
+  props: [                                     // 소품 (기본: 완공 때 하나씩 등장, 변형마다 따로 줄 수도 있다)
     { kind: 'woodpile', from: 'back', x: 0, z: 0.6, stock: 'wood' },
     { kind: 'logPile', from: 'left', x: 1, z: 0, stage: 'site' },
   ],
@@ -133,3 +135,6 @@ export default def;
     openBays: { front: [1], style: 'liftedDoors', signboard: true },
   },
 ```
+
+마루가 있는 건물은 **모든 문 앞에 마루**가 있어야 합니다. 툇마루 칸에는 문 칸이 자동으로 포함되고, 그래도 빈 문 앞에는 쪽마루가 붙습니다. 개발자 도구에서 '건물 갤러리'를 열면 모든 건물·변형을 검사해 위반이 있으면 콘솔에 경고합니다.
+초가 비율(기둥 높이·물매·처마·볏짚 두께)은 `src/data/buildings/types.ts`의 `CHOGA_STYLE`에서 조정합니다.

@@ -17,6 +17,8 @@ const def: BuildingDef = {
     { id: 'roof',       work: 60, materials: { clay: 10, tile: 40 } },
   ],
   role: { type: 'hq' },
+  // 기와집은 데이터 수치에 1.1배 (메쉬 확대 아님)
+  sizeScale: 1.1,
   visual: {
     roof: 'paljak',
     pillarHeight: 3.1,

@@ -5,7 +5,7 @@ const def: BuildingDef = {
   name: '초가집',
   hanja: '草家',
   description: '볏짚으로 지붕을 인 백성의 집. 주민이 산다.',
-  footprint: [3, 1],
+  footprint: [3, 2],
   stages: [
     { id: 'site',       work: 10, materials: {} },
     { id: 'foundation', work: 20, materials: { stone: 4 } },
@@ -22,30 +22,44 @@ const def: BuildingDef = {
     chimney: true,
   },
   // 배치할 때 weight 비율로 무작위 선택 (Tab으로 직접 바꿀 수 있다)
+  // 비율(칸 폭·기둥 높이·물매·처마·볏짚 두께)은 types.ts의 CHOGA_STYLE에서 조정
   variants: [
     {
       id: 'ilja', name: '일자집', weight: 60,
-      plan: { shape: 'rect', front: 3, side: 1 },
+      plan: { shape: 'rect', front: 3, side: 2 },
       walls: { front: ['door', 'door', 'window'], back: ['wall', 'window', 'wall'] },
-      // 부엌(왼쪽 칸)을 뺀 두 방 앞에 툇마루
+      // 두 방 앞에 툇마루 (부엌 문 앞도 문 규칙에 따라 마루가 이어진다)
       maru: { type: 'toet', bays: [1, 2] },
     },
     {
+      // 긴 쪽(몸채 5칸) 정중앙 칸에 문, 마당(꺾인 안쪽)을 향한다
+      // 몸채 칸 폭: 모서리 칸(=날개채 너비 3.0)과 합이 같도록 [2.6, 2.6 | 3.0 | 2.2, 3.0] → 가운데 칸이 정확히 중심
       id: 'giyeok', name: 'ㄱ자집', weight: 16,
-      plan: { shape: 'L', main: [3, 1], wing: [2, 1], wingSide: 'right' },
-      walls: { front: ['window', 'door'], wingInner: ['door', 'window'], wingFront: ['wall'], outer: ['wall', 'window', 'wall'], back: ['wall', 'window', 'wall'] },
+      plan: { shape: 'L', main: [5, 1], wing: [2, 1], wingSide: 'right' },
+      bay: [2.4, 3.0],
+      bayWidths: { front: [2.6, 2.6, 3.0, 2.2], wing: [2.6, 2.6] },
+      walls: {
+        front: ['window', 'window', 'door', 'wall'], wingInner: ['window', 'window'], wingFront: ['wall'],
+        outer: ['wall', 'window', 'wall'], back: ['wall', 'window', 'wall', 'window', 'wall'],
+      },
       maru: { type: 'toet' },
     },
     {
-      id: 'giyeok_l', name: 'ㄱ자집 (왼쪽)', weight: 16,
-      plan: { shape: 'L', main: [3, 1], wing: [2, 1], wingSide: 'left' },
-      walls: { front: ['window', 'door'], wingInner: ['door', 'window'], wingFront: ['wall'], outer: ['wall', 'window', 'wall'], back: ['wall', 'window', 'wall'] },
+      // ㄱ자집을 좌우로 뒤집은 꼴 (창호 데이터도 자동으로 뒤집힌다)
+      id: 'nieun', name: 'ㄴ자집', weight: 16, aliases: ['giyeok_l'],
+      plan: { shape: 'L', main: [5, 1], wing: [2, 1], wingSide: 'left' },
+      bay: [2.4, 3.0],
+      bayWidths: { front: [2.6, 2.6, 3.0, 2.2], wing: [2.6, 2.6] },
+      walls: {
+        front: ['window', 'window', 'door', 'wall'], wingInner: ['window', 'window'], wingFront: ['wall'],
+        outer: ['wall', 'window', 'wall'], back: ['wall', 'window', 'wall', 'window', 'wall'],
+      },
       maru: { type: 'toet' },
     },
     {
-      // 흔하지 않은 구조라 가끔만 나온다. 트인 칸은 흙바닥, 양옆 칸에만 마루
+      // 흔하지 않은 구조라 가끔만 나온다. 트인 칸 전체가 앞뒤로 트인 마루 — 양쪽 방채를 잇는다
       id: 'tong', name: '가운데 트인 집', weight: 8,
-      plan: { shape: 'rect', front: 4, side: 1, openBay: 1 },
+      plan: { shape: 'rect', front: 4, side: 2, openBay: 1 },
       walls: { front: ['window', 'open', 'door', 'window'], back: ['wall', 'open', 'window', 'wall'] },
       maru: { type: 'toet' },
     },

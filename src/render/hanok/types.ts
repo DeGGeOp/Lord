@@ -77,4 +77,6 @@ export interface HanokModel {
   palette: Partial<Record<MatKey, number>>;
   /** 현장 자재 더미 자리 (로컬) */
   pileOrigin: THREE.Vector3;
+  /** 정면 비율 확인용: 몸채(기단 위~처마 끝) / 지붕(처마 끝~용마루 꼭대기) 높이 (m) */
+  heights: { body: number; roof: number };
 }

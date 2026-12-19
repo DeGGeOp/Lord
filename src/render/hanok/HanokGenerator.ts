@@ -692,7 +692,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   }
 
   function strawRoof() {
-    const th = L.vary.straw;
+    const th = L.vary.straw * s.thatch;
     const courses = Math.max(5, Math.round((H - Ye) / 0.3));
     const dy = (H - Ye) / courses;
     for (let c = 0; c < courses; c++) {
@@ -890,6 +890,10 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     smoke,
     top: V(L.center[0], H + 1.6, L.center[1]),
     ridge: roof0.toWorld(V(0, roof0.H + 0.4, 0)),
+    heights: {
+      body: Ye - fH,
+      roof: H + (straw ? 0.1 + 0.33 * L.vary.straw * s.thatch + roof0.curveOffset(H) + 0.25 : 0.35) - Ye,
+    },
     site,
     layout: L,
     palette,

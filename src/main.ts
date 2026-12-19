@@ -4,7 +4,7 @@ import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
 import { pickVariant, variantsOf } from './data/buildings/types';
-import { getLayout, rectToWorld, type Rect } from './entities/BuildingLayout';
+import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
 import { generateNature } from './world/NatureGen';
@@ -133,6 +133,8 @@ game.bus.on('building:removed', ({ uid }) => occupancy.release(uid));
 /** 건물 갤러리: 모든 건물과 모든 변형을 한 줄로 늘어놓고 같은 진행도로 맞춘다 */
 let gallery: number[] = [];
 dev.onGallery = () => {
+  // 갤러리를 열 때마다 '문 앞 마루' 규칙을 모든 건물·변형에 대해 검사 (위반은 콘솔 경고)
+  validateDoorMaru(Registry.buildings());
   placer.cancel();
   removeAll();
   const items = Registry.buildings().flatMap((def) => variantsOf(def).map((v) => ({ def, v })));
@@ -281,5 +283,6 @@ Object.assign(window as object, {
     return b;
   },
   rectToWorld,
+  validateDoorMaru: () => validateDoorMaru(Registry.buildings()),
   layoutOf: (defId: string, v?: string, seed = 4242) => getLayout(Registry.building(defId), v, seed),
 });

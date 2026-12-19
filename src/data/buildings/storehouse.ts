@@ -18,6 +18,8 @@ const def: BuildingDef = {
   ],
   role: { type: 'storage', capacity: 200 },
   maru: { type: 'toet' },
+  // 기와집은 데이터 수치에 1.1배 (메쉬 확대 아님)
+  sizeScale: 1.1,
   visual: {
     roof: 'matbae',
     pillarHeight: 2.6,

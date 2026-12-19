@@ -1,6 +1,6 @@
 import { mulberry32 } from '../core/rng';
 import {
-  resolveMaru, resolveSpec, resolveVariant,
+  resolveMaru, resolveSpec, resolveVariant, variantsOf,
   type BayKind, type BuildingDef, type MaruSpec, type PropDef, type PropKind, type ResolvedSpec, type VariantDef,
 } from '../data/buildings/types';
 
@@ -53,6 +53,19 @@ export interface MaruZone {
   step?: P2;
 }
 
+/** 출입문 하나 (resolveDoors가 벽면 창호에서 뽑는다) */
+export interface Door {
+  facade: string;
+  /** 벽면의 칸 번호 */
+  bay: number;
+  /** 문 가운데 (기둥 중심선 위) */
+  p: P2;
+  /** 문이 여는 쪽 (바깥 / 내부 칸막이는 대청·통로 쪽) */
+  n: P2;
+  width: number;
+  interior: boolean;
+}
+
 export interface PlacedProp {
   def: PropDef;
   x: number;
@@ -77,6 +90,8 @@ export interface Layout {
   foundation: P2[];
   foundationRects: Rect[];
   maru: MaruZone[];
+  /** 출입문 (문 앞 마루 규칙·검증에 쓴다) */
+  doors: Door[];
   /** 기단 윗면에서 마루 윗면까지 */
   maruHeight: number;
   props: PlacedProp[];
@@ -103,6 +118,37 @@ const cum = (start: number, widths: number[]) => {
 const sum = (a: number[]) => a.reduce((s, v) => s + v, 0);
 const fill = (n: number, v: number, given?: number[]) =>
   given && given.length === n ? [...given] : Array.from({ length: n }, () => v);
+
+/* ───────────────────────── 문 규칙 ─────────────────────────
+ * 문은 벽면 창호 종류에서만 정해진다 (variant.walls → visual.walls → defaultKind 순, 개방 칸은 lifted).
+ * 마루 배치와 검증이 모두 이 함수들의 결과를 받는다.
+ */
+export const DOOR_KINDS: BayKind[] = ['door', 'tallDoor', 'lifted'];
+
+export function doorBays(f: Facade): number[] {
+  const out: number[] = [];
+  f.kinds.forEach((k, i) => { if (DOOR_KINDS.includes(k)) out.push(i); });
+  return out;
+}
+
+export function doorOf(f: Facade, bay: number): Door {
+  const t = dir(f.a, f.b);
+  const u = (f.cuts[bay] + f.cuts[bay + 1]) / 2;
+  return {
+    facade: f.name, bay, p: [f.a[0] + t[0] * u, f.a[1] + t[1] * u], n: f.n,
+    width: f.cuts[bay + 1] - f.cuts[bay], interior: f.interior,
+  };
+}
+
+export function resolveDoors(facades: Facade[]): Door[] {
+  return facades.flatMap((f) => doorBays(f).map((k) => doorOf(f, k)));
+}
+
+/** 문 바로 앞(문틀에서 0.4m)이 마루 위인지 */
+export function doorCovered(d: Door, zones: MaruZone[]): boolean {
+  const q: P2 = [d.p[0] + d.n[0] * 0.4, d.p[1] + d.n[1] * 0.4];
+  return zones.some((z) => q[0] > z.rect.x0 - 0.02 && q[0] < z.rect.x1 + 0.02 && q[1] > z.rect.z0 - 0.02 && q[1] < z.rect.z1 + 0.02);
+}
 
 /* ───────────────────────── 기하 도구 ───────────────────────── */
 
@@ -261,6 +307,13 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   canopy: (p) => [(p.w ?? 3) + 0.6, (p.d ?? 2.2) + 0.6],
   flagPole: () => [0.7, 0.7],
   paving: (p) => [p.w ?? 6, p.d ?? 4],
+  cliff: (p) => [p.w ?? 7, (p.d ?? 3.5) + 0.8],
+  pit: (p) => [p.w ?? 6, p.d ?? 4.5],
+  derrick: (p) => [(p.r ?? 1.35) * 2.6, (p.r ?? 1.35) * 2.2],
+  lever: () => [3.2, 1.2],
+  wedgedBoulder: (p) => [(p.s ?? 1.7) * 2.1, (p.s ?? 1.7) * 1.3],
+  stoneStack: () => [2.8, 1.4],
+  outcrop: (p) => [p.w ?? 6, (p.d ?? 4.5) + 0.6],
 };
 
 export function propSize(def: PropDef): [number, number] {
@@ -285,7 +338,18 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
 
 function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Layout {
   const base = resolveSpec(def);
+  const ks = def.sizeScale ?? 1;
   const spec: ResolvedSpec = { ...base, walls: { ...base.walls }, palette: { ...base.palette } };
+  // 변형만의 칸 너비
+  if (variant.bay) spec.bay = [variant.bay[0] * ks, variant.bay[1] * ks];
+  if (variant.bayWidths) {
+    const vb = variant.bayWidths;
+    spec.bayWidths = {
+      front: vb.front?.map((x) => x * ks) ?? spec.bayWidths.front,
+      side: vb.side?.map((x) => x * ks) ?? spec.bayWidths.side,
+      wing: vb.wing?.map((x) => x * ks) ?? spec.bayWidths.wing,
+    };
+  }
   const rand = mulberry32((seed >>> 0) * 2654435761 + 17);
   const straw = spec.roof === 'choga';
   const [bw, bd] = spec.bay;
@@ -315,7 +379,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const spanW = ws * bd;                       // 날개채 너비 = 모서리 칸 너비 (기둥 공유)
     const sw = fill(ms, bd, spec.bayWidths.side);
     const D = sum(sw);
-    const fwRight = [...fill(mf - 1, bw), spanW];
+    const fwRight = [...fill(mf - 1, bw, spec.bayWidths.front), spanW];
     const fw = sx > 0 ? fwRight : [...fwRight].reverse();
     const W = sum(fw);
     const lines = cum(-W / 2, fw), spanLines = cum(-D / 2, sw);
@@ -326,12 +390,14 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     // 날개채: 몸채 뒤 기둥선부터 앞으로 뻗는다 (모서리 칸을 함께 덮어 지붕이 둥글게 만난다)
     xr = sx > 0 ? W / 2 - spanW : -W / 2 + spanW;
     const wx0 = Math.min(xr, sx * W / 2), wx1 = Math.max(xr, sx * W / 2);
-    const wingLen = wf * bw;
-    const wLines = [...spanLines, ...cum(D / 2, fill(wf, bw)).slice(1)];
+    const ww = fill(wf, bw, spec.bayWidths.wing);
+    const wingLen = sum(ww);
+    const wCum = cum(D / 2, ww);
+    const wLines = [...spanLines, ...wCum.slice(1)];
     const wSpan = cum(wx0, fill(ws, bd));
     masses.push({ rect: { x0: wx0, x1: wx1, z0: -D / 2, z1: D / 2 + wingLen }, axis: 'z', lines: wLines, spanLines: wSpan });
     for (let i = 0; i < wf; i++) for (let j = 0; j < ws; j++) {
-      cells.push({ x0: wSpan[j], x1: wSpan[j + 1], z0: D / 2 + i * bw, z1: D / 2 + (i + 1) * bw, open: false });
+      cells.push({ x0: wSpan[j], x1: wSpan[j + 1], z0: wCum[i], z1: wCum[i + 1], open: false });
     }
     mainFrontZ = D / 2;
   }
@@ -392,17 +458,28 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
   });
 
   const main = masses[0];
-  // 통로 칸 양옆의 칸막이벽
+  // 통로(트인 칸)를 앞뒤로 이은 열 — 측면이 여러 칸이어도 하나로 다룬다
+  const passages: Rect[] = [];
   for (const c of cells.filter((c) => c.open)) {
+    const col = passages.find((p) => near(p.x0, c.x0) && near(p.x1, c.x1));
+    if (col) { col.z0 = Math.min(col.z0, c.z0); col.z1 = Math.max(col.z1, c.z1); }
+    else passages.push({ x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1 });
+  }
+  // 통로 양옆의 칸막이벽 (칸마다 창호 한 칸)
+  for (const c of passages) {
     let side = 0;
     for (const x of [c.x0, c.x1]) {
       const other = cells.some((o) => !o.open && (near(o.x1, x) || near(o.x0, x)) && o.z0 < c.z1 && o.z1 > c.z0);
       if (!other) continue;
       const nIn: P2 = [x === c.x0 ? 1 : -1, 0];
-      const data = wallsData(side === 0 ? 'passageL' : 'passageR');
+      const name = side === 0 ? 'passageL' : 'passageR';
+      const data = wallsData(name);
+      const zs = [...new Set(cells.filter((o) => o.open && near(o.x0, c.x0)).flatMap((o) => [o.z0, o.z1]).map((v) => +v.toFixed(5)))].sort((p, q) => q - p);
+      const cuts = zs.map((z) => c.z1 - z);
       facades.push({
-        name: side === 0 ? 'passageL' : 'passageR', a: [x, c.z1], b: [x, c.z0], n: nIn,
-        cuts: [0, c.z1 - c.z0], kinds: [data?.[0] ?? (side === 0 ? 'door' : 'wall')], interior: true,
+        name, a: [x, c.z1], b: [x, c.z0], n: nIn, cuts,
+        // 기본: 왼쪽 칸막이 앞 칸에 문 하나, 나머지는 벽
+        kinds: cuts.slice(1).map((_, k) => data?.[k] ?? (side === 0 && k === 0 ? 'door' : 'wall')), interior: true,
       });
       side++;
     }
@@ -410,18 +487,23 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
 
   /* 4. 마루 */
   const maruSpec = resolveMaru(def, variant);
-  const maruHeight = maruSpec.height ?? 0.45;
+  const maruHeight = maruSpec.height ?? 0.45 * ks;
   const gap = pr + 0.06;
   const maru: MaruZone[] = [];
   const marginOf = new Map<string, number>();
   const frontFacade = facades.find((f) => f.name === 'front');
 
-  const addEdgeZone = (f: Facade, k0: number, k1: number, depth: number, kind: 'toet' | 'jjok') => {
+  const addEdgeZone = (f: Facade, k0: number, k1: number, depth: number, kind: 'toet' | 'jjok', force = false) => {
     const t = dir(f.a, f.b);
     let u0 = f.cuts[k0] + (k0 === 0 ? -0.05 : 0), u1 = f.cuts[k1 + 1] + (k1 === f.cuts.length - 2 ? 0.05 : 0);
-    // 시드에 따른 길이 차이
-    u0 += rand() * 0.22;
-    u1 -= rand() * 0.22;
+    // 시드에 따른 길이 차이 (쪽마루를 억지로 붙일 때는 칸 폭 그대로)
+    if (!force) {
+      u0 += rand() * 0.22;
+      u1 -= rand() * 0.22;
+    } else {
+      u0 += 0.15;
+      u1 -= 0.15;
+    }
     const p0: P2 = [f.a[0] + t[0] * u0 + f.n[0] * gap, f.a[1] + t[1] * u0 + f.n[1] * gap];
     const p1: P2 = [f.a[0] + t[0] * u1 + f.n[0] * (gap + depth), f.a[1] + t[1] * u1 + f.n[1] * (gap + depth)];
     let rect: Rect = { x0: Math.min(p0[0], p1[0]), x1: Math.max(p0[0], p1[0]), z0: Math.min(p0[1], p1[1]), z1: Math.max(p0[1], p1[1]) };
@@ -437,11 +519,11 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
         rect = lo >= hi ? { ...rect, z1: rect.z0 + lo } : { ...rect, z0: rect.z1 - hi };
       }
     }
-    if ((along === 'x' ? rect.x1 - rect.x0 : rect.z1 - rect.z0) < 0.8) return;
+    if ((along === 'x' ? rect.x1 - rect.x0 : rect.z1 - rect.z0) < (force ? 0.5 : 0.8)) return;
     // 댓돌: 문 칸 앞, 없으면 가운데
     let su = (u0 + u1) / 2;
     for (let k = k0; k <= k1; k++) {
-      if (['door', 'lifted', 'tallDoor'].includes(f.kinds[k])) { su = (f.cuts[k] + f.cuts[k + 1]) / 2; break; }
+      if (DOOR_KINDS.includes(f.kinds[k])) { su = (f.cuts[k] + f.cuts[k + 1]) / 2; break; }
     }
     const sd = gap + depth + 0.32;
     const step: P2 = [f.a[0] + t[0] * su + f.n[0] * sd, f.a[1] + t[1] * su + f.n[1] * sd];
@@ -449,19 +531,23 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     marginOf.set(f.name, Math.max(marginOf.get(f.name) ?? 0, gap + depth + 0.62));
   };
 
-  const edgeRuns = (f: Facade, wanted: number[] | undefined, vary: boolean): [number, number][] => {
+  const edgeRuns = (f: Facade, wanted: number[] | undefined, vary: boolean, kind: 'toet' | 'jjok'): [number, number][] => {
     const bays = f.kinds.length;
-    let sel = (wanted ?? Array.from({ length: bays }, (_, k) => k)).filter((k) => k < bays && f.kinds[k] !== 'open');
+    // 툇마루는 트인 칸(통로) 앞도 지나간다 → 양옆 방채가 끊기지 않는다. 쪽마루는 트인 칸에 두지 않는다
+    const usable = (k: number) => k >= 0 && k < bays && (kind === 'toet' || f.kinds[k] !== 'open');
+    let sel = (wanted ?? Array.from({ length: bays }, (_, k) => k)).filter(usable);
     if (vary && sel.length >= 2 && rand() < 0.3) {
       // 시드에 따라 한쪽 끝 칸을 덜거나 더한다
       const grow = wanted && rand() < 0.5;
       if (grow) {
-        const cand = [Math.min(...sel) - 1, Math.max(...sel) + 1].filter((k) => k >= 0 && k < bays && f.kinds[k] !== 'open');
+        const cand = [Math.min(...sel) - 1, Math.max(...sel) + 1].filter(usable);
         if (cand.length) sel.push(cand[Math.floor(rand() * cand.length)]);
       } else if (sel.length >= 3 || !wanted) {
         sel = rand() < 0.5 ? sel.slice(1) : sel.slice(0, -1);
       }
     }
+    // 문 칸은 언제나 포함 (문 앞에는 반드시 마루)
+    for (const d of doorBays(f)) sel.push(d);
     sel = [...new Set(sel)].sort((a, b) => a - b);
     const runs: [number, number][] = [];
     for (const k of sel) {
@@ -489,18 +575,41 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
       });
     }
     if (maruSpec.toet && frontFacade) {
-      for (const [k0, k1] of edgeRuns(frontFacade, undefined, false)) addEdgeZone(frontFacade, k0, k1, maruSpec.depth ?? 0.95, 'toet');
+      for (const [k0, k1] of edgeRuns(frontFacade, undefined, false, 'toet')) addEdgeZone(frontFacade, k0, k1, maruSpec.depth ?? 0.95 * ks, 'toet');
     }
   } else if (maruSpec.type === 'toet' || maruSpec.type === 'jjok') {
     const sides = maruSpec.sides ?? (plan.shape === 'L' ? ['front', 'wingInner'] : ['front']);
-    const depth = maruSpec.depth ?? (maruSpec.type === 'jjok' ? 0.6 : straw ? 0.78 : 0.95);
+    const kind = maruSpec.type;
+    const depth = maruSpec.depth ?? (kind === 'jjok' ? 0.6 : straw ? 0.78 : 0.95) * ks;
     sides.forEach((name, si) => {
       const f = facades.find((x) => x.name === name && !x.interior);
       if (!f) return;
       const wanted = si === 0 ? maruSpec.bays?.map((k) => (sx < 0 ? f.kinds.length - 1 - k : k)) : undefined;
-      const want = maruSpec.type === 'jjok' && !wanted ? [Math.floor(f.kinds.length / 2)] : wanted;
-      for (const [k0, k1] of edgeRuns(f, want, maruSpec.type === 'toet')) addEdgeZone(f, k0, k1, depth, maruSpec.type as 'toet' | 'jjok');
+      const want = kind === 'jjok' && !wanted ? [Math.floor(f.kinds.length / 2)] : wanted;
+      for (const [k0, k1] of edgeRuns(f, want, kind === 'toet', kind)) addEdgeZone(f, k0, k1, depth, kind);
     });
+  }
+
+  if (maruSpec.type !== 'none') {
+    // 트인 칸(가운데 트인 집): 칸 전체를 앞뒤로 트인 마루로 깔아 양쪽 방채를 잇는다
+    for (const c of passages) {
+      const front = maru.find((z) => z.kind === 'toet' && z.n && z.n[1] > 0.5 && z.rect.x0 < c.x0 + 0.1 && z.rect.x1 > c.x1 - 0.1);
+      const back = maru.find((z) => z.kind === 'toet' && z.n && z.n[1] < -0.5 && z.rect.x0 < c.x0 + 0.1 && z.rect.x1 > c.x1 - 0.1);
+      const rect: Rect = {
+        x0: c.x0 + 0.09, x1: c.x1 - 0.09,
+        z0: back ? back.rect.z1 : c.z0 - 0.05,
+        z1: front ? front.rect.z0 : c.z1 + 0.05,
+      };
+      maru.push({ kind: 'daecheong', rect, along: 'z' });
+    }
+    // 그래도 마루가 없는 바깥 문 앞에는 쪽마루
+    for (const f of facades) {
+      if (f.interior) continue;
+      for (const k of doorBays(f)) {
+        if (doorCovered(doorOf(f, k), maru)) continue;
+        addEdgeZone(f, k, k, 0.6 * ks, 'jjok', true);
+      }
+    }
   }
 
   /* 5. 처마: 마루가 처마 안에 들도록 */
@@ -508,7 +617,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const d = z.along === 'x' ? z.rect.z1 - z.rect.z0 : z.rect.x1 - z.rect.x0;
     return d + gap;
   }));
-  if (maxEdgeDepth > 0) spec.overhang = Math.max(spec.overhang, maxEdgeDepth + 0.32);
+  if (maxEdgeDepth > 0) spec.overhang = Math.max(spec.overhang, maxEdgeDepth + spec.eaveCover);
   const ov = spec.overhang;
 
   /* 6. 기단 */
@@ -523,7 +632,12 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
   const fb = bbox(foundationRects);
 
   /* 7. 소품 */
-  const props: PlacedProp[] = (def.props ?? []).map((p) => {
+  const props: PlacedProp[] = (variant.props ?? def.props ?? []).map((p0) => {
+    // 크기 배율: 위치와 바닥 소품(박석 등)의 넓이만 늘린다
+    const p: PropDef = ks === 1 ? p0 : {
+      ...p0, x: p0.x * ks, z: p0.z * ks,
+      params: p0.params && Object.fromEntries(Object.entries(p0.params).map(([key, v]) => [key, key === 'w' || key === 'd' ? v * ks : v])),
+    };
     const from = p.from ?? 'center';
     const ox = from === 'left' ? fb.x0 : from === 'right' ? fb.x1 : 0;
     const oz = from === 'front' ? fb.z1 : from === 'back' ? fb.z0 : 0;
@@ -553,6 +667,13 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     n: ef.n,
     width: ef.cuts[ek + 1] - ef.cuts[ek],
   };
+
+  // 돌계단이 있는 면에는 댓돌(발판)을 두지 않는다 — 계단이 그 역할 (관아 계단 앞 발판 제거)
+  if (spec.steps) {
+    for (const z of maru) {
+      if (z.step && z.n && near(z.n[0], entrance.n[0]) && near(z.n[1], entrance.n[1])) z.step = undefined;
+    }
+  }
 
   /* 9. 굴뚝 */
   let chimney: P2 | undefined;
@@ -604,7 +725,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
 
   return {
     variant, spec, maruSpec, masses, outline, pillars, facades, cells, foundation, foundationRects,
-    maru, maruHeight, props, occupancy, clearance, site, entrance, chimney, center, vary,
+    maru, doors: resolveDoors(facades), maruHeight, props, occupancy, clearance, site, entrance, chimney, center, vary,
   };
 }
 
@@ -649,4 +770,26 @@ export function localToWorld(x: number, z: number, bx: number, bz: number, rot: 
 export function rectToWorld(r: Rect, bx: number, bz: number, rot: number): Rect {
   const a = localToWorld(r.x0, r.z0, bx, bz, rot), b = localToWorld(r.x1, r.z1, bx, bz, rot);
   return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) };
+}
+
+/**
+ * 검증: 모든 건물·변형을 여러 시드로 만들어 보고, 앞에 마루가 없는 문을 찾는다.
+ * (마루 없는 건물은 건너뛴다) 결과를 돌려주고 개발 콘솔에 경고를 띄운다.
+ */
+export function validateDoorMaru(defs: BuildingDef[], seeds = [1, 2, 3, 4, 5, 6, 7, 8, 42, 4242]): string[] {
+  const issues: string[] = [];
+  for (const def of defs) {
+    for (const v of variantsOf(def)) {
+      for (const seed of seeds) {
+        const L = getLayout(def, v.id, seed);
+        if (L.maruSpec.type === 'none') continue;
+        for (const d of L.doors) {
+          if (!doorCovered(d, L.maru)) issues.push(`${def.id}/${v.id} (seed ${seed}): ${d.facade} ${d.bay}번 칸 문 앞에 마루 없음`);
+        }
+      }
+    }
+  }
+  if (issues.length) console.warn(`[문 앞 마루 검사] ${issues.length}건\n` + issues.join('\n'));
+  else console.info('[문 앞 마루 검사] 모든 건물·변형 통과');
+  return issues;
 }
