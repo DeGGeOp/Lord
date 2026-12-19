@@ -30,9 +30,10 @@ export class ConstructionDebug {
   onMotion: (m: string) => void = () => {};
   onAge: (years: number) => void = () => {};
   onCrowd: (n: number) => void = () => {};
-  /** 길: 속도 비교 장면 / 모든 길 완공 / 경로 보기 */
+  /** 길: 속도 비교 장면 / 연결 테스트 장면 / 와이어프레임 / 경로 보기 */
   onSpeedTest: () => void = () => {};
-  onRoadsDone: () => void = () => {};
+  onJoinTest: () => void = () => {};
+  onWireframe: (on: boolean) => void = () => {};
   onShowPaths: (on: boolean) => void = () => {};
   /** 짐 보기: 자원·양(0~1 비율)·방향(라디안)·자동 회전 */
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
@@ -72,7 +73,8 @@ export class ConstructionDebug {
       <label class="dbg-row chk"><span>자동 회전</span><input type="checkbox" data-cspin></label>
       <div class="dbg-grid"><button class="btn" data-act="age">나이 +5년</button><button class="btn" data-act="crowd">주민 300명</button></div>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
-      <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="roadsdone">모든 길 완공</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
+      <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>
       <label class="dbg-row chk"><span>일꾼 경로 보기</span><input type="checkbox" data-paths></label>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
@@ -123,7 +125,8 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="age"]')!.addEventListener('click', () => this.onAge(5));
     this.el.querySelector('[data-act="crowd"]')!.addEventListener('click', () => this.onCrowd(300));
     this.el.querySelector('[data-act="speedtest"]')!.addEventListener('click', () => this.onSpeedTest());
-    this.el.querySelector('[data-act="roadsdone"]')!.addEventListener('click', () => this.onRoadsDone());
+    this.el.querySelector('[data-act="jointest"]')!.addEventListener('click', () => this.onJoinTest());
+    this.el.querySelector<HTMLInputElement>('[data-wire]')!.addEventListener('change', (e) => this.onWireframe((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-paths]')!.addEventListener('change', (e) => this.onShowPaths((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLSelectElement>('[data-motion]')!.addEventListener('change', (e) => this.onMotion((e.target as HTMLSelectElement).value));
     const cres = this.el.querySelector<HTMLSelectElement>('[data-cres]')!, camt = this.el.querySelector<HTMLInputElement>('[data-camt]')!;

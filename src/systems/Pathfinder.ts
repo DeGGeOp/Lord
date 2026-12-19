@@ -1,5 +1,5 @@
 import { MOVEMENT } from '../data/movement';
-import { roadGrade, type Surface, type TravelMode } from '../data/roads';
+import { ROAD_RULES, roadGrade, type Surface, type TravelMode } from '../data/roads';
 import type { Terrain } from '../world/Terrain';
 import type { Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
@@ -89,7 +89,8 @@ export class Pathfinder {
   }
   cellOf(x: number, z: number) { return this.occ.cellOf(x, z); }
 
-  private sync() {
+  /** 길이 바뀌었으면 버전을 올린다 → 걷던 일꾼들이 경로를 다시 찾는다 (매 틱 이동 시스템이 부른다) */
+  sync() {
     if (this.roads.version !== this.seenRoadVer) { this.seenRoadVer = this.roads.version; this.invalidate(); }
   }
 
@@ -318,28 +319,25 @@ export class Pathfinder {
     };
     for (const e of this.roads.roads.edges) {
       const acc = this.roads.lengths(e);
-      const n = e.segs.length;
+      const L = acc[acc.length - 1];
+      const n = Math.max(1, Math.round(L / ROAD_RULES.graphStep));
+      // 모드별 1m 비용 [foot, cart] — 수레는 못 다니는 등급(소로)에 들어갈 수 없다
+      const unit = (['foot', 'cart'] as TravelMode[]).map((m) => {
+        const mult = roadGrade(e.grade).allows.includes(m) ? speedMult(m, e.grade) : 0;
+        return mult > 0 ? 1 / mult : Infinity;
+      });
       let prevV = vOfNode(e.a), prevI = 0;
       for (let k = 1; k <= n; k++) {
         let v: number, idx: number;
         if (k === n) { v = vOfNode(e.b); idx = e.pts.length - 1; }
         else {
-          const s = this.roads.segRange(e, k)[0];
-          idx = nearestIdx(acc, s);
-          if (idx <= prevI) continue;
+          idx = nearestIdx(acc, (L * k) / n);
+          if (idx <= prevI || idx >= e.pts.length - 1) continue;
           v = vs.push({ x: e.pts[idx][0], z: e.pts[idx][1], links: [] }) - 1;
         }
         const pts = e.pts.slice(prevI, idx + 1) as Pt[];
         const len = acc[idx] - acc[prevI];
-        const done = this.roads.segComplete(e, Math.min(n - 1, k - 1));
-        const surf: Surface = done ? e.grade : 'ground';
-        // 모드별 비용 [foot, cart]
-        const cost = (['foot', 'cart'] as TravelMode[]).map((m) => {
-          let mult = speedMult(m, surf);
-          if (!roadGrade(e.grade).allows.includes(m) && done) mult = 0;
-          if (mult <= 0) mult = m === 'cart' ? 0 : speedMult(m, 'ground');
-          return mult > 0 ? len / mult : Infinity;
-        });
+        const cost = unit.map((u) => len * u);
         vs[prevV].links.push({ to: v, cost, pts });
         vs[v].links.push({ to: prevV, cost, pts: [...pts].reverse() });
         prevV = v; prevI = idx;
@@ -347,6 +345,37 @@ export class Pathfinder {
     }
     this.graph = { ver: this.ver, key, vs };
     return vs;
+  }
+
+  /**
+   * 길 위 경로가 노드(교차점·이음매)에서 꺾이면, 노드 바로 앞뒤를 2차 곡선으로 잇는다.
+   * 곡선 반경 = 그 노드에 붙은 길 중 가장 좁은 길 폭 절반 × 0.8 → 교차점 바닥 안쪽으로 돈다 (수레가 모서리 밖 땅을 밟지 않게).
+   */
+  roundJunctions(path: Pt[]): Pt[] {
+    if (path.length < 3) return path;
+    const nodes = this.roads.roads.nodes;
+    const out: Pt[] = [path[0]];
+    for (let i = 1; i < path.length - 1; i++) {
+      const p = path[i];
+      const nd = nodes.find((n) => Math.abs(n.x - p[0]) < 0.05 && Math.abs(n.z - p[1]) < 0.05);
+      if (!nd) { if (dist2(p, out[out.length - 1]) > 1e-3) out.push(p); continue; }
+      const widths = this.roads.edgesAt(nd.id).map((e) => roadGrade(e.grade).width / 2);
+      const r = Math.min(...widths) * 0.8;
+      // 앞뒤로 r만큼 떨어진 점
+      const back = along(path, i, -1, r), fwd = along(path, i, 1, r);
+      const din = [p[0] - back.p[0], p[1] - back.p[1]], dout = [fwd.p[0] - p[0], fwd.p[1] - p[1]];
+      const turn = Math.abs(Math.atan2(din[0] * dout[1] - din[1] * dout[0], din[0] * dout[0] + din[1] * dout[1]));
+      if (turn < 0.15) { out.push(p); continue; }
+      // 이미 넣은 점 중 back보다 노드에 가까운 것은 뺀다
+      while (out.length > 1 && dist2(out[out.length - 1], p) < r - 1e-6) out.pop();
+      for (let k = 0; k <= 6; k++) {
+        const t = k / 6, u = 1 - t;
+        out.push([u * u * back.p[0] + 2 * u * t * p[0] + t * t * fwd.p[0], u * u * back.p[1] + 2 * u * t * p[1] + t * t * fwd.p[1]]);
+      }
+      i = fwd.i - 1;
+    }
+    out.push(path[path.length - 1]);
+    return out;
   }
 
   private viaRoads(sx: number, sz: number, tx: number, tz: number, mode: TravelMode): Pt[] | null {
@@ -391,7 +420,7 @@ export class Pathfinder {
     while (prev[v] !== -1) { chain.push(vs[prev[v]].links[prevLink[v]].pts); v = prev[v]; }
     chain.reverse();
     const entry = vs[v], exitV = vs[best];
-    const road: Pt[] = chain.flat();
+    const road: Pt[] = this.roundJunctions(chain.flat());
     const leg = (ax: number, az: number, bx: number, bz: number): Pt[] => {
       const ca = this.cellOf(ax, az), cb = this.cellOf(bx, bz);
       return (ca >= 0 && cb >= 0 && this.grid(ca, cb, mode, true, ax, az, bx, bz)) || [[ax, az], [bx, bz]];
@@ -401,6 +430,22 @@ export class Pathfinder {
     return [...a, ...road.slice(1), ...b.slice(1)];
   }
 }
+
+/** 경로 i번 점에서 dir(±1) 쪽으로 거리 r만큼 간 점과, 그다음 꼭짓점 번호 */
+function along(path: Pt[], i: number, dir: 1 | -1, r: number): { p: Pt; i: number } {
+  let left = r, j = i;
+  while (j + dir >= 0 && j + dir < path.length) {
+    const a = path[j], b = path[j + dir];
+    const d = dist2(a, b);
+    if (d >= left) { const t = left / d; return { p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], i: j + dir }; }
+    left -= d;
+    j += dir;
+  }
+  return { p: path[j], i: j };
+}
+
+/** 두 점 사이 거리 */
+const dist2 = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 function nearestIdx(acc: number[], s: number) {
   let lo = 0, hi = acc.length - 1;

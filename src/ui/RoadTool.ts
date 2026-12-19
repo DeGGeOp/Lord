@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ROAD_ORDER, ROAD_RULES, ROAD_GRADES, roadGrade, type RoadGradeId } from '../data/roads';
 import type { RoadEdge } from '../entities/Road';
 import type { RoadRenderer } from '../render/RoadRenderer';
-import type { RoadNetwork, Snap } from '../systems/RoadNetwork';
+import { subPoly, type RoadNetwork, type Snap } from '../systems/RoadNetwork';
 import type { Terrain } from '../world/Terrain';
 import type { WorldLabels } from './WorldLabels';
 
@@ -12,13 +12,18 @@ export type RoadMode = RoadGradeId | 'demolish' | 'upgrade';
  * 길 놓기 도구.
  * 등급을 고르고 점을 찍으면 곡선(스플라인)으로 이어진다. 더블클릭·Enter 확정, Backspace 한 점 되돌리기, Esc 취소.
  * 끝점은 기존 길의 끝이나 중간에 붙고(스냅), 지나가는 길과는 교차점이 생긴다.
- * 철거·등급 올리기는 길을 클릭.
+ * 철거: 클릭한 곳을 중심으로 cutLength(2m)만큼 잘라 길을 둘로 나눈다. 누른 채 끌면 지나간 곳을 계속 자른다.
+ *       Shift+클릭은 교차점에서 교차점까지 한 번에. 가리키는 곳은 빨갛게 미리 보인다.
+ * 등급 올리기는 길을 클릭.
  */
 export class RoadTool {
   mode: RoadMode | null = null;
   private ctrl: [number, number][] = [];
   private hover: { x: number; z: number; snap: Snap | null } | null = null;
   private marker: THREE.Mesh;
+  private shift = false;
+  /** 철거 끌기 중: 마지막으로 자른 곳 */
+  private dragCut: { x: number; z: number } | null = null;
   onChange: (mode: RoadMode | null) => void = () => {};
   /** 길을 놓았다 (만든 간선) */
   onBuilt: (edges: number[]) => void = () => {};
@@ -46,6 +51,7 @@ export class RoadTool {
     if (!this.mode) return;
     this.mode = null;
     this.ctrl = [];
+    this.dragCut = null;
     this.view.hidePreview();
     this.marker.visible = false;
     this.labels.remove('road');
@@ -58,17 +64,48 @@ export class RoadTool {
       if (this.ctrl.length) { this.ctrl = []; this.refresh(); } else this.cancel();
       return true;
     }
+    if (e.key === 'Shift') { this.shift = e.type === 'keydown'; this.refresh(); return false; }
     if (e.code === 'Enter' || e.code === 'NumpadEnter') { this.confirm(); return true; }
     if (e.code === 'Backspace') { this.ctrl.pop(); this.refresh(); return true; }
     return false;
   }
 
-  move(p: THREE.Vector3 | null) {
+  move(p: THREE.Vector3 | null, shift = false) {
     if (!this.mode) return;
+    this.shift = shift;
     if (!p) { this.hover = null; this.refresh(); return; }
     const snap = this.isGrade(this.mode) ? this.net.snap(p.x, p.z) : null;
     this.hover = { x: snap?.x ?? p.x, z: snap?.z ?? p.z, snap };
+    // 끌어서 계속 자르기
+    if (this.mode === 'demolish' && this.dragCut && Math.hypot(p.x - this.dragCut.x, p.z - this.dragCut.z) >= ROAD_RULES.cutLength * 0.75) {
+      if (this.cutAt(p.x, p.z)) this.dragCut = { x: p.x, z: p.z };
+    }
     this.refresh();
+  }
+
+  /** 왼쪽 버튼 누름 (철거는 누르는 순간 자르고, 끌기를 시작한다) */
+  press(shift: boolean): boolean {
+    if (this.mode !== 'demolish' || !this.hover) return false;
+    const { x, z } = this.hover;
+    if (shift) {
+      const e = this.net.pick(x, z);
+      if (e) this.net.removeSpan(e.id);
+    } else {
+      this.cutAt(x, z);
+      this.dragCut = { x, z };
+    }
+    this.refresh();
+    return true;
+  }
+
+  release() { this.dragCut = null; }
+
+  /** 이 자리 길을 자른다 */
+  private cutAt(x: number, z: number): boolean {
+    const hit = this.net.nearest(x, z, 0.6);
+    if (!hit) return false;
+    this.net.cut(hit.edge.id, hit.s);
+    return true;
   }
 
   click() {
@@ -76,8 +113,8 @@ export class RoadTool {
     if (this.mode === 'demolish' || this.mode === 'upgrade') {
       const e = this.net.pick(this.hover.x, this.hover.z);
       if (!e) return;
-      if (this.mode === 'demolish') this.net.remove(e.id);
-      else if (!this.net.upgrade(e.id)) this.flash('올릴 수 없음');
+      if (this.mode === 'demolish') return; // 누를 때 이미 처리
+      if (!this.net.upgrade(e.id)) this.flash('올릴 수 없음');
       this.refresh();
       return;
     }
@@ -128,18 +165,33 @@ export class RoadTool {
     if (!h) { this.view.hidePreview(); this.labels.remove('road'); return; }
     const pos = new THREE.Vector3(h.x, this.terrain.heightAt(h.x, h.z) + 3.2, h.z);
     if (m === 'demolish' || m === 'upgrade') {
-      const e = this.net.pick(h.x, h.z);
+      const hit = this.net.nearest(h.x, h.z, 0.6);
+      const e = hit?.edge;
       if (!e) {
         this.view.hidePreview();
-        this.labels.set('road', `<b>${m === 'demolish' ? '길 철거' : '길 올리기'}</b><span>길을 클릭 · Esc 끝내기</span>`, 'ghost', () => pos);
+        this.labels.set('road', m === 'demolish'
+          ? `<b>길 철거</b><span>클릭 ${ROAD_RULES.cutLength}m 자르기 · 끌어서 계속 · Shift+클릭 교차점까지 · Esc 끝내기</span>`
+          : `<b>길 올리기</b><span>길을 클릭 · Esc 끝내기</span>`, 'ghost', () => pos);
         return;
       }
       const next = this.nextGrade(e);
       if (m === 'demolish') {
-        this.view.showPreview(e.pts, e.pts.map(() => true), e.grade);
-        this.labels.set('road', `<b>${roadGrade(e.grade).name} 철거</b><span>클릭해서 허물기</span>`, 'ghost bad', () => pos);
+        let polys: [number, number][][];
+        let txt: string;
+        if (this.shift) {
+          const span = this.net.spanOf(e.id).map((id) => this.net.edge(id)!).filter(Boolean);
+          polys = span.map((x) => x.pts);
+          const len = span.reduce((t, x) => t + this.net.length(x), 0);
+          txt = `교차점까지 ${len.toFixed(0)}m 허물기`;
+        } else {
+          const [s0, s1] = this.net.cutRange(e, hit!.s);
+          polys = [subPoly(e.pts, this.net.lengths(e), s0, s1)];
+          txt = `${(s1 - s0).toFixed(1)}m 자르기 · Shift 교차점까지`;
+        }
+        this.view.showPolys(polys, roadGrade(e.grade).width + 0.3);
+        this.labels.set('road', `<b>${roadGrade(e.grade).name} 철거</b><span>${txt}</span>`, 'ghost bad', () => pos);
       } else {
-        const plan = next ? this.net.plan(e.pts, next) : null;
+        const plan = next ? this.net.plan(e.pts, next, { snapEnds: false }) : null;
         this.view.showPreview(e.pts, plan ? plan.bad : e.pts.map(() => true), next ?? e.grade);
         const txt = !next ? '이미 대로' : plan!.bad.some(Boolean) ? `${roadGrade(next).name}: ${plan!.reason}` : `${roadGrade(e.grade).name} → ${roadGrade(next).name}`;
         this.labels.set('road', `<b>길 올리기</b><span>${txt}</span>`, next && !plan!.bad.some(Boolean) ? 'ghost' : 'ghost bad', () => pos);

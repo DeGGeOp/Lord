@@ -1,21 +1,11 @@
-import type { ResourceId } from '../data/resources';
 import type { RoadGradeId } from '../data/roads';
 
 /**
  * 길 그래프 (순수 데이터 — 저장 대상).
  * 노드 = 끝점·교차점, 간선 = 두 노드를 잇는 길 하나 (꺾은선 pts, 1m 간격 점).
- * 간선은 ROAD_RULES.segmentLen 단위 구간(segs)으로 나뉘고 구간마다 공정이 진행된다.
+ * 길은 놓는 순간 완성된다 (공사 단계 없음).
  */
 export interface RoadNode { id: number; x: number; z: number }
-
-export interface RoadSeg {
-  /** 끝난 단계 수 (= 지금 하는 단계 번호) */
-  stage: number;
-  /** 지금 단계에 들어간 노동 */
-  work: number;
-  /** 지금 단계에 들어온 자재 */
-  delivered: Partial<Record<ResourceId, number>>;
-}
 
 export interface RoadEdge {
   id: number;
@@ -24,7 +14,6 @@ export interface RoadEdge {
   grade: RoadGradeId;
   /** 꺾은선 (첫 점 = 노드 a, 끝 점 = 노드 b) */
   pts: [number, number][];
-  segs: RoadSeg[];
 }
 
 export interface RoadState {
@@ -34,6 +23,24 @@ export interface RoadState {
 }
 
 export const emptyRoads = (): RoadState => ({ nodes: [], edges: [], nextId: 1 });
+
+/**
+ * 예전 세이브의 길 → 지금 형식.
+ * 공사 구간(segs)이 있던 길(공사 중이든 끝났든)은 완성된 길로 바꾼다.
+ */
+export function migrateRoads(raw?: Partial<RoadState> | null): RoadState {
+  const r = { ...emptyRoads(), ...(raw ?? {}) };
+  const grades = ['small', 'medium', 'large'];
+  const edges = (r.edges ?? []).filter((e) => e && Array.isArray(e.pts) && e.pts.length >= 2).map((e) => ({
+    id: e.id, a: e.a, b: e.b,
+    grade: (grades.includes(e.grade) ? e.grade : 'small') as RoadGradeId,
+    pts: e.pts.map(([x, z]) => [x, z] as [number, number]),
+  }));
+  const used = new Set(edges.flatMap((e) => [e.a, e.b]));
+  const nodes = (r.nodes ?? []).filter((n) => used.has(n.id)).map((n) => ({ id: n.id, x: n.x, z: n.z }));
+  const maxId = Math.max(0, ...nodes.map((n) => n.id), ...edges.map((e) => e.id));
+  return { nodes, edges, nextId: Math.max(r.nextId ?? 1, maxId + 1) };
+}
 
 /** 꺾은선 길이·누적 길이 */
 export function polyLengths(pts: [number, number][]): number[] {

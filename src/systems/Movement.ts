@@ -61,6 +61,7 @@ export class Mover implements System {
 
   update(): void {
     this.budget = MOVEMENT.path.maxPerTick;
+    this.pf.sync();
     if (++this.sweep % 50 === 0) {
       const alive = new Set(this.state.units.map((u) => u.id));
       for (const id of this.paths.keys()) if (!alive.has(id)) this.paths.delete(id);

@@ -43,9 +43,7 @@ export class SpeedTest implements System {
         if (!ok) continue;
         this.stop();
         this.x0 = x0; this.x1 = x1; this.zs = zs;
-        const made: number[] = [];
-        defs.forEach((d, i) => { if (d.grade) made.push(...this.net.commit([[x0 - 2, zs[i]], [x1 + 2, zs[i]]], d.grade)); });
-        this.net.completeAll(made);
+        defs.forEach((d, i) => { if (d.grade) this.net.commit([[x0 - 2, zs[i]], [x1 + 2, zs[i]]], d.grade); });
         this.lanes = defs.map((d, i) => {
           const u: UnitStateData = { id: this.state.nextUnitId++, role: 'test', home: -2, x: x0, z: zs[i], state: 'idle', timer: 0, direct: true, ...newPerson('migrant'), sex: 'm' };
           if (d.cart) u.vehicle = 'ox_cart';

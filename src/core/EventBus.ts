@@ -20,7 +20,6 @@ export interface GameEvents {
   /** 길 모양이 바뀜 (놓기·철거·올리기) — 렌더·연결 판정 다시 */
   'roads:changed': { edges: number[] };
   /** 길 구간 공정이 진행됨 (겉모습만 갱신) */
-  'roads:progress': { edge: number; seg: number };
   /** 지형 높이가 바뀜 (길 평탄화) */
   'terrain:changed': { x0: number; z0: number; x1: number; z1: number };
 }
