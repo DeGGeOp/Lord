@@ -1,22 +1,40 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
-import { resolveSpec, siteSize, type BayKind, type BuildingDef, type MatKey } from '../../data/buildings/types';
+import type { BayKind, BuildingDef, MatKey } from '../../data/buildings/types';
 import type { StageId } from '../../data/stages';
+import { getLayout, isConvex, offsetPolygon, type Facade, type P2 } from '../../entities/BuildingLayout';
 import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
-import { Roof, type RoofFace } from './roof';
-import type { HanokModel, PartSpec } from './types';
+import { generateMaru } from './maru';
+import { generateProps } from './props';
+import { Roof, RoofSet, type RoofFace } from './roof';
+import type { GenCtx, HanokModel, PartInput, PartSpec } from './types';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
+/** 부재를 몸체 로컬 → 건물 좌표로 옮긴다 */
+function xformPart(p: PartInput, xf: THREE.Matrix4): PartInput {
+  const rot = new THREE.Matrix4().extractRotation(xf);
+  return {
+    ...p,
+    matrix: (p.matrix ?? new THREE.Matrix4()).clone().premultiply(xf),
+    pivot: p.pivot?.clone().applyMatrix4(xf),
+    axis: p.axis?.clone().applyMatrix4(rot).normalize(),
+    slide: p.slide?.clone().applyMatrix4(rot),
+  };
+}
+
+const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+
 /**
  * 파라메트릭 한옥 부재 생성기.
- * 칸 수(footprint)와 지붕 형식만으로 기단·주초·기둥·가구·서까래·벽·지붕 부재를
+ * 평면 계산 결과(BuildingLayout)만으로 터·기단·주초·기둥·가구·서까래·벽·마루·지붕·소품을
  * 모두 계산해 단계(stage)와 순서(order)가 붙은 PartSpec 목록을 만든다.
  *
- * 좌표: 건물 로컬, 원점 = 터 중심의 지면(터 닦은 높이), +Z = 정면.
+ * 좌표: 건물 로컬, 원점 = 몸채 중심의 지면(터 닦은 높이), +Z = 정면.
  */
-export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number }): HanokModel {
-  const s = resolveSpec(def);
+export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string }): HanokModel {
+  const L = getLayout(def, opts.variantId, opts.seed);
+  const s = L.spec;
   const rand = mulberry32(opts.seed * 7919 + 101);
   const jitter = (a: number) => (rand() * 2 - 1) * a;
   const parts: PartSpec[] = [];
@@ -27,22 +45,22 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     geoms.set(key, g.index ? g.toNonIndexed() : g);
     return key;
   };
-  const add = (p: Omit<PartSpec, 'matrix'> & { matrix?: THREE.Matrix4 }) =>
-    parts.push({ ...p, matrix: p.matrix ?? new THREE.Matrix4() });
+  const add = (p: PartInput) => parts.push({ ...p, matrix: p.matrix ?? new THREE.Matrix4() });
+  const ctx: GenCtx = { add, custom, rand, jitter };
 
   const straw = s.roof === 'choga';
-  const [nx, nz] = def.footprint;
-  const [bw, bd] = s.bay;
-  const W = nx * bw, D = nz * bd;
-  const xs = Array.from({ length: nx + 1 }, (_, i) => -W / 2 + i * bw);
-  const zs = Array.from({ length: nz + 1 }, (_, j) => -D / 2 + j * bd);
-
   const fH = s.foundation.height;
-  const fm = s.foundation.margin;
   const plinthH = 0.22;
   const pr = s.pillarRadius;
   const yBase = fH + plinthH;
   const Yt = yBase + s.pillarHeight;
+
+  // 시드에 따른 흙벽 색
+  const palette = { ...s.palette };
+  if (straw && palette.clay === undefined) {
+    const c = L.vary.clay;
+    palette.clay = c < 0.5 ? mix(0xc2a87e, 0xcbb995, c * 2) : mix(0xcbb995, 0xd5c9aa, (c - 0.5) * 2);
+  }
 
   // 부재 치수
   const bh = straw ? 0.3 : 0.4;        // 보 높이
@@ -50,80 +68,105 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   const rd = straw ? 0.1 : 0.13;       // 도리 반지름
   const rr = straw ? 0.07 : 0.065;     // 서까래 반지름
   const Ypp = Yt + bh + 2 * rd + 2 * rr;
-  const fiveBeam = nz >= 3;            // 5량가 여부
 
-  const site = siteSize(def);
-  const roof = new Roof({
-    style: s.roof, W, D, Ypp, pitch: s.pitch, overhang: s.overhang,
-    lift: s.lift, curve: s.curve, beamXs: xs.map(Math.abs),
+  // 몸체마다 지붕 하나. 여러 개면(ㄱ자) 골에서 서로 잘라 맞춘다
+  const multi = L.masses.length > 1;
+  const roofs = L.masses.map((m) => {
+    const alongZ = m.axis === 'z';
+    const cx = (m.rect.x0 + m.rect.x1) / 2, cz = (m.rect.z0 + m.rect.z1) / 2;
+    const W = alongZ ? m.rect.z1 - m.rect.z0 : m.rect.x1 - m.rect.x0;
+    const D = alongZ ? m.rect.x1 - m.rect.x0 : m.rect.z1 - m.rect.z0;
+    return new Roof({
+      style: s.roof, W, D, Ypp, pitch: s.pitch, overhang: s.overhang,
+      lift: s.lift, curve: s.curve, beamXs: multi ? [] : m.lines.map((x) => Math.abs(x - cx)),
+      cx, cz, alongZ,
+    });
   });
+  const roofSet = new RoofSet(roofs);
+  const roof0 = roofs[0];
+  const H = Math.max(...roofs.map((r) => r.H));
+  const Ye = roof0.Ye;
 
   // ─────────────────────────── 1. 터 닦기 ───────────────────────────
   {
-    const n = 3;
-    const tw = site.w / n, td = site.d / n;
     const depth = opts.padDepth;
-    let o = 0;
-    // 가운데부터 바깥으로 흙을 고른다
-    const cells: [number, number][] = [];
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cells.push([i, j]);
-    cells.sort((a, b) => Math.hypot(a[0] - 1, a[1] - 1) - Math.hypot(b[0] - 1, b[1] - 1));
-    for (const [i, j] of cells) {
-      add({
-        stage: 'site', order: o++, geom: 'box', mat: 'earth',
-        matrix: boxAt(-site.w / 2 + tw * (i + 0.5), 0.02 - depth / 2, -site.d / 2 + td * (j + 0.5), tw + 0.02, depth, td + 0.02),
-        tint: 0.95 + jitter(0.05), appear: 'rise', dropH: 0.35,
-      });
+    const tiles: { x: number; z: number; w: number; d: number }[] = [];
+    for (const r of L.occupancy) {
+      const nx = Math.max(1, Math.ceil((r.x1 - r.x0) / 3)), nz = Math.max(1, Math.ceil((r.z1 - r.z0) / 3));
+      const tw = (r.x1 - r.x0) / nx, td = (r.z1 - r.z0) / nz;
+      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) tiles.push({ x: r.x0 + tw * (i + 0.5), z: r.z0 + td * (j + 0.5), w: tw, d: td });
     }
+    // 가운데부터 바깥으로 흙을 고른다
+    tiles.sort((a, b) => Math.hypot(a.x - L.center[0], a.z - L.center[1]) - Math.hypot(b.x - L.center[0], b.z - L.center[1]));
+    tiles.forEach((t, o) => add({
+      stage: 'site', order: o, geom: 'box', mat: 'earth',
+      matrix: boxAt(t.x, 0.02 - depth / 2, t.z, t.w + 0.02, depth, t.d + 0.02),
+      tint: 0.95 + jitter(0.05), appear: 'rise', dropH: 0.35,
+    }));
     // 말뚝과 새끼줄로 기단 경계 표시
-    const hx = W / 2 + fm, hz = D / 2 + fm;
-    const stakes = [V(-hx, 0, hz), V(0, 0, hz), V(hx, 0, hz), V(hx, 0, 0), V(hx, 0, -hz), V(0, 0, -hz), V(-hx, 0, -hz), V(-hx, 0, 0)];
+    const stakes: THREE.Vector3[] = [];
+    L.foundation.forEach((p, i) => {
+      const q = L.foundation[(i + 1) % L.foundation.length];
+      stakes.push(V(p[0], 0, p[1]));
+      if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 3) stakes.push(V((p[0] + q[0]) / 2, 0, (p[1] + q[1]) / 2));
+    });
     stakes.forEach((p, i) => {
       add({
-        stage: 'site', order: 100 + i * 2, geom: 'box', mat: 'stake',
+        stage: 'site', order: 1000 + i * 2, geom: 'box', mat: 'stake',
         matrix: boxAt(p.x, 0.3, p.z, 0.07, 0.6, 0.07, jitter(0.3)),
         appear: 'drop', dropH: 0.8, removeAt: 'pillars',
       });
-      if (i > 0) ropeBetween(stakes[i - 1], p, 100 + i * 2 + 1);
-    });
-    ropeBetween(stakes[stakes.length - 1], stakes[0], 100 + stakes.length * 2);
-
-    function ropeBetween(a: THREE.Vector3, b: THREE.Vector3, order: number) {
-      const A = a.clone().setY(0.48), B = b.clone().setY(0.48);
+      const q = stakes[(i + 1) % stakes.length];
       add({
-        stage: 'site', order, geom: 'box', mat: 'rope',
-        matrix: seg(A, B, 0.025, 0.025), appear: 'fade', removeAt: 'pillars',
+        stage: 'site', order: 1000 + i * 2 + 1, geom: 'box', mat: 'rope',
+        matrix: seg(p.clone().setY(0.48), q.clone().setY(0.48), 0.025, 0.025), appear: 'fade', removeAt: 'pillars',
       });
-    }
+    });
   }
 
   // ─────────────────────────── 2. 기단 ───────────────────────────
+  const F = L.foundation;
+  /** 출입구에서 n 방향으로 나가 기단 가장자리에 닿는 거리 */
+  const edgeAlong = (p: P2, n: P2) => {
+    let best = Infinity;
+    F.forEach((a, i) => {
+      const b = F[(i + 1) % F.length];
+      if (Math.abs(n[1]) > 0.5 && Math.abs(a[1] - b[1]) < 1e-4) {
+        if (p[0] < Math.min(a[0], b[0]) - 1e-4 || p[0] > Math.max(a[0], b[0]) + 1e-4) return;
+        const d = (a[1] - p[1]) * n[1];
+        if (d > 0) best = Math.min(best, d);
+      } else if (Math.abs(n[0]) > 0.5 && Math.abs(a[0] - b[0]) < 1e-4) {
+        if (p[1] < Math.min(a[1], b[1]) - 1e-4 || p[1] > Math.max(a[1], b[1]) + 1e-4) return;
+        const d = (a[0] - p[0]) * n[0];
+        if (d > 0) best = Math.min(best, d);
+      }
+    });
+    return best === Infinity ? s.foundation.margin : best;
+  };
   {
     const stone = s.foundation.material === 'stone';
     const courses = Math.max(2, Math.round(fH / (stone ? 0.24 : 0.18)));
     const hc = fH / courses;
-    const Wf = W + 2 * fm, Df = D + 2 * fm;
     const depth = stone ? 0.42 : 0.38;
     for (let c = 0; c < courses; c++) {
       const y = hc * (c + 0.5);
       let o = c * 1000;
-      // 네 변을 따라 돌을 한 개씩 (앞 → 오른쪽 → 뒤 → 왼쪽)
-      const sides: { a: THREE.Vector3; b: THREE.Vector3; inset: number }[] = [
-        { a: V(-Wf / 2, y, Df / 2 - depth / 2), b: V(Wf / 2, y, Df / 2 - depth / 2), inset: 0 },
-        { a: V(Wf / 2 - depth / 2, y, Df / 2 - depth), b: V(Wf / 2 - depth / 2, y, -Df / 2 + depth), inset: 0 },
-        { a: V(Wf / 2, y, -Df / 2 + depth / 2), b: V(-Wf / 2, y, -Df / 2 + depth / 2), inset: 0 },
-        { a: V(-Wf / 2 + depth / 2, y, -Df / 2 + depth), b: V(-Wf / 2 + depth / 2, y, Df / 2 - depth), inset: 0 },
-      ];
-      for (const sd of sides) {
-        const len = sd.a.distanceTo(sd.b);
-        const dir = sd.b.clone().sub(sd.a).normalize();
+      // 기단 둘레를 따라 돌을 한 개씩 (모서리는 바람개비처럼 엇물림)
+      F.forEach((A, i) => {
+        const B = F[(i + 1) % F.length];
+        const ax = B[0] - A[0], az = B[1] - A[1];
+        const len = Math.hypot(ax, az);
+        const dir = V(ax / len, 0, az / len);
+        const n = V(-dir.z, 0, dir.x);
+        const a = V(A[0], y, A[1]).addScaledVector(n, -depth / 2);
+        const tEnd = isConvex(F, (i + 1) % F.length) ? len - depth : len + depth;
         let t = c % 2 ? -0.35 : 0;
-        while (t < len - 0.05) {
-          const L = stone ? 0.9 + rand() * 0.6 : 0.45 + rand() * 0.4;
-          const t0 = Math.max(0, t), t1 = Math.min(len, t + L);
-          t += L;
+        while (t < tEnd - 0.05) {
+          const Ls = stone ? 0.9 + rand() * 0.6 : 0.45 + rand() * 0.4;
+          const t0 = Math.max(0, t), t1 = Math.min(tEnd, t + Ls);
+          t += Ls;
           if (t1 - t0 < 0.15) continue;
-          const mid = sd.a.clone().addScaledVector(dir, (t0 + t1) / 2);
+          const mid = a.clone().addScaledVector(dir, (t0 + t1) / 2);
           const yaw = Math.atan2(-dir.z, dir.x) + (stone ? 0 : jitter(0.08));
           const hJ = stone ? 0 : jitter(0.03);
           add({
@@ -132,196 +175,260 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             tint: 0.86 + rand() * 0.22, appear: 'drop', dropH: 0.6,
           });
         }
-      }
-      // 속채움 흙
-      add({
-        stage: 'foundation', order: c * 1000 + 900, geom: 'box', mat: 'fill',
-        matrix: boxAt(0, y - 0.004, 0, Wf - depth * 1.6, hc - 0.01, Df - depth * 1.6),
-        tint: c === courses - 1 ? 1.12 : 1, appear: 'rise', dropH: hc,
+      });
+      // 속채움 흙: 바깥 변만 돌 두께만큼 들인다
+      L.foundationRects.forEach((r, k) => {
+        const onEdge = (x0: number, z0: number, x1: number, z1: number) => F.some((a, i) => {
+          const b = F[(i + 1) % F.length];
+          const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+          return Math.abs((b[0] - a[0]) * (mz - a[1]) - (b[1] - a[1]) * (mx - a[0])) < 1e-3
+            && mx >= Math.min(a[0], b[0]) - 1e-3 && mx <= Math.max(a[0], b[0]) + 1e-3
+            && mz >= Math.min(a[1], b[1]) - 1e-3 && mz <= Math.max(a[1], b[1]) + 1e-3;
+        });
+        const ins = depth * 0.8;
+        const x0 = r.x0 + (onEdge(r.x0, r.z0, r.x0, r.z1) ? ins : 0);
+        const x1 = r.x1 - (onEdge(r.x1, r.z0, r.x1, r.z1) ? ins : 0);
+        const z0 = r.z0 + (onEdge(r.x0, r.z0, r.x1, r.z0) ? ins : 0);
+        const z1 = r.z1 - (onEdge(r.x0, r.z1, r.x1, r.z1) ? ins : 0);
+        add({
+          stage: 'foundation', order: c * 1000 + 900 + k, geom: 'box', mat: 'fill',
+          matrix: boxAt((x0 + x1) / 2, y - 0.004, (z0 + z1) / 2, x1 - x0, hc - 0.01, z1 - z0),
+          tint: c === courses - 1 ? 1.12 : 1, appear: 'rise', dropH: hc,
+        });
       });
     }
-    // 계단 / 댓돌
+    // 계단 (기와집) / 댓돌 (마루가 없는 초가)
+    const e = L.entrance;
+    const de = edgeAlong(e.p, e.n);
+    const t = V(-e.n[1], 0, e.n[0]);
+    const nn = V(e.n[0], 0, e.n[1]);
+    const yaw = Math.atan2(-t.z, t.x);
     if (s.steps) {
+      const sw = Math.max(2.2, Math.min(e.width - 0.3, 4));
       for (let k = 0; k < courses; k++) {
         const h = fH * (courses - k) / courses;
-        const zc = Df / 2 + (k + 0.5) * 0.34;
+        const c = V(e.p[0], h / 2, e.p[1]).addScaledVector(nn, de + (k + 0.5) * 0.34);
         add({
           stage: 'foundation', order: 9000 + k, geom: 'box', mat: 'stone',
-          matrix: boxAt(0, h / 2, zc, 2.2, h, 0.34), tint: 0.95 + jitter(0.05), appear: 'drop', dropH: 0.5,
+          matrix: boxAt(c.x, c.y, c.z, sw, h, 0.34, yaw), tint: 0.95 + jitter(0.05), appear: 'drop', dropH: 0.5,
         });
+        // 소맷돌
+        for (const sd of [-1, 1]) {
+          const q = c.clone().addScaledVector(t, sd * (sw / 2 + 0.12));
+          add({
+            stage: 'foundation', order: 9100 + k * 2 + (sd > 0 ? 1 : 0), geom: 'box', mat: 'stone',
+            matrix: boxAt(q.x, h / 2 + 0.06, q.z, 0.24, h + 0.12, 0.34, yaw), tint: 0.9, appear: 'drop', dropH: 0.5,
+          });
+        }
       }
-    } else {
+    } else if (!L.maru.some((z) => z.step)) {
+      const c = V(e.p[0], 0.12, e.p[1]).addScaledVector(nn, de + 0.3);
       add({
         stage: 'foundation', order: 9000, geom: 'box', mat: 'fieldstone',
-        matrix: boxAt(xs[1] - bw / 2, 0.12, Df / 2 + 0.3, 0.9, 0.24, 0.5, jitter(0.1)),
-        tint: 0.95, appear: 'drop', dropH: 0.5,
+        matrix: boxAt(c.x, c.y, c.z, 0.9, 0.24, 0.5, yaw + jitter(0.1)), tint: 0.95, appear: 'drop', dropH: 0.5,
       });
     }
   }
 
   // ─────────────────────── 3·4. 주춧돌과 기둥 ───────────────────────
-  const perim: THREE.Vector3[] = [];
-  for (let i = 0; i <= nx; i++) perim.push(V(xs[i], 0, D / 2));
-  for (let j = nz - 1; j >= 0; j--) perim.push(V(W / 2, 0, zs[j]));
-  for (let i = nx - 1; i >= 0; i--) perim.push(V(xs[i], 0, -D / 2));
-  for (let j = 1; j < nz; j++) perim.push(V(-W / 2, 0, zs[j]));
-
-  perim.forEach((p, i) => {
+  L.pillars.forEach(([px, pz], i) => {
     add({
       stage: 'plinth', order: i, geom: 'plinth', mat: 'fieldstone',
-      matrix: boxAt(p.x, fH + plinthH / 2, p.z, pr * 4 + jitter(0.04), plinthH, pr * 4 + jitter(0.04), rand() * 3),
+      matrix: boxAt(px, fH + plinthH / 2, pz, pr * 4 + jitter(0.04), plinthH, pr * 4 + jitter(0.04), rand() * 3),
       tint: 0.9 + jitter(0.08), appear: 'drop', dropH: 0.9,
     });
     // 기둥: 바깥쪽으로 누운 채 주춧돌을 축으로 일으켜 세운다
-    const out = V(p.x, 0, p.z).normalize();
+    const out = V(px - L.center[0], 0, pz - L.center[1]);
+    if (out.lengthSq() < 1e-6) out.set(0, 0, 1);
+    out.normalize();
     const axis = new THREE.Vector3().crossVectors(UP, out).normalize();
     add({
       stage: 'pillars', order: i, geom: 'cyl8', mat: 'wood',
-      matrix: seg(V(p.x, yBase, p.z), V(p.x, Yt, p.z), pr * 2, pr * 2),
+      matrix: seg(V(px, yBase, pz), V(px, Yt, pz), pr * 2, pr * 2),
       tint: 0.94 + jitter(0.06), appear: 'tilt',
-      pivot: V(p.x, yBase, p.z), axis, angle: 1.25,
+      pivot: V(px, yBase, pz), axis, angle: 1.25,
     });
   });
 
   // ─────────────────────────── 5. 가구 ───────────────────────────
+  const yDori = (R: Roof, zLocal: number) => Ypp + s.pitch * (R.ez - s.overhang - Math.abs(zLocal)) - 2 * rr - rd;
   {
-    // 창방: 기둥머리를 둘러 잇는다
-    perim.forEach((p, i) => {
-      const q = perim[(i + 1) % perim.length];
+    // 창방: 외곽을 따라 기둥머리를 잇는다
+    const ring: P2[] = [];
+    L.outline.forEach((a, i) => {
+      const b = L.outline[(i + 1) % L.outline.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const t: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+      L.pillars
+        .map((p) => ({ p, u: (p[0] - a[0]) * t[0] + (p[1] - a[1]) * t[1], off: Math.abs((p[0] - a[0]) * t[1] - (p[1] - a[1]) * t[0]) }))
+        .filter((q) => q.off < 1e-4 && q.u > -1e-4 && q.u < len - 1e-4)
+        .sort((q, r) => q.u - r.u)
+        .forEach((q) => ring.push(q.p));
+    });
+    ring.forEach((p, i) => {
+      const q = ring[(i + 1) % ring.length];
       add({
         stage: 'frame', order: i, geom: 'box', mat: 'beam',
-        matrix: seg(V(p.x, Yt - 0.15, p.z), V(q.x, Yt - 0.15, q.z), 0.16, 0.28),
+        matrix: seg(V(p[0], Yt - 0.15, p[1]), V(q[0], Yt - 0.15, q[1]), 0.16, 0.28),
         appear: 'drop', dropH: 1.2,
       });
     });
 
-    const dori = (a: THREE.Vector3, b: THREE.Vector3, order: number, tag?: 'sangryang') =>
+    // 주심도리: 외곽 변마다 (맞배는 박공 쪽 변이 없다)
+    L.outline.forEach((a, i) => {
+      const b = L.outline[(i + 1) % L.outline.length];
+      const dirx = Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]);
+      const m0 = L.masses[0];
+      if (s.roof === 'matbae' && dirx !== (m0.axis === 'x')) return;
+      const yP = yDori(roof0, roof0.ez - s.overhang);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const t = V((b[0] - a[0]) / len, 0, (b[1] - a[1]) / len);
+      const ext0 = s.roof === 'matbae' ? roof0.ex - (len / 2) : isConvex(L.outline, i) ? 0.18 : -0.05;
+      const ext1 = s.roof === 'matbae' ? roof0.ex - (len / 2) : isConvex(L.outline, (i + 1) % L.outline.length) ? 0.18 : -0.05;
       add({
-        stage: 'frame', order, geom: straw ? 'log' : 'cyl8', mat: 'wood',
-        matrix: seg(a, b, rd * 2, rd * 2), tint: 0.97 + jitter(0.04), appear: 'drop', dropH: 1.5, tag,
-      });
-
-    const yDori = (z: number) => Ypp + s.pitch * (D / 2 - Math.abs(z)) - 2 * rr - rd;
-    const ridgeHalf = roof.rx;
-    const hipX = (z: number) => {
-      // 그 z에서 지붕이 덮는 x 한계 (추녀선)
-      const az = Math.abs(z);
-      if (s.roof === 'matbae') return roof.ex;
-      if (az <= roof.zg) return roof.rx;
-      return roof.rx + (roof.ex - roof.rx) * (az - roof.zg) / (roof.ez - roof.zg);
-    };
-
-    // 대들보
-    const beamY = Yt + bh / 2;
-    xs.forEach((x, i) => {
-      add({
-        stage: 'frame', order: 100 + i, geom: 'box', mat: 'beam',
-        matrix: seg(V(x, beamY, D / 2 + 0.28), V(x, beamY, -D / 2 - 0.28), bwid, bh),
-        appear: 'drop', dropH: 1.4,
+        stage: 'frame', order: 400 + i, geom: straw ? 'log' : 'cyl8', mat: 'wood',
+        matrix: seg(V(a[0], yP, a[1]).addScaledVector(t, -ext0), V(b[0], yP, b[1]).addScaledVector(t, ext1), rd * 2, rd * 2),
+        tint: 0.97 + jitter(0.04), appear: 'drop', dropH: 1.5,
       });
     });
 
-    // 대공·동자주·종보가 설 자리: 마루 범위 안의 보 + 마루 끝 (보가 없으면 충량을 건다)
-    const supports: { x: number; onBeam: boolean }[] = xs
-      .filter((x) => Math.abs(x) <= ridgeHalf + 0.05)
-      .map((x) => ({ x, onBeam: true }));
-    for (const sx of [-1, 1]) {
-      const x = sx * Math.min(ridgeHalf, W / 2);
-      if (!supports.some((p) => Math.abs(p.x - x) < 0.3)) {
-        supports.push({ x, onBeam: false });
-        add({
-          stage: 'frame', order: 150 + (sx > 0 ? 1 : 0), geom: 'box', mat: 'beam',
-          matrix: seg(V(x, beamY, D / 2), V(x, beamY, -D / 2), bwid * 0.85, bh * 0.85),
+    // 몸체마다: 대들보, 동자주·종보, 대공, 중도리, 종도리 (몸체 로컬 좌표에서 계산)
+    L.masses.forEach((m, mi) => {
+      const R = roofs[mi];
+      const alongZ = m.axis === 'z';
+      const xf = new THREE.Matrix4().makeRotationY(alongZ ? -Math.PI / 2 : 0).setPosition(R.cx, 0, R.cz);
+      const addL = (p: PartInput) => add(xformPart(p, xf));
+      const W = alongZ ? m.rect.z1 - m.rect.z0 : m.rect.x1 - m.rect.x0;
+      const D = alongZ ? m.rect.x1 - m.rect.x0 : m.rect.z1 - m.rect.z0;
+      const xs = m.lines.map((v) => v - (alongZ ? R.cz : R.cx));
+      const nz = m.spanLines.length - 1;
+      const fiveBeam = nz >= 3;
+      const yD = (z: number) => yDori(R, z);
+      const base = mi * 1000;
+      const dori = (a: THREE.Vector3, b: THREE.Vector3, order: number, tag?: 'sangryang') =>
+        addL({
+          stage: 'frame', order: base + order, geom: straw ? 'log' : 'cyl8', mat: 'wood',
+          matrix: seg(a, b, rd * 2, rd * 2), tint: 0.97 + jitter(0.04), appear: 'drop', dropH: 1.5, tag,
+        });
+      const hipX = (z: number) => {
+        const az = Math.abs(z);
+        if (s.roof === 'matbae') return R.ex;
+        if (az <= R.zg) return R.rx;
+        return R.rx + (R.ex - R.rx) * (az - R.zg) / (R.ez - R.zg);
+      };
+
+      // 대들보
+      const beamY = Yt + bh / 2;
+      xs.forEach((x, i) => {
+        addL({
+          stage: 'frame', order: base + 100 + i, geom: 'box', mat: 'beam',
+          matrix: seg(V(x, beamY, D / 2 + 0.28), V(x, beamY, -D / 2 - 0.28), bwid, bh),
           appear: 'drop', dropH: 1.4,
         });
-      }
-    }
-
-    // 주심도리 (팔작·우진각은 네 면을 두른다)
-    const yP = yDori(D / 2);
-    const xEnd = s.roof === 'matbae' ? roof.ex : W / 2 + 0.18;
-    dori(V(-xEnd, yP, D / 2), V(xEnd, yP, D / 2), 400);
-    dori(V(xEnd, yP, -D / 2), V(-xEnd, yP, -D / 2), 401);
-    if (s.roof !== 'matbae') {
-      dori(V(W / 2, yP, D / 2 + 0.18), V(W / 2, yP, -D / 2 - 0.18), 402);
-      dori(V(-W / 2, yP, -D / 2 - 0.18), V(-W / 2, yP, D / 2 + 0.18), 403);
-    }
-
-    const yRidge = yDori(0);
-    let kingBase = beamY + bh / 2;
-    if (fiveBeam) {
-      // 5량가: 중도리를 동자주가 받치고, 그 위에 종보를 건다
-      const zm = D / 4;
-      const yM = yDori(zm);
-      const jongTop = yM - rd;
-      const jongH = bh * 0.8;
-      const jongY = jongTop - jongH / 2;
-      supports.forEach((sp, i) => {
-        if (jongTop - jongH > kingBase + 0.05) {
-          for (const sz of [1, -1]) {
-            add({
-              stage: 'frame', order: 200 + i * 2 + (sz > 0 ? 0 : 1), geom: 'box', mat: 'beam',
-              matrix: seg(V(sp.x, kingBase, sz * zm), V(sp.x, jongTop - jongH, sz * zm), 0.2, 0.2),
-              appear: 'drop', dropH: 1,
-            });
-          }
+      });
+      // 대공·동자주·종보가 설 자리 (보가 없는 마루 끝에는 충량을 건다)
+      const ridgeHalf = R.rx;
+      const supports: { x: number }[] = xs.filter((x) => Math.abs(x) <= ridgeHalf + 0.05).map((x) => ({ x }));
+      for (const sx of [-1, 1]) {
+        const x = sx * Math.min(ridgeHalf, W / 2);
+        if (!supports.some((p) => Math.abs(p.x - x) < 0.3)) {
+          supports.push({ x });
+          addL({
+            stage: 'frame', order: base + 150 + (sx > 0 ? 1 : 0), geom: 'box', mat: 'beam',
+            matrix: seg(V(x, beamY, D / 2), V(x, beamY, -D / 2), bwid * 0.85, bh * 0.85),
+            appear: 'drop', dropH: 1.4,
+          });
         }
-        add({
-          stage: 'frame', order: 250 + i, geom: 'box', mat: 'beam',
-          matrix: seg(V(sp.x, jongY, zm + 0.2), V(sp.x, jongY, -zm - 0.2), bwid * 0.85, jongH),
-          appear: 'drop', dropH: 1.2,
+      }
+      const yRidge = yD(0);
+      let kingBase = beamY + bh / 2;
+      if (fiveBeam) {
+        const zm = D / 4;
+        const yM = yD(zm);
+        const jongTop = yM - rd;
+        const jongH = bh * 0.8;
+        const jongY = jongTop - jongH / 2;
+        supports.forEach((sp, i) => {
+          if (jongTop - jongH > kingBase + 0.05) {
+            for (const sz of [1, -1]) {
+              addL({
+                stage: 'frame', order: base + 200 + i * 2 + (sz > 0 ? 0 : 1), geom: 'box', mat: 'beam',
+                matrix: seg(V(sp.x, kingBase, sz * zm), V(sp.x, jongTop - jongH, sz * zm), 0.2, 0.2),
+                appear: 'drop', dropH: 1,
+              });
+            }
+          }
+          addL({
+            stage: 'frame', order: base + 250 + i, geom: 'box', mat: 'beam',
+            matrix: seg(V(sp.x, jongY, zm + 0.2), V(sp.x, jongY, -zm - 0.2), bwid * 0.85, jongH),
+            appear: 'drop', dropH: 1.2,
+          });
+        });
+        for (const sz of [1, -1]) {
+          const lim = Math.min(hipX(zm) - 0.25, s.roof === 'matbae' ? R.ex : W / 2 + 0.2);
+          dori(V(-lim, yM, sz * zm), V(lim, yM, sz * zm), 500 + (sz > 0 ? 0 : 1));
+        }
+        kingBase = jongTop;
+      }
+      supports.forEach((sp, i) => {
+        const top = yRidge - rd;
+        if (top - kingBase < 0.05) return;
+        addL({
+          stage: 'frame', order: base + 300 + i, geom: 'box', mat: 'beam',
+          matrix: seg(V(sp.x, kingBase, 0), V(sp.x, top, 0), 0.24, 0.3),
+          appear: 'drop', dropH: 1,
         });
       });
-      for (const sz of [1, -1]) {
-        const lim = Math.min(hipX(zm) - 0.25, s.roof === 'matbae' ? roof.ex : W / 2 + 0.2);
-        dori(V(-lim, yM, sz * zm), V(lim, yM, sz * zm), 500 + (sz > 0 ? 0 : 1));
-      }
-      kingBase = jongTop;
-    }
-    // 대공
-    supports.forEach((sp, i) => {
-      const top = yRidge - rd;
-      if (top - kingBase < 0.05) return;
-      add({
-        stage: 'frame', order: 300 + i, geom: 'box', mat: 'beam',
-        matrix: seg(V(sp.x, kingBase, 0), V(sp.x, top, 0), 0.24, 0.3),
-        appear: 'drop', dropH: 1,
-      });
+      // 종도리 — 몸채의 것을 올리는 순간이 '상량'
+      const rL = s.roof === 'matbae' ? R.ex : Math.max(ridgeHalf, 0.4) + 0.12;
+      dori(V(-rL, yRidge, 0), V(rL, yRidge, 0), 900 - mi * 0.5, mi === 0 ? 'sangryang' : undefined);
     });
-    // 종도리 — 이것을 올리는 것이 '상량'
-    const rL = s.roof === 'matbae' ? roof.ex : Math.max(ridgeHalf, 0.4) + 0.12;
-    dori(V(-rL, yRidge, 0), V(rL, yRidge, 0), 900, 'sangryang');
   }
 
   // ─────────────────────────── 6. 서까래 ───────────────────────────
   {
-    // 추녀 (팔작·우진각)
-    roof.hips.forEach(([corner, top], i) => {
-      const dir = corner.clone().sub(top).normalize();
-      const a = roof.base(top.clone(), -0.14);
-      const b = roof.base(corner.clone().addScaledVector(dir, straw ? 0.02 : 0.45), -0.14);
-      add({
-        stage: 'rafters', order: i, geom: straw ? 'log' : 'box', mat: 'wood',
-        matrix: seg(a, b, 0.22, 0.26), appear: 'slide', slide: dir.clone().multiplyScalar(-1.2),
-      });
-    });
-    const sp = straw ? 0.48 : 0.36;
-    roof.faces.forEach((f, fi) => {
-      const n = Math.floor(f.eaveLen / sp);
-      const start = (f.eaveLen - (n - 1) * sp) / 2;
-      for (let c = 0; c < n; c++) {
-        const u = start + c * sp;
-        const r = roof.sRange(f, u);
-        if (!r || r[1] < 0.3) continue;
-        const top = roof.base(roof.point(f, u, r[1] - 0.03).addScaledVector(f.normal, -rr), 0);
-        const bot = roof.base(roof.point(f, u, 0).addScaledVector(f.normal, -rr).addScaledVector(f.up, -0.06), 0);
-        const centerRank = Math.round(Math.abs(u - f.eaveLen / 2) / sp);
+    roofs.forEach((R, ri) => {
+      R.hips.forEach(([corner, top], i) => {
+        const mid = corner.clone().lerp(top, 0.5);
+        if (roofSet.hidden(ri, mid)) return;
+        const dir = corner.clone().sub(top).normalize();
+        const a = R.base(top.clone(), -0.14);
+        const b = R.base(corner.clone().addScaledVector(dir, straw ? 0.02 : 0.45), -0.14);
         add({
-          stage: 'rafters', order: 10 + centerRank * 8 + fi, geom: straw ? 'log' : 'cyl8', mat: 'wood',
-          matrix: seg(top, bot, rr * 2, rr * 2, f.normal), tint: 0.92 + jitter(0.08),
-          appear: 'slide', slide: f.up.clone().multiplyScalar(1.1),
+          stage: 'rafters', order: ri * 4 + i, geom: straw ? 'log' : 'box', mat: 'wood',
+          matrix: seg(a, b, 0.22, 0.26), appear: 'slide', slide: dir.clone().multiplyScalar(-1.2),
         });
-      }
+      });
+      const sp = straw ? 0.48 : 0.36;
+      R.faces.forEach((f, fi) => {
+        const n = Math.floor(f.eaveLen / sp);
+        const start = (f.eaveLen - (n - 1) * sp) / 2;
+        for (let c = 0; c < n; c++) {
+          const u = start + c * sp;
+          const r = R.sRange(f, u);
+          if (!r || r[1] < 0.3) continue;
+          if (roofSet.hidden(ri, R.point(f, u, 0.05))) continue;
+          // 다른 지붕 밑으로 들어가는 곳에서 끊는다
+          let sMax = r[1] - 0.03;
+          if (multi && roofSet.hidden(ri, R.point(f, u, sMax))) {
+            let lo = 0, hi = sMax;
+            for (let k = 0; k < 12; k++) {
+              const mid = (lo + hi) / 2;
+              if (roofSet.hidden(ri, R.point(f, u, mid))) hi = mid; else lo = mid;
+            }
+            sMax = lo;
+            if (sMax < 0.3) continue;
+          }
+          const top = R.base(R.point(f, u, sMax).addScaledVector(f.normal, -rr), 0);
+          const bot = R.base(R.point(f, u, 0).addScaledVector(f.normal, -rr).addScaledVector(f.up, -0.06), 0);
+          const centerRank = Math.round(Math.abs(u - f.eaveLen / 2) / sp);
+          add({
+            stage: 'rafters', order: 10 + centerRank * 8 + fi + ri * 4, geom: straw ? 'log' : 'cyl8', mat: 'wood',
+            matrix: seg(top, bot, rr * 2, rr * 2, f.normal), tint: 0.92 + jitter(0.08),
+            appear: 'slide', slide: f.up.clone().multiplyScalar(1.1),
+          });
+        }
+      });
     });
   }
 
@@ -333,32 +440,31 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const y0 = ySill + sillH;
     const y1 = Yt - 0.29;
     const thick = 0.14;
-    type Side = { o: THREE.Vector3; t: THREE.Vector3; n: THREE.Vector3; bays: number; bay: number; kinds: BayKind[] };
-    const defaults = (count: number, front: boolean): BayKind[] =>
-      Array.from({ length: count }, (_, i) => (front ? (i === Math.floor(count / 2) ? 'door' : 'window') : 'wall'));
-    const sides: Side[] = [
-      { o: V(-W / 2, 0, D / 2), t: V(1, 0, 0), n: V(0, 0, 1), bays: nx, bay: bw, kinds: s.walls.front ?? defaults(nx, true) },
-      { o: V(W / 2, 0, D / 2), t: V(0, 0, -1), n: V(1, 0, 0), bays: nz, bay: bd, kinds: s.walls.right ?? defaults(nz, false) },
-      { o: V(W / 2, 0, -D / 2), t: V(-1, 0, 0), n: V(0, 0, -1), bays: nx, bay: bw, kinds: s.walls.back ?? defaults(nx, false) },
-      { o: V(-W / 2, 0, -D / 2), t: V(0, 0, 1), n: V(-1, 0, 0), bays: nz, bay: bd, kinds: s.walls.left ?? defaults(nz, false) },
-    ];
-    let oSill = 0, oLath = 1000, oClay = 2000, oWin = 3000;
+    type Side = { o: THREE.Vector3; t: THREE.Vector3; n: THREE.Vector3; f: Facade };
+    let oSill = 0, oLath = 10000, oClay = 20000, oWin = 40000;
     const at = (sd: Side, along: number, y: number, off = 0) =>
       sd.o.clone().addScaledVector(sd.t, along).addScaledVector(sd.n, off).setY(y);
 
-    for (const sd of sides) {
-      for (let i = 0; i < sd.bays; i++) {
-        const kind = sd.kinds[i] ?? 'wall';
-        const a0 = i * sd.bay + pr * 0.9, a1 = (i + 1) * sd.bay - pr * 0.9;
+    for (const f of L.facades) {
+      const len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]);
+      const sd: Side = {
+        f,
+        o: V(f.a[0], 0, f.a[1]),
+        t: V((f.b[0] - f.a[0]) / len, 0, (f.b[1] - f.a[1]) / len),
+        n: V(f.n[0], 0, f.n[1]),
+      };
+      for (let i = 0; i < f.kinds.length; i++) {
+        const kind = f.kinds[i];
         if (kind === 'open') continue;
+        const a0 = f.cuts[i] + pr * 0.9, a1 = f.cuts[i + 1] - pr * 0.9;
         // 하방(문지방)
         add({
           stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark',
           matrix: boxBasis(at(sd, (a0 + a1) / 2, ySill + sillH / 2), sd.t, sd.n, a1 - a0, sillH, 0.17),
           appear: 'drop', dropH: 0.6,
         });
-        // 개구부
-        let open: [number, number, number, number] | null = null; // along0, along1, y0, y1
+        if (kind === 'lifted') { liftedDoors(sd, a0, a1); continue; }
+        let open: [number, number, number, number] | null = null;
         const mid = (a0 + a1) / 2;
         if (kind === 'door') {
           const w = Math.min(0.95, a1 - a0 - 0.4);
@@ -369,7 +475,6 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         } else if (kind === 'tallDoor') {
           open = [a0, a1, y0, y1];
         }
-        // 흙벽 영역 = 칸 전체 - 개구부
         const rects: [number, number, number, number][] = [];
         if (!open) rects.push([a0, a1, y0, y1]);
         else {
@@ -408,6 +513,24 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         }
         if (open) addOpening(sd, open, kind);
       }
+      // 현판: 개방 칸 위 처마 밑
+      if (f.name === 'front' && s.openBays?.signboard) {
+        const k = f.kinds.findIndex((x) => x === 'lifted' || x === 'open');
+        if (k >= 0) {
+          const mid = (f.cuts[k] + f.cuts[k + 1]) / 2;
+          const c = at(sd, mid, Yt + 0.3, pr + 0.2);
+          const m = new THREE.Matrix4().makeBasis(sd.t, UP, sd.n);
+          m.premultiply(new THREE.Matrix4().makeRotationAxis(sd.t, 0.12));
+          const board = (w: number, h: number, d: number, off: number, mat: MatKey, order: number) => {
+            const mm = m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, off)).multiply(new THREE.Matrix4().makeScale(w, h, d));
+            mm.setPosition(c.clone().addScaledVector(sd.n, off));
+            add({ stage: 'complete', order, geom: 'box', mat, matrix: mm, appear: 'drop', dropH: 0.6, timed: true, stagger: 0.2 });
+          };
+          board(1.7, 0.66, 0.07, 0, 'signboard', 0);
+          board(1.46, 0.44, 0.02, 0.04, 'ridgePlaster', 1);
+          board(1.2, 0.08, 0.02, 0.055, 'signboard', 2);
+        }
+      }
     }
 
     function addOpening(sd: Side, o: [number, number, number, number], kind: BayKind) {
@@ -424,7 +547,6 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       frame(p0, p1, q1 - fw, q1);
       if (kind !== 'door' && kind !== 'tallDoor') frame(p0, p1, q0, q0 + fw);
       const i0 = p0 + fw, i1 = p1 - fw, j0 = q0 + (kind === 'window' ? fw : 0), j1 = q1 - fw;
-      // 분합문은 아래에 궁판(나무판)
       let pj0 = j0;
       if (kind === 'tallDoor') {
         pj0 = j0 + 0.45;
@@ -434,18 +556,21 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           appear: 'fade',
         });
       }
-      // 창호지
       add({
         stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
         matrix: boxBasis(at(sd, (i0 + i1) / 2, (pj0 + j1) / 2), sd.t, sd.n, i1 - i0, j1 - pj0, 0.02),
         appear: 'fade',
       });
-      // 띠살: 세로살 촘촘히 + 가로살 세 무리
-      const leaves = kind === 'tallDoor' ? Math.max(2, Math.round((i1 - i0) / 0.6)) : 1;
+      latticeLeaves(sd, i0, i1, pj0, j1, kind === 'tallDoor' ? Math.max(2, Math.round((i1 - i0) / 0.6)) : 1, frame);
+    }
+
+    /** 띠살: 세로살 촘촘히 + 가로살 세 무리 */
+    function latticeLeaves(sd: Side, i0: number, i1: number, pj0: number, j1: number, leaves: number,
+      frame: (a: number, b: number, ya: number, yb: number) => void) {
       const lw = (i1 - i0) / leaves;
-      for (let L = 0; L < leaves; L++) {
-        const l0 = i0 + L * lw, l1 = l0 + lw;
-        if (L > 0) frame(l0 - 0.02, l0 + 0.02, pj0, j1);
+      for (let Lf = 0; Lf < leaves; Lf++) {
+        const l0 = i0 + Lf * lw, l1 = l0 + lw;
+        if (Lf > 0) frame(l0 - 0.02, l0 + 0.02, pj0, j1);
         const nV = Math.max(3, Math.round((l1 - l0) / 0.11));
         for (let k = 1; k < nV; k++) {
           const al = l0 + (l1 - l0) * k / nV;
@@ -466,124 +591,173 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       }
     }
 
+    /** 들어열개: 분합문을 접어 들쇠에 걸어 올린 모습 (칸이 활짝 열려 안쪽 대청이 보인다) */
+    function liftedDoors(sd: Side, a0: number, a1: number) {
+      const yP = Yt - 0.42;
+      const dep = 0.95;
+      const leaves = Math.max(2, Math.round((a1 - a0) / 0.75));
+      const lw = (a1 - a0) / leaves;
+      for (let k = 0; k < leaves; k++) {
+        const c0 = a0 + k * lw + 0.02, c1 = c0 + lw - 0.04;
+        for (const layer of [0, 1]) {
+          const y = yP - layer * 0.075;
+          // 문짝 테두리
+          add({
+            stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
+            matrix: boxBasis(at(sd, (c0 + c1) / 2, y, -dep / 2 - 0.1), sd.t, sd.n, c1 - c0, 0.06, dep),
+            appear: 'fade',
+          });
+          // 아랫면 창호지와 살
+          add({
+            stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
+            matrix: boxBasis(at(sd, (c0 + c1) / 2, y - 0.032, -dep / 2 - 0.1), sd.t, sd.n, c1 - c0 - 0.1, 0.01, dep - 0.1),
+            appear: 'fade',
+          });
+        }
+        for (let q = 1; q < 4; q++) {
+          add({
+            stage: 'walls', order: oWin++, geom: 'box', mat: 'lattice',
+            matrix: boxBasis(at(sd, (c0 + c1) / 2, yP - 0.11, -0.1 - (dep * q) / 4), sd.t, sd.n, c1 - c0 - 0.06, 0.015, 0.02),
+            appear: 'fade',
+          });
+        }
+      }
+      // 들쇠: 서까래에서 내려온 쇠고리
+      for (const u of [a0 + 0.3, a1 - 0.3]) {
+        const top = at(sd, u, Yt - 0.05, -dep - 0.05), bot = at(sd, u, yP - 0.2, -dep - 0.05);
+        add({ stage: 'walls', order: oWin++, geom: 'box', mat: 'iron', matrix: seg(bot, top, 0.025, 0.025), appear: 'fade' });
+      }
+    }
+
     // 맞배: 측면 박공벽
-    if (s.roof === 'matbae') {
+    if (s.roof === 'matbae' && !multi) {
+      const m0 = L.masses[0];
+      const W = m0.rect.x1 - m0.rect.x0, D = m0.rect.z1 - m0.rect.z0;
       for (const sx of [1, -1]) {
-        const yE = Ypp - 2 * rr - 0.02, yR = roof.H - 2 * rr - 0.02;
+        const yE = Ypp - 2 * rr - 0.02, yR = roof0.H - 2 * rr - 0.02;
         const pts = [V(0, Yt, D / 2), V(0, yE, D / 2), V(0, yR, 0), V(0, yE, -D / 2), V(0, Yt, -D / 2)];
         const g = extrudePolygon(pts, V(1, 0, 0), thick);
         add({
-          stage: 'walls', order: 2900 + (sx > 0 ? 0 : 1), geom: custom(g), mat: finish,
+          stage: 'walls', order: 29000 + (sx > 0 ? 0 : 1), geom: custom(g), mat: finish,
           matrix: new THREE.Matrix4().makeTranslation(sx * W / 2, 0, 0), appear: 'fade',
         });
       }
     }
   }
 
+  // 마루: 동바리(기둥 다음) → 귀틀(흙벽 다음) → 마루널(창호 전) → 댓돌
+  generateMaru(ctx, L.maru, fH, L.maruHeight);
+
   // 굴뚝
   let smoke: THREE.Vector3 | undefined;
-  if (s.chimney) {
-    const cx = -W / 2 + 0.55, cz = -(D / 2 + fm + 0.5);
+  if (L.chimney) {
+    const [cx, cz] = L.chimney;
     const secs = [{ h: 0.9, d: 0.62, m: 'fieldstone' as MatKey }, { h: 0.9, d: 0.52, m: 'clay' as MatKey }, { h: 0.8, d: 0.44, m: 'clay' as MatKey }];
     let y = 0;
     secs.forEach((sc, i) => {
       add({
-        stage: 'walls', order: 4000 + i, geom: 'cyl8', mat: sc.m,
+        stage: 'walls', order: 50000 + i, geom: 'cyl8', mat: sc.m,
         matrix: seg(V(cx, y, cz), V(cx, y + sc.h, cz), sc.d, sc.d), tint: 0.95 + jitter(0.05),
         appear: 'rise', dropH: 0.4,
       });
       y += sc.h;
     });
     add({
-      stage: 'walls', order: 4010, geom: 'box', mat: 'fieldstone',
+      stage: 'walls', order: 50010, geom: 'box', mat: 'fieldstone',
       matrix: boxAt(cx, y + 0.06, cz, 0.6, 0.12, 0.6, 0.4), appear: 'drop', dropH: 0.5,
     });
     smoke = V(cx, y + 0.3, cz);
   }
 
   // ─────────────────────────── 8. 지붕 ───────────────────────────
-  const H = roof.H, Ye = roof.Ye;
   {
-    // 개판
     const nDeck = 5;
     for (let k = 0; k < nDeck; k++) {
       const y0 = Ye + (H - Ye) * k / nDeck, y1 = Ye + (H - Ye) * (k + 1) / nDeck;
       add({
-        stage: 'roof', order: k, geom: custom(roof.band({ y0, y1, bottom: 0, topLow: 0.045, topHigh: 0.045, coverTop: false, coverBottom: false, withBottom: true })),
+        stage: 'roof', order: k, geom: custom(roofSet.band({ y0, y1, bottom: 0, topLow: 0.045, topHigh: 0.045, coverTop: false, coverBottom: false, withBottom: true })),
         mat: 'deck', appear: 'fade', tint: 0.95 + (k % 2) * 0.05,
       });
     }
-    // 적심·보토 (기와는 이 흙이 지붕 곡선을 만든다)
     const nSoil = 4;
     for (let k = 0; k < nSoil; k++) {
       const y0 = Ye + (H - Ye) * k / nSoil, y1 = Ye + (H - Ye) * (k + 1) / nSoil;
       add({
-        stage: 'roof', order: 10 + k, geom: custom(roof.band({ y0, y1, bottom: 0.045, topLow: 0.1, topHigh: 0.1, coverTop: true, coverBottom: false })),
+        stage: 'roof', order: 10 + k, geom: custom(roofSet.band({ y0, y1, bottom: 0.045, topLow: 0.1, topHigh: 0.1, coverTop: true, coverBottom: false })),
         mat: 'soil', appear: 'rise', dropH: 0.15, buried: true,
       });
     }
-
     if (straw) strawRoof();
-    else tileRoof();
+    else tileRoof(roof0);
   }
 
   function strawRoof() {
+    const th = L.vary.straw;
     const courses = Math.max(5, Math.round((H - Ye) / 0.3));
     const dy = (H - Ye) / courses;
     for (let c = 0; c < courses; c++) {
       const y0 = Ye + dy * c - (c === 0 ? 0 : 0.02), y1 = Ye + dy * (c + 1);
-      // 켜마다 아랫단을 살짝 두껍게 해 볏짚을 겹쳐 인 결만 보이게 한다
-      const low = c === 0 ? 0.58 : 0.4;
+      const low = (c === 0 ? 0.58 : 0.4) * th;
       add({
-        stage: 'roof', order: 100 + c, geom: custom(roof.band({ y0, y1, bottom: 0.1, topLow: 0.1 + low, topHigh: 0.1 + 0.33, coverTop: true, coverBottom: true })),
+        stage: 'roof', order: 100 + c, geom: custom(roofSet.band({ y0, y1, bottom: 0.1, topLow: 0.1 + low, topHigh: 0.1 + 0.33 * th, coverTop: true, coverBottom: true })),
         mat: 'thatch', tint: 0.94 + (c % 2) * 0.07 + jitter(0.02), appear: 'drop', dropH: 0.5,
       });
     }
-    // 용마름
-    const yTop = H + 0.1 + 0.33 + roof.curveOffset(H);
-    const ext = roof.rx + 0.35;
-    add({
-      stage: 'roof', order: 200, geom: 'cyl6', mat: 'thatch',
-      matrix: seg(V(-ext, yTop - 0.05, 0), V(ext, yTop - 0.05, 0), 0.9, 0.55), tint: 0.8, appear: 'drop', dropH: 0.8,
+    // 용마름: 다른 지붕과 만나는 끝은 늘이지 않는다
+    roofs.forEach((R, ri) => {
+      const yTop = R.H + 0.1 + 0.33 * th + R.curveOffset(R.H);
+      const ends = [-1, 1].map((sx) => {
+        const apex = R.toWorld(V(sx * R.rx, R.H, 0));
+        const meets = roofs.some((S, j) => j !== ri && S.heightAt(apex.x, apex.z) > R.H - 0.02);
+        return sx * (R.rx + (meets ? 0 : 0.35));
+      });
+      add({
+        stage: 'roof', order: 200 + ri, geom: 'cyl6', mat: 'thatch',
+        matrix: seg(R.toWorld(V(ends[0], yTop - 0.05, 0)), R.toWorld(V(ends[1], yTop - 0.05, 0)), 0.9, 0.55),
+        tint: 0.8, appear: 'drop', dropH: 0.8,
+      });
     });
     // 새끼줄 그물: 마루에서 처마로
     let o = 300;
-    roof.faces.forEach((f) => {
-      const n = Math.max(2, Math.floor(f.eaveLen / 0.95));
-      for (let c = 1; c < n; c++) {
-        const u = f.eaveLen * c / n;
-        const r = roof.sRange(f, u);
-        if (!r || r[1] < 0.6) continue;
-        const pts = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const base = roof.point(f, u, r[1] * (1 - t) + 0.05);
-          return roof.cover(base, 0.1 + 0.36 + (t > 0.9 ? 0.1 : 0));
-        });
-        for (let k = 0; k < pts.length - 1; k++) {
-          add({
-            stage: 'roof', order: o, geom: 'box', mat: 'rope',
-            matrix: seg(pts[k], pts[k + 1], 0.035, 0.035, f.normal), tint: 0.75, appear: 'fade',
-          });
+    const ropeSp = 0.95 * L.vary.rope;
+    roofs.forEach((R, ri) => {
+      R.faces.forEach((f) => {
+        const n = Math.max(2, Math.floor(f.eaveLen / ropeSp));
+        for (let c = 1; c < n; c++) {
+          const u = f.eaveLen * c / n;
+          const r = R.sRange(f, u);
+          if (!r || r[1] < 0.6) continue;
+          const ts = [0, 0.25, 0.5, 0.75, 1];
+          const bases = ts.map((t) => R.point(f, u, r[1] * (1 - t) + 0.05));
+          const pts = bases.map((b, k) => R.cover(b, 0.1 + 0.36 * th + (ts[k] > 0.9 ? 0.1 : 0)));
+          let any = false;
+          for (let k = 0; k < pts.length - 1; k++) {
+            if (multi && roofSet.hidden(ri, bases[k].clone().lerp(bases[k + 1], 0.5))) continue;
+            any = true;
+            add({
+              stage: 'roof', order: o, geom: 'box', mat: 'rope',
+              matrix: seg(pts[k], pts[k + 1], 0.035, 0.035, f.normal), tint: 0.75, appear: 'fade',
+            });
+          }
+          if (any) o++;
         }
-        o++;
-      }
+      });
     });
   }
 
-  function tileRoof() {
-    const tl = 0.42;                 // 기와 한 장 길이(경사 방향)
+  function tileRoof(roof: Roof) {
+    const tl = 0.42;
     const sinA = (H - Ye) / Math.hypot(H - Ye, roof.ez - 0);
     const slopeLen = (H - Ye) / sinA;
     const courses = Math.ceil(slopeLen / tl);
     const dyC = (H - Ye) / courses;
     const tileOff = 0.17;
-    // 암키와 켜: 높이 띠
     for (let c = 0; c < courses; c++) {
       add({
-        stage: 'roof', order: 100 + c * 1000, geom: custom(roof.band({ y0: Ye + dyC * c, y1: Ye + dyC * (c + 1) + 0.01, bottom: 0.1, topLow: tileOff, topHigh: tileOff, coverTop: true, coverBottom: true })),
+        stage: 'roof', order: 100 + c * 1000, geom: custom(roofSet.band({ y0: Ye + dyC * c, y1: Ye + dyC * (c + 1) + 0.01, bottom: 0.1, topLow: tileOff, topHigh: tileOff, coverTop: true, coverBottom: true })),
         mat: 'tile', tint: 0.97 + jitter(0.03), appear: 'drop', dropH: 0.35,
       });
     }
-    // 수키와: 면마다 골 방향으로 한 장씩
     const colSp = 0.3;
     roof.faces.forEach((f: RoofFace) => {
       const n = Math.floor(f.eaveLen / colSp);
@@ -593,7 +767,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         const r = roof.sRange(f, u);
         if (!r) continue;
         const sMax = r[1];
-        const fsl = slopeLen / (H - Ye); // 이 면의 경사길이/높이
+        const fsl = slopeLen / (H - Ye);
         for (let s0 = 0; s0 < sMax - tl * 0.35; s0 += tl) {
           const s1 = Math.min(sMax, s0 + tl);
           const a = roof.cover(roof.point(f, u, s0), tileOff);
@@ -604,7 +778,6 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             matrix: seg(a, b, 0.17, 0.2, f.normal), tint: 0.92 + jitter(0.08), appear: 'drop', dropH: 0.35,
           });
           if (s0 === 0) {
-            // 막새
             const dir = b.clone().sub(a).normalize();
             add({
               stage: 'roof', order: 100 + 600 + c, geom: 'cyl8', mat: 'tileDark',
@@ -616,9 +789,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       }
     });
     let o = 100 + courses * 1000;
-    // 합각벽과 박공 (팔작)
     roof.gables.forEach((g) => {
-      const sx = Math.sign(g[0].x);
+      const sx = Math.sign(g[0].x - roof.cx);
       const pts = g.map((p) => roof.cover(p, tileOff).add(V(-sx * 0.08, 0, 0)));
       add({ stage: 'roof', order: o++, geom: custom(extrudePolygon(pts, V(1, 0, 0), 0.1)), mat: 'woodDark', appear: 'fade' });
       for (const [p, q] of [[pts[0], pts[2]], [pts[1], pts[2]]] as const) {
@@ -629,15 +801,13 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         });
       }
     });
-    // 맞배 박공판
     if (s.roof === 'matbae') {
       for (const sx of [1, -1]) for (const sz of [1, -1]) {
-        const p = roof.cover(V(sx * roof.ex, Ye, sz * roof.ez), tileOff - 0.05);
-        const q = roof.cover(V(sx * roof.ex, H, 0), tileOff - 0.05);
+        const p = roof.cover(V(roof.cx + sx * roof.ex, Ye, roof.cz + sz * roof.ez), tileOff - 0.05);
+        const q = roof.cover(V(roof.cx + sx * roof.ex, H, roof.cz), tileOff - 0.05);
         add({ stage: 'roof', order: o++, geom: 'box', mat: 'woodDark', matrix: seg(p, q, 0.06, 0.34, V(sx, 0, 0)), appear: 'fade' });
       }
     }
-    // 추녀마루
     roof.hips.forEach(([corner, top]) => {
       const N = 4;
       const pts = Array.from({ length: N + 1 }, (_, k) => roof.cover(top.clone().lerp(corner, k / N), tileOff + 0.1));
@@ -645,41 +815,39 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         add({ stage: 'roof', order: o++, geom: 'box', mat: 'tileDark', matrix: seg(pts[k], pts[k + 1], 0.28, 0.2), appear: 'drop', dropH: 0.4 });
       }
     });
-    // 내림마루 (팔작 합각 가장자리)
     roof.gables.forEach((g) => {
       for (const p of [g[0], g[1]]) {
         const a = roof.cover(g[2], tileOff + 0.12), b = roof.cover(p, tileOff + 0.12);
         add({ stage: 'roof', order: o++, geom: 'box', mat: 'tileDark', matrix: seg(a, b, 0.24, 0.18), appear: 'drop', dropH: 0.4 });
       }
     });
-    // 용마루: 양성 → 적새 켜 → 수키와 → 망와
     const yR = H + tileOff + roof.curveOffset(H);
-    const L = roof.rx + 0.12;
-    add({ stage: 'roof', order: o++, geom: 'box', mat: 'ridgePlaster', matrix: seg(V(-L, yR + 0.08, 0), V(L, yR + 0.08, 0), 0.4, 0.2), appear: 'rise', dropH: 0.2 });
+    const Lr = roof.rx + 0.12;
+    const RW = (x: number, y: number) => roof.toWorld(V(x, y, 0));
+    add({ stage: 'roof', order: o++, geom: 'box', mat: 'ridgePlaster', matrix: seg(RW(-Lr, yR + 0.08), RW(Lr, yR + 0.08), 0.4, 0.2), appear: 'rise', dropH: 0.2 });
     for (let k = 0; k < 3; k++) {
       const y = yR + 0.2 + k * 0.08;
-      add({ stage: 'roof', order: o++, geom: 'box', mat: 'tileDark', matrix: seg(V(-L, y + 0.04, 0), V(L, y + 0.04, 0), 0.34 - k * 0.02, 0.08), appear: 'drop', dropH: 0.3 });
+      add({ stage: 'roof', order: o++, geom: 'box', mat: 'tileDark', matrix: seg(RW(-Lr, y + 0.04), RW(Lr, y + 0.04), 0.34 - k * 0.02, 0.08), appear: 'drop', dropH: 0.3 });
     }
     const yCap = yR + 0.2 + 3 * 0.08;
-    add({ stage: 'roof', order: o++, geom: 'sukiwa', mat: 'tileDark', matrix: seg(V(-L, yCap, 0), V(L, yCap, 0), 0.22, 0.16), appear: 'drop', dropH: 0.3 });
+    add({ stage: 'roof', order: o++, geom: 'sukiwa', mat: 'tileDark', matrix: seg(RW(-Lr, yCap), RW(Lr, yCap), 0.22, 0.16), appear: 'drop', dropH: 0.3 });
     for (const sx of [1, -1]) {
       const m = new THREE.Matrix4().makeRotationZ(sx * -0.5);
       m.scale(V(0.12, 0.42, 0.36));
-      m.setPosition(sx * (L + 0.02), yCap + 0.12, 0);
+      m.setPosition(roof.cx + sx * (Lr + 0.02), yCap + 0.12, roof.cz);
       add({ stage: 'roof', order: o++, geom: 'box', mat: 'tileDark', matrix: m, appear: 'drop', dropH: 0.5 });
     }
   }
 
   // ─────────────────────────── 비계 ───────────────────────────
   {
-    const off = s.overhang + 0.38;
-    const hx = W / 2 + off, hz = D / 2 + off;
+    const ring = offsetPolygon(L.outline, () => s.overhang + 0.38);
     const top = Ye + 0.9;
-    const corners = [V(-hx, 0, hz), V(hx, 0, hz), V(hx, 0, -hz), V(-hx, 0, -hz)];
+    const corners = ring.map((p) => V(p[0], 0, p[1]));
     const poles: THREE.Vector3[][] = [];
     let o = 0;
     corners.forEach((a, i) => {
-      const b = corners[(i + 1) % 4];
+      const b = corners[(i + 1) % corners.length];
       const n = Math.max(1, Math.ceil(a.distanceTo(b) / 2.3));
       const row: THREE.Vector3[] = [];
       for (let k = 0; k <= n; k++) row.push(a.clone().lerp(b, k / n));
@@ -692,20 +860,18 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     poles.forEach((row) => row.slice(0, -1).forEach((p) => scaff(seg(V(p.x + jitter(0.03), 0, p.z), V(p.x, top + jitter(0.1), p.z), 0.09, 0.09))));
     for (let y = 1.4; y < top - 0.2; y += 1.4) {
       poles.forEach((row) => {
-        for (let k = 0; k < row.length - 1; k++) {
-          scaff(seg(row[k].clone().setY(y), row[k + 1].clone().setY(y), 0.06, 0.06));
-        }
+        for (let k = 0; k < row.length - 1; k++) scaff(seg(row[k].clone().setY(y), row[k + 1].clone().setY(y), 0.06, 0.06));
       });
     }
     poles.forEach((row) => {
       if (row.length < 2) return;
       scaff(seg(row[0].clone().setY(0.1), row[1].clone().setY(Math.min(top - 0.3, 2.8)), 0.05, 0.05));
     });
-    // 발판
     const yPlank = Math.floor((top - 0.2) / 1.4) * 1.4 + 0.05;
     corners.forEach((a, i) => {
-      const b = corners[(i + 1) % 4];
-      const inward = V(-a.x - b.x, 0, -a.z - b.z).normalize().multiplyScalar(0.25);
+      const b = corners[(i + 1) % corners.length];
+      const d = b.clone().sub(a).normalize();
+      const inward = V(d.z, 0, -d.x).multiplyScalar(0.25);
       add({
         stage: 'pillars', order: o++, geom: 'box', mat: 'deck',
         matrix: seg(a.clone().add(inward).setY(yPlank), b.clone().add(inward).setY(yPlank), 0.3, 0.04),
@@ -714,20 +880,20 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     });
   }
 
-  // 깃발 (관아)
-  if (s.flag) {
-    const fx = site.w / 2 - 0.8, fz = site.d / 2 - 0.8;
-    add({ stage: 'complete', order: 0, geom: 'cyl8', mat: 'pole', matrix: seg(V(fx, 0, fz), V(fx, 7, fz), 0.1, 0.1), appear: 'rise', dropH: 2, timed: true });
-    add({ stage: 'complete', order: 1, geom: 'box', mat: 'flag', matrix: boxAt(fx - 0.75, 6.3, fz, 1.4, 1.0, 0.03), appear: 'grow', growAxis: 'x', pivot: V(fx, 6.3, fz), timed: true });
-  }
+  // 소품
+  generateProps(ctx, L.props, opts.seed);
 
+  const site = L.site;
   return {
     parts,
     geoms,
     smoke,
-    top: V(0, H + 1.6, 0),
-    ridge: V(0, H + 0.4, 0),
+    top: V(L.center[0], H + 1.6, L.center[1]),
+    ridge: roof0.toWorld(V(0, roof0.H + 0.4, 0)),
     site,
+    layout: L,
+    palette,
+    pileOrigin: V(site.x0 + 0.45, 0, site.z1 - 0.7),
   };
 }
 

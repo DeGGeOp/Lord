@@ -1,4 +1,5 @@
 import { Registry } from '../core/Registry';
+import { resolveVariant } from '../data/buildings/types';
 import { RESOURCES, type ResourceId } from '../data/resources';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
@@ -53,7 +54,7 @@ export class BuildingPanel {
     const stage = c.stage(b);
     this.body.innerHTML = `
       <div class="bp-head">
-        <span class="bp-name">${def.name}</span><span class="bp-hanja">${def.hanja ?? ''}</span>
+        <span class="bp-name">${def.name}</span><span class="bp-hanja">${def.hanja ?? ''}</span>${def.variants ? `<span class="bp-var">${resolveVariant(def, b.variantId).name}</span>` : ''}
         <span class="bp-status s-${b.status}">${STATUS[b.status]}</span>
       </div>
       <div class="bp-desc">${def.description}</div>

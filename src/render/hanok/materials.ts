@@ -26,6 +26,13 @@ export const BASE_COLORS: Record<MatKey, number> = {
   ridgePlaster: 0xdcd6c8,// 양성
   flag: 0x9c2f26,
   pole: 0x6a4e38,
+  floor: 0xa98259,       // 마루널 (청판)
+  floorFrame: 0x7a5a3d,  // 귀틀·동바리
+  iron: 0x3c3a38,        // 도끼날, 정, 장석
+  rawWood: 0x8a6f52,     // 껍질 붙은 통나무
+  split: 0xc9a77a,       // 장작 쪼갠 면
+  rock: 0x938d80,        // 다듬지 않은 돌
+  signboard: 0x4a3426,   // 현판
 };
 
 const cache = new Map<string, THREE.Material>();

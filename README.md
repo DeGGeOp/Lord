@@ -59,7 +59,17 @@ npm run preview
 | `Esc` | 선택 해제 |
 | `H` | 조작법 보이기/숨기기 |
 | `F3` | 디버그 정보 보이기/숨기기 |
-| `F4` | 개발자 도구(건설 배속·단계 이동·건물 생성) 보이기/숨기기 |
+| `F4` | 개발자 도구(건설 배속·단계 이동·건물 짓기·건물 갤러리) 보이기/숨기기 |
+
+**건물 배치** (개발자 도구 → 건물 짓기)
+
+| 입력 | 동작 |
+|------|------|
+| 왼쪽 클릭 | 짓기 (초록 = 가능, 빨강 = 불가, 노랑 = 입구 통로) |
+| `Shift` + 클릭 | 짓고 계속 배치 (변형·시드 새로 뽑음) |
+| `R` / `Shift`+`R` | 회전 |
+| `Tab` / `Shift`+`Tab` | 변형 바꾸기 (예: 초가집 일자집 → ㄱ자집 → 트인 집) |
+| `Esc` / 오른쪽 클릭 | 배치 취소 |
 
 ## 기술 스택
 
@@ -101,4 +111,25 @@ const def: BuildingDef = {
   visual: { roof: 'paljak' },        // 'choga' | 'matbae' | 'paljak'
 };
 export default def;
+```
+
+선택 항목:
+
+```ts
+  maru: { type: 'toet', bays: [1, 2] },       // 'toet' | 'daecheong' | 'jjok' | 'none'
+  variants: [                                  // 무게(weight) 비율로 무작위 선택, Tab으로 바꿈
+    { id: 'ilja', name: '일자집', weight: 60, plan: { shape: 'rect', front: 3, side: 1 } },
+    { id: 'giyeok', name: 'ㄱ자집', weight: 20,
+      plan: { shape: 'L', main: [3, 1], wing: [2, 1], wingSide: 'right' } },
+    { id: 'tong', name: '트인 집', weight: 8, plan: { shape: 'rect', front: 4, side: 1, openBay: 1 } },
+  ],
+  props: [                                     // 소품 (기본: 완공 때 하나씩 등장)
+    { kind: 'woodpile', from: 'back', x: 0, z: 0.6, stock: 'wood' },
+    { kind: 'logPile', from: 'left', x: 1, z: 0, stage: 'site' },
+  ],
+  visual: {
+    roof: 'paljak',
+    bayWidths: { front: [2.7, 3.6, 2.7] },     // 칸별 폭
+    openBays: { front: [1], style: 'liftedDoors', signboard: true },
+  },
 ```

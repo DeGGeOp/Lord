@@ -2,7 +2,7 @@ import type { System } from '../core/Game';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import type { BuildingDef, StageDef } from '../data/buildings/types';
+import { buildingStages, type BuildingDef, type StageDef } from '../data/buildings/types';
 import type { ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
 
@@ -30,12 +30,17 @@ export class ConstructionSystem implements System {
     return Registry.building(b.defId);
   }
 
+  /** 변형(마루 목재 등)까지 반영한 공정표 */
+  stages(b: BuildingState): StageDef[] {
+    return buildingStages(this.def(b), b.variantId);
+  }
+
   stage(b: BuildingState): StageDef | null {
-    return this.def(b).stages[b.stageIndex] ?? null;
+    return this.stages(b)[b.stageIndex] ?? null;
   }
 
   isComplete(b: BuildingState): boolean {
-    return b.stageIndex >= this.def(b).stages.length;
+    return b.stageIndex >= this.stages(b).length;
   }
 
   /** 현재 단계에 필요한 자재 (수정자 적용 후, 정수) */
@@ -78,10 +83,10 @@ export class ConstructionSystem implements System {
 
   /** 전체 진행률 0~1 (노동량 가중) */
   progress(b: BuildingState): number {
-    const def = this.def(b);
-    const total = def.stages.reduce((a, s) => a + s.work, 0);
+    const stages = this.stages(b);
+    const total = stages.reduce((a, s) => a + s.work, 0);
     let done = 0;
-    def.stages.forEach((s, i) => {
+    stages.forEach((s, i) => {
       if (i < b.stageIndex) done += s.work;
       else if (i === b.stageIndex) done += Math.min(b.stageWork, s.work);
     });
@@ -130,39 +135,58 @@ export class ConstructionSystem implements System {
   }
 
   private advance(b: BuildingState) {
-    const def = this.def(b);
-    const done = def.stages[b.stageIndex];
+    const stages = this.stages(b);
+    const done = stages[b.stageIndex];
     b.stageIndex++;
     b.stageWork = 0;
     b.delivered = {};
     b.stallTime = 0;
     this.bus.emit('construction:stageCompleted', { uid: b.uid, stage: done.id });
-    if (b.stageIndex >= def.stages.length) {
+    if (b.stageIndex >= stages.length) {
       b.status = 'complete';
       this.bus.emit('construction:completed', { uid: b.uid, defId: b.defId });
     } else {
       b.status = 'building';
-      this.bus.emit('construction:stageStarted', { uid: b.uid, stage: def.stages[b.stageIndex].id });
+      this.bus.emit('construction:stageStarted', { uid: b.uid, stage: stages[b.stageIndex].id });
     }
   }
 
   /** 개발자 옵션: 특정 단계 시작 시점으로 바로 이동 (index = stages.length 이면 완공) */
   skipTo(b: BuildingState, index: number) {
-    const def = this.def(b);
-    b.stageIndex = Math.max(0, Math.min(index, def.stages.length));
+    const n = this.stages(b).length;
+    b.stageIndex = Math.max(0, Math.min(index, n));
     b.stageWork = 0;
     b.delivered = {};
     b.stallTime = 0;
-    b.status = b.stageIndex >= def.stages.length ? 'complete' : 'building';
+    b.status = b.stageIndex >= n ? 'complete' : 'building';
     this.bus.emit('construction:skipped', { uid: b.uid, stageIndex: b.stageIndex });
   }
 
+  /**
+   * 개발자 옵션: 전체 진행도(노동량 기준 0~1)로 맞춘다. 자재는 그 단계 몫을 모두 반입한 것으로 둔다.
+   */
+  setProgress(b: BuildingState, p: number) {
+    const stages = this.stages(b);
+    const total = stages.reduce((a, s) => a + s.work, 0);
+    let left = Math.max(0, Math.min(1, p)) * total;
+    let i = 0;
+    while (i < stages.length && left >= stages[i].work - 1e-9) { left -= stages[i].work; i++; }
+    b.stageIndex = i;
+    b.stageWork = i < stages.length ? left : 0;
+    b.delivered = i < stages.length ? { ...this.required(b) } : {};
+    b.stallTime = 0;
+    b.status = i >= stages.length ? 'complete' : 'building';
+  }
+
   /** 새 건설 현장 만들기 */
-  create(defId: string, x: number, z: number, rot: number, baseY: number, owner = 'player'): BuildingState {
+  create(defId: string, x: number, z: number, rot: number, baseY: number,
+    opts: { owner?: string; variantId?: string; seed?: number } = {}): BuildingState {
+    const uid = this.state.newUid();
     const b: BuildingState = {
-      uid: this.state.newUid(), defId, owner, x, z, rot, baseY,
+      uid, defId, owner: opts.owner ?? 'player', x, z, rot, baseY,
       stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: 3,
       status: 'building', stallTime: 0,
+      variantId: opts.variantId, seed: opts.seed ?? uid,
     };
     this.state.buildings.push(b);
     this.bus.emit('building:placed', { uid: b.uid, defId });

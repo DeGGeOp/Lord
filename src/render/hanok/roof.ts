@@ -14,6 +14,11 @@ export interface RoofParams {
   curve: number;
   /** 지붕 마루가 놓일 수 있는 보 위치 (초가 우진각의 마루 길이를 보에 맞춤) */
   beamXs: number[];
+  /** 건물 좌표에서의 중심 */
+  cx?: number;
+  cz?: number;
+  /** true면 용마루가 Z 방향 (날개채) */
+  alongZ?: boolean;
 }
 
 /** 경사 지붕면 하나. 볼록 다각형이며 첫 변이 처마선이다. */
@@ -57,7 +62,14 @@ export class Roof {
   /** 추녀선: [처마 모서리, 위끝] */
   readonly hips: [THREE.Vector3, THREE.Vector3][] = [];
 
+  readonly cx: number;
+  readonly cz: number;
+  readonly alongZ: boolean;
+
   constructor(readonly p: RoofParams) {
+    this.cx = p.cx ?? 0;
+    this.cz = p.cz ?? 0;
+    this.alongZ = !!p.alongZ;
     const k = p.pitch;
     const ov = p.overhang;
     this.ez = p.D / 2 + ov;
@@ -71,6 +83,7 @@ export class Roof {
       this.zg = this.ez;
     } else if (p.style === 'choga') {
       let rx = Math.max(0.5, this.ex - this.ez);
+      if (this.ex - this.ez < 0.5) rx = Math.max(0.05, this.ex - this.ez);
       // 마루 끝을 가까운 보 위에 맞춰 구조가 자연스럽게
       const near = p.beamXs.filter((x) => x > 0.3).sort((a, b) => Math.abs(a - rx) - Math.abs(b - rx))[0];
       if (near !== undefined && Math.abs(near - rx) < 0.7 && near < this.ex - 0.8) rx = near;
@@ -86,10 +99,26 @@ export class Roof {
     this.build();
   }
 
+  /** 지붕 로컬(용마루 = X) → 건물 좌표 */
+  toWorld(v: THREE.Vector3): THREE.Vector3 {
+    if (this.alongZ) return v.set(this.cx - v.z, v.y, this.cz + v.x);
+    return v.set(v.x + this.cx, v.y, v.z + this.cz);
+  }
+
+  /** 건물 좌표 → 지붕 로컬 */
+  toLocal(v: THREE.Vector3): THREE.Vector3 {
+    const dx = v.x - this.cx, dz = v.z - this.cz;
+    if (this.alongZ) return v.set(dz, v.y, -dx);
+    return v.set(dx, v.y, dz);
+  }
+
   private build() {
     const { ex, ez, rx, zg, Ye, Yg, H } = this;
-    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-    const rot180 = (v: THREE.Vector3) => V(-v.x, v.y, -v.z);
+    const V = (x: number, y: number, z: number) => this.toWorld(new THREE.Vector3(x, y, z));
+    const rot180 = (v: THREE.Vector3) => {
+      const l = this.toLocal(v.clone());
+      return V(-l.x, l.y, -l.z);
+    };
 
     const front = dedupe([V(-ex, Ye, ez), V(ex, Ye, ez), V(rx, Yg, zg), V(rx, H, 0), V(-rx, H, 0), V(-rx, Yg, zg)]);
     const right = dedupe([V(ex, Ye, ez), V(ex, Ye, -ez), V(rx, Yg, -zg), V(rx, Yg, zg)]);
@@ -147,13 +176,23 @@ export class Roof {
   lift(v: THREE.Vector3): THREE.Vector3 {
     const L = this.p.lift;
     if (L <= 0) return v;
+    this.toLocal(v);
     const cx = Math.min(1.25, Math.abs(v.x) / this.ex);
     const cz = Math.min(1.25, Math.abs(v.z) / this.ez);
     const c = Math.min(1.6, cx ** 3 * cz ** 3);
     v.y += L * c;
     v.x += Math.sign(v.x) * L * 0.45 * c;
     v.z += Math.sign(v.z) * L * 0.45 * c;
-    return v;
+    return this.toWorld(v);
+  }
+
+  /** 기준면 높이 (처마 밖이면 -Infinity) */
+  heightAt(x: number, z: number): number {
+    const l = this.toLocal(new THREE.Vector3(x, 0, z));
+    if (Math.abs(l.x) > this.ex + 1e-4 || Math.abs(l.z) > this.ez + 1e-4) return -Infinity;
+    let h = Infinity;
+    for (const f of this.faces) h = Math.min(h, planeY(f, x, z));
+    return h;
   }
 
   /** 덮개층 곡선. baseY = 기준면 높이 */
@@ -182,37 +221,161 @@ export class Roof {
    * 높이 [y0, y1] 사이의 지붕 띠(한 켜). 모든 경사면을 잘라 하나의 고리 지오메트리로 만든다.
    * 위/아래 면은 수직 오프셋으로 띄워 추녀선에서 틈이 생기지 않는다.
    */
-  band(opts: {
-    y0: number; y1: number;
-    bottom: number; topLow: number; topHigh: number;
-    coverTop: boolean; coverBottom: boolean; withBottom?: boolean;
-  }): THREE.BufferGeometry {
-    const pos: number[] = [];
-    const push = (...vs: THREE.Vector3[]) => vs.forEach((v) => pos.push(v.x, v.y, v.z));
-    for (const f of this.faces) {
-      let poly = clipY(f.poly, opts.y0, true);
-      poly = clipY(poly, opts.y1, false);
-      if (poly.length < 3) continue;
-      const span = Math.max(1e-4, opts.y1 - opts.y0);
-      const top = poly.map((v) => {
-        const t = THREE.MathUtils.clamp((v.y - opts.y0) / span, 0, 1);
-        const off = opts.topLow + (opts.topHigh - opts.topLow) * t;
-        return opts.coverTop ? this.cover(v, off) : this.base(v, off);
-      });
-      const bot = poly.map((v) => (opts.coverBottom ? this.cover(v, opts.bottom) : this.base(v, opts.bottom)));
-      for (let i = 1; i < top.length - 1; i++) push(top[0], top[i], top[i + 1]);
-      if (opts.withBottom) for (let i = 1; i < bot.length - 1; i++) push(bot[0], bot[i + 1], bot[i]);
-      for (let i = 0; i < top.length; i++) {
-        const j = (i + 1) % top.length;
-        push(bot[i], bot[j], top[j]);
-        push(bot[i], top[j], top[i]);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.computeVertexNormals();
-    return g;
+  band(opts: BandOpts): THREE.BufferGeometry {
+    return bandOf(this.faces.map((f) => ({ ...f, roof: this })), opts);
   }
+}
+
+export interface BandOpts {
+  y0: number; y1: number;
+  bottom: number; topLow: number; topHigh: number;
+  coverTop: boolean; coverBottom: boolean; withBottom?: boolean;
+}
+
+export type RoofPiece = RoofFace & { roof: Roof };
+
+/**
+ * 높이 [y0, y1] 사이의 지붕 띠(한 켜). 모든 경사면을 잘라 하나의 고리 지오메트리로 만든다.
+ * 위/아래 면은 수직 오프셋으로 띄워 추녀선에서 틈이 생기지 않는다.
+ */
+function bandOf(faces: RoofPiece[], opts: BandOpts): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const push = (...vs: THREE.Vector3[]) => vs.forEach((v) => pos.push(v.x, v.y, v.z));
+  for (const f of faces) {
+    const R = f.roof;
+    let poly = clipY(f.poly, opts.y0, true);
+    poly = clipY(poly, opts.y1, false);
+    if (poly.length < 3) continue;
+    const span = Math.max(1e-4, opts.y1 - opts.y0);
+    const top = poly.map((v) => {
+      const t = THREE.MathUtils.clamp((v.y - opts.y0) / span, 0, 1);
+      const off = opts.topLow + (opts.topHigh - opts.topLow) * t;
+      return opts.coverTop ? R.cover(v, off) : R.base(v, off);
+    });
+    const bot = poly.map((v) => (opts.coverBottom ? R.cover(v, opts.bottom) : R.base(v, opts.bottom)));
+    for (let i = 1; i < top.length - 1; i++) push(top[0], top[i], top[i + 1]);
+    if (opts.withBottom) for (let i = 1; i < bot.length - 1; i++) push(bot[0], bot[i + 1], bot[i]);
+    for (let i = 0; i < top.length; i++) {
+      const j = (i + 1) % top.length;
+      push(bot[i], bot[j], top[j]);
+      push(bot[i], top[j], top[i]);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 면의 기준 평면에서 (x, z)의 높이 */
+function planeY(f: RoofFace, x: number, z: number): number {
+  const n = f.normal, o = f.origin;
+  return o.y - (n.x * (x - o.x) + n.z * (z - o.z)) / n.y;
+}
+
+type HP = [number, number, number]; // a·x + b·z + c > 0
+type Q = [number, number];
+
+function clipHP(poly: Q[], h: HP): Q[] {
+  const out: Q[] = [];
+  const f = (p: Q) => h[0] * p[0] + h[1] * p[1] + h[2];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const fa = f(a), fb = f(b);
+    if (fa >= 0) out.push(a);
+    if ((fa >= 0) !== (fb >= 0)) {
+      const t = fa / (fa - fb);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+const area2 = (p: Q[]) => {
+  let s = 0;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    s += a[0] * b[1] - a[1] * b[0];
+  }
+  return Math.abs(s) / 2;
+};
+
+/** 볼록 다각형 - 볼록 영역(반평면 교집합) → 볼록 조각들 */
+function subtractConvex(poly: Q[], hs: HP[]): Q[][] {
+  const out: Q[][] = [];
+  let rem = poly;
+  for (const h of hs) {
+    const outside = clipHP(rem, [-h[0], -h[1], -h[2]]);
+    if (outside.length >= 3 && area2(outside) > 1e-5) out.push(outside);
+    rem = clipHP(rem, h);
+    if (rem.length < 3 || area2(rem) < 1e-6) return out;
+  }
+  return out;
+}
+
+/**
+ * 여러 몸체 지붕의 묶음 (ㄱ자집: 몸채 + 날개채).
+ * 각 지붕면에서 다른 지붕 아래로 들어가는 부분을 잘라내 골(valley)에서 이음매 없이 맞물린다.
+ * 같은 높이로 겹치는 면은 앞 지붕이 이긴다.
+ */
+export class RoofSet {
+  readonly pieces: RoofPiece[] = [];
+
+  constructor(readonly roofs: Roof[], tol = 0.004) {
+    roofs.forEach((R, i) => {
+      for (const f of R.faces) {
+        let parts: Q[][] = [f.poly.map((p) => [p.x, p.z] as Q)];
+        roofs.forEach((S, j) => {
+          if (j === i) return;
+          const e = j < i ? -tol : tol;
+          const pf = planeCoef(f);
+          const hs: HP[] = S.faces.map((k) => {
+            const pk = planeCoef(k);
+            return [pk[0] - pf[0], pk[1] - pf[1], pk[2] - pf[2] - e];
+          });
+          hs.push(...rectHPs(S));
+          parts = parts.flatMap((p) => subtractConvex(p, hs));
+        });
+        for (const q of parts) {
+          const poly = q.map(([x, z]) => new THREE.Vector3(x, planeY(f, x, z), z));
+          const poly2 = poly.map((p) => {
+            const d = p.clone().sub(f.origin);
+            return [d.dot(f.lat), d.dot(f.up)] as [number, number];
+          });
+          this.pieces.push({ ...f, poly, poly2, roof: R });
+        }
+      }
+    });
+  }
+
+  /** 지붕 i의 기준면 위 점 p가 다른 지붕 아래에 묻히는가 */
+  hidden(i: number, p: THREE.Vector3, tol = 0.004): boolean {
+    return this.roofs.some((S, j) => j !== i && S.heightAt(p.x, p.z) > p.y + (j < i ? -tol : tol));
+  }
+
+  band(opts: BandOpts): THREE.BufferGeometry {
+    return bandOf(this.pieces, opts);
+  }
+}
+
+/** y = a·x + b·z + c */
+function planeCoef(f: RoofFace): HP {
+  const n = f.normal, o = f.origin;
+  return [-n.x / n.y, -n.z / n.y, o.y + (n.x * o.x + n.z * o.z) / n.y];
+}
+
+/** 지붕 처마 사각형 안쪽 반평면 4개 */
+function rectHPs(S: Roof): HP[] {
+  const out: HP[] = [];
+  for (const [lx, lz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    // 로컬 축 방향 (건물 좌표)
+    const o = S.toWorld(new THREE.Vector3(0, 0, 0));
+    const d = S.toWorld(new THREE.Vector3(lx, 0, lz)).sub(o);
+    const lim = lx ? S.ex : S.ez;
+    // 점 p: (p - o)·d < lim  →  -d.x·x - d.z·z + (lim + d·o) > 0
+    out.push([-d.x, -d.z, lim + d.x * o.x + d.z * o.z]);
+  }
+  return out;
 }
 
 /** 다각형을 y 평면으로 자르기 (keepAbove=true면 y >= c 쪽을 남김) */

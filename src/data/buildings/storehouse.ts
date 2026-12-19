@@ -17,6 +17,7 @@ const def: BuildingDef = {
     { id: 'roof',       work: 30, materials: { clay: 6, tile: 24 } },
   ],
   role: { type: 'storage', capacity: 200 },
+  maru: { type: 'toet' },
   visual: {
     roof: 'matbae',
     pillarHeight: 2.6,

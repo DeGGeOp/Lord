@@ -1,0 +1,652 @@
+import { mulberry32 } from '../core/rng';
+import {
+  resolveMaru, resolveSpec, resolveVariant,
+  type BayKind, type BuildingDef, type MaruSpec, type PropDef, type PropKind, type ResolvedSpec, type VariantDef,
+} from '../data/buildings/types';
+
+/**
+ * 건물 평면 계산기 (렌더와 무관한 순수 계산).
+ *
+ * 평면 정의(직사각형 / ㄱ자 / 트인 칸 / 칸별 폭 / 개방 칸)와 마루·소품 데이터를 받아
+ * 칸 격자, 외곽선, 기둥 자리, 벽면(창호 종류 포함), 마루 영역, 기단 다각형, 점유 영역을 계산한다.
+ * 3D 생성기, 점유 판정, 선택 표시가 모두 이 결과 하나를 쓴다. 특정 변형 전용 좌표는 없다.
+ *
+ * 좌표: 건물 로컬, 원점 = 몸채 중심, +Z = 정면, +X = 오른쪽.
+ */
+
+export type P2 = [number, number];
+export interface Rect { x0: number; x1: number; z0: number; z1: number }
+
+/** 지붕 하나가 덮는 몸체 (몸채, 날개채) */
+export interface Mass {
+  /** 기둥 중심선 기준 사각형 */
+  rect: Rect;
+  /** 용마루 방향 */
+  axis: 'x' | 'z';
+  /** 용마루 방향으로 놓인 칸 경계선 (절대 좌표, 양 끝 포함) */
+  lines: number[];
+  /** 가로지르는 방향 칸 경계선 (절대 좌표, 양 끝 포함) */
+  spanLines: number[];
+}
+
+export interface Facade {
+  name: string;
+  /** a → b 방향으로 칸 번호가 0, 1, 2 … */
+  a: P2;
+  b: P2;
+  /** 바깥쪽 (내부 칸막이는 대청·통로 쪽) */
+  n: P2;
+  /** a에서 잰 칸 경계 거리 (0과 전체 길이 포함) */
+  cuts: number[];
+  kinds: BayKind[];
+  interior: boolean;
+}
+
+export interface MaruZone {
+  kind: 'toet' | 'daecheong' | 'jjok';
+  rect: Rect;
+  /** 마루널이 놓이는 긴 방향 */
+  along: 'x' | 'z';
+  /** 바깥 방향 (툇마루·쪽마루) */
+  n?: P2;
+  /** 댓돌 자리 */
+  step?: P2;
+}
+
+export interface PlacedProp {
+  def: PropDef;
+  x: number;
+  z: number;
+  /** 라디안 */
+  rot: number;
+  rect: Rect;
+}
+
+export interface Layout {
+  variant: VariantDef;
+  /** 처마 깊이 등 마루에 맞춰 보정된 외형 값 */
+  spec: ResolvedSpec;
+  maruSpec: MaruSpec;
+  masses: Mass[];
+  /** 기둥 중심선 외곽 (정면 변이 +X로 진행하는 방향, 실내가 오른쪽) */
+  outline: P2[];
+  pillars: P2[];
+  facades: Facade[];
+  /** 칸 (open = 앞뒤로 트인 칸) */
+  cells: (Rect & { open: boolean })[];
+  foundation: P2[];
+  foundationRects: Rect[];
+  maru: MaruZone[];
+  /** 기단 윗면에서 마루 윗면까지 */
+  maruHeight: number;
+  props: PlacedProp[];
+  /** 점유 영역 (겹치지 않는 사각형들) */
+  occupancy: Rect[];
+  /** 비워 둘 출입 통로 */
+  clearance: Rect[];
+  /** 점유 영역의 외접 사각형 */
+  site: Rect;
+  entrance: { p: P2; n: P2; width: number };
+  chimney?: P2;
+  center: P2;
+  /** 시드에 따른 작은 차이 */
+  vary: { straw: number; rope: number; clay: number; tint: number };
+}
+
+const EPS = 1e-6;
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-4;
+const cum = (start: number, widths: number[]) => {
+  const out = [start];
+  for (const w of widths) out.push(out[out.length - 1] + w);
+  return out;
+};
+const sum = (a: number[]) => a.reduce((s, v) => s + v, 0);
+const fill = (n: number, v: number, given?: number[]) =>
+  given && given.length === n ? [...given] : Array.from({ length: n }, () => v);
+
+/* ───────────────────────── 기하 도구 ───────────────────────── */
+
+/** 칸 집합의 외곽선. 미세 격자로 쪼개 경계를 따라가므로 칸 크기가 달라도 맞는다. */
+function traceOutline(cells: Rect[]): P2[] {
+  const xs = [...new Set(cells.flatMap((c) => [c.x0, c.x1]).map((v) => +v.toFixed(5)))].sort((a, b) => a - b);
+  const zs = [...new Set(cells.flatMap((c) => [c.z0, c.z1]).map((v) => +v.toFixed(5)))].sort((a, b) => a - b);
+  const nx = xs.length - 1, nz = zs.length - 1;
+  const cov = (i: number, j: number) => {
+    if (i < 0 || j < 0 || i >= nx || j >= nz) return false;
+    const cx = (xs[i] + xs[i + 1]) / 2, cz = (zs[j] + zs[j + 1]) / 2;
+    return cells.some((c) => cx > c.x0 && cx < c.x1 && cz > c.z0 && cz < c.z1);
+  };
+  // 수학 좌표계 반시계 (실내가 왼쪽)로 경계 변 수집
+  const next = new Map<string, P2>();
+  const key = (p: P2) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
+  const edge = (a: P2, b: P2) => next.set(key(a), b);
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    if (!cov(i, j)) continue;
+    const x0 = xs[i], x1 = xs[i + 1], z0 = zs[j], z1 = zs[j + 1];
+    if (!cov(i, j - 1)) edge([x0, z0], [x1, z0]);
+    if (!cov(i + 1, j)) edge([x1, z0], [x1, z1]);
+    if (!cov(i, j + 1)) edge([x1, z1], [x0, z1]);
+    if (!cov(i - 1, j)) edge([x0, z1], [x0, z0]);
+  }
+  const startKey = next.keys().next().value as string;
+  const [sx, sz] = startKey.split(',').map(Number);
+  const loop: P2[] = [[sx, sz]];
+  let cur: P2 = next.get(startKey)!;
+  let guard = 0;
+  while (key(cur) !== startKey && guard++ < 10000) {
+    loop.push(cur);
+    cur = next.get(key(cur))!;
+  }
+  // 일직선 위 꼭짓점 제거
+  const simp = loop.filter((p, i) => {
+    const a = loop[(i + loop.length - 1) % loop.length], b = loop[(i + 1) % loop.length];
+    return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > EPS;
+  });
+  // 정면 변이 +X로 진행하는 방향(실내가 오른쪽)으로 뒤집는다
+  return simp.reverse();
+}
+
+const dir = (a: P2, b: P2): P2 => {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+};
+/** 외곽선 변의 바깥 방향 (실내가 오른쪽인 진행 기준) */
+export const outward = (a: P2, b: P2): P2 => {
+  const t = dir(a, b);
+  return [-t[1], t[0]];
+};
+
+/** 변마다 다른 거리로 바깥으로 민 직교 다각형 */
+export function offsetPolygon(poly: P2[], margin: (edge: number) => number): P2[] {
+  const n = poly.length;
+  return poly.map((v, i) => {
+    const ip = (i + n - 1) % n;
+    const np = outward(poly[ip], poly[i]), ni = outward(poly[i], poly[(i + 1) % n]);
+    const mp = margin(ip), mi = margin(i);
+    return [v[0] + np[0] * mp + ni[0] * mi, v[1] + np[1] * mp + ni[1] * mi] as P2;
+  });
+}
+
+/** 꼭짓점이 볼록한가 (실내가 오른쪽인 진행 기준) */
+export function isConvex(poly: P2[], i: number): boolean {
+  const n = poly.length;
+  const a = dir(poly[(i + n - 1) % n], poly[i]), b = dir(poly[i], poly[(i + 1) % n]);
+  return a[0] * b[1] - a[1] * b[0] < 0;
+}
+
+/** 직교 다각형 → 겹치지 않는 사각형들 */
+export function polygonToRects(poly: P2[]): Rect[] {
+  const xs = [...new Set(poly.map((p) => +p[0].toFixed(5)))].sort((a, b) => a - b);
+  const slabs: { x0: number; x1: number; iv: [number, number][] }[] = [];
+  for (let k = 0; k < xs.length - 1; k++) {
+    const xm = (xs[k] + xs[k + 1]) / 2;
+    const zs: number[] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      if (!near(a[1], b[1])) continue;
+      if (xm > Math.min(a[0], b[0]) && xm < Math.max(a[0], b[0])) zs.push(a[1]);
+    }
+    zs.sort((a, b) => a - b);
+    const iv: [number, number][] = [];
+    for (let i = 0; i + 1 < zs.length; i += 2) iv.push([zs[i], zs[i + 1]]);
+    slabs.push({ x0: xs[k], x1: xs[k + 1], iv });
+  }
+  return mergeSlabs(slabs);
+}
+
+/** 사각형 합집합 → 겹치지 않는 사각형들 */
+export function unionRects(rects: Rect[]): Rect[] {
+  const xs = [...new Set(rects.flatMap((r) => [r.x0, r.x1]).map((v) => +v.toFixed(5)))].sort((a, b) => a - b);
+  const slabs: { x0: number; x1: number; iv: [number, number][] }[] = [];
+  for (let k = 0; k < xs.length - 1; k++) {
+    const xm = (xs[k] + xs[k + 1]) / 2;
+    const ivs = rects.filter((r) => r.x0 < xm && r.x1 > xm).map((r) => [r.z0, r.z1] as [number, number]).sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const v of ivs) {
+      const last = merged[merged.length - 1];
+      if (last && v[0] <= last[1] + EPS) last[1] = Math.max(last[1], v[1]);
+      else merged.push([v[0], v[1]]);
+    }
+    slabs.push({ x0: xs[k], x1: xs[k + 1], iv: merged });
+  }
+  return mergeSlabs(slabs);
+}
+
+function mergeSlabs(slabs: { x0: number; x1: number; iv: [number, number][] }[]): Rect[] {
+  const out: Rect[] = [];
+  let open: Rect[] = [];
+  let prevIv = '';
+  for (const s of slabs) {
+    const sig = s.iv.map((v) => `${v[0].toFixed(4)}:${v[1].toFixed(4)}`).join('|');
+    if (sig === prevIv && open.length) {
+      open.forEach((r) => (r.x1 = s.x1));
+    } else {
+      out.push(...open);
+      open = s.iv.map((v) => ({ x0: s.x0, x1: s.x1, z0: v[0], z1: v[1] }));
+      prevIv = sig;
+    }
+  }
+  out.push(...open);
+  return out;
+}
+
+export const rectsOverlap = (a: Rect, b: Rect, pad = 0) =>
+  a.x0 < b.x1 + pad && a.x1 > b.x0 - pad && a.z0 < b.z1 + pad && a.z1 > b.z0 - pad;
+
+const bbox = (rects: Rect[]): Rect => ({
+  x0: Math.min(...rects.map((r) => r.x0)), x1: Math.max(...rects.map((r) => r.x1)),
+  z0: Math.min(...rects.map((r) => r.z0)), z1: Math.max(...rects.map((r) => r.z1)),
+});
+
+const onSegment = (p: P2, a: P2, b: P2) => {
+  const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  if (Math.abs(cross) > 1e-4) return false;
+  const dot = (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]);
+  const len2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2;
+  return dot >= -1e-4 && dot <= len2 + 1e-4;
+};
+
+/* ───────────────────────── 소품 크기 ───────────────────────── */
+
+const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number]> = {
+  logCrib: (p) => [p.len ?? 2.2, p.len ?? 2.2],
+  woodpile: (p) => [p.len ?? 2, p.depth ?? 0.55],
+  choppingBlock: () => [1, 1],
+  chest: (p) => [p.w ?? 0.9, p.d ?? 0.55],
+  logPile: (p) => [p.len ?? 2.4, 1.3],
+  rockPile: (p) => [(p.r ?? 1.2) * 2, (p.r ?? 1.2) * 2],
+  workbench: (p) => [p.w ?? 1.5, p.d ?? 0.7],
+  splitStone: () => [1.3, 0.9],
+  jige: () => [0.9, 0.9],
+  canopy: (p) => [(p.w ?? 3) + 0.6, (p.d ?? 2.2) + 0.6],
+  flagPole: () => [0.7, 0.7],
+  paving: (p) => [p.w ?? 6, p.d ?? 4],
+};
+
+export function propSize(def: PropDef): [number, number] {
+  return PROP_SIZE[def.kind](def.params ?? {});
+}
+
+/* ───────────────────────── 평면 계산 ───────────────────────── */
+
+const cache = new Map<string, Layout>();
+
+export function getLayout(def: BuildingDef, variantId: string | undefined, seed: number): Layout {
+  const variant = resolveVariant(def, variantId);
+  const key = `${def.id}|${variant.id}|${seed}`;
+  let l = cache.get(key);
+  if (!l) {
+    l = computeLayout(def, variant, seed);
+    if (cache.size > 400) cache.clear();
+    cache.set(key, l);
+  }
+  return l;
+}
+
+function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Layout {
+  const base = resolveSpec(def);
+  const spec: ResolvedSpec = { ...base, walls: { ...base.walls }, palette: { ...base.palette } };
+  const rand = mulberry32((seed >>> 0) * 2654435761 + 17);
+  const straw = spec.roof === 'choga';
+  const [bw, bd] = spec.bay;
+  const plan = variant.plan;
+  const pr = spec.pillarRadius;
+
+  /* 1. 몸체와 칸 */
+  const masses: Mass[] = [];
+  const cells: (Rect & { open: boolean })[] = [];
+  let sx = 1;
+  let xr = 0;          // ㄱ자: 안쪽 모서리 x
+  let mainFrontZ = 0;
+  if (plan.shape === 'rect') {
+    const fw = fill(plan.front, bw, spec.bayWidths.front);
+    const sw = fill(plan.side, bd, spec.bayWidths.side);
+    const W = sum(fw), D = sum(sw);
+    const lines = cum(-W / 2, fw), spanLines = cum(-D / 2, sw);
+    masses.push({ rect: { x0: -W / 2, x1: W / 2, z0: -D / 2, z1: D / 2 }, axis: 'x', lines, spanLines });
+    for (let i = 0; i < plan.front; i++) for (let j = 0; j < plan.side; j++) {
+      cells.push({ x0: lines[i], x1: lines[i + 1], z0: spanLines[j], z1: spanLines[j + 1], open: plan.openBay === i });
+    }
+    mainFrontZ = D / 2;
+  } else {
+    sx = plan.wingSide === 'left' ? -1 : 1;
+    const [mf, ms] = plan.main;
+    const [wf, ws] = plan.wing;
+    const spanW = ws * bd;                       // 날개채 너비 = 모서리 칸 너비 (기둥 공유)
+    const sw = fill(ms, bd, spec.bayWidths.side);
+    const D = sum(sw);
+    const fwRight = [...fill(mf - 1, bw), spanW];
+    const fw = sx > 0 ? fwRight : [...fwRight].reverse();
+    const W = sum(fw);
+    const lines = cum(-W / 2, fw), spanLines = cum(-D / 2, sw);
+    masses.push({ rect: { x0: -W / 2, x1: W / 2, z0: -D / 2, z1: D / 2 }, axis: 'x', lines, spanLines });
+    for (let i = 0; i < mf; i++) for (let j = 0; j < ms; j++) {
+      cells.push({ x0: lines[i], x1: lines[i + 1], z0: spanLines[j], z1: spanLines[j + 1], open: false });
+    }
+    // 날개채: 몸채 뒤 기둥선부터 앞으로 뻗는다 (모서리 칸을 함께 덮어 지붕이 둥글게 만난다)
+    xr = sx > 0 ? W / 2 - spanW : -W / 2 + spanW;
+    const wx0 = Math.min(xr, sx * W / 2), wx1 = Math.max(xr, sx * W / 2);
+    const wingLen = wf * bw;
+    const wLines = [...spanLines, ...cum(D / 2, fill(wf, bw)).slice(1)];
+    const wSpan = cum(wx0, fill(ws, bd));
+    masses.push({ rect: { x0: wx0, x1: wx1, z0: -D / 2, z1: D / 2 + wingLen }, axis: 'z', lines: wLines, spanLines: wSpan });
+    for (let i = 0; i < wf; i++) for (let j = 0; j < ws; j++) {
+      cells.push({ x0: wSpan[j], x1: wSpan[j + 1], z0: D / 2 + i * bw, z1: D / 2 + (i + 1) * bw, open: false });
+    }
+    mainFrontZ = D / 2;
+  }
+
+  /* 2. 외곽선과 기둥 */
+  const outline = traceOutline(cells);
+  const corners: P2[] = [];
+  for (const c of cells) corners.push([c.x0, c.z0], [c.x1, c.z0], [c.x0, c.z1], [c.x1, c.z1]);
+  const pillars: P2[] = [];
+  for (const p of corners) {
+    if (pillars.some((q) => near(q[0], p[0]) && near(q[1], p[1]))) continue;
+    const onOutline = outline.some((a, i) => onSegment(p, a, outline[(i + 1) % outline.length]));
+    if (onOutline) pillars.push(p);
+  }
+  const ob = bbox(cells);
+  const center: P2 = [(ob.x0 + ob.x1) / 2, (ob.z0 + ob.z1) / 2];
+
+  /* 3. 벽면 */
+  const wallsData = (name: string): BayKind[] | undefined =>
+    variant.walls?.[name] ?? (spec.walls as Record<string, BayKind[] | undefined>)[name];
+  const facades: Facade[] = [];
+  outline.forEach((a, i) => {
+    const b = outline[(i + 1) % outline.length];
+    const n = outward(a, b);
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const t = dir(a, b);
+    const cuts = pillars
+      .filter((p) => onSegment(p, a, b))
+      .map((p) => (p[0] - a[0]) * t[0] + (p[1] - a[1]) * t[1])
+      .sort((u, v) => u - v);
+    if (!near(cuts[0], 0)) cuts.unshift(0);
+    if (!near(cuts[cuts.length - 1], len)) cuts.push(len);
+    let name: string;
+    if (plan.shape === 'rect') {
+      name = n[1] > 0.5 ? 'front' : n[1] < -0.5 ? 'back' : n[0] > 0.5 ? 'right' : 'left';
+    } else {
+      if (n[1] > 0.5) name = near(a[1], mainFrontZ) ? 'front' : 'wingFront';
+      else if (n[1] < -0.5) name = 'back';
+      else if (Math.sign(n[0]) === sx) name = 'outer';
+      else name = near(a[0], xr) ? 'wingInner' : 'end';
+    }
+    const bays = cuts.length - 1;
+    let data = wallsData(name);
+    if (data && sx < 0) data = [...data].reverse();
+    const kinds: BayKind[] = Array.from({ length: bays }, (_, k) => data?.[k] ?? defaultKind(name, k, bays));
+    // 트인 칸 (가운데 트인 집): 앞뒤 벽이 없다
+    for (let k = 0; k < bays; k++) {
+      const m = (cuts[k] + cuts[k + 1]) / 2;
+      const p: P2 = [a[0] + t[0] * m - n[0] * 0.1, a[1] + t[1] * m - n[1] * 0.1];
+      const cell = cells.find((c) => p[0] > c.x0 && p[0] < c.x1 && p[1] > c.z0 && p[1] < c.z1);
+      if (cell?.open) kinds[k] = 'open';
+    }
+    // 개방 칸 (관아 어칸)
+    if (name === 'front' && spec.openBays) {
+      for (const k of spec.openBays.front) if (k < bays) kinds[k] = spec.openBays.style === 'liftedDoors' ? 'lifted' : 'open';
+    }
+    facades.push({ name, a, b, n, cuts, kinds, interior: false });
+  });
+
+  const main = masses[0];
+  // 통로 칸 양옆의 칸막이벽
+  for (const c of cells.filter((c) => c.open)) {
+    let side = 0;
+    for (const x of [c.x0, c.x1]) {
+      const other = cells.some((o) => !o.open && (near(o.x1, x) || near(o.x0, x)) && o.z0 < c.z1 && o.z1 > c.z0);
+      if (!other) continue;
+      const nIn: P2 = [x === c.x0 ? 1 : -1, 0];
+      const data = wallsData(side === 0 ? 'passageL' : 'passageR');
+      facades.push({
+        name: side === 0 ? 'passageL' : 'passageR', a: [x, c.z1], b: [x, c.z0], n: nIn,
+        cuts: [0, c.z1 - c.z0], kinds: [data?.[0] ?? (side === 0 ? 'door' : 'wall')], interior: true,
+      });
+      side++;
+    }
+  }
+
+  /* 4. 마루 */
+  const maruSpec = resolveMaru(def, variant);
+  const maruHeight = maruSpec.height ?? 0.45;
+  const gap = pr + 0.06;
+  const maru: MaruZone[] = [];
+  const marginOf = new Map<string, number>();
+  const frontFacade = facades.find((f) => f.name === 'front');
+
+  const addEdgeZone = (f: Facade, k0: number, k1: number, depth: number, kind: 'toet' | 'jjok') => {
+    const t = dir(f.a, f.b);
+    let u0 = f.cuts[k0] + (k0 === 0 ? -0.05 : 0), u1 = f.cuts[k1 + 1] + (k1 === f.cuts.length - 2 ? 0.05 : 0);
+    // 시드에 따른 길이 차이
+    u0 += rand() * 0.22;
+    u1 -= rand() * 0.22;
+    const p0: P2 = [f.a[0] + t[0] * u0 + f.n[0] * gap, f.a[1] + t[1] * u0 + f.n[1] * gap];
+    const p1: P2 = [f.a[0] + t[0] * u1 + f.n[0] * (gap + depth), f.a[1] + t[1] * u1 + f.n[1] * (gap + depth)];
+    let rect: Rect = { x0: Math.min(p0[0], p1[0]), x1: Math.max(p0[0], p1[0]), z0: Math.min(p0[1], p1[1]), z1: Math.max(p0[1], p1[1]) };
+    const along: 'x' | 'z' = Math.abs(t[0]) > 0.5 ? 'x' : 'z';
+    // 다른 마루와 겹치면 (ㄱ자 안쪽 모서리) 긴 방향으로 잘라내되, 많이 남는 쪽을 남긴다
+    for (const z of maru) {
+      if (!rectsOverlap(rect, z.rect, -1e-3)) continue;
+      if (along === 'x') {
+        const left = Math.min(rect.x1, z.rect.x0) - rect.x0, right = rect.x1 - Math.max(rect.x0, z.rect.x1);
+        rect = left >= right ? { ...rect, x1: rect.x0 + left } : { ...rect, x0: rect.x1 - right };
+      } else {
+        const lo = Math.min(rect.z1, z.rect.z0) - rect.z0, hi = rect.z1 - Math.max(rect.z0, z.rect.z1);
+        rect = lo >= hi ? { ...rect, z1: rect.z0 + lo } : { ...rect, z0: rect.z1 - hi };
+      }
+    }
+    if ((along === 'x' ? rect.x1 - rect.x0 : rect.z1 - rect.z0) < 0.8) return;
+    // 댓돌: 문 칸 앞, 없으면 가운데
+    let su = (u0 + u1) / 2;
+    for (let k = k0; k <= k1; k++) {
+      if (['door', 'lifted', 'tallDoor'].includes(f.kinds[k])) { su = (f.cuts[k] + f.cuts[k + 1]) / 2; break; }
+    }
+    const sd = gap + depth + 0.32;
+    const step: P2 = [f.a[0] + t[0] * su + f.n[0] * sd, f.a[1] + t[1] * su + f.n[1] * sd];
+    maru.push({ kind, rect, along, n: f.n, step });
+    marginOf.set(f.name, Math.max(marginOf.get(f.name) ?? 0, gap + depth + 0.62));
+  };
+
+  const edgeRuns = (f: Facade, wanted: number[] | undefined, vary: boolean): [number, number][] => {
+    const bays = f.kinds.length;
+    let sel = (wanted ?? Array.from({ length: bays }, (_, k) => k)).filter((k) => k < bays && f.kinds[k] !== 'open');
+    if (vary && sel.length >= 2 && rand() < 0.3) {
+      // 시드에 따라 한쪽 끝 칸을 덜거나 더한다
+      const grow = wanted && rand() < 0.5;
+      if (grow) {
+        const cand = [Math.min(...sel) - 1, Math.max(...sel) + 1].filter((k) => k >= 0 && k < bays && f.kinds[k] !== 'open');
+        if (cand.length) sel.push(cand[Math.floor(rand() * cand.length)]);
+      } else if (sel.length >= 3 || !wanted) {
+        sel = rand() < 0.5 ? sel.slice(1) : sel.slice(0, -1);
+      }
+    }
+    sel = [...new Set(sel)].sort((a, b) => a - b);
+    const runs: [number, number][] = [];
+    for (const k of sel) {
+      const last = runs[runs.length - 1];
+      if (last && last[1] === k - 1) last[1] = k;
+      else runs.push([k, k]);
+    }
+    return runs;
+  };
+
+  if (maruSpec.type === 'daecheong') {
+    const nb = main.lines.length - 1;
+    const bays = maruSpec.bays ?? (nb >= 5 ? [1, 2, 3].map((k) => k + Math.floor((nb - 5) / 2)) : [Math.floor(nb / 2)]);
+    const b0 = Math.min(...bays), b1 = Math.max(...bays);
+    const r = main.rect;
+    const rect: Rect = { x0: main.lines[b0] + 0.09, x1: main.lines[b1 + 1] - 0.09, z0: r.z0 + 0.09, z1: r.z1 - 0.09 };
+    maru.push({ kind: 'daecheong', rect, along: rect.x1 - rect.x0 >= rect.z1 - rect.z0 ? 'x' : 'z' });
+    // 대청 양옆 칸막이 (분합문)
+    for (const [x, nx] of [[main.lines[b0], 1], [main.lines[b1 + 1], -1]] as const) {
+      if (near(x, r.x0) || near(x, r.x1)) continue;
+      const cuts = main.spanLines.map((z) => z - r.z0);
+      facades.push({
+        name: 'daecheongSide', a: [x, r.z0], b: [x, r.z1], n: [nx, 0], cuts,
+        kinds: cuts.slice(1).map(() => 'tallDoor' as BayKind), interior: true,
+      });
+    }
+    if (maruSpec.toet && frontFacade) {
+      for (const [k0, k1] of edgeRuns(frontFacade, undefined, false)) addEdgeZone(frontFacade, k0, k1, maruSpec.depth ?? 0.95, 'toet');
+    }
+  } else if (maruSpec.type === 'toet' || maruSpec.type === 'jjok') {
+    const sides = maruSpec.sides ?? (plan.shape === 'L' ? ['front', 'wingInner'] : ['front']);
+    const depth = maruSpec.depth ?? (maruSpec.type === 'jjok' ? 0.6 : straw ? 0.78 : 0.95);
+    sides.forEach((name, si) => {
+      const f = facades.find((x) => x.name === name && !x.interior);
+      if (!f) return;
+      const wanted = si === 0 ? maruSpec.bays?.map((k) => (sx < 0 ? f.kinds.length - 1 - k : k)) : undefined;
+      const want = maruSpec.type === 'jjok' && !wanted ? [Math.floor(f.kinds.length / 2)] : wanted;
+      for (const [k0, k1] of edgeRuns(f, want, maruSpec.type === 'toet')) addEdgeZone(f, k0, k1, depth, maruSpec.type as 'toet' | 'jjok');
+    });
+  }
+
+  /* 5. 처마: 마루가 처마 안에 들도록 */
+  const maxEdgeDepth = Math.max(0, ...maru.filter((z) => z.kind !== 'daecheong').map((z) => {
+    const d = z.along === 'x' ? z.rect.z1 - z.rect.z0 : z.rect.x1 - z.rect.x0;
+    return d + gap;
+  }));
+  if (maxEdgeDepth > 0) spec.overhang = Math.max(spec.overhang, maxEdgeDepth + 0.32);
+  const ov = spec.overhang;
+
+  /* 6. 기단 */
+  const fm = spec.foundation.margin;
+  const edgeMargin = (i: number) => {
+    const a = outline[i], b = outline[(i + 1) % outline.length];
+    const f = facades.find((x) => !x.interior && x.a === a && x.b === b);
+    return Math.max(fm, f ? marginOf.get(f.name) ?? 0 : 0);
+  };
+  const foundation = offsetPolygon(outline, edgeMargin);
+  const foundationRects = polygonToRects(foundation);
+  const fb = bbox(foundationRects);
+
+  /* 7. 소품 */
+  const props: PlacedProp[] = (def.props ?? []).map((p) => {
+    const from = p.from ?? 'center';
+    const ox = from === 'left' ? fb.x0 : from === 'right' ? fb.x1 : 0;
+    const oz = from === 'front' ? fb.z1 : from === 'back' ? fb.z0 : 0;
+    const x = ox + p.x, z = oz + p.z;
+    const rot = ((p.rot ?? 0) * Math.PI) / 180;
+    const [w, d] = propSize(p);
+    const c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
+    const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
+    return { def: p, x, z, rot, rect: { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd } };
+  });
+
+  /* 8. 출입구 */
+  const entName = def.entrance ?? 'front';
+  const ef = facades.find((f) => f.name === entName && !f.interior) ?? frontFacade ?? facades[0];
+  let ek = -1, best = Infinity;
+  const mid = ef.cuts[ef.cuts.length - 1] / 2;
+  ef.kinds.forEach((k, i) => {
+    if (!['lifted', 'open', 'door', 'tallDoor'].includes(k)) return;
+    const d = Math.abs((ef.cuts[i] + ef.cuts[i + 1]) / 2 - mid);
+    if (d < best) { best = d; ek = i; }
+  });
+  if (ek < 0) ek = Math.floor(ef.kinds.length / 2);
+  const et = dir(ef.a, ef.b);
+  const eu = (ef.cuts[ek] + ef.cuts[ek + 1]) / 2;
+  const entrance = {
+    p: [ef.a[0] + et[0] * eu, ef.a[1] + et[1] * eu] as P2,
+    n: ef.n,
+    width: ef.cuts[ek + 1] - ef.cuts[ek],
+  };
+
+  /* 9. 굴뚝 */
+  let chimney: P2 | undefined;
+  if (spec.chimney) {
+    const back = outline.filter((p) => near(p[1], ob.z0)).map((p) => p[0]);
+    const xEnd = sx > 0 ? Math.min(...back) + 0.55 : Math.max(...back) - 0.55;
+    chimney = [xEnd, fb.z0 - 0.5];
+  }
+
+  /* 10. 점유 영역 */
+  const occ: Rect[] = [
+    ...polygonToRects(offsetPolygon(outline, () => ov + 0.3)),
+    ...foundationRects.map((r) => ({ x0: r.x0 - 0.3, x1: r.x1 + 0.3, z0: r.z0 - 0.3, z1: r.z1 + 0.3 })),
+    ...props.map((p) => p.rect),
+  ];
+  if (chimney) occ.push({ x0: chimney[0] - 0.5, x1: chimney[0] + 0.5, z0: chimney[1] - 0.5, z1: chimney[1] + 0.5 });
+  if (spec.steps) {
+    const courses = Math.max(2, Math.round(spec.foundation.height / 0.24));
+    const sw = Math.max(2.2, entrance.width);
+    const e = entrance;
+    const edge = e.n[1] > 0.5 ? fb.z1 : e.n[1] < -0.5 ? fb.z0 : e.n[0] > 0 ? fb.x1 : fb.x0;
+    const len = courses * 0.34 + 0.2;
+    if (Math.abs(e.n[1]) > 0.5) occ.push({ x0: e.p[0] - sw / 2 - 0.2, x1: e.p[0] + sw / 2 + 0.2, z0: Math.min(edge, edge + e.n[1] * len), z1: Math.max(edge, edge + e.n[1] * len) });
+  }
+  const occupancy = unionRects(occ);
+  const site = bbox(occupancy);
+
+  // 출입 통로: 출입구 앞 점유 경계 밖으로 2.4m
+  const e = entrance;
+  const reach = e.n[1] > 0.5 ? site.z1 : e.n[1] < -0.5 ? site.z0 : e.n[0] > 0 ? site.x1 : site.x0;
+  const cw = 1.3;
+  const clearance: Rect[] = [Math.abs(e.n[1]) > 0.5
+    ? { x0: e.p[0] - cw, x1: e.p[0] + cw, z0: Math.min(reach, reach + e.n[1] * 2.4), z1: Math.max(reach, reach + e.n[1] * 2.4) }
+    : { z0: e.p[1] - cw, z1: e.p[1] + cw, x0: Math.min(reach, reach + e.n[0] * 2.4), x1: Math.max(reach, reach + e.n[0] * 2.4) }];
+  // 출입구 바로 앞 기단 밖 ~ 점유 경계 사이에 소품이 있으면 개발 중 경고
+  const lane: Rect = Math.abs(e.n[1]) > 0.5
+    ? { x0: e.p[0] - 0.7, x1: e.p[0] + 0.7, z0: Math.min(e.p[1], reach), z1: Math.max(e.p[1], reach) }
+    : { z0: e.p[1] - 0.7, z1: e.p[1] + 0.7, x0: Math.min(e.p[0], reach), x1: Math.max(e.p[0], reach) };
+  for (const p of props) {
+    if (p.def.kind !== 'paving' && rectsOverlap(p.rect, lane)) console.warn(`[layout] ${def.id}: 소품 ${p.def.kind}이(가) 출입구를 막습니다`);
+  }
+
+  const vary = {
+    straw: 0.88 + rand() * 0.27,
+    rope: 0.82 + rand() * 0.33,
+    clay: rand(),
+    tint: 0.94 + rand() * 0.1,
+  };
+
+  return {
+    variant, spec, maruSpec, masses, outline, pillars, facades, cells, foundation, foundationRects,
+    maru, maruHeight, props, occupancy, clearance, site, entrance, chimney, center, vary,
+  };
+}
+
+function defaultKind(name: string, k: number, bays: number): BayKind {
+  switch (name) {
+    case 'front': return k === Math.floor(bays / 2) ? 'door' : 'window';
+    case 'wingInner': return k === 0 ? 'door' : 'window';
+    case 'wingFront': return 'window';
+    case 'outer': return k % 2 === 1 ? 'window' : 'wall';
+    default: return 'wall';
+  }
+}
+
+/** 사각형 합집합의 경계 선분들 (선택 표시용) */
+export function boundarySegments(rects: Rect[]): [P2, P2][] {
+  const xs = [...new Set(rects.flatMap((c) => [c.x0, c.x1]).map((v) => +v.toFixed(4)))].sort((a, b) => a - b);
+  const zs = [...new Set(rects.flatMap((c) => [c.z0, c.z1]).map((v) => +v.toFixed(4)))].sort((a, b) => a - b);
+  const cov = (i: number, j: number) => {
+    if (i < 0 || j < 0 || i >= xs.length - 1 || j >= zs.length - 1) return false;
+    const cx = (xs[i] + xs[i + 1]) / 2, cz = (zs[j] + zs[j + 1]) / 2;
+    return rects.some((c) => cx > c.x0 && cx < c.x1 && cz > c.z0 && cz < c.z1);
+  };
+  const out: [P2, P2][] = [];
+  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < zs.length - 1; j++) {
+    if (!cov(i, j)) continue;
+    if (!cov(i, j - 1)) out.push([[xs[i], zs[j]], [xs[i + 1], zs[j]]]);
+    if (!cov(i, j + 1)) out.push([[xs[i], zs[j + 1]], [xs[i + 1], zs[j + 1]]]);
+    if (!cov(i - 1, j)) out.push([[xs[i], zs[j]], [xs[i], zs[j + 1]]]);
+    if (!cov(i + 1, j)) out.push([[xs[i + 1], zs[j]], [xs[i + 1], zs[j + 1]]]);
+  }
+  return out;
+}
+
+/** 건물 로컬 → 월드 (rot: 90도 단위) */
+export function localToWorld(x: number, z: number, bx: number, bz: number, rot: number): P2 {
+  const a = (rot * Math.PI) / 2;
+  const c = Math.cos(a), s = Math.sin(a);
+  return [bx + x * c + z * s, bz - x * s + z * c];
+}
+
+/** 로컬 사각형 → 월드 사각형 (90도 단위 회전이라 축 정렬 유지) */
+export function rectToWorld(r: Rect, bx: number, bz: number, rot: number): Rect {
+  const a = localToWorld(r.x0, r.z0, bx, bz, rot), b = localToWorld(r.x1, r.z1, bx, bz, rot);
+  return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) };
+}

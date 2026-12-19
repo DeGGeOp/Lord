@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingDef, MatKey } from '../data/buildings/types';
-import { resolveSpec } from '../data/buildings/types';
 import type { ResourceId } from '../data/resources';
 import { STAGES, type StageId } from '../data/stages';
 import { primitives } from './hanok/geometry';
@@ -14,6 +13,8 @@ interface Batch {
   fade: THREE.InstancedBufferAttribute;
   color: number;
   geomKey: string;
+  /** 재고 연동 부재 묶음 (병합하지 않고 남긴다) */
+  stock: boolean;
 }
 
 interface PartRT {
@@ -51,12 +52,15 @@ export class BuildingVisual {
   private baked: THREE.Group | null = null;
   private bakeTimer = 0;
   private piles: MaterialPiles;
+  /** 자원별 재고 연동 부재 수 */
+  private stockCount = new Map<ResourceId, number>();
+  private stockFrac = new Map<ResourceId, number>();
   /** 상량(종도리) 부재가 올라가는 순간 호출 */
   onSangryang: (() => void) | null = null;
 
   constructor(readonly def: BuildingDef, readonly model: HanokModel) {
     this.stageIds = [...def.stages.map((s) => s.id as StageId), 'complete'];
-    const palette = resolveSpec(def).palette;
+    const palette = model.palette;
     const prims = primitives();
     const canon = (id: StageId) => STAGES.findIndex((s) => s.id === id);
 
@@ -74,13 +78,14 @@ export class BuildingVisual {
     const groups = new Map<string, PartSpec[]>();
     for (const p of model.parts) {
       const color = palette[p.mat] ?? BASE_COLORS[p.mat];
-      const key = `${p.geom}|${color}`;
+      const key = `${p.geom}|${color}|${p.stock ? 's' : ''}`;
+      if (p.stock) this.stockCount.set(p.stock, Math.max(this.stockCount.get(p.stock) ?? 0, (p.stockRank ?? 0) + 1));
       let g = groups.get(key);
       if (!g) groups.set(key, (g = []));
       g.push(p);
     }
     for (const [key, list] of groups) {
-      const [geomKey, colorStr] = key.split('|');
+      const [geomKey, colorStr, stockFlag] = key.split('|');
       const src = model.geoms.get(geomKey) ?? prims[geomKey];
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', src.attributes.position);
@@ -93,7 +98,7 @@ export class BuildingVisual {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      const batch: Batch = { mesh, fade, color, geomKey };
+      const batch: Batch = { mesh, fade, color, geomKey, stock: stockFlag === 's' };
       this.batches.push(batch);
       this.group.add(mesh);
       list.forEach((spec, index) => {
@@ -122,7 +127,7 @@ export class BuildingVisual {
       this.stageCount[i] = list.length;
     });
 
-    this.piles = new MaterialPiles(model.site);
+    this.piles = new MaterialPiles(model.pileOrigin);
     this.group.add(this.piles.group);
   }
 
@@ -132,7 +137,9 @@ export class BuildingVisual {
     const count = this.stageCount[cur] ?? 0;
     const reveal = cur === this.stageIds.length - 1 ? count : Math.floor(frac * count + 1e-6);
     this.piles.update(cur === this.stageIds.length - 1 ? {} : stock);
-    const key = `${cur}:${reveal}`;
+    let sk = '';
+    for (const [r, f] of this.stockFrac) sk += `${r}${Math.round(f * 100)}`;
+    const key = `${cur}:${reveal}:${sk}`;
     if (key === this.syncKey) return;
     const prevCur = Number(this.syncKey.split(':')[0] ?? -1);
     const first = this.syncKey === '';
@@ -144,6 +151,10 @@ export class BuildingVisual {
       if (p.spec.timed) vis = cur >= p.showIdx;
       else vis = p.sIdx < cur || (p.sIdx === cur && p.rank < reveal);
       if (p.removeIdx >= 0 && cur >= p.removeIdx) vis = false;
+      if (vis && p.spec.stock) {
+        const n = this.stockCount.get(p.spec.stock) ?? 0;
+        vis = (p.spec.stockRank ?? 0) < Math.round((this.stockFrac.get(p.spec.stock) ?? 1) * n);
+      }
       const t: 0 | 1 = vis ? 1 : 0;
       if (t !== p.target) changes.push(p), (p.target = t);
     }
@@ -151,6 +162,7 @@ export class BuildingVisual {
 
     // 단계를 건너뛰었거나 처음 불러온 경우는 즉시 반영
     const progressive = changes.filter((p) => !p.spec.timed && !(p.removeIdx >= 0 && p.target === 0));
+    const stockOnly = !first && cur === prevCur && changes.every((p) => p.spec.stock);
     const instant = first || progressive.length > 80 || Math.abs(cur - prevCur) > 1;
     let showDelay = 0, hideDelay = 0;
     for (const p of changes) {
@@ -169,15 +181,21 @@ export class BuildingVisual {
         continue;
       }
       if (timedLike) {
-        p.delay = p.target ? (showDelay += 0.035) : (hideDelay += 0.025);
+        p.delay = p.target ? (showDelay += p.spec.stagger ?? 0.035) : (hideDelay += 0.025);
       } else {
         p.delay = 0;
         if (p.spec.tag === 'sangryang' && p.target === 1) this.onSangryang?.();
       }
       this.active.add(p);
     }
-    if (this.baked) this.unbake();
+    if (this.baked && !stockOnly) this.unbake();
     this.bakeTimer = 0;
+  }
+
+  /** 재고 비율 (0~1) — 장작더미·돌더미 양이 따라 변한다 */
+  setStock(res: ResourceId, frac: number) {
+    if (!this.stockCount.has(res)) return;
+    this.stockFrac.set(res, THREE.MathUtils.clamp(frac, 0, 1));
   }
 
   frame(dt: number) {
@@ -218,7 +236,7 @@ export class BuildingVisual {
     const list: THREE.BufferGeometry[] = [];
     const col = new THREE.Color();
     for (const p of this.parts) {
-      if (p.target !== 1 || p.spec.buried) continue;
+      if (p.target !== 1 || p.spec.buried || p.spec.stock) continue;
       const src = this.model.geoms.get(p.spec.geom) ?? prims[p.spec.geom];
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position.clone());
@@ -242,7 +260,7 @@ export class BuildingVisual {
     }
     this.baked = grp;
     this.group.add(grp);
-    for (const b of this.batches) b.mesh.visible = false;
+    for (const b of this.batches) b.mesh.visible = b.stock;
     this.piles.group.visible = false;
   }
 
@@ -257,7 +275,11 @@ export class BuildingVisual {
 
   get isBaked() { return !!this.baked; }
   get partCount() { return this.parts.length; }
-  get drawCalls() { return this.baked ? this.baked.children.length : this.batches.length + this.piles.group.children.length; }
+  get drawCalls() {
+    return this.baked
+      ? this.baked.children.length + this.batches.filter((b) => b.stock).length
+      : this.batches.length + this.piles.group.children.length;
+  }
 
   dispose() {
     this.unbake();
@@ -322,8 +344,8 @@ class MaterialPiles {
     tile:  { geom: 'box', mat: 'tileDark', per: 4, size: [0.36, 0.14, 0.3] },
   };
 
-  constructor(site: { w: number; d: number }) {
-    this.origin = new THREE.Vector3(-site.w / 2 + 0.45, 0, site.d / 2 - 0.7);
+  constructor(origin: THREE.Vector3) {
+    this.origin = origin.clone();
     const prims = primitives();
     let k = 0;
     for (const [res, sp] of Object.entries(MaterialPiles.spec) as [ResourceId, NonNullable<(typeof MaterialPiles.spec)[ResourceId]>][]) {

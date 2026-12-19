@@ -22,16 +22,26 @@ const def: BuildingDef = {
     pillarHeight: 3.1,
     pillarRadius: 0.18,
     foundation: { height: 0.9, margin: 1.0, material: 'stone' },
+    // 어칸(가운데)을 넓게
+    bayWidths: { front: [2.7, 2.7, 3.6, 2.7, 2.7] },
+    // 어칸은 들어열개 분합문을 들어 올려 안쪽 대청이 보이게, 위에 현판
+    openBays: { front: [2], style: 'liftedDoors', signboard: true },
     walls: {
       finish: 'plaster',
-      front: ['tallDoor', 'tallDoor', 'tallDoor', 'tallDoor', 'tallDoor'],
+      front: ['window', 'tallDoor', 'tallDoor', 'tallDoor', 'window'],
       back: ['wall', 'window', 'window', 'window', 'wall'],
       left: ['wall', 'window', 'wall'],
       right: ['wall', 'window', 'wall'],
     },
-    flag: true,
     palette: { wood: 0x6b3f2e, beam: 0x5f7f6a },
   },
+  // 가운데 세 칸 대청 + 정면 툇마루
+  maru: { type: 'daecheong', bays: [1, 2, 3], toet: true },
+  props: [
+    { kind: 'paving', from: 'front', x: 0, z: 3.8, params: { w: 7.2, d: 4.2 } },
+    { kind: 'flagPole', from: 'front', x: -4.8, z: 2.2 },
+    { kind: 'flagPole', from: 'front', x: 4.8, z: 2.2, rot: 180 },
+  ],
   buildable: false,
 };
 

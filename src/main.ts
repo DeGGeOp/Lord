@@ -3,7 +3,9 @@ import './ui/hanji.css';
 import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
-import { siteSize } from './data/buildings/types';
+import { pickVariant, variantsOf } from './data/buildings/types';
+import { getLayout, rectToWorld, type Rect } from './entities/BuildingLayout';
+import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
 import { generateNature } from './world/NatureGen';
 import { createRenderer } from './render/Renderer';
@@ -14,6 +16,10 @@ import { CameraController } from './render/CameraController';
 import { BuildingRenderer } from './render/BuildingRenderer';
 import { ConstructionSystem } from './systems/ConstructionSystem';
 import { DebugCrewSystem } from './systems/DebugCrewSystem';
+import { Occupancy, type Footprint } from './systems/Occupancy';
+import { Ghost } from './render/Ghost';
+import { PlacementTool } from './ui/PlacementTool';
+import { mulberry32 } from './core/rng';
 import { HUD } from './ui/HUD';
 import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
@@ -35,6 +41,7 @@ const nature = generateNature(terrain);
 // ── 시스템 ───────────────────────────
 const construction = new ConstructionSystem(state, game.bus);
 const crew = new DebugCrewSystem(state, construction);
+const occupancy = new Occupancy(terrain);
 game.addSystem(construction);
 game.addSystem(crew);
 
@@ -43,12 +50,16 @@ const renderer = createRenderer(app);
 const rig = setupScene(SEED, terrain.half);
 rig.scene.add(buildTerrainMesh(terrain));
 rig.scene.add(buildWater(terrain));
-rig.scene.add(new NatureMesh(terrain, nature).group);
+const natureMesh = new NatureMesh(terrain, nature);
+rig.scene.add(natureMesh.group);
 const cam = new CameraController(terrain, renderer.domElement);
 
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
 rig.scene.add(buildings.group);
+const ghost = new Ghost(terrain, occupancy);
+rig.scene.add(ghost.group);
+const placer = new PlacementTool(ghost, occupancy, labels);
 
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
@@ -68,54 +79,114 @@ panel.onClose = () => select(null);
 game.bus.on('construction:completed', ({ uid }) => buildings.celebrate(uid));
 game.bus.on('building:removed', ({ uid }) => { if (buildings.selected === uid) select(null); });
 
-/** 2단계 임시 배치: 시작 지점 주변의 빈 자리를 찾아 터를 잡는다 (3단계에서 배치 UI로 대체) */
-function spawn(defId: string): number | null {
-  const def = Registry.building(defId);
-  const { w, d } = siteSize(def);
-  const slots: [number, number][] = [[0, 0]];
-  for (let r = 1; r <= 4; r++) {
-    for (let k = 0; k < 8 * r; k++) {
-      const a = (k / (8 * r)) * Math.PI * 2;
-      slots.push([Math.cos(a) * r * 17, Math.sin(a) * r * 17]);
+/** 터 안의 나무·바위를 치운다 */
+function clearNature(rects: Rect[]) {
+  for (const n of nature) {
+    if (n.amount <= 0) continue;
+    if (rects.some((r) => n.x > r.x0 - 1 && n.x < r.x1 + 1 && n.z > r.z0 - 1 && n.z < r.z1 + 1)) {
+      n.amount = 0;
+      natureMesh.hide(n.id);
     }
   }
-  for (const [x, z] of slots) {
-    const overlap = state.buildings.some((o) => {
-      const s = siteSize(Registry.building(o.defId));
-      return Math.abs(o.x - x) < (s.w + w) / 2 + 1.5 && Math.abs(o.z - z) < (s.d + d) / 2 + 1.5;
-    });
-    if (overlap) continue;
-    let sum = 0, n = 0, wet = false;
-    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
-      const px = x - w / 2 + (w * i) / 4, pz = z - d / 2 + (d * j) / 4;
-      sum += terrain.heightAt(px, pz); n++;
-      if (terrain.isWater(px, pz) || terrain.slopeAt(px, pz) > 0.35) wet = true;
+}
+
+/** 점유 판정을 통과한 자리에 건설 현장을 연다 */
+function build(defId: string, variantId: string, seed: number, fp: Footprint, baseY: number): BuildingState {
+  const b = construction.create(defId, fp.x, fp.z, fp.rot, baseY, { variantId, seed });
+  occupancy.occupy(b.uid, fp);
+  clearNature(fp.rects);
+  return b;
+}
+
+/** 시작 지점 주변에서 빈 자리를 찾아 짓기 (처음 집, 콘솔용) */
+function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = {}): BuildingState | null {
+  const def = Registry.building(defId);
+  const seed = opts.seed ?? ((Math.random() * 1e9) | 0);
+  const variantId = opts.variantId ?? pickVariant(def, mulberry32(seed)()).id;
+  for (let r = 0; r <= 6; r++) {
+    const n = r === 0 ? 1 : 8 * r;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const x = Math.round(Math.cos(a) * r * 12), z = Math.round(Math.sin(a) * r * 12);
+      const fp = occupancy.footprint(def, variantId, seed, x, z, 0);
+      const ev = occupancy.evaluate(fp);
+      if (ev.ok) return build(defId, variantId, seed, fp, ev.baseY);
     }
-    if (wet) continue;
-    const b = construction.create(defId, x, z, 0, sum / n);
-    return b.uid;
   }
   return null;
 }
 
-dev.onSpawn = (id) => {
-  const uid = spawn(id);
-  if (uid != null) {
-    const b = state.building(uid)!;
-    cam.lookAt(b.x, b.z);
-    select(uid);
+placer.onPlace = (p) => {
+  const b = build(p.defId, p.variantId, p.seed, p.fp, p.baseY);
+  select(b.uid);
+};
+dev.onSpawn = (id) => { select(null); placer.start(id); };
+
+const removeAll = () => {
+  [...state.buildings].forEach((b) => construction.remove(b.uid));
+  occupancy.clearAll();
+  select(null);
+};
+dev.onReset = removeAll;
+game.bus.on('building:removed', ({ uid }) => occupancy.release(uid));
+
+/** 건물 갤러리: 모든 건물과 모든 변형을 한 줄로 늘어놓고 같은 진행도로 맞춘다 */
+let gallery: number[] = [];
+dev.onGallery = () => {
+  placer.cancel();
+  removeAll();
+  const items = Registry.buildings().flatMap((def) => variantsOf(def).map((v) => ({ def, v })));
+  const seed = 4242;
+  const widths = items.map(({ def, v }) => {
+    const l = getLayout(def, v.id, seed);
+    return { w: l.site.x1 - l.site.x0, l };
+  });
+  const gap = 3;
+  const total = widths.reduce((a, w) => a + w.w, 0) + gap * (items.length - 1);
+  // 물이 가장 적은 줄을 고른다
+  let bestZ = 0, bestBad = Infinity;
+  for (let z = -40; z <= 40; z += 4) {
+    let bad = 0;
+    for (let x = -total / 2; x <= total / 2; x += 2) {
+      for (const dz of [-6, 0, 6]) if (terrain.isWater(x, z + dz) || terrain.slopeAt(x, z + dz) > 0.5) bad += 3;
+    }
+    bad += nature.filter((n) => n.amount > 0 && Math.abs(n.z - z) < 12 && Math.abs(n.x) < total / 2).length * 0.2;
+    if (bad < bestBad) { bestBad = bad; bestZ = z; }
+  }
+  // 비교하기 좋게 줄 앞뒤의 나무를 치운다
+  clearNature([{ x0: -total / 2 - 4, x1: total / 2 + 4, z0: bestZ - 16, z1: bestZ + 22 }]);
+  let x = -total / 2;
+  gallery = [];
+  items.forEach(({ def, v }, i) => {
+    const { w, l } = widths[i];
+    const bx = x - l.site.x0;
+    x += w + gap;
+    const fp = occupancy.footprint(def, v.id, seed, bx, bestZ, 0);
+    const ev = occupancy.evaluate(fp);
+    const b = build(def.id, v.id, seed, fp, ev.baseY);
+    b.crew = 0;
+    construction.setProgress(b, dev.galleryProgress);
+    gallery.push(b.uid);
+  });
+  cam.lookAt(0, bestZ);
+  cam.setView({ distance: Math.min(150, total * 0.75), pitch: 0.55, yaw: 0 }, false);
+};
+dev.onGalleryProgress = (p) => {
+  for (const uid of gallery) {
+    const b = state.building(uid);
+    if (b) construction.setProgress(b, p);
   }
 };
-dev.onReset = () => {
-  [...state.buildings].forEach((b) => construction.remove(b.uid));
-  select(null);
+dev.onStock = (f) => {
+  buildings.stock.set('wood', f);
+  buildings.stock.set('stone', f);
 };
 
 // 시작: 초가집 한 채를 바로 짓기 시작
-const first = spawn('choga_house');
-cam.lookAt(0, 0);
+const first = autoPlace('choga_house', { variantId: 'ilja', seed: 7 });
+cam.lookAt(first?.x ?? 0, first?.z ?? 0);
 cam.setView({ distance: 30, pitch: 0.6 }, true);
-if (first != null) select(first);
+if (first) select(first.uid);
 
 // ── 입력 ─────────────────────────────
 const setSpeed = (s: number) => { game.speed = s; hud.setSpeed(s); };
@@ -123,6 +194,8 @@ hud.onSpeed = setSpeed;
 let lastSpeed = 1;
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (placer.key(e)) return;
+  if (e.code === 'Tab') e.preventDefault();
   if (e.code === 'Space') { e.preventDefault(); if (game.speed) { lastSpeed = game.speed; setSpeed(0); } else setSpeed(lastSpeed); }
   if (e.code === 'Digit1') setSpeed(1);
   if (e.code === 'Digit2') setSpeed(2);
@@ -135,11 +208,20 @@ window.addEventListener('keydown', (e) => {
 
 let down: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 0) down = { x: e.clientX, y: e.clientY }; });
+let rdown: { x: number; y: number } | null = null;
+renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) rdown = { x: e.clientX, y: e.clientY }; });
 renderer.domElement.addEventListener('mouseup', (e) => {
+  if (e.button === 2 && rdown) {
+    // 우클릭(끌지 않음) = 배치 취소
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5) placer.cancel();
+    rdown = null;
+    return;
+  }
   if (e.button !== 0 || !down) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   down = null;
   if (moved > 5) return;
+  if (placer.active) { placer.click(e.shiftKey); return; }
   const p = cam.pickGround(e.clientX, e.clientY);
   select(p ? buildings.pick(p.x, p.z, state.buildings) : null);
 });
@@ -154,6 +236,7 @@ resize();
 let hover = '-';
 renderer.domElement.addEventListener('mousemove', (e) => {
   const p = cam.pickGround(e.clientX, e.clientY);
+  placer.move(p);
   hover = p
     ? `${p.x.toFixed(1)}, ${p.z.toFixed(1)} · 높이 ${terrain.heightAt(p.x, p.z).toFixed(1)} · 경사 ${terrain.slopeAt(p.x, p.z).toFixed(2)}${terrain.isWater(p.x, p.z) ? ' · 물' : ''}`
     : '-';
@@ -185,4 +268,18 @@ game.bus.emit('world:ready', { seed: SEED });
 game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
-Object.assign(window as object, { game, state, construction, crew });
+Object.assign(window as object, {
+  game, state, construction, crew, occupancy, autoPlace, cam, buildings, placer,
+  /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
+  loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
+    const b = migrateBuilding(raw);
+    state.buildings.push(b);
+    state.nextUid = Math.max(state.nextUid, b.uid + 1);
+    const def = Registry.building(b.defId);
+    const fp = occupancy.footprint(def, b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot);
+    occupancy.occupy(b.uid, fp);
+    return b;
+  },
+  rectToWorld,
+  layoutOf: (defId: string, v?: string, seed = 4242) => getLayout(Registry.building(defId), v, seed),
+});

@@ -1,5 +1,7 @@
 import type * as THREE from 'three';
 import type { MatKey } from '../../data/buildings/types';
+import type { ResourceId } from '../../data/resources';
+import type { Layout, Rect } from '../../entities/BuildingLayout';
 import type { StageId } from '../../data/stages';
 
 /** 부재 등장 연출 */
@@ -39,6 +41,23 @@ export interface PartSpec {
   buried?: boolean;
   /** 특별 연출용 표식 */
   tag?: 'sangryang';
+  /** timed 부재가 하나씩 등장하는 간격 (초) */
+  stagger?: number;
+  /** 이 자원의 재고에 따라 보이는 양이 달라지는 부재 (장작더미, 돌더미) */
+  stock?: ResourceId;
+  /** 재고가 찰 때 나타나는 순서 */
+  stockRank?: number;
+}
+
+/** 생성 중 부재 추가 (matrix 생략 시 단위 행렬) */
+export type PartInput = Omit<PartSpec, 'matrix'> & { matrix?: THREE.Matrix4 };
+
+/** 생성 도우미들이 공유하는 문맥 */
+export interface GenCtx {
+  add(p: PartInput): void;
+  custom(g: THREE.BufferGeometry): string;
+  rand(): number;
+  jitter(a: number): number;
 }
 
 export interface HanokModel {
@@ -51,6 +70,11 @@ export interface HanokModel {
   top: THREE.Vector3;
   /** 종도리 위치 (상량 연출) */
   ridge: THREE.Vector3;
-  /** 부지 크기 */
-  site: { w: number; d: number };
+  /** 점유 영역 외접 사각형 (로컬) */
+  site: Rect;
+  layout: Layout;
+  /** 이 건물에 쓴 재질 색 (시드에 따른 흙벽 색 등) */
+  palette: Partial<Record<MatKey, number>>;
+  /** 현장 자재 더미 자리 (로컬) */
+  pileOrigin: THREE.Vector3;
 }

@@ -1,4 +1,6 @@
 import type { ResourceId } from '../data/resources';
+import { Registry } from '../core/Registry';
+import { variantsOf } from '../data/buildings/types';
 
 export type BuildingStatus = 'building' | 'stalled' | 'complete';
 
@@ -26,4 +28,24 @@ export interface BuildingState {
   status: BuildingStatus;
   /** 자재가 막혀 노동이 멈춘 누적 시간 (짧은 대기는 '자재 부족'으로 보지 않음) */
   stallTime: number;
+  /** 평면 변형 id (없으면 그 건물의 첫 변형 = 초가집은 일자집) */
+  variantId?: string;
+  /** 모양 차이를 만드는 시드 (없으면 uid) */
+  seed?: number;
+}
+
+/**
+ * 예전 세이브 호환: 빠진 필드를 기본값으로 채운다.
+ * 새 필드가 생기면 여기에 기본값을 더한다. (6단계 불러오기에서 모든 건물에 적용)
+ */
+export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; defId: string }): BuildingState {
+  return {
+    owner: 'player', x: 0, z: 0, rot: 0, baseY: 0,
+    stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: 3,
+    status: 'building', stallTime: 0,
+    ...raw,
+    // 변형이 없던 예전 세이브 → 첫 변형(초가집은 일자집)
+    variantId: raw.variantId ?? variantsOf(Registry.building(raw.defId))[0].id,
+    seed: raw.seed ?? raw.uid,
+  } as BuildingState;
 }

@@ -12,6 +12,9 @@ export class ConstructionDebug {
   private selInfo: HTMLElement;
   onSpawn: (defId: string) => void = () => {};
   onReset: () => void = () => {};
+  onGallery: () => void = () => {};
+  onGalleryProgress: (p: number) => void = () => {};
+  onStock: (f: number) => void = () => {};
   private sel: BuildingState | undefined;
 
   constructor(root: HTMLElement, private construction: ConstructionSystem, crew: DebugCrewSystem) {
@@ -29,6 +32,11 @@ export class ConstructionDebug {
       <label class="dbg-row chk"><span>자재 자동 공급</span><input type="checkbox" id="dbg-supply" checked></label>
       <div class="dbg-sec">건물 짓기</div>
       <div class="dbg-grid">${defs.map((d) => `<button class="btn" data-spawn="${d.id}">${d.name}</button>`).join('')}</div>
+      <div class="dbg-hint">클릭 짓기 · R 회전 · Tab 변형 · Shift+클릭 계속 짓기 · Esc 취소</div>
+      <div class="dbg-sec">건물 갤러리</div>
+      <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
+      <label class="dbg-slider"><span>진행도</span><input type="range" min="0" max="100" value="100" data-gp><b data-gpv>100%</b></label>
+      <label class="dbg-slider"><span>소품 재고</span><input type="range" min="0" max="100" value="100" data-stock><b data-stv>100%</b></label>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
       <div class="dbg-grid"><button class="btn" data-act="restart">처음부터</button><button class="btn" data-act="delete">허물기</button></div>
@@ -62,7 +70,17 @@ export class ConstructionDebug {
       if (this.sel) construction.remove(this.sel.uid);
     });
     this.el.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.onReset());
+    this.el.querySelector('[data-act="gallery"]')!.addEventListener('click', () => this.onGallery());
+    const gp = this.el.querySelector<HTMLInputElement>('[data-gp]')!, gpv = this.el.querySelector('[data-gpv]')!;
+    gp.addEventListener('input', () => { gpv.textContent = `${gp.value}%`; this.onGalleryProgress(Number(gp.value) / 100); });
+    const st = this.el.querySelector<HTMLInputElement>('[data-stock]')!, stv = this.el.querySelector('[data-stv]')!;
+    st.addEventListener('input', () => { stv.textContent = `${st.value}%`; this.onStock(Number(st.value) / 100); });
     this.refresh();
+  }
+
+  /** 갤러리 슬라이더 현재 값 (0~1) */
+  get galleryProgress() {
+    return Number(this.el.querySelector<HTMLInputElement>('[data-gp]')!.value) / 100;
   }
 
   setSelected(b: BuildingState | undefined) {
@@ -80,7 +98,7 @@ export class ConstructionDebug {
     }
     const def = Registry.building(b.defId);
     this.selInfo.textContent = `— ${def.name}`;
-    const ids = [...def.stages.map((s) => s.id), 'complete' as const];
+    const ids = [...this.construction.stages(b).map((s) => s.id), 'complete' as const];
     this.stageBox.innerHTML = ids.map((id, i) =>
       `<button class="btn" data-skip="${i}" title="${STAGE_INFO[id].desc}">${i + 1}. ${STAGE_INFO[id].name}</button>`).join('');
     this.stageBox.querySelectorAll<HTMLButtonElement>('[data-skip]').forEach((btn) =>

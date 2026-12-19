@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
-import { siteSize } from '../data/buildings/types';
 import type { BuildingState } from '../entities/Building';
+import { boundarySegments, getLayout, rectToWorld } from '../entities/BuildingLayout';
+import type { ResourceId } from '../data/resources';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import { RESOURCES } from '../data/resources';
 import type { WorldLabels } from '../ui/WorldLabels';
@@ -17,6 +18,8 @@ export class BuildingRenderer {
   readonly group = new THREE.Group();
   readonly smoke = new Smoke();
   private visuals = new Map<number, BuildingVisual>();
+  /** 개발자 옵션: 소품 재고 비율 (장작더미·돌더미) */
+  readonly stock = new Map<ResourceId, number>();
   private selection: THREE.Group;
   selected: number | null = null;
 
@@ -32,21 +35,28 @@ export class BuildingRenderer {
   }
 
   /** 터 아래 흙더미가 지면까지 닿을 깊이 */
+  private layout(b: BuildingState) {
+    return getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
+  }
+
   private padDepth(b: BuildingState): number {
-    const def = Registry.building(b.defId);
-    const { w, d } = siteSize(def);
-    const swap = b.rot % 2 === 1;
-    const hw = (swap ? d : w) / 2, hd = (swap ? w : d) / 2;
     let min = Infinity;
-    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
-      min = Math.min(min, this.terrain.heightAt(b.x - hw + (2 * hw * i) / 4, b.z - hd + (2 * hd * j) / 4));
+    for (const lr of this.layout(b).occupancy) {
+      const r = rectToWorld(lr, b.x, b.z, b.rot);
+      for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+        min = Math.min(min, this.terrain.heightAt(r.x0 + ((r.x1 - r.x0) * i) / 4, r.z0 + ((r.z1 - r.z0) * j) / 4));
+      }
     }
     return Math.max(0.4, b.baseY - min + 0.4);
   }
 
+  visual(uid: number) {
+    return this.visuals.get(uid);
+  }
+
   private create(b: BuildingState): BuildingVisual {
     const def = Registry.building(b.defId);
-    const model = generateHanok(def, { seed: b.uid, padDepth: this.padDepth(b) });
+    const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: this.padDepth(b), variantId: b.variantId });
     const v = new BuildingVisual(def, model);
     v.group.position.set(b.x, b.baseY, b.z);
     v.group.rotation.y = (b.rot * Math.PI) / 2;
@@ -63,6 +73,7 @@ export class BuildingRenderer {
     for (const b of buildings) {
       alive.add(b.uid);
       const v = this.visuals.get(b.uid) ?? this.create(b);
+      for (const [res, f] of this.stock) v.setStock(res, f);
       v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
       v.frame(dt);
       // 자재 부족 표시
@@ -98,12 +109,10 @@ export class BuildingRenderer {
   /** 지면 좌표에 있는 건물 */
   pick(x: number, z: number, buildings: BuildingState[]): number | null {
     for (const b of buildings) {
-      const { w, d } = siteSize(Registry.building(b.defId));
-      const a = (-b.rot * Math.PI) / 2;
-      const dx = x - b.x, dz = z - b.z;
-      const lx = dx * Math.cos(a) + dz * Math.sin(a);
-      const lz = -dx * Math.sin(a) + dz * Math.cos(a);
-      if (Math.abs(lx) <= w / 2 && Math.abs(lz) <= d / 2) return b.uid;
+      for (const lr of this.layout(b).occupancy) {
+        const r = rectToWorld(lr, b.x, b.z, b.rot);
+        if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return b.uid;
+      }
     }
     return null;
   }
@@ -113,12 +122,14 @@ export class BuildingRenderer {
     this.selection.clear();
     const b = uid != null ? buildings.find((x) => x.uid === uid) : undefined;
     if (!b) { this.selection.visible = false; return; }
-    const { w, d } = siteSize(Registry.building(b.defId));
+    // 실제 점유 영역(ㄱ자 등)의 테두리
     const mat = new THREE.MeshBasicMaterial({ color: 0x9c2f26, transparent: true, opacity: 0.85, depthWrite: false });
     const t = 0.12;
-    for (const [cx, cz, sx, sz] of [[0, d / 2, w + t, t], [0, -d / 2, w + t, t], [w / 2, 0, t, d], [-w / 2, 0, t, d]]) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, 0.06, sz), mat);
-      m.position.set(cx, 0.06, cz);
+    for (const [a, c] of boundarySegments(this.layout(b).occupancy)) {
+      const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(c[0] - a[0]) + t, 0.06, Math.abs(c[1] - a[1]) + t), mat);
+      if (len < 1e-4) continue;
+      m.position.set((a[0] + c[0]) / 2, 0.06, (a[1] + c[1]) / 2);
       this.selection.add(m);
     }
     this.selection.position.set(b.x, b.baseY, b.z);
