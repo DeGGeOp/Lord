@@ -28,7 +28,7 @@ export function generateNature(terrain: Terrain): ResourceNode[] {
       id: id++, kind: 'tree', variant: pine ? 0 : 1, x, z,
       rot: rand() * Math.PI * 2,
       scale: 0.75 + rand() * 0.6,
-      amount: 20,
+      amount: 20, max: 20,
     });
   }
 
@@ -48,7 +48,7 @@ export function generateNature(terrain: Terrain): ResourceNode[] {
       id: id++, kind: 'rock', variant: 0, x, z,
       rot: rand() * Math.PI * 2,
       scale: 0.6 + rand() * 1.6,
-      amount: 40,
+      amount: 40, max: 40,
     });
   }
   return nodes;

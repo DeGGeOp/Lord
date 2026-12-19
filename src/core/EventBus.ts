@@ -13,6 +13,10 @@ export interface GameEvents {
   'construction:stalled': { uid: number; missing: Partial<Record<string, number>> };
   'construction:completed': { uid: number; defId: string };
   'construction:skipped': { uid: number; stageIndex: number };
+  'workArea:changed': { uid: number; center: [number, number]; radius: number };
+  /** 노드 남은 양이 바뀜 (채집) */
+  'node:changed': { id: number; amount: number };
+  'faction:changed': { id: string | undefined };
 }
 
 type Handler<T> = (payload: T) => void;

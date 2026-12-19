@@ -3,7 +3,7 @@ import './ui/hanji.css';
 import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
-import { bufferOf, pickVariant, variantsOf } from './data/buildings/types';
+import { bufferOf, gatherOf, pickVariant, variantsOf } from './data/buildings/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
@@ -16,6 +16,12 @@ import { CameraController } from './render/CameraController';
 import { BuildingRenderer } from './render/BuildingRenderer';
 import { ConstructionSystem } from './systems/ConstructionSystem';
 import { DebugCrewSystem } from './systems/DebugCrewSystem';
+import { FactionController } from './systems/FactionController';
+import { GatherSystem } from './systems/GatherSystem';
+import { HaulSystem } from './systems/HaulSystem';
+import { Stockpile } from './systems/Stockpile';
+import { UnitRenderer } from './render/UnitRenderer';
+import { AreaRing } from './render/AreaRing';
 import { Occupancy, type Footprint } from './systems/Occupancy';
 import { Ghost } from './render/Ghost';
 import { PlacementTool } from './ui/PlacementTool';
@@ -37,13 +43,20 @@ const game = new Game();
 const state = new GameState(SEED);
 const terrain = new Terrain({ seed: SEED, size: 480, cell: 2 });
 const nature = generateNature(terrain);
+state.nodes = nature;
 
 // ── 시스템 ───────────────────────────
 const construction = new ConstructionSystem(state, game.bus);
-const crew = new DebugCrewSystem(state, construction);
+const stock = new Stockpile(state);
+const faction = new FactionController(state, game.bus);
+const crew = new DebugCrewSystem(state, construction, stock);
+const gather = new GatherSystem(state, game.bus, faction);
+const haul = new HaulSystem(state, stock);
 const occupancy = new Occupancy(terrain, nature);
 game.addSystem(construction);
 game.addSystem(crew);
+game.addSystem(gather);
+game.addSystem(haul);
 
 // ── 렌더 ─────────────────────────────
 const renderer = createRenderer(app);
@@ -52,6 +65,9 @@ rig.scene.add(buildTerrainMesh(terrain));
 rig.scene.add(buildWater(terrain));
 const natureMesh = new NatureMesh(terrain, nature);
 rig.scene.add(natureMesh.group);
+game.bus.on('node:changed', ({ id, amount }) => natureMesh.setAmount(id, amount));
+const unitsMesh = new UnitRenderer(terrain, state);
+rig.scene.add(unitsMesh.group);
 const cam = new CameraController(terrain, renderer.domElement);
 
 const labels = new WorldLabels(ui);
@@ -60,12 +76,26 @@ rig.scene.add(buildings.group);
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
+/** 선택한 채집 건물의 채집 구역 */
+const selArea = new AreaRing(terrain, 0xe9d68a);
+rig.scene.add(selArea.group);
+function showSelArea() {
+  const b = buildings.selected != null ? state.building(buildings.selected) : undefined;
+  const g = b && gatherOf(Registry.building(b.defId));
+  if (!b || !g) { selArea.hide(); return; }
+  const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea.defaultRadius };
+  selArea.show(wa.center[0], wa.center[1], wa.radius, gather.nodesIn(b, g));
+}
+let nodeDirty = false;
+game.bus.on('workArea:changed', showSelArea);
+game.bus.on('node:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
-const panel = new BuildingPanel(ui, construction);
+const panel = new BuildingPanel(ui, construction, gather, stock);
+panel.onAssign = (uid, d) => gather.assign(uid, d);
 const dev = new ConstructionDebug(ui, construction, crew);
 
 const select = (uid: number | null) => {
@@ -73,6 +103,7 @@ const select = (uid: number | null) => {
   const b = uid != null ? state.building(uid) : undefined;
   panel.show(b);
   dev.setSelected(b);
+  showSelArea();
 };
 panel.onClose = () => select(null);
 
@@ -108,8 +139,7 @@ function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = 
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2;
       const x = Math.round(Math.cos(a) * r * 12), z = Math.round(Math.sin(a) * r * 12);
-      const rot = occupancy.faceRotation(def, variantId, seed, x, z);
-      const fp = occupancy.footprint(def, variantId, seed, x, z, rot);
+      const fp = occupancy.footprint(def, variantId, seed, x, z, 0);
       const ev = occupancy.evaluate(fp);
       if (ev.ok) return build(defId, variantId, seed, fp, ev.baseY);
     }
@@ -118,6 +148,7 @@ function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = 
 }
 
 placer.onPlace = (p) => {
+  haul.enabled = true;
   const b = build(p.defId, p.variantId, p.seed, p.fp, p.baseY);
   select(b.uid);
 };
@@ -126,6 +157,8 @@ dev.onSpawn = (id) => { select(null); placer.start(id); };
 const removeAll = () => {
   [...state.buildings].forEach((b) => construction.remove(b.uid));
   occupancy.clearAll();
+  state.units = [];
+  haul.enabled = true;
   select(null);
 };
 dev.onReset = removeAll;
@@ -138,6 +171,7 @@ dev.onGallery = () => {
   validateDoorMaru(Registry.buildings());
   placer.cancel();
   removeAll();
+  haul.enabled = false;
   const items = Registry.buildings().flatMap((def) => variantsOf(def).map((v) => ({ def, v })));
   const seed = 4242;
   const widths = items.map(({ def, v }) => {
@@ -187,6 +221,11 @@ function setBuffer(b: BuildingState, f: number) {
   if (buf) b.buffer = { ...b.buffer, [buf.resource]: Math.round(f * buf.capacity) };
 }
 dev.onBuffer = (f) => { for (const b of state.buildings) setBuffer(b, f); };
+dev.onFaction = (id) => faction.setFaction(id);
+dev.onRadius = (uid, r) => {
+  const b = state.building(uid);
+  if (b) faction.setWorkArea(uid, b.workArea?.center ?? [b.x, b.z], r);
+};
 dev.onStock = (f) => {
   buildings.stock.set('wood', f);
   buildings.stock.set('stone', f);
@@ -252,7 +291,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
     : '-';
 });
 
-// HUD: 창고 총량에 넣지 않는 임시 저장량을 따로 표시 ("석재 12 (+채석장 4)")
+// HUD: 총량은 창고 재고만, 창고에 넣지 않은 임시 저장량은 따로 표시 ("석재 12 (+채석장 4)")
 let bufAcc = 1;
 function updateBufferHud(dt: number) {
   if ((bufAcc += dt) < 0.25) return;
@@ -268,8 +307,10 @@ function updateBufferHud(dt: number) {
     sums.set(buf.resource, per);
   }
   for (const r of RESOURCES) {
+    hud.setResource(r.id, stock.total(r.id));
     const per = sums.get(r.id);
-    hud.setExtra(r.id, per ? `(${[...per].map(([n, v]) => `+${n} ${Math.floor(v)}`).join(', ')})` : '');
+    const parts = per ? [...per].filter(([, v]) => v >= 1).map(([n, v]) => `+${n} ${Math.floor(v)}`) : [];
+    hud.setExtra(r.id, parts.length ? `(${parts.join(', ')})` : '');
   }
 }
 
@@ -280,6 +321,8 @@ game.addFrameUpdater({
     updateBufferHud(dt);
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
+    unitsMesh.frame(dt);
+    if (nodeDirty) { nodeDirty = false; showSelArea(); }
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
     renderer.render(rig.scene, cam.camera);
     labels.update(dt, cam.camera, window.innerWidth, window.innerHeight);
@@ -290,6 +333,7 @@ game.addFrameUpdater({
       '삼각형': info.triangles.toLocaleString(),
       '건물': `${st.count}채 · 부재 ${st.parts.toLocaleString()} · 병합 ${st.baked}`,
       '틱': game.tick,
+      '일꾼': unitsMesh.count,
       '지면': hover,
     });
   },
@@ -301,7 +345,7 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  game, state, construction, crew, occupancy, autoPlace, cam, buildings, placer,
+  game, state, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

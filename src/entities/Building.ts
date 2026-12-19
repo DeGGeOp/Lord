@@ -1,6 +1,6 @@
 import type { ResourceId } from '../data/resources';
 import { Registry } from '../core/Registry';
-import { bufferOf, resolveVariant } from '../data/buildings/types';
+import { bufferOf, gatherOf, resolveVariant } from '../data/buildings/types';
 
 export type BuildingStatus = 'building' | 'stalled' | 'complete';
 
@@ -34,6 +34,23 @@ export interface BuildingState {
   seed?: number;
   /** 임시 저장량 (역할에 buffer가 있는 건물: 채석장 헛간의 석재 등) */
   buffer?: Partial<Record<ResourceId, number>>;
+  /** 채집 거점에 배정한 일꾼 수 */
+  assigned?: number;
+  /** 채집 구역: 일꾼은 이 원 안의 노드만 고른다 (기본: 건물 위치 + 역할 데이터의 기본 반경) */
+  workArea?: WorkArea;
+  /** 창고에 쌓인 자원 (HUD 총량은 이것만 센다) */
+  store?: Partial<Record<ResourceId, number>>;
+}
+
+export interface WorkArea {
+  center: [number, number];
+  radius: number;
+}
+
+/** 역할에 채집 구역이 있는 건물의 기본 workArea */
+export function defaultWorkArea(defId: string, x: number, z: number): WorkArea | undefined {
+  const g = gatherOf(Registry.building(defId));
+  return g ? { center: [x, z], radius: g.workArea.defaultRadius } : undefined;
 }
 
 /**
@@ -51,6 +68,9 @@ export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; def
     seed: raw.seed ?? raw.uid,
     // 저장량은 그대로 두되 용량을 넘지 않게 (모델이 바뀌어도 진행 단계·저장량 유지)
     buffer: clampBuffer(raw.defId, raw.buffer),
+    // 채집 구역이 없던 예전 세이브 → 건물 위치 + 기본 반경
+    workArea: raw.workArea ?? defaultWorkArea(raw.defId, raw.x ?? 0, raw.z ?? 0),
+    assigned: Math.min(raw.assigned ?? 0, gatherOf(Registry.building(raw.defId))?.maxWorkers ?? 0) || undefined,
   } as BuildingState;
 }
 

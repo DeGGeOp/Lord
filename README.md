@@ -139,5 +139,7 @@ export default def;
 마루가 있는 건물은 **모든 문 앞에 마루**가 있어야 합니다. 툇마루 칸에는 문 칸이 자동으로 포함되고, 그래도 빈 문 앞에는 쪽마루가 붙습니다. 개발자 도구에서 '건물 갤러리'를 열면 모든 건물·변형을 검사해 위반이 있으면 콘솔에 경고합니다.
 초가 비율(기둥 높이·물매·처마·볏짚 두께)은 `src/data/buildings/types.ts`의 `CHOGA_STYLE`에서 조정합니다.
 
-임시 저장(특정 자원만 소량 보관)은 역할 데이터로 표현합니다: `role: { type: 'production', output: 'stone', rate: 0.8, workers: 2, buffer: { resource: 'stone', capacity: 12 } }`.
-배치 조건은 `placement: { near: { kind: 'rock', radius: 10 }, orSlope: 0.32, yardSlope: 0.95, faceNearest: true }`, 벽 아래 막돌은 `visual.wallBase: { height: 1.05 }` 입니다.
+채집 거점(일꾼이 근처 자원 노드에서 캐 와 잠깐 쌓아 두는 건물)은 역할 데이터로 표현합니다:
+`role: { type: 'gather', node: 'rock', output: 'stone', maxWorkers: 4, workTime: 6, carry: 2, nodeLimit: 2, workArea: { defaultRadius: 25 }, buffer: { resource: 'stone', capacity: 12 } }`.
+일꾼은 건물의 `workArea`(기본: 건물 위치 + `defaultRadius`) 안 노드만 고르고, 창고(`role.storage`의 `haulers`)의 운반 일꾼이 buffer를 창고로 나릅니다.
+작업 시간·운반량은 세력 수정자(`data/factions`, 키 `yield.<자원>`·`carry.<자원>`)를 거칩니다. 벽 아래 막돌은 `visual.wallBase: { height: 1.05 }` 입니다.

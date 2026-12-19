@@ -12,4 +12,6 @@ export interface ResourceNode {
   scale: number;
   /** 남은 채집량 */
   amount: number;
+  /** 처음 양 (크기가 줄어드는 단계 계산용, 없으면 amount를 처음 양으로 본다) */
+  max?: number;
 }

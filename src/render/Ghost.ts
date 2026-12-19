@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { BuildingDef } from '../data/buildings/types';
+import { gatherOf, type BuildingDef } from '../data/buildings/types';
+import { AreaRing } from './AreaRing';
 import type { Evaluation, Footprint, Occupancy } from '../systems/Occupancy';
 import type { Terrain } from '../world/Terrain';
 import { primitives } from './hanok/geometry';
@@ -13,6 +14,9 @@ export class Ghost {
   private mat = new THREE.MeshLambertMaterial({ color: 0x7fd18b, transparent: true, opacity: 0.5, depthWrite: false, flatShading: true });
   private cells: THREE.InstancedMesh;
   private key = '';
+  private def: BuildingDef | null = null;
+  /** 채집 건물: 기본 채집 반경 원 + 그 안의 노드 표식 */
+  readonly area: AreaRing;
 
   constructor(private terrain: Terrain, private occ: Occupancy) {
     this.group.add(this.model);
@@ -22,6 +26,8 @@ export class Ghost {
     this.cells.frustumCulled = false;
     this.cells.renderOrder = 2;
     this.group.add(this.cells);
+    this.area = new AreaRing(terrain);
+    this.group.add(this.area.group);
     this.group.visible = false;
   }
 
@@ -30,6 +36,7 @@ export class Ghost {
     const key = `${def.id}|${variantId}|${seed}`;
     if (key === this.key) return;
     this.key = key;
+    this.def = def;
     this.model.clear();
     const m = generateHanok(def, { seed, padDepth: 0.3, variantId });
     const prims = primitives();
@@ -54,6 +61,11 @@ export class Ghost {
     this.model.position.set(fp.x, ev.baseY, fp.z);
     this.model.rotation.y = (fp.rot * Math.PI) / 2;
     this.mat.color.setHex(ev.ok ? 0x7fd18b : 0xe0604c);
+    const g = this.def && gatherOf(this.def);
+    if (g) {
+      const r = g.workArea.defaultRadius;
+      this.area.show(fp.x, fp.z, r, this.occ.nodesIn(g.node, fp.x, fp.z, r));
+    } else this.area.hide();
     const m = new THREE.Matrix4();
     const col = new THREE.Color();
     let k = 0;

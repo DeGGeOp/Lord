@@ -4,7 +4,7 @@ import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { buildingStages, type BuildingDef, type StageDef } from '../data/buildings/types';
 import type { ResourceId } from '../data/resources';
-import type { BuildingState } from '../entities/Building';
+import { defaultWorkArea, type BuildingState } from '../entities/Building';
 
 type Materials = Partial<Record<ResourceId, number>>;
 
@@ -187,6 +187,7 @@ export class ConstructionSystem implements System {
       stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: 3,
       status: 'building', stallTime: 0,
       variantId: opts.variantId, seed: opts.seed ?? uid,
+      workArea: defaultWorkArea(defId, x, z),
     };
     this.state.buildings.push(b);
     this.bus.emit('building:placed', { uid: b.uid, defId });

@@ -1,10 +1,18 @@
 import type { BuildingState } from '../entities/Building';
+import type { ResourceNode } from '../entities/ResourceNode';
+import type { UnitStateData } from '../entities/Unit';
 
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
   seed: number;
   buildings: BuildingState[] = [];
   nextUid = 1;
+  /** 자원 노드 (나무·바위) — 남은 양(amount)까지 저장된다 */
+  nodes: ResourceNode[] = [];
+  units: UnitStateData[] = [];
+  nextUnitId = 1;
+  /** 플레이어 세력 (없으면 수정자 없음) */
+  faction?: string;
 
   constructor(seed: number) {
     this.seed = seed;
@@ -12,6 +20,18 @@ export class GameState {
 
   building(uid: number): BuildingState | undefined {
     return this.buildings.find((b) => b.uid === uid);
+  }
+
+  node(id: number): ResourceNode | undefined {
+    if (this.nodeById.size !== this.nodes.length) this.reindex();
+    return this.nodeById.get(id);
+  }
+
+  /** 저장 대상 아님 (id 찾기용 색인) */
+  private nodeById = new Map<number, ResourceNode>();
+  private reindex() {
+    this.nodeById.clear();
+    for (const n of this.nodes) this.nodeById.set(n.id, n);
   }
 
   newUid(): number {

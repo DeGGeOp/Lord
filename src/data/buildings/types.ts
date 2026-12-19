@@ -20,26 +20,40 @@ export type BuildingRole =
      */
     buffer?: BufferSpec;
   }
-  | { type: 'storage'; capacity: number }
+  | {
+    type: 'storage'; capacity: number;
+    /** 이 창고에 딸린 운반 일꾼 수 (임시 저장 건물에서 창고로 나른다) */
+    haulers?: number;
+    /** 운반 일꾼이 한 번에 나르는 양 */
+    haulCarry?: number;
+  }
+  | GatherRole
   | { type: 'military'; trains: string };
+
+/**
+ * 채집 거점: 배정된 일꾼이 채집 구역(workArea) 안의 자원 노드로 걸어가 캐서 돌아와 buffer에 쌓는다.
+ * 채석장(바위)·벌목장(나무) 공통.
+ */
+export interface GatherRole {
+  type: 'gather';
+  /** 캐는 노드 종류 */
+  node: 'rock' | 'tree';
+  output: ResourceId;
+  /** 배정할 수 있는 최대 인원 */
+  maxWorkers: number;
+  /** 한 번 캐는 데 걸리는 시간 (초) — 수정자 yield.<output>로 나눈다 */
+  workTime: number;
+  /** 한 번에 지고 오는 양 — 수정자 carry.<output>를 거친다 */
+  carry: number;
+  /** 한 노드에서 동시에 일할 수 있는 인원 */
+  nodeLimit: number;
+  workArea: { defaultRadius: number };
+  buffer: BufferSpec;
+}
 
 export interface BufferSpec {
   resource: ResourceId;
   capacity: number;
-}
-
-/** 배치 조건 */
-export interface PlacementRule {
-  /** 이 거리(m) 안에 이 자원 노드가 있어야 한다 (점유 영역 가장자리 기준) */
-  near?: { kind: 'rock' | 'tree'; radius: number };
-  /** near 대신 이 경사 이상인 산비탈이 근처(near.radius)에 있어도 된다 */
-  orSlope?: number;
-  /** 조건을 못 채울 때 고스트에 띄울 사유 */
-  message?: string;
-  /** 작업 터(yard 소품) 칸의 경사 한도 — 경사면에 붙여 지을 수 있게 완화 (기본 0.5) */
-  yardSlope?: number;
-  /** 고스트 기본 회전: 작업 터가 가장 가까운 노드를 향하게 */
-  faceNearest?: boolean;
 }
 
 /**
@@ -124,16 +138,13 @@ export interface PropDef {
   stock?: ResourceId;
   /** 건물 안 소품: 기단 윗면(흙바닥)에 놓는다 */
   onFloor?: boolean;
-  /** 작업 터 소품: 배치 경사 검사를 placement.yardSlope로 완화하고, 기본 회전의 기준이 된다 */
-  yard?: boolean;
 }
 
 export type PropKind =
   | 'logCrib' | 'woodpile' | 'choppingBlock' | 'chest' | 'logPile'
   | 'rockPile' | 'workbench' | 'splitStone' | 'jige'
   | 'canopy' | 'flagPole' | 'paving'
-  | 'cliff' | 'derrick' | 'wedgedBoulder' | 'stoneStack'
-  | 'sleepers' | 'toolStone' | 'stretcher' | 'rubble';
+  | 'derrick' | 'stoneStack' | 'sleepers' | 'toolStone' | 'stretcher';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -197,8 +208,6 @@ export interface BuildingDef {
    * 메쉬를 늘리지 않으므로 서까래 간격·점유 격자가 어긋나지 않는다.
    */
   sizeScale?: number;
-  /** 배치 조건 (바위 근처 등) */
-  placement?: PlacementRule;
   /** 출입구 방향 — 이 앞은 소품·다른 건물이 막지 않는다 */
   entrance?: 'front' | 'back' | 'left' | 'right';
   /** 개발자 메뉴·건설 메뉴에 노출 여부 */
@@ -348,5 +357,9 @@ export function totalWork(def: BuildingDef): number {
 
 /** 건물의 임시 저장 설정 (없으면 undefined) */
 export function bufferOf(def: BuildingDef): BufferSpec | undefined {
-  return def.role.type === 'production' ? def.role.buffer : undefined;
+  return def.role.type === 'production' || def.role.type === 'gather' ? def.role.buffer : undefined;
+}
+
+export function gatherOf(def: BuildingDef): GatherRole | undefined {
+  return def.role.type === 'gather' ? def.role : undefined;
 }

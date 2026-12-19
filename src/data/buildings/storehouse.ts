@@ -16,7 +16,8 @@ const def: BuildingDef = {
     { id: 'walls',      work: 25, materials: { clay: 10, straw: 3 } },
     { id: 'roof',       work: 30, materials: { clay: 6, tile: 24 } },
   ],
-  role: { type: 'storage', capacity: 200 },
+  // 운반 일꾼 2명: 채석장 같은 임시 저장 건물에서 창고로 나른다
+  role: { type: 'storage', capacity: 200, haulers: 2, haulCarry: 4 },
   maru: { type: 'toet' },
   // 기와집은 데이터 수치에 1.1배 (메쉬 확대 아님)
   sizeScale: 1.1,

@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { ResourceNode } from '../entities/ResourceNode';
 import { Terrain } from '../world/Terrain';
 import { PALETTE } from './palette';
+import { ECONOMY } from '../data/economy';
 
 /** 지오메트리에 단색 정점색을 입힌다 (병합 후에도 부위별 색 유지). */
 function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
@@ -61,7 +62,7 @@ function rockGeometry(): THREE.BufferGeometry {
 export class NatureMesh {
   readonly group = new THREE.Group();
   private meshes: THREE.InstancedMesh[] = [];
-  private index = new Map<number, { mesh: THREE.InstancedMesh; i: number }>();
+  private index = new Map<number, { mesh: THREE.InstancedMesh; i: number; base: THREE.Matrix4; max: number; step: number }>();
 
   constructor(terrain: Terrain, nodes: ResourceNode[]) {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
@@ -90,9 +91,11 @@ export class NatureMesh {
         s.set(n.scale, sy, n.scale);
         m.compose(p, q, s);
         mesh.setMatrixAt(i, m);
+        const e = { mesh, i, base: m.clone(), max: n.max ?? n.amount, step: -1 };
+        this.index.set(n.id, e);
+        if (n.amount < e.max) this.setAmount(n.id, n.amount);
         const v = 0.88 + ((n.id * 53) % 25) / 100;
         mesh.setColorAt(i, tint.setRGB(v, v, v * 0.97));
-        this.index.set(n.id, { mesh, i });
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -102,10 +105,29 @@ export class NatureMesh {
     }
   }
 
+  /**
+   * 남은 양에 따라 크기를 단계적으로 줄인다 (ECONOMY.nodeShrinkSteps 단계, 0이면 숨김).
+   * 바위는 아래가 땅에 묻힌 채 납작해지며 작아진다.
+   */
+  setAmount(nodeId: number, amount: number) {
+    const e = this.index.get(nodeId);
+    if (!e) return;
+    const N = ECONOMY.nodeShrinkSteps;
+    const step = amount <= 0 ? 0 : Math.ceil((amount / Math.max(1e-6, e.max)) * N);
+    if (step === e.step) return;
+    e.step = step;
+    if (step === 0) { this.hide(nodeId); return; }
+    const f = 0.4 + 0.6 * (step / N);
+    const m = e.base.clone().multiply(new THREE.Matrix4().makeScale(f, f * (0.75 + 0.25 * f), f));
+    e.mesh.setMatrixAt(e.i, m);
+    e.mesh.instanceMatrix.needsUpdate = true;
+  }
+
   /** 노드를 화면에서 숨긴다 (벌목/채석 완료 시). */
   hide(nodeId: number) {
     const e = this.index.get(nodeId);
     if (!e) return;
+    e.step = 0;
     const m = new THREE.Matrix4().makeScale(0, 0, 0);
     e.mesh.setMatrixAt(e.i, m);
     e.mesh.instanceMatrix.needsUpdate = true;

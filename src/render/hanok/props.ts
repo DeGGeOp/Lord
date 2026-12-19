@@ -248,35 +248,7 @@ const GENS: Record<PropKind, PropGen> = {
     }
   },
 
-  /** 계단식으로 깎여 나간 바위 절벽: 앞(+z)이 깎인 면, 위로 갈수록 한 단씩 뒤로 물러난다 */
-  cliff(c) {
-    const w = c.params.w ?? 7, d = c.params.d ?? 3.5, h = c.params.h ?? 3.2, T = c.params.tiers ?? 3;
-    const th = h / T;
-    const n = Math.max(3, Math.round(w / 1.2));
-    for (let t = 0; t < T; t++) {
-      const zf = d / 2 - (t * d * 0.78) / T;
-      for (let i = 0; i < n; i++) {
-        const edge = i === 0 || i === n - 1;
-        if (edge && t === T - 1) continue;
-        const x0 = -w / 2 + (w * i) / n, x1 = -w / 2 + (w * (i + 1)) / n;
-        const zfront = zf - (edge ? 0.45 + c.rand() * 0.3 : c.rand() * 0.18);
-        const y0 = t * th - (t ? 0.04 : 0);
-        const top = (t + 1) * th + c.jitter(0.14) - (edge ? th * 0.35 : 0);
-        block(c, (x0 + x1) / 2 + c.jitter(0.03), G + y0, (zfront - d / 2) / 2, x1 - x0 + 0.05, top - y0, zfront + d / 2, c.jitter(0.04),
-          { tint: 0.8 + t * 0.06 + c.jitter(0.05), order: 2000 + t * 50 + i });
-      }
-    }
-    // 꼭대기의 자연 바위면, 발치의 부스러기
-    const m = Math.round(w / 1.3);
-    for (let i = 0; i < m; i++) {
-      lump(c, V(-w / 2 + 0.7 + (i * (w - 1.4)) / Math.max(1, m - 1) + c.jitter(0.2), G + h - 0.25, -d / 2 + 0.5 + c.rand() * 0.5), 1.0 + c.rand() * 0.5, i, 'fieldstone', { order: 2400 + i });
-    }
-    for (let i = 0; i < 7; i++) {
-      lump(c, V(c.jitter(w / 2 - 0.4), G, d / 2 + 0.2 + c.rand() * 0.6), 0.25 + c.rand() * 0.25, i + 1, 'rock', { order: 2500 + i });
-    }
-  },
-
-  /** 돌을 들어 올리는 삼각 지주와 도르래, 매달린 돌 */
+  /** 돌을 들어 올리는 삼각 지주와 도르래 (load=1이면 돌이 매달려 있다) */
   derrick(c) {
     const h = c.params.h ?? 4.3, r = c.params.r ?? 1.35;
     const apex = V(0, G + h, 0);
@@ -288,31 +260,14 @@ const GENS: Record<PropKind, PropGen> = {
     const py = G + h - 0.42;
     c.part({ geom: 'cyl8', mat: 'wood', matrix: seg(V(0, py, -0.05), V(0, py, 0.05), 0.4, 0.4), appear: 'fade', order: 2011 });
     c.part({ geom: 'box', mat: 'iron', matrix: seg(V(0, py, 0), V(0, G + h - 0.1, 0), 0.04, 0.04), appear: 'fade', order: 2012 });
-    const hy = G + 1.25;
+    const hy = (c.params.load ?? 0) ? G + 1.25 : G + 1.9;
     c.part({ geom: 'box', mat: 'rope', matrix: seg(V(0.2, py, 0), V(0.2, hy + 0.55, 0), 0.035, 0.035), appear: 'fade', order: 2013 });
     for (const sz of [-0.28, 0.28]) c.part({ geom: 'box', mat: 'rope', matrix: seg(V(0.2, hy + 0.55, 0), V(0.2 + sz, hy + 0.3, sz * 0.8), 0.03, 0.03), appear: 'fade', order: 2014 });
-    block(c, 0.2, hy - 0.3, 0, 0.95, 0.6, 0.72, 0.3, { mat: 'stone', appear: 'drop', order: 2015 });
+    if (c.params.load ?? 0) block(c, 0.2, hy - 0.3, 0, 0.95, 0.6, 0.72, 0.3, { mat: 'stone', appear: 'drop', order: 2015 });
+    else c.part({ geom: 'box', mat: 'iron', matrix: boxAt(0.2, hy + 0.25, 0, 0.12, 0.14, 0.05), appear: 'fade', order: 2015 });
     // 끌어당기는 줄과 말뚝
     c.part({ geom: 'box', mat: 'rope', matrix: seg(V(-0.2, py, 0), V(-r * 1.25, G + 0.45, 0.2), 0.035, 0.035), appear: 'fade', order: 2016 });
     c.part({ geom: 'box', mat: 'stake', matrix: boxAt(-r * 1.25, G + 0.3, 0.2, 0.1, 0.6, 0.1, 0.2), appear: 'rise', order: 2017 });
-  },
-
-  /** 쐐기를 박아 쪼개다 만 큰 바위 + 기대 놓은 메 */
-  wedgedBoulder(c) {
-    const s = c.params.s ?? 1.7;
-    for (const sx of [-1, 1]) {
-      const m = new THREE.Matrix4().makeRotationY(sx * 0.06);
-      m.scale(V(s * 0.62, s * 1.3, s * 1.15));
-      m.setPosition(sx * (s * 0.27 + 0.05), G, 0);
-      c.part({ geom: c.rock(2 + (sx > 0 ? 1 : 0)), mat: 'rock', matrix: m, tint: 0.88 + c.jitter(0.05), appear: 'drop', dropH: 0.6 });
-    }
-    c.part({ geom: 'box', mat: 'fieldstone', matrix: boxAt(0, G + s * 0.22, 0, 0.05, s * 0.4, s * 0.55), tint: 0.45, appear: 'fade' });
-    for (let i = 0; i < 4; i++) {
-      const z = -s * 0.22 + (i * s * 0.44) / 3;
-      c.part({ geom: 'box', mat: i % 2 ? 'wood' : 'iron', matrix: boxAt(0, G + s * 0.6, z, 0.08, 0.2, 0.11), appear: 'drop', dropH: 0.4 });
-    }
-    log(c, V(s * 0.95, G, 0.35), V(s * 0.62, G + 0.85, 0.25), 0.06, 'wood');
-    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(s * 0.95, G + 0.1, 0.35, 0.16, 0.16, 0.3), appear: 'fade' });
   },
 
   /** 크기별로 대충 쌓은 돌: 큰 것 · 중간 · 작은 것 세 무더기 (아래 켜부터 재고에 따라 늘고 준다) */
@@ -360,14 +315,20 @@ const GENS: Record<PropKind, PropGen> = {
     }
   },
 
-  /** 정·망치를 올려 둔 받침돌 */
+  /** 연장 받침돌: 위에 정 두 자루와 쐐기 몇 개, 옆에 자루 긴 쇠메를 기대 둔다 */
   toolStone(c) {
     lump(c, V(0, G, 0), 0.85, 6, 'fieldstone', {}, [1.1, 0.75, 0.9]);
     c.part({ geom: 'box', mat: 'stone', matrix: boxAt(0, G + 0.5, 0, 0.62, 0.08, 0.5, 0.2), appear: 'drop', dropH: 0.3 });
-    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(-0.12, G + 0.56, 0.05, 0.3, 0.03, 0.03, 0.5), appear: 'fade' });
-    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(0.08, G + 0.56, -0.1, 0.24, 0.025, 0.025, -0.2), appear: 'fade' });
-    c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0.12, G + 0.57, 0.1, 0.42, 0.04, 0.04, -0.6), appear: 'fade' });
-    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(0.3, G + 0.6, -0.02, 0.09, 0.09, 0.18, -0.6), appear: 'fade' });
+    // 정
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(-0.12, G + 0.56, 0.08, 0.32, 0.03, 0.03, 0.5), appear: 'fade' });
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(-0.05, G + 0.56, -0.12, 0.26, 0.025, 0.025, -0.25), appear: 'fade' });
+    // 쐐기 (나무·쇠)
+    for (let i = 0; i < 4; i++) {
+      c.part({ geom: 'box', mat: i % 2 ? 'wood' : 'iron', matrix: boxAt(0.12 + (i % 2) * 0.1, G + 0.575, -0.15 + i * 0.09, 0.07, 0.07, 0.05, 0.3 + c.jitter(0.3)), appear: 'fade' });
+    }
+    // 쇠메: 받침돌에 기대 세운 긴 자루 + 쇠 머리
+    log(c, V(0.6, G + 0.04, 0.32), V(0.36, G + 0.98, 0.18), 0.055, 'wood');
+    c.part({ geom: 'box', mat: 'iron', matrix: boxAt(0.62, G + 0.11, 0.33, 0.2, 0.18, 0.32, -0.5), appear: 'fade' });
   },
 
   /** 들것: 두 장대 사이에 가로대를 대고 돌 몇 개를 얹었다 */
@@ -381,18 +342,6 @@ const GENS: Record<PropKind, PropGen> = {
     for (let i = 0; i < 3; i++) block(c, -0.3 + i * 0.32, G + 0.16, c.jitter(0.1), 0.3, 0.2, 0.26, c.rand() * 3, { mat: 'stone', appear: 'drop' });
   },
 
-  /** 돌 부스러기: 작업 터와 헛간 사이에 흩어진 조각 */
-  rubble(c) {
-    const w = c.params.w ?? 4, d = c.params.d ?? 2.4, n = c.params.n ?? 24;
-    for (let i = 0; i < n; i++) {
-      const sz = 0.08 + c.rand() * 0.16;
-      c.part({
-        geom: 'box', mat: i % 3 ? 'rock' : 'stone',
-        matrix: boxAt(c.jitter(w / 2), G + sz * 0.3, c.jitter(d / 2), sz * (1 + c.rand()), sz * 0.6, sz, c.rand() * 3),
-        tint: 0.8 + c.jitter(0.12), appear: 'fade', stagger: 0.02,
-      });
-    }
-  },
 };
 
 const DEFAULT_APPEAR: Appear = 'drop';

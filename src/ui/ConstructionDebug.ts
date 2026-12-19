@@ -3,6 +3,8 @@ import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import type { DebugCrewSystem } from '../systems/DebugCrewSystem';
+import { FACTIONS } from '../systems/FactionController';
+import { gatherOf } from '../data/buildings/types';
 
 /** 개발자 도구: 건설 배속, 가상 인부, 자재 공급, 단계 건너뛰기, 건물 생성 */
 export class ConstructionDebug {
@@ -17,6 +19,12 @@ export class ConstructionDebug {
   onStock: (f: number) => void = () => {};
   /** 임시 저장량(채석장 헛간 등) 0~1 */
   onBuffer: (f: number) => void = () => {};
+  /** 세력 바꾸기 (수정자 확인용) */
+  onFaction: (id: string | undefined) => void = () => {};
+  /** 선택한 채집 건물의 채집 구역 반경 */
+  onRadius: (uid: number, r: number) => void = () => {};
+  private radiusRow: HTMLElement;
+  private radiusIn: HTMLInputElement;
   private sel: BuildingState | undefined;
 
   constructor(root: HTMLElement, private construction: ConstructionSystem, crew: DebugCrewSystem) {
@@ -32,6 +40,7 @@ export class ConstructionDebug {
       <div class="dbg-row"><span>가상 인부</span>
         <span class="seg"><button class="btn" data-crew="-1">−</button><b data-crewv>3</b><button class="btn" data-crew="1">+</button></span></div>
       <label class="dbg-row chk"><span>자재 자동 공급</span><input type="checkbox" id="dbg-supply" checked></label>
+      <label class="dbg-row"><span>세력 (수정자)</span><select data-faction><option value="">없음</option>${FACTIONS.map((f) => `<option value="${f.id}">${f.name}</option>`).join('')}</select></label>
       <div class="dbg-sec">건물 짓기</div>
       <div class="dbg-grid">${defs.map((d) => `<button class="btn" data-spawn="${d.id}">${d.name}</button>`).join('')}</div>
       <div class="dbg-hint">클릭 짓기 · R 회전 · Tab 변형 · Shift+클릭 계속 짓기 · Esc 취소</div>
@@ -42,6 +51,7 @@ export class ConstructionDebug {
       <label class="dbg-slider"><span>채석장 저장량</span><input type="range" min="0" max="100" value="50" data-buf><b data-bufv>50%</b></label>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
+      <label class="dbg-row hidden" data-radrow><span>채집 구역 반경 (m)</span><input type="number" min="2" max="80" step="1" data-radius style="width:4.5em"></label>
       <div class="dbg-grid"><button class="btn" data-act="restart">처음부터</button><button class="btn" data-act="delete">허물기</button></div>
       <div class="dbg-grid"><button class="btn" data-act="reset">전체 초기화</button></div>
     `;
@@ -49,6 +59,16 @@ export class ConstructionDebug {
     this.stageBox = this.el.querySelector('[data-stages]')!;
     this.crewEl = this.el.querySelector('[data-crewv]')!;
     this.selInfo = this.el.querySelector('[data-selinfo]')!;
+    this.radiusRow = this.el.querySelector('[data-radrow]')!;
+    this.radiusIn = this.el.querySelector('[data-radius]')!;
+    this.radiusIn.addEventListener('change', () => {
+      const r = Number(this.radiusIn.value);
+      if (this.sel && Number.isFinite(r)) this.onRadius(this.sel.uid, r);
+      this.refresh();
+    });
+    this.el.querySelector<HTMLSelectElement>('[data-faction]')!.addEventListener('change', (e) => {
+      this.onFaction((e.target as HTMLSelectElement).value || undefined);
+    });
 
     this.el.querySelectorAll<HTMLButtonElement>('[data-g="speed"] button').forEach((b) =>
       b.addEventListener('click', () => {
@@ -102,12 +122,16 @@ export class ConstructionDebug {
     const b = this.sel;
     this.crewEl.textContent = b ? String(b.crew) : '-';
     if (!b) {
+      this.radiusRow.classList.add('hidden');
       this.selInfo.textContent = '— 건물을 클릭하세요';
       this.stageBox.innerHTML = '';
       return;
     }
     const def = Registry.building(b.defId);
     this.selInfo.textContent = `— ${def.name}`;
+    const g = gatherOf(def);
+    this.radiusRow.classList.toggle('hidden', !g);
+    if (g) this.radiusIn.value = String(Math.round(b.workArea?.radius ?? g.workArea.defaultRadius));
     const ids = [...this.construction.stages(b).map((s) => s.id), 'complete' as const];
     this.stageBox.innerHTML = ids.map((id, i) =>
       `<button class="btn" data-skip="${i}" title="${STAGE_INFO[id].desc}">${i + 1}. ${STAGE_INFO[id].name}</button>`).join('');
