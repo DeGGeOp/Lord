@@ -20,7 +20,8 @@ import { FactionController } from './systems/FactionController';
 import { GatherSystem } from './systems/GatherSystem';
 import { HaulSystem } from './systems/HaulSystem';
 import { Stockpile } from './systems/Stockpile';
-import { PeopleView, galleryLooks, type Motion } from './render/people/PeopleView';
+import { PeopleView, galleryLooks, showMaxAmt, type Motion } from './render/people/PeopleView';
+import type { ResourceId } from './data/resources';
 import { VillagerSystem } from './systems/VillagerSystem';
 import { newPerson } from './systems/People';
 import { AreaRing } from './render/AreaRing';
@@ -179,6 +180,12 @@ dev.onPeople = () => {
   if (people.showcase.length) cam.setView({ distance: 7, pitch: 0.22, yaw: 0 }, false);
 };
 dev.onMotion = (m) => { people.motion = m as Motion; };
+dev.onCarryView = ({ res, amt, yaw, spin }) => {
+  people.showRes = res as ResourceId;
+  people.showAmt = Math.round(amt * showMaxAmt(people.showRes));
+  people.showYaw = yaw;
+  people.showSpin = spin;
+};
 dev.onAge = (years) => { for (const u of state.units) u.age = (u.age ?? 30) + years; };
 /** 성능 확인: 카메라 둘레에 주민 n명 (아이·어른 섞어서, 돌아다닌다) */
 dev.onCrowd = (n) => {

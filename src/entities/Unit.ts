@@ -1,5 +1,6 @@
 import type { ResourceId } from '../data/resources';
 import type { Sex } from '../data/appearance/types';
+import type { CarryStyle } from '../data/carry/types';
 
 /**
  * 일꾼. 순수 데이터 — 저장 대상.
@@ -16,9 +17,23 @@ export type UnitState =
   | 'toPickup'  // (운반) 가지러 가는 중
   | 'toStore'   // (운반) 창고로 나르는 중
   | 'wait'      // 대기 (waitReason)
-  | 'wander';   // (아이·쉬는 주민) 돌아다니는 중
+  | 'wander'    // (아이·쉬는 주민) 돌아다니는 중
+  | 'load'      // 싣는 중 (act)
+  | 'unload';   // 내리는 중 (act)
 
 export type WaitReason = 'full' | 'noNode' | 'noWork' | 'storeFull';
+
+export interface CarryAct {
+  kind: 'load' | 'unload';
+  style: CarryStyle;
+  res: ResourceId;
+  /** 싣고 내리는 양 */
+  amt: number;
+  /** 올리고 내리는 조각 수 */
+  items: number;
+  /** 지게(그릇)를 내려 받치는 단계가 있는가 (이미 받쳐 두었으면 false) */
+  set: boolean;
+}
 
 export interface UnitStateData {
   id: number;
@@ -33,6 +48,8 @@ export interface UnitStateData {
   timer: number;
   carry?: { res: ResourceId; amt: number };
   waitReason?: WaitReason;
+  /** 싣기·내리기 진행 (state load/unload) — 진행 시각은 timer */
+  act?: CarryAct;
   /** 성별·나이 (없으면 예전 데이터 → personDefaults) */
   sex?: Sex;
   age?: number;

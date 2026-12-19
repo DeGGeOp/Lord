@@ -147,3 +147,4 @@ export default def;
 백성(사람) 외형은 `src/data/appearance/*.ts`에 데이터로 있습니다 (`{ageGroup, sex, top, outer?, bottom, shoes, hair, palette}`). 새 복식은 파일 하나를 추가하면 됩니다.
 나이·성장 수치는 `src/data/population.ts`. 개발자 도구 '백성 갤러리'에서 네 유형과 병사를 나란히 세우고 동작을 바꿔 볼 수 있습니다.
 이전 프로젝트에서 가져올 만한 시스템 목록은 `docs/PORTING_NOTES.md`에 있습니다.
+짐을 지게·머리에 쌓는 모양은 `src/data/carry/jige.ts`·`head.ts`의 슬롯 데이터입니다. 새 자원은 레이아웃 항목 하나를 추가하면 됩니다 (갤러리 '짐 보기'에서 확인).

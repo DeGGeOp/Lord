@@ -6,6 +6,7 @@ import type { DebugCrewSystem } from '../systems/DebugCrewSystem';
 import { FACTIONS } from '../systems/FactionController';
 import { gatherOf } from '../data/buildings/types';
 import { MOTIONS } from '../render/people/PeopleView';
+import { RESOURCES } from '../data/resources';
 
 /** 개발자 도구: 건설 배속, 가상 인부, 자재 공급, 단계 건너뛰기, 건물 생성 */
 export class ConstructionDebug {
@@ -29,6 +30,8 @@ export class ConstructionDebug {
   onMotion: (m: string) => void = () => {};
   onAge: (years: number) => void = () => {};
   onCrowd: (n: number) => void = () => {};
+  /** 짐 보기: 자원·양(0~1 비율)·방향(라디안)·자동 회전 */
+  onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   private radiusRow: HTMLElement;
   private radiusIn: HTMLInputElement;
   private sel: BuildingState | undefined;
@@ -58,6 +61,11 @@ export class ConstructionDebug {
       <div class="dbg-sec">백성 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="people">남·여·아이·병사 세우기</button></div>
       <label class="dbg-row"><span>동작</span><select data-motion>${MOTIONS.map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select></label>
+      <div class="dbg-sec">짐 보기 <span class="muted">(동작: 나르기·싣기·내리기)</span></div>
+      <label class="dbg-row"><span>자원</span><select data-cres>${RESOURCES.filter((r) => r.id !== 'coin').map((r) => `<option value="${r.id}"${r.id === 'stone' ? ' selected' : ''}>${r.name}</option>`).join('')}</select></label>
+      <label class="dbg-slider"><span>나르는 양</span><input type="range" min="0" max="100" value="100" data-camt><b data-camtv>최대</b></label>
+      <label class="dbg-slider"><span>방향</span><input type="range" min="0" max="360" value="0" data-cyaw><b data-cyawv>0°</b></label>
+      <label class="dbg-row chk"><span>자동 회전</span><input type="checkbox" data-cspin></label>
       <div class="dbg-grid"><button class="btn" data-act="age">나이 +5년</button><button class="btn" data-act="crowd">주민 300명</button></div>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
@@ -108,6 +116,15 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="age"]')!.addEventListener('click', () => this.onAge(5));
     this.el.querySelector('[data-act="crowd"]')!.addEventListener('click', () => this.onCrowd(300));
     this.el.querySelector<HTMLSelectElement>('[data-motion]')!.addEventListener('change', (e) => this.onMotion((e.target as HTMLSelectElement).value));
+    const cres = this.el.querySelector<HTMLSelectElement>('[data-cres]')!, camt = this.el.querySelector<HTMLInputElement>('[data-camt]')!;
+    const cyaw = this.el.querySelector<HTMLInputElement>('[data-cyaw]')!, cspin = this.el.querySelector<HTMLInputElement>('[data-cspin]')!;
+    const sendCarry = () => {
+      this.el.querySelector('[data-camtv]')!.textContent = camt.value === '100' ? '최대' : `${camt.value}%`;
+      this.el.querySelector('[data-cyawv]')!.textContent = `${cyaw.value}°`;
+      this.onCarryView({ res: cres.value, amt: Number(camt.value) / 100, yaw: (Number(cyaw.value) * Math.PI) / 180, spin: cspin.checked });
+    };
+    for (const el of [cres, camt, cyaw, cspin]) el.addEventListener('input', sendCarry);
+    cres.addEventListener('change', sendCarry);
     const gp = this.el.querySelector<HTMLInputElement>('[data-gp]')!, gpv = this.el.querySelector('[data-gpv]')!;
     gp.addEventListener('input', () => { gpv.textContent = `${gp.value}%`; this.onGalleryProgress(Number(gp.value) / 100); });
     const st = this.el.querySelector<HTMLInputElement>('[data-stock]')!, stv = this.el.querySelector('[data-stv]')!;

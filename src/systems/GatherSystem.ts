@@ -10,6 +10,7 @@ import type { UnitStateData } from '../entities/Unit';
 import type { FactionController } from './FactionController';
 import { doorPoint } from './Stockpile';
 import { newPerson } from './People';
+import { startAct, stepAct } from './Carry';
 
 /** 채집 거점 상태 (패널 표시용) */
 export type GatherStatus = 'none' | 'working' | 'full' | 'noNode';
@@ -158,7 +159,7 @@ export class GatherSystem implements System {
       case 'idle':
       case 'wait': {
         // 지고 온 돌이 남아 있으면 (가득 차서) 넣을 수 있을 때까지 기다린다
-        if (u.carry) { this.deposit(u, b, g); if (u.carry) { u.state = 'wait'; u.waitReason = 'full'; return; } }
+        if (u.carry) { if (!this.tryUnload(u, b, g)) { u.state = 'wait'; u.waitReason = 'full'; } return; }
         if (this.bufferAmt(b, g) + this.pending(b, g) + this.carry(g) > g.buffer.capacity + 1e-6) {
           this.waitAt(u, home, dt, 'full');
           return;
@@ -189,22 +190,42 @@ export class GatherSystem implements System {
         n.amount = Math.max(0, n.amount - amt);
         this.bus.emit('node:changed', { id: n.id, amount: n.amount });
         u.carry = { res: g.output, amt };
-        u.state = 'toHome';
         u.target = undefined;
-        u.timer = 0;
+        // 옆에 받쳐 둔 지게(그릇)에 하나씩 싣는다
+        startAct(u, 'load', g.output, amt, false);
+        return;
+      }
+      case 'load': {
+        if (stepAct(u, dt)) u.state = 'toHome';
         return;
       }
       case 'toHome': {
-        if (walk(u, home[0], home[1], dt)) {
-          this.deposit(u, b, g);
-          u.state = u.carry ? 'wait' : 'idle';
-          if (u.carry) u.waitReason = 'full';
+        if (walk(u, home[0], home[1], dt) && !this.tryUnload(u, b, g)) {
+          u.state = 'wait';
+          u.waitReason = 'full';
         }
+        return;
+      }
+      case 'unload': {
+        if (!stepAct(u, dt)) return;
+        this.deposit(u, b, g);
+        u.state = u.carry ? 'wait' : 'idle';
+        if (u.carry) u.waitReason = 'full';
         return;
       }
       default:
         u.state = 'idle';
     }
+  }
+
+  /** 헛간에 자리가 있으면 내리기 시작 (들어갈 만큼만) */
+  private tryUnload(u: UnitStateData, b: BuildingState, g: GatherRole): boolean {
+    if (!u.carry) return false;
+    const put = Math.min(u.carry.amt, g.buffer.capacity - this.bufferAmt(b, g));
+    if (put <= 1e-6) return false;
+    startAct(u, 'unload', u.carry.res, put);
+    u.waitReason = undefined;
+    return true;
   }
 
   private deposit(u: UnitStateData, b: BuildingState, g: GatherRole) {

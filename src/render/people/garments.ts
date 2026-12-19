@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AppearanceDef, BottomKind, HairKind, ShoesKind, TopKind } from '../../data/appearance/types';
-import type { ResourceId } from '../../data/resources';
-import type { CarryStyle, ToolKind } from './anim';
+import type { ToolKind } from './anim';
 import { peopleMaterials } from './fabric';
 import { BODY as B, lathe, limb, type Rig } from './Rig';
 
@@ -131,20 +130,6 @@ function build() {
     hoeBlade: new THREE.BoxGeometry(0.17, 0.02, 0.2).translate(0, 0, 0.09).rotateX(0.35).translate(0, -0.92, 0),
     axeHandle: new THREE.CylinderGeometry(0.018, 0.022, 0.66, 6).translate(0, -0.27, 0),
     axeHead: new THREE.BoxGeometry(0.03, 0.15, 0.2).translate(0, 0, 0.07).translate(0, -0.56, 0),
-    // ── 지게 (몸통 등 뒤) ──
-    jige: jigeGeometry(),
-    // ── 짐 ──
-    loadStone: mergeGeometries([
-      new THREE.DodecahedronGeometry(0.13, 0).scale(1.2, 0.8, 1).translate(0.05, 0, 0),
-      new THREE.DodecahedronGeometry(0.1, 0).translate(-0.1, 0.02, 0.03),
-      new THREE.DodecahedronGeometry(0.09, 0).translate(0.0, 0.13, -0.02),
-    ])!,
-    loadLogs: mergeGeometries([[-0.07, 0], [0.07, 0], [0, 0.11]].map(([x, y]) => new THREE.CylinderGeometry(0.06, 0.06, 0.6, 8).rotateZ(Math.PI / 2).translate(0, y, x)))!,
-    loadStraw: new THREE.CylinderGeometry(0.13, 0.15, 0.55, 10).rotateZ(Math.PI / 2),
-    loadClay: new THREE.SphereGeometry(0.15, 10, 8).scale(1.1, 0.75, 1),
-    /** 머리에 이는 광주리 + 똬리 */
-    basket: lathe([[0, 0.0], [0.15, 0.0], [0.2, 0.1], [0.19, 0.11], [0.14, 0.012], [0, 0.012]], 14, 1),
-    ttwari: new THREE.TorusGeometry(0.09, 0.03, 5, 12).rotateX(Math.PI / 2),
   };
 }
 
@@ -160,27 +145,6 @@ function chimaProfile(bottom: number): [number, number][] {
     if (y < waist) pts.push([0.214 + 0.15 * Math.pow(t, 0.8), y]);
   }
   return pts;
-}
-
-function jigeGeometry() {
-  const parts: THREE.BufferGeometry[] = [];
-  const pole = (a: THREE.Vector3, b: THREE.Vector3, r: number) => {
-    const g = new THREE.CylinderGeometry(r, r, a.distanceTo(b), 6);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    g.applyMatrix4(new THREE.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1)));
-    parts.push(g);
-  };
-  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const z = -0.22;
-  for (const s of [-1, 1]) {
-    pole(V(s * 0.2, -0.42, z - 0.06), V(s * 0.11, 0.72, z - 0.02), 0.024);
-    // 가지 (짐을 얹는 뿔)
-    pole(V(s * 0.17, -0.05, z - 0.04), V(s * 0.18, 0.1, z - 0.4), 0.022);
-    // 멜빵
-    pole(V(s * 0.12, 0.45, z + 0.02), V(s * 0.12, -0.05, z + 0.03), 0.012);
-  }
-  for (const y of [-0.22, 0.15, 0.48]) pole(V(-0.18, y, z - 0.04), V(0.18, y, z - 0.04), 0.018);
-  return mergeGeometries(parts)!;
 }
 
 // ─────────────────────────────────────────────
@@ -300,31 +264,4 @@ export function addTool(r: Rig, tool: ToolKind) {
   const head = { mallet: g.malletHead, pick: g.pickHead, hoe: g.hoeBlade, axe: g.axeHead }[tool];
   r.add(handle, smooth, r.handR, 'wood');
   r.add(head, smooth, r.handR, tool === 'mallet' ? 'woodDark' : 'iron');
-}
-
-/** 등에 진 지게 */
-export function addJige(r: Rig) {
-  r.add(G().jige, peopleMaterials().smooth, r.torso, 'wood');
-}
-
-const LOAD_SLOT = { stone: 'stone', wood: 'log', straw: 'strawLoad', clay: 'clay' } as const;
-export type LoadKind = keyof typeof LOAD_SLOT;
-export const loadKindOf = (res: ResourceId): LoadKind => (res in LOAD_SLOT ? (res as LoadKind) : 'stone');
-
-/** 짐: 지게 위 / 머리 위 광주리 / 앞으로 안기 */
-export function addLoad(r: Rig, load: LoadKind, style: CarryStyle) {
-  const { smooth } = peopleMaterials();
-  const g = G();
-  const geo = { stone: g.loadStone, wood: g.loadLogs, straw: g.loadStraw, clay: g.loadClay }[load];
-  const slot = LOAD_SLOT[load];
-  if (style === 'jige') {
-    r.add(geo, smooth, r.torso, slot, { pos: [0, 0.2, -0.5] });
-  } else if (style === 'head') {
-    const top = B.HEAD_R * 0.98;
-    r.add(g.ttwari, smooth, r.head, 'rope', { pos: [0, top, 0] });
-    r.add(g.basket, smooth, r.head, 'strawLoad', { pos: [0, top + 0.02, 0] });
-    r.add(geo, smooth, r.head, slot, { pos: [0, top + 0.1, 0], rot: [0, 0.4, 0] });
-  } else {
-    r.add(geo, smooth, r.torso, slot, { pos: [0, 0.22, 0.34] });
-  }
 }

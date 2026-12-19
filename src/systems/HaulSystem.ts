@@ -7,6 +7,7 @@ import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
 import { doorPoint, type Stockpile } from './Stockpile';
 import { newPerson } from './People';
+import { startAct, stepAct } from './Carry';
 
 /**
  * 운반: 창고에 딸린 운반 일꾼이 임시 저장 건물(채석장 헛간 등)에서 창고로 나른다.
@@ -79,12 +80,23 @@ export class HaulSystem implements System {
         if (amt <= 0) { u.state = 'idle'; return; }
         src.buffer = { ...src.buffer, [buf.resource]: have - amt };
         u.carry = { res: buf.resource, amt };
-        u.state = 'toStore';
+        startAct(u, 'load', buf.resource, amt);
+        return;
+      }
+      case 'load': {
+        if (stepAct(u, dt)) u.state = 'toStore';
         return;
       }
       case 'toStore': {
         const [tx, tz] = doorPoint(home);
         if (!walk(u, tx, tz, dt)) return;
+        if (u.carry && this.stock.space(home) > 0) { startAct(u, 'unload', u.carry.res, Math.min(u.carry.amt, this.stock.space(home))); return; }
+        u.state = u.carry ? 'wait' : 'idle';
+        if (u.carry) u.waitReason = 'storeFull';
+        return;
+      }
+      case 'unload': {
+        if (!stepAct(u, dt)) return;
         if (u.carry) {
           u.carry.amt -= this.stock.deposit(home, u.carry.res, u.carry.amt);
           if (u.carry.amt <= 1e-6) u.carry = undefined;

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { COMMON_COLORS, type AppearanceDef, type ColorSlot } from '../../data/appearance/types';
 import { mulberry32 } from '../../core/rng';
-import type { CarryStyle, ToolKind } from './anim';
-import { addJige, addLoad, addTool, dress, type LoadKind } from './garments';
+import type { ToolKind } from './anim';
+import { CarryRenderer, type CarryView } from './CarryRenderer';
+import { addTool, dress } from './garments';
+import { Instancer } from './Instancer';
 import type { Pose } from './Pose';
 import { FIXED_COLORS, Rig, type FixedSlot, type PartSlot } from './Rig';
 
@@ -16,10 +18,8 @@ export interface PersonView {
   heading: number;
   pose: Pose;
   tool?: ToolKind;
-  /** 빈 지게라도 등에 지고 있는가 */
-  jige?: boolean;
-  load?: LoadKind;
-  carry?: CarryStyle;
+  /** 지게·짐 (없으면 맨몸) */
+  carry?: CarryView;
 }
 
 export type PersonColors = Record<PartSlot, THREE.Color>;
@@ -40,82 +40,45 @@ export function pickColors(look: AppearanceDef, seed: number): PersonColors {
   return out;
 }
 
-interface Batch { mesh: THREE.InstancedMesh; capacity: number; count: number }
-interface TPart { obj: THREE.Mesh; batch: Batch; slot: PartSlot; lod: boolean }
+interface TPart { obj: THREE.Mesh; geo: THREE.BufferGeometry; mat: THREE.Material; slot: PartSlot; lod: boolean }
 interface Template { rig: Rig; parts: TPart[] }
 
 /**
  * 사람 렌더러 (InstancedMesh).
- * 외형×연장×짐 조합마다 '견본 골격'을 하나만 만들고, 매 프레임 사람마다 견본에 자세를 적용한 뒤
+ * 외형×연장 조합마다 '견본 골격'을 하나만 만들고, 매 프레임 사람마다 견본에 자세를 적용한 뒤
  * 부위 행렬을 같은 (지오메트리, 재질) 묶음의 InstancedMesh 칸에 복사한다.
- * → 드로우콜은 사람 수와 무관하게 부위 종류 수로 고정. 색은 인스턴스 컬러 (재질은 직물·매끈 두 개).
- * 멀리 있는 사람은 고름·대님·비녀 같은 작은 장식을 생략한다.
+ * 지게·짐은 같은 자세의 몸통·머리·손 행렬에 CarryRenderer가 붙인다 (짐 양마다 견본을 만들지 않는다).
+ * → 드로우콜은 사람 수와 무관하게 부위·조각 종류 수로 고정. 색은 인스턴스 컬러 (재질은 직물·매끈 두 개).
+ * 멀리 있는 사람은 고름·대님·비녀·새끼줄·작은 돌 같은 작은 장식을 생략한다.
  */
 export class PeopleRenderer {
   readonly group = new THREE.Group();
   /** 이 거리(m)보다 멀면 작은 장식 생략 */
   detailDist = 45;
   drawn = 0;
-  private batches = new Map<string, Batch>();
+  private inst = new Instancer(this.group);
+  private carry = new CarryRenderer();
   private templates = new Map<string, Template>();
   private frustum = new THREE.Frustum();
   private pv = new THREE.Matrix4();
-  private sphere = new THREE.Sphere(new THREE.Vector3(), 1.3);
+  private sphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
   private cam = new THREE.Vector3();
+  private pushFn = (geo: THREE.BufferGeometry, mat: THREE.Material, m: THREE.Matrix4, c: THREE.Color) => this.inst.push(geo, mat, m, c);
 
   constructor() {
     this.group.name = 'people';
   }
 
-  private batch(geo: THREE.BufferGeometry, mat: THREE.Material): Batch {
-    const key = geo.uuid + '|' + mat.uuid;
-    let b = this.batches.get(key);
-    if (!b) {
-      b = { mesh: this.makeMesh(geo, mat, 64), capacity: 64, count: 0 };
-      this.batches.set(key, b);
-    }
-    return b;
-  }
-
-  private makeMesh(geo: THREE.BufferGeometry, mat: THREE.Material, cap: number) {
-    const m = new THREE.InstancedMesh(geo, mat, cap);
-    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
-    m.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    m.frustumCulled = false;
-    m.count = 0;
-    this.group.add(m);
-    return m;
-  }
-
-  private ensure(b: Batch, need: number) {
-    if (need <= b.capacity) return;
-    let cap = b.capacity;
-    while (cap < need) cap *= 2;
-    const old = b.mesh;
-    const m = this.makeMesh(old.geometry, old.material as THREE.Material, cap);
-    (m.instanceMatrix.array as Float32Array).set(old.instanceMatrix.array as Float32Array);
-    (m.instanceColor!.array as Float32Array).set(old.instanceColor!.array as Float32Array);
-    old.removeFromParent();
-    old.dispose();
-    b.mesh = m;
-    b.capacity = cap;
-  }
-
   private template(v: PersonView): Template {
-    const key = `${v.look.id}|${v.tool ?? ''}|${v.jige ? 1 : 0}|${v.load ?? ''}|${v.carry ?? ''}`;
+    const key = `${v.look.id}|${v.tool ?? ''}`;
     let t = this.templates.get(key);
     if (!t) {
       const rig = new Rig();
       dress(rig, v.look);
       if (v.tool) addTool(rig, v.tool);
-      if (v.jige) addJige(rig);
-      if (v.load && v.carry) addLoad(rig, v.load, v.carry);
       t = {
         rig,
-        parts: rig.parts.map((p) => ({ obj: p.mesh, batch: this.batch(p.mesh.geometry, p.mesh.material as THREE.Material), slot: p.slot, lod: p.lod })),
+        parts: rig.parts.map((p) => ({ obj: p.mesh, geo: p.mesh.geometry, mat: p.mesh.material as THREE.Material, slot: p.slot, lod: p.lod })),
       };
       this.templates.set(key, t);
     }
@@ -123,7 +86,7 @@ export class PeopleRenderer {
   }
 
   update(views: Iterable<PersonView>, camera: THREE.Camera) {
-    for (const b of this.batches.values()) b.count = 0;
+    this.inst.begin();
     this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
     this.cam.setFromMatrixPosition(camera.matrixWorld);
@@ -143,21 +106,13 @@ export class PeopleRenderer {
       r.root.updateMatrixWorld(true);
       for (const p of t.parts) {
         if (far && p.lod) continue;
-        const b = p.batch;
-        this.ensure(b, b.count + 1);
-        b.mesh.setColorAt(b.count, v.colors[p.slot]);
-        b.mesh.setMatrixAt(b.count++, p.obj.matrixWorld);
+        this.inst.push(p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
       }
+      if (v.carry) this.carry.add(v.carry, r, far, this.pushFn);
     }
-    for (const b of this.batches.values()) {
-      b.mesh.count = b.count;
-      if (b.count) {
-        b.mesh.instanceMatrix.needsUpdate = true;
-        b.mesh.instanceColor!.needsUpdate = true;
-      }
-    }
+    this.inst.end();
   }
 
   /** 묶음(드로우콜) 수 */
-  get batchCount() { return [...this.batches.values()].filter((b) => b.count > 0).length; }
+  get batchCount() { return this.inst.active; }
 }

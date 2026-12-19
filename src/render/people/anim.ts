@@ -1,3 +1,4 @@
+import type { CarryStyle } from '../../data/carry/types';
 import { createPose, POSE_KEYS, type Pose } from './Pose';
 
 /**
@@ -163,20 +164,23 @@ export const WORK_CLIPS: Record<WorkAction, Clip> = { hammer: HAMMER, pick: PICK
 export const WORK_TOOL: Record<WorkAction, ToolKind> = { hammer: 'mallet', pick: 'pick', hoe: 'hoe', axe: 'axe' };
 
 export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe';
-/** 나르는 방식: 지게(남), 머리에 이기·안기(여) */
-export type CarryStyle = 'jige' | 'head' | 'arms';
+/** 나르는 방식: 지게(남), 머리에 이기·안기(여) — data/carry */
+export type { CarryStyle };
 
 /** 나르기: 팔 자세만 덮어쓴다 (다리는 걷기 그대로) */
 export function applyCarry(p: Pose, style: CarryStyle, phase: number) {
   const s = Math.sin(phase);
   if (style === 'jige') {
-    // 두 손으로 지게 멜빵을 잡는다
-    p.shoulderL = p.shoulderR = 0.25;
-    p.elbowL = p.elbowR = 1.75;
-    p.shoulderAbdL = p.shoulderAbdR = 0.22;
+    // 왼손은 밀삐를 잡고, 오른손은 작대기를 짚는다
+    p.shoulderL = 0.25;
+    p.elbowL = 1.75;
+    p.shoulderAbdL = 0.22;
+    p.shoulderR = 0.5 + s * 0.12;
+    p.elbowR = 0.55;
+    p.shoulderAbdR = 0.14;
     p.torsoPitch += 0.16;
   } else if (style === 'head') {
-    // 오른손으로 머리 위 광주리를 받치고 왼팔은 흔든다
+    // 오른손으로 머리 위 함지를 받치고 왼팔은 흔든다
     // (팔을 든 뒤 Z로 기울이므로 바깥으로 벌리려면 음수)
     p.shoulderR = 2.75;
     p.shoulderAbdR = -0.15;
@@ -193,4 +197,65 @@ export function applyCarry(p: Pose, style: CarryStyle, phase: number) {
     p.shoulderTwistL = p.shoulderTwistR = 0.35;
     p.torsoPitch -= 0.06;
   }
+}
+
+const sm = (t: number) => t * t * (3 - 2 * t);
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * 하나씩 싣기 한 주기 (t 0→1): 더미 쪽으로 숙여 집고(0~0.35) → 일어나며 돌아서(~0.65) → 짐 틀에 올린다(~1).
+ * 내리기는 t를 거꾸로 돌린다. pileYaw/placeYaw: 더미·짐 틀 쪽으로 몸을 트는 각도, placeLow: 짐 틀이 낮으면(그릇) 1
+ */
+export function stackPose(out: Pose, t: number, pileYaw: number, placeYaw: number, placeLow = 0): Pose {
+  Object.assign(out, createPose());
+  // 0 = 집는 자세, 1 = 올리는 자세
+  const u = t < 0.35 ? 0 : t < 0.8 ? sm((t - 0.35) / 0.45) : 1;
+  const down = t < 0.35 ? sm(Math.min(1, t / 0.2)) : 1 - u;
+  out.torsoYaw = mix(pileYaw, placeYaw, u);
+  out.torsoPitch = mix(0.12, 0.75, down) + placeLow * u * 0.5;
+  out.hipL = out.hipR = 0.55 * down + placeLow * u * 0.3;
+  out.kneeL = out.kneeR = 0.85 * down + placeLow * u * 0.5;
+  out.pelvisY = -0.1 * down - placeLow * u * 0.06;
+  out.headPitch = 0.2 * down;
+  const sh = mix(1.05, placeLow ? 0.95 : 1.35, u);
+  out.shoulderL = out.shoulderR = sh;
+  out.elbowL = out.elbowR = mix(0.35, 0.55, u);
+  out.shoulderAbdL = out.shoulderAbdR = 0.12;
+  return out;
+}
+
+/** 새끼줄 묶기: 짐 틀 쪽으로 몸을 틀고 두 손을 번갈아 돌린다 */
+export function tiePose(out: Pose, t: number, yaw: number): Pose {
+  Object.assign(out, createPose());
+  const w = Math.sin(t * Math.PI * 6);
+  out.torsoYaw = yaw;
+  out.torsoPitch = 0.3;
+  out.hipL = out.hipR = 0.2;
+  out.kneeL = out.kneeR = 0.3;
+  out.pelvisY = -0.03;
+  out.shoulderL = 1.0 + w * 0.25;
+  out.shoulderR = 1.0 - w * 0.25;
+  out.elbowL = out.elbowR = 0.9;
+  out.shoulderTwistL = out.shoulderTwistR = 0.3;
+  return out;
+}
+
+/** 쪼그려 지게를 지거나 내리기 (k 0→1→0), 머리 짐이면 두 손으로 그릇을 든다 (lift 0 = 땅, 1 = 머리 위) */
+export function crouchPose(out: Pose, k: number, style: CarryStyle, lift: number): Pose {
+  Object.assign(out, createPose());
+  out.hipL = out.hipR = 1.05 * k;
+  out.kneeL = out.kneeR = 1.85 * k;
+  out.pelvisY = -0.3 * k;
+  out.torsoPitch = 0.3 * k + 0.05;
+  if (style === 'jige') {
+    out.shoulderL = out.shoulderR = 0.25;
+    out.elbowL = out.elbowR = 1.75;
+    out.shoulderAbdL = out.shoulderAbdR = 0.22;
+  } else {
+    out.shoulderL = out.shoulderR = mix(0.9, 2.7, lift);
+    out.elbowL = out.elbowR = mix(0.4, 1.2, lift);
+    out.shoulderAbdL = out.shoulderAbdR = mix(0.15, -0.1, lift);
+    out.headPitch = 0;
+  }
+  return out;
 }
