@@ -16,7 +16,7 @@ export class HUD {
       .map((r) => `<span class="r"><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span></span>`)
       .join('');
     this.el.innerHTML = `
-      <span class="hud-title">分裂朝鮮 · 분열된 조선</span>
+      <span class="hud-title">上樑 · 상량</span>
       <span class="hud-res">${res}</span>
       <span class="hud-sep"></span>
       <span class="r">인구 <b data-pop>0</b></span>

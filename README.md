@@ -1,9 +1,10 @@
-# 분열된 조선 (分裂朝鮮)
+# 상량 (上樑)
 
 조선이 여러 세력으로 갈라진 가상의 조선 후기를 배경으로 한 **도시건설 + 전략 게임**입니다.
 Three.js로 절차적으로 생성한 지형과 한옥 위에서, 건물이 터 닦기부터 지붕까지 한 단계씩 올라가는 모습을 보는 것이 핵심입니다.
+'상량'은 한옥의 마지막 마룻대(종도리)를 올리는 의식입니다.
 
-> 현재 진행: **1단계(기반)** — 지형, 카메라, HUD 틀. 설계와 진행 상황은 [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md)를 보세요.
+> 현재 진행: **2단계(건설 시스템)** — 파라메트릭 한옥 생성기와 9단계 건설 과정. 설계와 진행 상황은 [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md)를 보세요.
 
 ## 로컬에서 실행
 
@@ -54,8 +55,11 @@ npm run preview
 | 오른쪽 버튼 끌기 | 지도 끌어 옮기기 |
 | `Space` | 일시정지 / 재개 |
 | `1` `2` `3` | 게임 속도 1×·2×·3× |
+| 왼쪽 클릭 | 건물 선택 (정보 패널) |
+| `Esc` | 선택 해제 |
 | `H` | 조작법 보이기/숨기기 |
 | `F3` | 디버그 정보 보이기/숨기기 |
+| `F4` | 개발자 도구(건설 배속·단계 이동·건물 생성) 보이기/숨기기 |
 
 ## 기술 스택
 
@@ -71,6 +75,30 @@ src/
 ├─ data/      자원·건물·팩션 정의 (데이터 주도)
 ├─ world/     지형 높이맵, 자연물 배치
 ├─ entities/  게임 객체 상태 (순수 데이터)
-├─ render/    Three.js 렌더링 (지형, 하늘, 나무, 카메라)
+├─ systems/   게임 규칙 (건설 등)
+├─ render/    Three.js 렌더링 (지형, 하늘, 나무, 카메라, 한옥 생성기)
 └─ ui/        HUD, 도움말, 디버그 패널, 한지 스타일
+```
+
+## 새 건물 추가하기
+
+`src/data/buildings/`에 파일 하나를 추가하면 개발자 도구의 '건물 짓기' 목록에 자동으로 나타납니다.
+
+```ts
+import type { BuildingDef } from './types';
+
+const def: BuildingDef = {
+  id: 'my_house',
+  name: '기와집',
+  description: '기와를 얹은 집',
+  footprint: [4, 2],                 // 정면 4칸 × 측면 2칸
+  stages: [
+    { id: 'site', work: 10, materials: {} },
+    { id: 'foundation', work: 20, materials: { stone: 8 } },
+    // ... plinth, pillars, frame, rafters, walls, roof
+  ],
+  role: { type: 'housing', capacity: 8 },
+  visual: { roof: 'paljak' },        // 'choga' | 'matbae' | 'paljak'
+};
+export default def;
 ```

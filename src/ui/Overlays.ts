@@ -43,7 +43,7 @@ export class DebugOverlay {
 export function showTitleCard(): void {
   const el = document.createElement('div');
   el.className = 'title-card';
-  el.innerHTML = `<div class="main">분열된 조선</div><div class="sub">分 裂 朝 鮮</div><div class="seal">朝<br>鮮</div>`;
+  el.innerHTML = `<div class="main">상량</div><div class="sub">上 樑</div><div class="seal">上<br>樑</div>`;
   document.body.appendChild(el);
   setTimeout(() => el.classList.add('fade'), 900);
   setTimeout(() => el.remove(), 2600);

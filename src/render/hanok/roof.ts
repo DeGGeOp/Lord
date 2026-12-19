@@ -1,0 +1,232 @@
+import * as THREE from 'three';
+import type { RoofStyle } from '../../data/buildings/types';
+
+export interface RoofParams {
+  style: RoofStyle;
+  /** 기둥 중심선 기준 정면·측면 길이 */
+  W: number;
+  D: number;
+  /** 주심(앞뒤 기둥선)에서 서까래 윗면 높이 */
+  Ypp: number;
+  pitch: number;
+  overhang: number;
+  lift: number;
+  curve: number;
+  /** 지붕 마루가 놓일 수 있는 보 위치 (초가 우진각의 마루 길이를 보에 맞춤) */
+  beamXs: number[];
+}
+
+/** 경사 지붕면 하나. 볼록 다각형이며 첫 변이 처마선이다. */
+export interface RoofFace {
+  poly: THREE.Vector3[];
+  origin: THREE.Vector3;
+  /** 처마선 방향 */
+  lat: THREE.Vector3;
+  /** 면을 따라 위(마루) 방향 */
+  up: THREE.Vector3;
+  normal: THREE.Vector3;
+  /** 면 좌표 (u: 처마 방향, s: 경사 방향) */
+  poly2: [number, number][];
+  eaveLen: number;
+}
+
+const dedupe = (pts: THREE.Vector3[]) =>
+  pts.filter((p, i) => p.distanceTo(pts[(i + pts.length - 1) % pts.length]) > 1e-3);
+
+/**
+ * 지붕 골격 계산. 맞배·팔작·우진각(초가)을 하나의 매개변수 체계로 다룬다.
+ *
+ * - rx: 용마루 반길이, zg: 합각(박공) 반너비
+ *   · 맞배: rx = 처마 끝, zg = 처마 끝 → 측면 경사면 없음
+ *   · 우진각(초가): zg = 0 → 측면은 삼각형
+ *   · 팔작: 0 < zg < ez → 아래는 우진각, 위는 합각
+ * - 기준면(서까래 윗면)은 평면이고, 곡선(앙곡·오목함·초가의 볼록함)은
+ *   덮개층에만 '높이의 함수'로 더해 모든 면이 이음매 없이 맞물린다.
+ */
+export class Roof {
+  readonly H: number;
+  readonly Ye: number;
+  readonly ex: number;
+  readonly ez: number;
+  readonly rx: number;
+  readonly zg: number;
+  readonly Yg: number;
+  readonly faces: RoofFace[] = [];
+  /** 박공 삼각형 (x = ±rx) */
+  readonly gables: THREE.Vector3[][] = [];
+  /** 추녀선: [처마 모서리, 위끝] */
+  readonly hips: [THREE.Vector3, THREE.Vector3][] = [];
+
+  constructor(readonly p: RoofParams) {
+    const k = p.pitch;
+    const ov = p.overhang;
+    this.ez = p.D / 2 + ov;
+    this.H = p.Ypp + k * (p.D / 2);
+    this.Ye = p.Ypp - k * ov;
+    const ovSide = p.style === 'matbae' ? ov * 0.6 : ov;
+    this.ex = p.W / 2 + ovSide;
+
+    if (p.style === 'matbae') {
+      this.rx = this.ex;
+      this.zg = this.ez;
+    } else if (p.style === 'choga') {
+      let rx = Math.max(0.5, this.ex - this.ez);
+      // 마루 끝을 가까운 보 위에 맞춰 구조가 자연스럽게
+      const near = p.beamXs.filter((x) => x > 0.3).sort((a, b) => Math.abs(a - rx) - Math.abs(b - rx))[0];
+      if (near !== undefined && Math.abs(near - rx) < 0.7 && near < this.ex - 0.8) rx = near;
+      this.rx = rx;
+      this.zg = 0;
+    } else {
+      const zg = this.ez * 0.42;
+      this.zg = zg;
+      this.rx = Math.max(0.6, this.ex - (this.ez - zg));
+    }
+    this.Yg = p.style === 'matbae' ? this.Ye : this.Ye + (this.H - this.Ye) * (1 - this.zg / this.ez);
+
+    this.build();
+  }
+
+  private build() {
+    const { ex, ez, rx, zg, Ye, Yg, H } = this;
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const rot180 = (v: THREE.Vector3) => V(-v.x, v.y, -v.z);
+
+    const front = dedupe([V(-ex, Ye, ez), V(ex, Ye, ez), V(rx, Yg, zg), V(rx, H, 0), V(-rx, H, 0), V(-rx, Yg, zg)]);
+    const right = dedupe([V(ex, Ye, ez), V(ex, Ye, -ez), V(rx, Yg, -zg), V(rx, Yg, zg)]);
+
+    this.addFace(front);
+    this.addFace(front.map(rot180));
+    if (this.p.style !== 'matbae') {
+      this.addFace(right);
+      this.addFace(right.map(rot180));
+      for (const sx of [1, -1]) for (const sz of [1, -1]) {
+        this.hips.push([V(sx * ex, Ye, sz * ez), V(sx * rx, Yg, sz * zg)]);
+      }
+    }
+    if (zg > 0.05) {
+      const g = [V(rx, Yg, zg), V(rx, Yg, -zg), V(rx, H, 0)];
+      this.gables.push(g, g.map(rot180));
+    }
+  }
+
+  private addFace(poly: THREE.Vector3[]) {
+    if (poly.length < 3) return;
+    const origin = poly[0].clone();
+    const lat = poly[1].clone().sub(poly[0]);
+    const eaveLen = lat.length();
+    lat.normalize();
+    const normal = new THREE.Vector3().crossVectors(poly[1].clone().sub(poly[0]), poly[2].clone().sub(poly[0])).normalize();
+    const up = new THREE.Vector3().crossVectors(normal, lat).normalize();
+    const poly2 = poly.map((p) => {
+      const d = p.clone().sub(origin);
+      return [d.dot(lat), d.dot(up)] as [number, number];
+    });
+    this.faces.push({ poly, origin, lat, up, normal, poly2, eaveLen });
+  }
+
+  /** 기준면 위의 점 */
+  point(f: RoofFace, u: number, s: number): THREE.Vector3 {
+    return f.origin.clone().addScaledVector(f.lat, u).addScaledVector(f.up, s);
+  }
+
+  /** u 위치에서 면 안에 들어가는 경사 구간 [sMin, sMax] */
+  sRange(f: RoofFace, u: number): [number, number] | null {
+    const ss: number[] = [];
+    const P = f.poly2;
+    for (let i = 0; i < P.length; i++) {
+      const [u0, s0] = P[i], [u1, s1] = P[(i + 1) % P.length];
+      if ((u0 - u) * (u1 - u) > 0 || u0 === u1) continue;
+      const t = (u - u0) / (u1 - u0);
+      ss.push(s0 + (s1 - s0) * t);
+    }
+    if (ss.length < 2) return null;
+    return [Math.min(...ss), Math.max(...ss)];
+  }
+
+  /** 추녀 들림 + 안허리곡: 위치의 함수라 모든 면에 일관되게 적용된다 */
+  lift(v: THREE.Vector3): THREE.Vector3 {
+    const L = this.p.lift;
+    if (L <= 0) return v;
+    const cx = Math.min(1.25, Math.abs(v.x) / this.ex);
+    const cz = Math.min(1.25, Math.abs(v.z) / this.ez);
+    const c = Math.min(1.6, cx ** 3 * cz ** 3);
+    v.y += L * c;
+    v.x += Math.sign(v.x) * L * 0.45 * c;
+    v.z += Math.sign(v.z) * L * 0.45 * c;
+    return v;
+  }
+
+  /** 덮개층 곡선. baseY = 기준면 높이 */
+  curveOffset(baseY: number): number {
+    const h = THREE.MathUtils.clamp((baseY - this.Ye) / (this.H - this.Ye), 0, 1);
+    return this.p.style === 'choga'
+      ? this.p.curve * Math.sin(Math.PI * Math.min(1, h * 1.08))   // 초가: 볼록
+      : this.p.curve * h * h;                                       // 기와: 마루 쪽으로 가파른 오목함
+  }
+
+  /** 기준면 점 → 덮개층 점 (vertical offset + 곡선 + 들림) */
+  cover(v: THREE.Vector3, offset: number): THREE.Vector3 {
+    const out = v.clone();
+    out.y += offset + this.curveOffset(v.y);
+    return this.lift(out);
+  }
+
+  /** 기준면 점 → 서까래·개판 층 점 (들림만) */
+  base(v: THREE.Vector3, offset: number): THREE.Vector3 {
+    const out = v.clone();
+    out.y += offset;
+    return this.lift(out);
+  }
+
+  /**
+   * 높이 [y0, y1] 사이의 지붕 띠(한 켜). 모든 경사면을 잘라 하나의 고리 지오메트리로 만든다.
+   * 위/아래 면은 수직 오프셋으로 띄워 추녀선에서 틈이 생기지 않는다.
+   */
+  band(opts: {
+    y0: number; y1: number;
+    bottom: number; topLow: number; topHigh: number;
+    coverTop: boolean; coverBottom: boolean; withBottom?: boolean;
+  }): THREE.BufferGeometry {
+    const pos: number[] = [];
+    const push = (...vs: THREE.Vector3[]) => vs.forEach((v) => pos.push(v.x, v.y, v.z));
+    for (const f of this.faces) {
+      let poly = clipY(f.poly, opts.y0, true);
+      poly = clipY(poly, opts.y1, false);
+      if (poly.length < 3) continue;
+      const span = Math.max(1e-4, opts.y1 - opts.y0);
+      const top = poly.map((v) => {
+        const t = THREE.MathUtils.clamp((v.y - opts.y0) / span, 0, 1);
+        const off = opts.topLow + (opts.topHigh - opts.topLow) * t;
+        return opts.coverTop ? this.cover(v, off) : this.base(v, off);
+      });
+      const bot = poly.map((v) => (opts.coverBottom ? this.cover(v, opts.bottom) : this.base(v, opts.bottom)));
+      for (let i = 1; i < top.length - 1; i++) push(top[0], top[i], top[i + 1]);
+      if (opts.withBottom) for (let i = 1; i < bot.length - 1; i++) push(bot[0], bot[i + 1], bot[i]);
+      for (let i = 0; i < top.length; i++) {
+        const j = (i + 1) % top.length;
+        push(bot[i], bot[j], top[j]);
+        push(bot[i], top[j], top[i]);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return g;
+  }
+}
+
+/** 다각형을 y 평면으로 자르기 (keepAbove=true면 y >= c 쪽을 남김) */
+function clipY(poly: THREE.Vector3[], c: number, keepAbove: boolean): THREE.Vector3[] {
+  const inside = (v: THREE.Vector3) => (keepAbove ? v.y >= c - 1e-6 : v.y <= c + 1e-6);
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const ia = inside(a), ib = inside(b);
+    if (ia) out.push(a);
+    if (ia !== ib) {
+      const t = (c - a.y) / (b.y - a.y);
+      out.push(a.clone().lerp(b, t));
+    }
+  }
+  return dedupe(out);
+}

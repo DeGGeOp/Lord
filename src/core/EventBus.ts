@@ -6,6 +6,13 @@ export interface GameEvents {
   'game:tick': { dt: number; tick: number };
   'world:ready': { seed: number };
   'camera:moved': { x: number; z: number };
+  'building:placed': { uid: number; defId: string };
+  'building:removed': { uid: number };
+  'construction:stageStarted': { uid: number; stage: string };
+  'construction:stageCompleted': { uid: number; stage: string };
+  'construction:stalled': { uid: number; missing: Partial<Record<string, number>> };
+  'construction:completed': { uid: number; defId: string };
+  'construction:skipped': { uid: number; stageIndex: number };
 }
 
 type Handler<T> = (payload: T) => void;

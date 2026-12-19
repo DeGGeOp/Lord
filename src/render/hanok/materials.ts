@@ -1,0 +1,63 @@
+import * as THREE from 'three';
+import type { MatKey } from '../../data/buildings/types';
+
+/** 재질 기본색 (산수화 팔레트와 어울리는 저채도) */
+export const BASE_COLORS: Record<MatKey, number> = {
+  earth: 0xa58c66,       // 새로 고른 흙
+  stake: 0x8a6a48,
+  rope: 0xb59a68,
+  stone: 0xa8a69b,       // 다듬은 장대석
+  fieldstone: 0x9d978a,  // 막돌
+  fill: 0x9a8566,        // 기단 속채움 흙
+  wood: 0x7d5a3e,        // 기둥·도리
+  woodDark: 0x5d4433,
+  beam: 0x7e5e42,        // 보·창방
+  bamboo: 0xa7995e,      // 비계
+  lath: 0xb08f5f,        // 외(욋가지)
+  clay: 0xcbb995,        // 흙벽
+  plaster: 0xe6dfcf,     // 회벽
+  paper: 0xf0e8d0,       // 창호지
+  lattice: 0x6e5440,     // 창살
+  deck: 0x9b7b58,        // 개판
+  soil: 0x8f7a5c,        // 적심·보토
+  thatch: 0xb09764,      // 볏짚
+  tile: 0x5a5e62,        // 암키와
+  tileDark: 0x464a4f,    // 수키와·마루
+  ridgePlaster: 0xdcd6c8,// 양성
+  flag: 0x9c2f26,
+  pole: 0x6a4e38,
+};
+
+const cache = new Map<string, THREE.Material>();
+
+/**
+ * 부재용 재질. 인스턴스별 instFade(0~1) 속성으로 디더링 페이드를 지원한다.
+ * (불투명 재질 그대로 쓰기 때문에 정렬 문제 없이 '먹이 번지듯' 나타난다)
+ */
+export function partMaterial(color: number): THREE.Material {
+  const key = `p${color}`;
+  let m = cache.get(key);
+  if (m) return m;
+  const mat = new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide });
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float instFade;\nvarying float vFade;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = instFade;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFade;')
+      .replace('void main() {', `void main() {
+        if (vFade < 0.999) {
+          float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (n > vFade) discard;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'instFade';
+  cache.set(key, mat);
+  return mat;
+}
+
+/** 완공 후 병합된 메시용 재질: 색은 전부 정점색에 구워져 있어 건물당 재질 하나 */
+let baked: THREE.Material | null = null;
+export function bakedMaterial(): THREE.Material {
+  return (baked ??= new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide, vertexColors: true }));
+}

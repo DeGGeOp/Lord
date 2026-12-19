@@ -1,0 +1,377 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { BuildingDef, MatKey } from '../data/buildings/types';
+import { resolveSpec } from '../data/buildings/types';
+import type { ResourceId } from '../data/resources';
+import { STAGES, type StageId } from '../data/stages';
+import { primitives } from './hanok/geometry';
+import { BASE_COLORS, bakedMaterial, partMaterial } from './hanok/materials';
+import type { Appear, HanokModel, PartSpec } from './hanok/types';
+import { ease } from './Tween';
+
+interface Batch {
+  mesh: THREE.InstancedMesh;
+  fade: THREE.InstancedBufferAttribute;
+  color: number;
+  geomKey: string;
+}
+
+interface PartRT {
+  spec: PartSpec;
+  batch: Batch;
+  index: number;
+  /** 소속 단계 인덱스 (건물 단계 목록 기준, 완공 = 단계 수) */
+  sIdx: number;
+  rank: number;
+  showIdx: number;
+  removeIdx: number;
+  a: number;
+  target: 0 | 1;
+  delay: number;
+  dur: number;
+}
+
+const DUR: Record<Appear, number> = { drop: 0.45, rise: 0.5, slide: 0.5, tilt: 0.95, grow: 0.6, fade: 0.45 };
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const _m = new THREE.Matrix4(), _t = new THREE.Matrix4(), _c = new THREE.Color();
+
+/**
+ * 한 건물의 3D 표현. 생성기가 만든 부재를 InstancedMesh 묶음으로 올리고,
+ * 건설 진행도에 맞춰 부재를 하나씩 등장시킨다 (로직은 모른다 — sync로 상태만 받는다).
+ * 완공 후 애니메이션이 끝나면 재질별로 병합(bake)해 드로우콜을 줄인다.
+ */
+export class BuildingVisual {
+  readonly group = new THREE.Group();
+  private parts: PartRT[] = [];
+  private batches: Batch[] = [];
+  private stageCount: number[] = [];
+  private active = new Set<PartRT>();
+  private stageIds: StageId[];
+  private syncKey = '';
+  private baked: THREE.Group | null = null;
+  private bakeTimer = 0;
+  private piles: MaterialPiles;
+  /** 상량(종도리) 부재가 올라가는 순간 호출 */
+  onSangryang: (() => void) | null = null;
+
+  constructor(readonly def: BuildingDef, readonly model: HanokModel) {
+    this.stageIds = [...def.stages.map((s) => s.id as StageId), 'complete'];
+    const palette = resolveSpec(def).palette;
+    const prims = primitives();
+    const canon = (id: StageId) => STAGES.findIndex((s) => s.id === id);
+
+    // 정의에 없는 단계의 부재는 그 이전의 가장 가까운 단계에 붙인다
+    const stageIndexOf = (id: StageId) => {
+      const direct = this.stageIds.indexOf(id);
+      if (direct >= 0) return direct;
+      const c = canon(id);
+      let best = 0;
+      this.stageIds.forEach((sid, i) => { if (canon(sid) <= c) best = i; });
+      return best;
+    };
+
+    // 묶음(지오메트리 × 색) 단위로 인스턴스 배정
+    const groups = new Map<string, PartSpec[]>();
+    for (const p of model.parts) {
+      const color = palette[p.mat] ?? BASE_COLORS[p.mat];
+      const key = `${p.geom}|${color}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = []));
+      g.push(p);
+    }
+    for (const [key, list] of groups) {
+      const [geomKey, colorStr] = key.split('|');
+      const src = model.geoms.get(geomKey) ?? prims[geomKey];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', src.attributes.position);
+      geo.setAttribute('normal', src.attributes.normal);
+      const fade = new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1);
+      geo.setAttribute('instFade', fade);
+      geo.boundingSphere = null;
+      const color = Number(colorStr);
+      const mesh = new THREE.InstancedMesh(geo, partMaterial(color), list.length);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      const batch: Batch = { mesh, fade, color, geomKey };
+      this.batches.push(batch);
+      this.group.add(mesh);
+      list.forEach((spec, index) => {
+        mesh.setMatrixAt(index, ZERO);
+        const t = spec.tint ?? 1;
+        mesh.setColorAt(index, _c.setRGB(t, t, t));
+        this.parts.push({
+          spec, batch, index,
+          sIdx: stageIndexOf(spec.stage),
+          rank: 0,
+          showIdx: stageIndexOf(spec.stage),
+          removeIdx: spec.removeAt ? stageIndexOf(spec.removeAt) : -1,
+          a: 0, target: 0, delay: 0, dur: DUR[spec.appear],
+        });
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+
+    // 단계별 등장 순위
+    this.stageCount = this.stageIds.map(() => 0);
+    const byStage = this.stageIds.map(() => [] as PartRT[]);
+    for (const p of this.parts) if (!p.spec.timed) byStage[p.sIdx].push(p);
+    byStage.forEach((list, i) => {
+      list.sort((a, b) => a.spec.order - b.spec.order);
+      list.forEach((p, r) => (p.rank = r));
+      this.stageCount[i] = list.length;
+    });
+
+    this.piles = new MaterialPiles(model.site);
+    this.group.add(this.piles.group);
+  }
+
+  /** 건설 상태 반영. stageIndex = 진행 중 단계 (완공이면 단계 수), frac = 그 단계 진행률 */
+  sync(stageIndex: number, frac: number, stock: Partial<Record<ResourceId, number>>) {
+    const cur = Math.min(stageIndex, this.stageIds.length - 1);
+    const count = this.stageCount[cur] ?? 0;
+    const reveal = cur === this.stageIds.length - 1 ? count : Math.floor(frac * count + 1e-6);
+    this.piles.update(cur === this.stageIds.length - 1 ? {} : stock);
+    const key = `${cur}:${reveal}`;
+    if (key === this.syncKey) return;
+    const prevCur = Number(this.syncKey.split(':')[0] ?? -1);
+    const first = this.syncKey === '';
+    this.syncKey = key;
+
+    const changes: PartRT[] = [];
+    for (const p of this.parts) {
+      let vis: boolean;
+      if (p.spec.timed) vis = cur >= p.showIdx;
+      else vis = p.sIdx < cur || (p.sIdx === cur && p.rank < reveal);
+      if (p.removeIdx >= 0 && cur >= p.removeIdx) vis = false;
+      const t: 0 | 1 = vis ? 1 : 0;
+      if (t !== p.target) changes.push(p), (p.target = t);
+    }
+    if (!changes.length) return;
+
+    // 단계를 건너뛰었거나 처음 불러온 경우는 즉시 반영
+    const progressive = changes.filter((p) => !p.spec.timed && !(p.removeIdx >= 0 && p.target === 0));
+    const instant = first || progressive.length > 80 || Math.abs(cur - prevCur) > 1;
+    let showDelay = 0, hideDelay = 0;
+    for (const p of changes) {
+      const timedLike = p.spec.timed || (p.removeIdx >= 0 && p.target === 0);
+      if (instant && !(timedLike && !first && Math.abs(cur - prevCur) <= 1)) {
+        p.a = p.target;
+        p.delay = 0;
+        this.write(p);
+        this.active.delete(p);
+        continue;
+      }
+      if (p.target === 0 && !timedLike) {
+        p.a = 0;
+        this.write(p);
+        this.active.delete(p);
+        continue;
+      }
+      if (timedLike) {
+        p.delay = p.target ? (showDelay += 0.035) : (hideDelay += 0.025);
+      } else {
+        p.delay = 0;
+        if (p.spec.tag === 'sangryang' && p.target === 1) this.onSangryang?.();
+      }
+      this.active.add(p);
+    }
+    if (this.baked) this.unbake();
+    this.bakeTimer = 0;
+  }
+
+  frame(dt: number) {
+    if (this.active.size) {
+      for (const p of this.active) {
+        if (p.delay > 0) { p.delay -= dt; continue; }
+        const dir = p.target ? 1 : -1;
+        p.a = THREE.MathUtils.clamp(p.a + (dt / p.dur) * dir, 0, 1);
+        this.write(p);
+        if (p.a === p.target) this.active.delete(p);
+      }
+      for (const b of this.batches) {
+        b.mesh.instanceMatrix.needsUpdate = true;
+        b.fade.needsUpdate = true;
+      }
+    } else if (!this.baked && this.syncKey.startsWith(`${this.stageIds.length - 1}:`)) {
+      this.bakeTimer += dt;
+      if (this.bakeTimer > 0.8) this.bake();
+    }
+  }
+
+  private write(p: PartRT) {
+    const { mesh, fade } = p.batch;
+    if (p.a <= 0) {
+      mesh.setMatrixAt(p.index, ZERO);
+      fade.setX(p.index, 0);
+    } else {
+      mesh.setMatrixAt(p.index, animMatrix(p.spec, p.a, _m));
+      fade.setX(p.index, Math.min(1, p.a * 1.6));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    fade.needsUpdate = true;
+  }
+
+  /** 완공: 보이는 부재를 정점색으로 구워 메시 하나로 병합 (건물당 드로우콜 1) */
+  private bake() {
+    const prims = primitives();
+    const list: THREE.BufferGeometry[] = [];
+    const col = new THREE.Color();
+    for (const p of this.parts) {
+      if (p.target !== 1 || p.spec.buried) continue;
+      const src = this.model.geoms.get(p.spec.geom) ?? prims[p.spec.geom];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', src.attributes.position.clone());
+      g.setAttribute('normal', src.attributes.normal.clone());
+      g.applyMatrix4(p.spec.matrix);
+      col.setHex(p.batch.color).multiplyScalar(p.spec.tint ?? 1);
+      const n = g.attributes.position.count;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      list.push(g);
+    }
+    const grp = new THREE.Group();
+    const merged = list.length ? mergeGeometries(list, false) : null;
+    list.forEach((g) => g.dispose());
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, bakedMaterial());
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      grp.add(mesh);
+    }
+    this.baked = grp;
+    this.group.add(grp);
+    for (const b of this.batches) b.mesh.visible = false;
+    this.piles.group.visible = false;
+  }
+
+  private unbake() {
+    if (!this.baked) return;
+    this.group.remove(this.baked);
+    this.baked.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.baked = null;
+    for (const b of this.batches) b.mesh.visible = true;
+    this.piles.group.visible = true;
+  }
+
+  get isBaked() { return !!this.baked; }
+  get partCount() { return this.parts.length; }
+  get drawCalls() { return this.baked ? this.baked.children.length : this.batches.length + this.piles.group.children.length; }
+
+  dispose() {
+    this.unbake();
+    for (const b of this.batches) { b.mesh.geometry.dispose(); b.mesh.dispose(); }
+    for (const g of this.model.geoms.values()) g.dispose();
+    this.piles.dispose();
+  }
+}
+
+/** 등장 연출이 적용된 행렬 */
+function animMatrix(spec: PartSpec, a: number, out: THREE.Matrix4): THREE.Matrix4 {
+  out.copy(spec.matrix);
+  switch (spec.appear) {
+    case 'drop': {
+      const e = ease.outCubic(a);
+      out.premultiply(_t.makeTranslation(0, (1 - e) * (spec.dropH ?? 1), 0));
+      break;
+    }
+    case 'rise': {
+      const e = ease.outCubic(a);
+      out.premultiply(_t.makeTranslation(0, -(1 - e) * (spec.dropH ?? 0.4), 0));
+      break;
+    }
+    case 'slide': {
+      const e = ease.outCubic(a);
+      const s = spec.slide;
+      if (s) out.premultiply(_t.makeTranslation(s.x * (1 - e), s.y * (1 - e), s.z * (1 - e)));
+      break;
+    }
+    case 'tilt': {
+      const e = ease.inOutCubic(a);
+      const p = spec.pivot!, ax = spec.axis!;
+      const r = new THREE.Matrix4().makeRotationAxis(ax, (spec.angle ?? 1.2) * (1 - e));
+      out.premultiply(_t.makeTranslation(-p.x, -p.y, -p.z)).premultiply(r).premultiply(_t.makeTranslation(p.x, p.y, p.z));
+      break;
+    }
+    case 'grow': {
+      const e = Math.max(0.02, ease.outQuad(a));
+      const p = spec.pivot!;
+      const sx = spec.growAxis === 'x' ? e : 1, sy = spec.growAxis === 'y' ? e : 1, sz = spec.growAxis === 'z' ? e : 1;
+      out.premultiply(_t.makeTranslation(-p.x, -p.y, -p.z)).premultiply(new THREE.Matrix4().makeScale(sx, sy, sz)).premultiply(_t.makeTranslation(p.x, p.y, p.z));
+      break;
+    }
+    case 'fade':
+      break;
+  }
+  return out;
+}
+
+/** 현장 자재 더미: 반입됐지만 아직 쓰지 않은 자재를 쌓아 보여준다 */
+class MaterialPiles {
+  readonly group = new THREE.Group();
+  private meshes = new Map<ResourceId, THREE.InstancedMesh>();
+  private last = '';
+  private origin: THREE.Vector3;
+
+  private static spec: Partial<Record<ResourceId, { geom: string; mat: MatKey; per: number; size: [number, number, number]; lying?: boolean }>> = {
+    wood:  { geom: 'log', mat: 'wood', per: 1, size: [0.22, 1.1, 0.22], lying: true },
+    stone: { geom: 'box', mat: 'stone', per: 1, size: [0.42, 0.26, 0.32] },
+    clay:  { geom: 'cone', mat: 'clay', per: 2, size: [0.55, 0.35, 0.55] },
+    straw: { geom: 'cyl6', mat: 'thatch', per: 2, size: [0.3, 0.65, 0.3] },
+    tile:  { geom: 'box', mat: 'tileDark', per: 4, size: [0.36, 0.14, 0.3] },
+  };
+
+  constructor(site: { w: number; d: number }) {
+    this.origin = new THREE.Vector3(-site.w / 2 + 0.45, 0, site.d / 2 - 0.7);
+    const prims = primitives();
+    let k = 0;
+    for (const [res, sp] of Object.entries(MaterialPiles.spec) as [ResourceId, NonNullable<(typeof MaterialPiles.spec)[ResourceId]>][]) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', prims[sp.geom].attributes.position);
+      geo.setAttribute('normal', prims[sp.geom].attributes.normal);
+      geo.setAttribute('instFade', new THREE.InstancedBufferAttribute(new Float32Array(12).fill(1), 1));
+      const mesh = new THREE.InstancedMesh(geo, partMaterial(BASE_COLORS[sp.mat]), 12);
+      mesh.count = 0;
+      mesh.castShadow = true;
+      mesh.frustumCulled = false;
+      mesh.userData.slot = k++;
+      this.meshes.set(res, mesh);
+      this.group.add(mesh);
+    }
+  }
+
+  update(stock: Partial<Record<ResourceId, number>>) {
+    const key = Object.entries(stock).map(([k, v]) => `${k}${Math.ceil(v ?? 0)}`).join();
+    if (key === this.last) return;
+    this.last = key;
+    const m = new THREE.Matrix4();
+    for (const [res, mesh] of this.meshes) {
+      const sp = MaterialPiles.spec[res]!;
+      const n = Math.min(12, Math.ceil((stock[res] ?? 0) / sp.per));
+      mesh.count = n;
+      const slot = mesh.userData.slot as number;
+      const bx = this.origin.x, bz = this.origin.z - slot * 1.15;
+      for (let i = 0; i < n; i++) {
+        const layer = Math.floor(i / 4), col = i % 4;
+        const [sx, sy, sz] = sp.size;
+        if (sp.lying) {
+          m.makeRotationX(Math.PI / 2);
+          m.scale(new THREE.Vector3(sx, sy, sz));
+          m.setPosition(bx + (col - 1.5) * 0.18 + layer * 0.09, 0.11 + layer * 0.19, bz);
+        } else {
+          m.makeRotationY(i * 0.7);
+          m.scale(new THREE.Vector3(sx, sy, sz));
+          const gx = (col % 2) * 0.36 - 0.18, gz = Math.floor(col / 2) * 0.36 - 0.18;
+          m.setPosition(bx + gx, sy / 2 + layer * sy * 0.95, bz + gz);
+        }
+        mesh.setMatrixAt(i, m);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  dispose() {
+    for (const m of this.meshes.values()) { m.geometry.dispose(); m.dispose(); }
+  }
+}

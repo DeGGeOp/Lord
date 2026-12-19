@@ -94,6 +94,17 @@ export class CameraController {
     this.goal.x = x; this.goal.z = z;
   }
 
+  /** 줌·기울기·회전을 한 번에 지정 (instant면 감쇠 없이 바로) */
+  setView(v: { distance?: number; pitch?: number; yaw?: number }, instant = false) {
+    if (v.distance !== undefined) this.goal.distance = clamp(v.distance, this.limits.minDistance, this.limits.maxDistance);
+    if (v.pitch !== undefined) this.goal.pitch = clamp(v.pitch, this.limits.minPitch, this.limits.maxPitch);
+    if (v.yaw !== undefined) this.goal.yaw = v.yaw;
+    if (instant) {
+      this.distance = this.goal.distance; this.pitch = this.goal.pitch; this.yaw = this.goal.yaw;
+      this.target.x = this.goal.x; this.target.z = this.goal.z;
+    }
+  }
+
   resize(w: number, h: number) {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

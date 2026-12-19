@@ -1,0 +1,56 @@
+import type * as THREE from 'three';
+import type { MatKey } from '../../data/buildings/types';
+import type { StageId } from '../../data/stages';
+
+/** 부재 등장 연출 */
+export type Appear =
+  | 'drop'   // 위에서 내려앉음
+  | 'rise'   // 아래에서 올라옴
+  | 'slide'  // slide 벡터만큼 떨어진 곳에서 미끄러져 들어옴
+  | 'tilt'   // pivot을 축으로 기울어진 채 일어섬 (기둥)
+  | 'grow'   // pivot 기준으로 한 축 방향으로 자라남 (벽 바르기)
+  | 'fade';  // 제자리에서 번지듯 나타남
+
+/** 부재 명세 — 생성기의 출력. 로직과 무관하고 결정론적이다. */
+export interface PartSpec {
+  /** 이 부재가 속한 건설 단계 */
+  stage: StageId;
+  /** 단계 안에서의 등장 순서 (작을수록 먼저) */
+  order: number;
+  /** 지오메트리 키 (공용 기본형 또는 모델 전용) */
+  geom: string;
+  mat: MatKey;
+  /** 건물 로컬 좌표의 최종 변환 */
+  matrix: THREE.Matrix4;
+  /** 밝기 변화 (석재 얼룩 등). 1 = 원색 */
+  tint?: number;
+  appear: Appear;
+  dropH?: number;
+  slide?: THREE.Vector3;
+  pivot?: THREE.Vector3;
+  axis?: THREE.Vector3;
+  angle?: number;
+  growAxis?: 'x' | 'y' | 'z';
+  /** 시간 기반 표시: 이 단계에 도달하면 차례로 나타남 (비계, 깃발) */
+  timed?: boolean;
+  /** 이 단계에 도달하면 사라짐 (말뚝, 비계) */
+  removeAt?: StageId;
+  /** 완공 후 다른 부재에 완전히 가려짐 → 병합 때 뺀다 (욋가지, 적심) */
+  buried?: boolean;
+  /** 특별 연출용 표식 */
+  tag?: 'sangryang';
+}
+
+export interface HanokModel {
+  parts: PartSpec[];
+  /** 이 모델 전용 지오메트리 (지붕 켜 등) */
+  geoms: Map<string, THREE.BufferGeometry>;
+  /** 굴뚝 연기 위치 (로컬) */
+  smoke?: THREE.Vector3;
+  /** 머리 위 표시 위치 (로컬) */
+  top: THREE.Vector3;
+  /** 종도리 위치 (상량 연출) */
+  ridge: THREE.Vector3;
+  /** 부지 크기 */
+  site: { w: number; d: number };
+}
