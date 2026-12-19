@@ -9,6 +9,7 @@ export class HUD {
   private popEl: HTMLElement;
   private speedBtns: HTMLButtonElement[] = [];
   onSpeed: (s: number) => void = () => {};
+  get settingsButton() { return this.el.querySelector<HTMLElement>('[data-settings]')!; }
 
   constructor(root: HTMLElement, resources: readonly HudResource[]) {
     this.el = document.createElement('div');
@@ -28,7 +29,8 @@ export class HUD {
         <button class="btn on" data-s="1">1×</button>
         <button class="btn" data-s="2">2×</button>
         <button class="btn" data-s="3">3×</button>
-      </span>`;
+      </span>
+      <button class="btn hud-set" data-settings title="설정">설정</button>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
     this.el.querySelectorAll<HTMLElement>('[data-x]').forEach((e) => this.extras.set(e.dataset.x!, e));

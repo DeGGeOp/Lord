@@ -9,7 +9,7 @@ export const MOVEMENT: {
   speed: Record<TravelMode, Record<Surface, number>>;
   slopeBlock: number;
   slopePenalty: number;
-  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number };
+  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number };
 } = {
   speed: {
     foot: { ground: 1.0, small: 1.2, medium: 1.3, large: 1.4 },
@@ -28,8 +28,14 @@ export const MOVEMENT: {
     roadEntryRadius: 40,
     /** 시작·끝에서 고려할 길 진입점 수 */
     entryCandidates: 6,
-    /** 격자 A* 한 번에 펼칠 최대 칸 수 (넘으면 직선) */
-    maxExpand: 24000,
+    /** 격자 A* 한 번에 펼칠 최대 칸 수 (넘으면 직선) — 0.5m 칸 */
+    maxExpand: 150000,
+    /** 건물 안에서 바깥 열린 칸을 찾는 고리 수 (칸) */
+    exitRings: 48,
+    /** 경로 다듬기에서 한 번에 건너뛰는 최대 거리 (m) */
+    smoothSpan: 48,
+    /** 한 틱 길찾기 시간 예산 (ms) — 넘으면 남은 요청은 다음 틱 */
+    tickMs: 6,
     /** 한 틱에 새로 계산할 경로 수 (넘으면 다음 틱) */
     maxPerTick: 24,
     /** 경로 캐시 크기 */

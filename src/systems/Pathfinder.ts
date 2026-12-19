@@ -78,10 +78,22 @@ export class Pathfinder {
         this.slopeCost[c] = 1 + s * MOVEMENT.slopePenalty;
       }
     }
-    this.invalidate();
+    if (Number.isFinite(x0)) this.invalidateRect({ x0: x0 - 3, z0: z0 - 3, x1: x1 + 3, z1: z1 + 3 });
+    else this.invalidate();
   }
 
-  invalidate() { this.ver++; this.cache.clear(); }
+  /** 전체 다시 (길이 바뀜 등) */
+  invalidate() { this.ver++; this.fullVer = this.ver; this.dirty = []; this.cache.clear(); }
+
+  /** 이 범위만 바뀜 (건물·담장) — 칸 비용 표는 그 범위만 다시 칠한다 */
+  invalidateRect(b: { x0: number; z0: number; x1: number; z1: number }) {
+    this.ver++;
+    this.dirty.push({ ver: this.ver, b });
+    if (this.dirty.length > 64) this.invalidate();
+    this.cache.clear();
+  }
+  private fullVer = 0;
+  private dirty: { ver: number; b: { x0: number; z0: number; x1: number; z1: number } }[] = [];
 
   center(c: number): Pt {
     const i = c % this.n, j = (c / this.n) | 0;
@@ -103,13 +115,22 @@ export class Pathfinder {
     const N = this.n * this.n;
     const c = e?.c ?? new Float32Array(N);
     const ground = speedMult(mode, 'ground');
-    for (let k = 0; k < N; k++) {
-      if (this.terrainBlock[k] || this.occ.ownerOf(k)) { c[k] = Infinity; continue; }
+    const paint = (k: number) => {
+      if (this.terrainBlock[k] || this.occ.ownerOf(k)) { c[k] = Infinity; return; }
       let m = useRoads ? speedMult(mode, this.roads.surfaceOfCell(k)) : ground;
       // 수레가 못 다니는 소로 칸: 맨땅처럼 (길을 가로지를 수는 있다)
       if (m <= 0) m = ground;
       c[k] = m > 0 ? this.slopeCost[k] / m : Infinity;
-    }
+    };
+    if (e && e.ver >= this.fullVer) {
+      // 바뀐 범위만
+      for (const d of this.dirty) {
+        if (d.ver <= e.ver) continue;
+        const i0 = Math.max(0, Math.floor((d.b.x0 + this.half) / this.cell)), i1 = Math.min(this.n - 1, Math.floor((d.b.x1 + this.half) / this.cell));
+        const j0 = Math.max(0, Math.floor((d.b.z0 + this.half) / this.cell)), j1 = Math.min(this.n - 1, Math.floor((d.b.z1 + this.half) / this.cell));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) paint(j * this.n + i);
+      }
+    } else for (let k = 0; k < N; k++) paint(k);
     this.costs.set(key, { ver: this.ver, c });
     return c;
   }
@@ -162,7 +183,7 @@ export class Pathfinder {
     const n = this.n;
     const seen = new Set<number>([c]);
     let frontier = [c];
-    for (let ring = 0; ring < 12 && frontier.length; ring++) {
+    for (let ring = 0; ring < MOVEMENT.path.exitRings && frontier.length; ring++) {
       const next: number[] = [];
       let best = -1, bd = Infinity;
       for (const f of frontier) {
@@ -278,7 +299,7 @@ export class Pathfinder {
       let b = a + 1;
       for (let k = a + 1; k < pts.length; k++) {
         worst = Math.max(worst, cellCost(cells[k]));
-        if (k - a > 24) break;
+        if (k - a > MOVEMENT.path.smoothSpan / this.cell) break;
         if (this.lineOk(pts[a], pts[k], cost, worst * 1.02, cs, ct)) b = k;
         else break;
       }

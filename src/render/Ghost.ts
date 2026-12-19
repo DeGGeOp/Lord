@@ -6,26 +6,26 @@ import type { Evaluation, Footprint, Occupancy } from '../systems/Occupancy';
 import type { Terrain } from '../world/Terrain';
 import { primitives } from './hanok/geometry';
 import { generateHanok } from './hanok/HanokGenerator';
+import { PolyOverlay } from './PolyOverlay';
+import type { P2 } from '../core/geom';
 
-/** 배치 고스트: 완공된 모습을 반투명하게 + 점유 칸을 초록/빨강으로 */
+const GHOST_COLORS = { core: 0x58c26a, eave: 0xe8d27a, clear: 0x6aa8e8, bad: 0xd9442e };
+
+/** 배치 고스트: 완공된 모습을 반투명하게 + 점유 다각형(몸채·처마·출입로)을 초록/빨강으로 */
 export class Ghost {
   readonly group = new THREE.Group();
   private model = new THREE.Group();
   private mat = new THREE.MeshLambertMaterial({ color: 0x7fd18b, transparent: true, opacity: 0.5, depthWrite: false, flatShading: true });
-  private cells: THREE.InstancedMesh;
+  private polys: PolyOverlay;
   private key = '';
   private def: BuildingDef | null = null;
   /** 채집 건물: 기본 채집 반경 원 + 그 안의 노드 표식 */
   readonly area: AreaRing;
 
-  constructor(private terrain: Terrain, private occ: Occupancy) {
+  constructor(terrain: Terrain, private occ: Occupancy) {
     this.group.add(this.model);
-    const plane = new THREE.PlaneGeometry(occ.cell * 0.92, occ.cell * 0.92).rotateX(-Math.PI / 2);
-    this.cells = new THREE.InstancedMesh(plane, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false }), 900);
-    this.cells.count = 0;
-    this.cells.frustumCulled = false;
-    this.cells.renderOrder = 2;
-    this.group.add(this.cells);
+    this.polys = new PolyOverlay(terrain);
+    this.group.add(this.polys.group);
     this.area = new AreaRing(terrain);
     this.group.add(this.area.group);
     this.group.visible = false;
@@ -59,29 +59,21 @@ export class Ghost {
   update(fp: Footprint, ev: Evaluation) {
     this.group.visible = true;
     this.model.position.set(fp.x, ev.baseY, fp.z);
-    this.model.rotation.y = (fp.rot * Math.PI) / 2;
+    this.model.rotation.y = fp.rot;
     this.mat.color.setHex(ev.ok ? 0x7fd18b : 0xe0604c);
     const g = this.def && gatherOf(this.def);
     if (g) {
       const r = g.workArea.defaultRadius;
       this.area.show(fp.x, fp.z, r, this.occ.nodesIn(g.node, fp.x, fp.z, r));
     } else this.area.hide();
-    const m = new THREE.Matrix4();
-    const col = new THREE.Color();
-    let k = 0;
-    const put = (c: number, color: number) => {
-      if (k >= 900) return;
-      const [x, z] = this.occ.center(c);
-      m.makeTranslation(x, this.terrain.heightAt(x, z) + 0.12, z);
-      this.cells.setMatrixAt(k, m);
-      this.cells.setColorAt(k, col.setHex(color));
-      k++;
-    };
-    for (const c of fp.cells) put(c, ev.cellOk.get(c) === false ? 0xd9442e : 0x58c26a);
-    for (const c of fp.clear) put(c, ev.cellOk.get(c) === false ? 0xd9442e : 0xe8c75a);
-    this.cells.count = k;
-    this.cells.instanceMatrix.needsUpdate = true;
-    if (this.cells.instanceColor) this.cells.instanceColor.needsUpdate = true;
+    // 점유 다각형: 몸채 초록(겹침 불가), 처마 노랑 윤곽(겹침 허용), 출입로 파랑 — 막힌 부분은 빨강
+    const C = GHOST_COLORS;
+    const shapes: { pts: P2[]; color: number; fill: boolean }[] = [
+      { pts: fp.eave, color: ev.bad.eave ? C.bad : C.eave, fill: false },
+      ...fp.core.map((p, i) => ({ pts: p, color: ev.bad.core[i] ? C.bad : C.core, fill: true })),
+      { pts: fp.clear, color: ev.bad.clear ? C.bad : C.clear, fill: true },
+    ];
+    this.polys.set(shapes);
   }
 
   hide() {

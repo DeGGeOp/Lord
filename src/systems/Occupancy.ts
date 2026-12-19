@@ -1,43 +1,64 @@
 import type { BuildingDef } from '../data/buildings/types';
-import { getLayout, rectToWorld, type Layout, type Rect } from '../entities/BuildingLayout';
+import { OCCUPY_RULES, PATH_GRID } from '../data/occupancy';
+import {
+  bboxOf, boxUnion, distToEdges, pointInPoly, pointSegDist, polyCapsules, polyCircle, polysOverlap, samplesIn,
+  type Box, type P2,
+} from '../core/geom';
+import { getLayout, polyToWorld, type Layout, type Rect } from '../entities/BuildingLayout';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Terrain } from '../world/Terrain';
+import { ShapeIndex, type IndexedShape, type ShapeKind } from './ShapeIndex';
 
 export interface Footprint {
   def: BuildingDef;
   layout: Layout;
   x: number;
   z: number;
+  /** 라디안 */
   rot: number;
-  /** 점유 칸 (격자 인덱스) */
-  cells: number[];
-  /** 출입 통로 칸 */
-  clear: number[];
-  /** 월드 좌표 점유 사각형 */
+  /** 월드 몸채 다각형들 (겹침 불가) */
+  core: P2[][];
+  /** 월드 처마 다각형 (겹침 허용) */
+  eave: P2[];
+  /** 월드 출입로 다각형 */
+  clear: P2[];
+  /** 전체 외접 상자 */
+  box: Box;
+  /** 몸채 다각형들의 외접 사각형 (자연물 치우기 등) */
   rects: Rect[];
 }
 
 export interface Evaluation {
   ok: boolean;
   baseY: number;
-  /** 칸별 판정 (false = 놓을 수 없음) */
-  cellOk: Map<number, boolean>;
   reason: string;
+  /** 어느 부분이 막혔는가 (고스트 색) */
+  bad: { core: boolean[]; eave: boolean; clear: boolean };
 }
 
+const BLOCK_REASON: Record<ShapeKind, string> = {
+  core: '다른 건물과 겹침', eave: '다른 건물 처마와 겹침', clear: '다른 건물의 출입로', wall: '담장과 겹침',
+  road: '길과 겹침', node: '나무·바위와 겹침', plot: '부지와 겹침',
+};
+
 /**
- * 점유 격자 (2m 칸). 건물은 사각 바운딩박스가 아니라 평면 계산이 준 실제 영역(ㄱ자 등)만 차지한다.
- * 출입구 앞 통로는 '예약' 칸으로 두어 다른 건물이 막지 못한다.
+ * 점유: 건물은 다각형(몸채·처마·출입로)으로 공간 해시에 들어가고, 배치 검사는 다각형 교차로 한다.
+ * ㄱ자집은 ㄱ자 다각형 그대로라 안쪽 빈 곳에 다른 것을 놓을 수 있다.
+ * 길찾기용으로 0.5m 래스터(owner: 건물 uid, 담장은 -부지 id)를 함께 유지한다 — 바뀐 범위만 다시 칠한다.
  */
 export class Occupancy {
-  readonly cell = 2;
+  readonly cell = PATH_GRID.cell;
   readonly n: number;
   private half: number;
   private owner: Int32Array;
   private reserve: Int32Array;
-  private byUid = new Map<number, { cells: number[]; clear: number[] }>();
+  readonly index = new ShapeIndex(OCCUPY_RULES.bucket);
+  private byUid = new Map<number, { fp: Footprint; ids: number[]; box: Box }>();
+  private walls = new Map<number, { ids: number[]; box: Box }>();
+  /** 래스터가 바뀐 범위 (길찾기가 가져간다) */
+  onDirty: (b: Box) => void = () => {};
 
-  /** 길이 놓인(계획 포함) 칸인가 — RoadNetwork가 채운다 */
+  /** 길이 놓인 칸인가 — RoadNetwork가 채운다 */
   roadAt: (cell: number) => boolean = () => false;
 
   constructor(private terrain: Terrain, private nodes: ResourceNode[] = []) {
@@ -45,79 +66,129 @@ export class Occupancy {
     this.n = Math.ceil((this.half * 2) / this.cell);
     this.owner = new Int32Array(this.n * this.n);
     this.reserve = new Int32Array(this.n * this.n);
+    if (OCCUPY_RULES.nodeBlocks) for (const nd of nodes) if (nd.amount > 0) this.index.add('node', nd.id, [[nd.x, nd.z]], { r: OCCUPY_RULES.nodeRadius[nd.kind] ?? 0.8 });
   }
 
-  /** 좌표가 든 칸 (맵 밖이면 -1) */
+  // ── 래스터 ─────────────────────────
+
   cellOf(x: number, z: number): number {
     const i = Math.floor((x + this.half) / this.cell), j = Math.floor((z + this.half) / this.cell);
     if (i < 0 || j < 0 || i >= this.n || j >= this.n) return -1;
     return j * this.n + i;
   }
 
-  /** 칸을 차지한 건물 uid (0 = 빈 칸) */
-  ownerOf(cell: number): number {
-    return cell < 0 ? 0 : this.owner[cell];
-  }
+  /** 칸 주인 (건물 uid > 0, 담장 < 0, 빈 칸 0) */
+  ownerOf(cell: number): number { return cell < 0 ? 0 : this.owner[cell]; }
+  reserveOf(cell: number): number { return cell < 0 ? 0 : this.reserve[cell]; }
 
   center(i: number): [number, number] {
     const gx = i % this.n, gz = Math.floor(i / this.n);
     return [-this.half + (gx + 0.5) * this.cell, -this.half + (gz + 0.5) * this.cell];
   }
 
-  /** 중심이 사각형 안에 드는 칸들 */
-  private cellsIn(rects: Rect[]): number[] {
-    const out = new Set<number>();
-    for (const r of rects) {
-      const i0 = Math.max(0, Math.ceil((r.x0 + this.half) / this.cell - 0.5));
-      const i1 = Math.min(this.n - 1, Math.floor((r.x1 + this.half) / this.cell - 0.5));
-      const j0 = Math.max(0, Math.ceil((r.z0 + this.half) / this.cell - 0.5));
-      const j1 = Math.min(this.n - 1, Math.floor((r.z1 + this.half) / this.cell - 0.5));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) out.add(j * this.n + i);
+  /** 상자 안 칸 범위 */
+  private cellRange(b: Box): [number, number, number, number] {
+    const c = this.cell, h = this.half;
+    return [
+      Math.max(0, Math.floor((b.x0 + h) / c)), Math.max(0, Math.floor((b.z0 + h) / c)),
+      Math.min(this.n - 1, Math.floor((b.x1 + h) / c)), Math.min(this.n - 1, Math.floor((b.z1 + h) / c)),
+    ];
+  }
+
+  /** 다각형(+부풀림 r) 안에 중심이 드는 칸들에 fn */
+  private rasterPoly(p: readonly P2[], r: number, fn: (c: number) => void) {
+    const [i0, j0, i1, j1] = this.cellRange(bboxOf(p, r));
+    for (let j = j0; j <= j1; j++) {
+      const z = -this.half + (j + 0.5) * this.cell;
+      for (let i = i0; i <= i1; i++) {
+        const x = -this.half + (i + 0.5) * this.cell;
+        if (pointInPoly(x, z, p) || (r > 0 && distToEdges(x, z, p) < r)) fn(j * this.n + i);
+      }
     }
+  }
+
+  /** 굵은 꺾은선 (반폭 hw) 칸들에 fn */
+  private rasterLine(pts: readonly P2[], hw: number, fn: (c: number) => void) {
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const a = pts[k], b = pts[k + 1];
+      const [i0, j0, i1, j1] = this.cellRange(bboxOf([a, b], hw));
+      for (let j = j0; j <= j1; j++) {
+        const z = -this.half + (j + 0.5) * this.cell;
+        for (let i = i0; i <= i1; i++) {
+          const x = -this.half + (i + 0.5) * this.cell;
+          if (pointSegDist([x, z], a, b) <= hw) fn(j * this.n + i);
+        }
+      }
+    }
+  }
+
+  /** 래스터 칸 목록 (예전 칸 판정을 쓰는 곳 — 부지 등) */
+  cellsOfPolys(polys: readonly (readonly P2[])[], r = 0): number[] {
+    const out = new Set<number>();
+    for (const p of polys) this.rasterPoly(p, r, (c) => out.add(c));
     return [...out];
   }
 
+  // ── 건물 ─────────────────────────
+
   footprint(def: BuildingDef, variantId: string | undefined, seed: number, x: number, z: number, rot: number): Footprint {
     const layout = getLayout(def, variantId, seed);
-    const rects = layout.occupancy.map((r) => rectToWorld(r, x, z, rot));
-    const cells = this.cellsIn(rects);
-    const own = new Set(cells);
-    const clear = this.cellsIn(layout.clearance.map((r) => rectToWorld(r, x, z, rot))).filter((c) => !own.has(c));
-    return { def, layout, x, z, rot, cells, clear, rects };
+    const core = layout.core.map((p) => polyToWorld(p, x, z, rot));
+    const eave = polyToWorld(layout.eave, x, z, rot);
+    const clear = polyToWorld(layout.clearPoly, x, z, rot);
+    let box = bboxOf(eave);
+    for (const p of [...core, clear]) box = boxUnion(box, bboxOf(p));
+    const rects = core.map((p) => { const b = bboxOf(p); return { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 }; });
+    return { def, layout, x, z, rot, core, eave, clear, box, rects };
   }
 
-  /** 놓을 수 있는가: 물·급경사·맵 밖·다른 건물·다른 건물의 통로를 검사하고 터 높이를 정한다 */
+  /** 모양 s와 다각형 p가 겹치는가 */
+  private hit(s: IndexedShape, p: readonly P2[], pb: Box): boolean {
+    if (s.kind === 'node') return polyCircle(p, s.pts[0][0], s.pts[0][1], s.r ?? 0);
+    if (s.kind === 'wall' || s.kind === 'road') return polyCapsules(p, s.pts, s.r ?? 0, s.closed);
+    return polysOverlap(p, s.pts, pb, s.box);
+  }
+
+  /** 다각형이 이 종류들과 겹치면 그 모양 (ignore: 무시할 주인 건물 uid) */
+  firstHit(p: readonly P2[], kinds: readonly ShapeKind[], ignoreUid = -1): IndexedShape | null {
+    const pb = bboxOf(p);
+    for (const s of this.index.query(pb, kinds)) {
+      if (ignoreUid >= 0 && (s.kind === 'core' || s.kind === 'eave' || s.kind === 'clear') && s.owner === ignoreUid) continue;
+      if (this.hit(s, p, pb)) return s;
+    }
+    return null;
+  }
+
+  /** 놓을 수 있는가: 맵 밖·물·경사 (몸채 안 샘플 점) + 다각형 겹침 (공간 해시 후보 → 정밀) */
   evaluate(fp: Footprint, ignoreUid = -1): Evaluation {
     const t = this.terrain;
-    const cellOk = new Map<number, boolean>();
-    let sum = 0, cnt = 0;
-    for (const c of fp.cells) {
-      const [x, z] = this.center(c);
-      sum += t.heightAt(x, z);
-      cnt++;
-    }
-    const baseY = cnt ? sum / cnt : 0;
-    let ok = fp.cells.length > 0, reason = '';
-    const fail = (c: number, why: string) => { cellOk.set(c, false); ok = false; reason ||= why; };
-    for (const c of fp.cells) {
-      const [x, z] = this.center(c);
-      cellOk.set(c, true);
-      if (!t.inBounds(x, z, 4)) { fail(c, '맵 밖'); continue; }
-      if (t.isWater(x, z) || t.heightAt(x, z) < 0.15) { fail(c, '물가'); continue; }
-      const o = this.owner[c];
-      if (o && o !== ignoreUid) { fail(c, '다른 건물과 겹침'); continue; }
-      if (this.roadAt(c)) { fail(c, '길과 겹침'); continue; }
-      const r = this.reserve[c];
-      if (r && r !== ignoreUid) { fail(c, '다른 건물의 출입로'); continue; }
-      if (t.slopeAt(x, z) > 0.5 || Math.abs(t.heightAt(x, z) - baseY) > 1.6) { fail(c, '경사가 급함'); continue; }
-    }
-    for (const c of fp.clear) {
-      const [x, z] = this.center(c);
-      cellOk.set(c, true);
-      const o = this.owner[c];
-      if ((o && o !== ignoreUid) || !t.inBounds(x, z, 2) || t.isWater(x, z)) fail(c, '출입구가 막힘');
-    }
-    return { ok, baseY, cellOk, reason };
+    const R = OCCUPY_RULES;
+    const bad = { core: fp.core.map(() => false), eave: false, clear: false };
+    let reason = '';
+    const pts = samplesIn(fp.core[0], R.sampleStep);
+    let sum = 0;
+    for (const [x, z] of pts) sum += t.heightAt(x, z);
+    const baseY = sum / pts.length;
+    const fail = (why: string) => { reason ||= why; };
+    // 지형 (몸채 전부)
+    fp.core.forEach((p, i) => {
+      for (const [x, z] of i === 0 ? pts : samplesIn(p, R.sampleStep)) {
+        if (!t.inBounds(x, z, R.edgeMargin)) { bad.core[i] = true; fail('맵 밖'); return; }
+        if (t.isWater(x, z) || t.heightAt(x, z) < R.waterHeight) { bad.core[i] = true; fail('물가'); return; }
+        if (t.slopeAt(x, z) > R.maxSlope || Math.abs(t.heightAt(x, z) - baseY) > R.maxHeightDiff) { bad.core[i] = true; fail('경사가 급함'); return; }
+      }
+    });
+    // 겹침
+    fp.core.forEach((p, i) => {
+      const s = this.firstHit(p, R.blocks.core, ignoreUid);
+      if (s) { bad.core[i] = true; fail(BLOCK_REASON[s.kind]); }
+    });
+    const se = this.firstHit(fp.eave, R.blocks.eave, ignoreUid);
+    if (se) { bad.eave = true; fail('처마가 ' + BLOCK_REASON[se.kind]); }
+    const sc = this.firstHit(fp.clear, R.blocks.clear, ignoreUid);
+    if (sc) { bad.clear = true; fail('출입구가 막힘'); }
+    for (const [x, z] of fp.clear) if (!t.inBounds(x, z, 2) || t.isWater(x, z)) { bad.clear = true; fail('출입구가 막힘'); break; }
+    return { ok: !reason, baseY, reason, bad };
   }
 
   /** 이 원 안에 남은 노드들 (고스트 미리보기·채집 구역 검사) */
@@ -125,24 +196,89 @@ export class Occupancy {
     return this.nodes.filter((n) => n.kind === kind && n.amount > 0 && Math.abs(n.x - x) <= r && Math.abs(n.z - z) <= r && Math.hypot(n.x - x, n.z - z) <= r);
   }
 
+  /** 길 가운데 점 (x,z)에서 반폭 w 안에 건물 몸채가 있는가 */
+  coreNear(x: number, z: number, w: number): boolean {
+    const b = { x0: x - w, z0: z - w, x1: x + w, z1: z + w };
+    for (const s of this.index.query(b, ['core'])) {
+      if (pointInPoly(x, z, s.pts) || distToEdges(x, z, s.pts) < w) return true;
+    }
+    return false;
+  }
+
   occupy(uid: number, fp: Footprint) {
     this.release(uid);
-    for (const c of fp.cells) this.owner[c] = uid;
-    for (const c of fp.clear) if (!this.owner[c]) this.reserve[c] = uid;
-    this.byUid.set(uid, { cells: fp.cells, clear: fp.clear });
+    const ids = [
+      ...fp.core.map((p) => this.index.add('core', uid, p)),
+      this.index.add('eave', uid, fp.eave),
+      this.index.add('clear', uid, fp.clear),
+    ];
+    const r = PATH_GRID.agentRadius;
+    for (const p of fp.core) this.rasterPoly(p, r, (c) => { this.owner[c] = uid; });
+    this.rasterPoly(fp.clear, 0, (c) => { if (!this.owner[c]) this.reserve[c] = uid; });
+    const box = bboxOf([...fp.core.flat(), ...fp.clear], r + this.cell);
+    this.byUid.set(uid, { fp, ids, box });
+    this.onDirty(box);
   }
 
   release(uid: number) {
     const e = this.byUid.get(uid);
     if (!e) return;
-    for (const c of e.cells) if (this.owner[c] === uid) this.owner[c] = 0;
-    for (const c of e.clear) if (this.reserve[c] === uid) this.reserve[c] = 0;
+    for (const id of e.ids) this.index.remove(id);
+    const [i0, j0, i1, j1] = this.cellRange(e.box);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const c = j * this.n + i;
+      if (this.owner[c] === uid) this.owner[c] = 0;
+      if (this.reserve[c] === uid) this.reserve[c] = 0;
+    }
     this.byUid.delete(uid);
+    this.onDirty(e.box);
+  }
+
+  footprintOf(uid: number): Footprint | undefined { return this.byUid.get(uid)?.fp; }
+
+  // ── 담장 ─────────────────────────
+
+  /** 부지 담장: 지어진 구간들(문 구간 제외)을 꺾은선으로 — 길찾기에서 막히고 겹침 검사 대상 */
+  setWalls(plotId: number, lines: P2[][], hw: number) {
+    this.clearWalls(plotId);
+    if (!lines.length) return;
+    const ids = lines.map((l) => this.index.add('wall', plotId, l, { r: hw }));
+    const r = hw + PATH_GRID.agentRadius;
+    for (const l of lines) this.rasterLine(l, r, (c) => { if (!this.owner[c]) this.owner[c] = -plotId; });
+    const box = bboxOf(lines.flat(), r + this.cell);
+    this.walls.set(plotId, { ids, box });
+    this.onDirty(box);
+  }
+
+  clearWalls(plotId: number) {
+    const e = this.walls.get(plotId);
+    if (!e) return;
+    for (const id of e.ids) this.index.remove(id);
+    const [i0, j0, i1, j1] = this.cellRange(e.box);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const c = j * this.n + i;
+      if (this.owner[c] === -plotId) this.owner[c] = 0;
+    }
+    this.walls.delete(plotId);
+    this.onDirty(e.box);
+  }
+
+  // ── 길 ───────────────────────────
+
+  /** 길 간선들을 겹침 검사 대상으로 (길이 바뀔 때) */
+  setRoads(edges: { id: number; pts: P2[]; hw: number }[]) {
+    this.index.removeKind('road');
+    for (const e of edges) this.index.add('road', e.id, e.pts, { r: e.hw });
   }
 
   clearAll() {
     this.owner.fill(0);
     this.reserve.fill(0);
+    const roads = this.index.all('road');
+    this.index.clear();
+    for (const s of roads) this.index.add('road', s.owner, s.pts, { r: s.r });
     this.byUid.clear();
+    this.walls.clear();
+    this.onDirty({ x0: -this.half, z0: -this.half, x1: this.half, z1: this.half });
   }
 }

@@ -58,9 +58,12 @@ import { ConstructionDebug } from './ui/ConstructionDebug';
 import { WorldLabels } from './ui/WorldLabels';
 import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
+import { SettingsPanel } from './ui/SettingsPanel';
 import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
 import { migrateHouseholds } from './entities/Household';
-import { WALL_RULES } from './data/plots';
+import { WALL_RULES, wallDef } from './data/plots';
+import { ROTATION } from './data/occupancy';
+import { subPerimeter } from './entities/Plot';
 import { RESOURCES } from './data/resources';
 
 const SEED = Number(new URLSearchParams(location.search).get('seed')) || 20261219;
@@ -87,6 +90,7 @@ const occupancy = new Occupancy(terrain, nature);
 const roadNet = new RoadNetwork(state, terrain, occupancy, game.bus);
 const pathfinder = new Pathfinder(terrain, occupancy, roadNet);
 const mover = new Mover(state, roadNet, pathfinder);
+occupancy.onDirty = (b) => pathfinder.invalidateRect(b);
 const link = new RoadLink(state, roadNet, occupancy);
 const carts = new CartSystem(state, stock);
 const speedTest = new SpeedTest(state, terrain, roadNet);
@@ -162,7 +166,15 @@ const walls = new WallSystem(plots, crew, stock, game.bus);
 game.addSystem(walls);
 const wallView = new WallRenderer(terrain, plots, walls);
 rig.scene.add(wallView.group);
-game.bus.on('wall:progress', () => wallView.changed());
+game.bus.on('wall:progress', ({ plot }) => { wallView.changed(); syncWalls(plot); });
+/** 지어진 담장 구간(문 제외)을 점유·길찾기에 — 시작한 구간부터 막는다 */
+function syncWalls(id: number) {
+  const p = plots.plot(id);
+  if (!p || p.wall.type === 'none') { occupancy.clearWalls(id); return; }
+  const w = walls.path(p);
+  const lines = p.wall.segs.filter((g) => !g.gate && (g.stage > 0 || g.work > 0)).map((g) => subPerimeter(w.pts, w.acc, g.s0, g.s1));
+  occupancy.setWalls(id, lines, wallDef(p.wall.type).thickness / 2);
+}
 const homes = new HouseholdSystem(state, plots, walls, faction, game.bus);
 game.addSystem(homes);
 /** 담장 종류 정하기 (패널) — 담장 자리의 나무·바위를 치운다 */
@@ -231,7 +243,11 @@ function plotLabels() {
 }
 const plotLabelKeys = new Set<string>();
 const plotTypeName = (p: PlotState) => ({ commoner: '민가', gentry: '양반가', work: '생산' } as Record<PlotTypeId, string>)[p.type];
-game.bus.on('plots:changed', () => { plotView.changed(); wallView.changed(); link.invalidate(); plotLabels(); });
+game.bus.on('plots:changed', ({ id }) => {
+  plotView.changed(); wallView.changed(); link.invalidate(); plotLabels();
+  if (id) syncWalls(id);
+  else { for (const p of plots.plots) syncWalls(p.id); }
+});
 placer.plotFit = (fp) => plots.fit(fp);
 placer.onFit = (fit) => { if (fit?.auto) plotView.showDrafts([{ ...fit.auto, ok: true, reason: '', area: 0, cells: plots.polyCells(fit.auto.poly) }]); else if (!plotTool.active) plotView.hideDrafts(); };
 placer.plotRot = (x, z, fp) => {
@@ -239,13 +255,18 @@ placer.plotRot = (x, z, fp) => {
   if (!p) return { plot: 0, rot: 0 };
   const [fx, fz] = plots.frontDir(p);
   const n = fp.layout.entrance.n;
-  let best = 0, bd = -Infinity;
-  for (let r = 0; r < 4; r++) {
-    const [ax, az] = localToWorld(0, 0, 0, 0, r), [bx, bz] = localToWorld(n[0], n[1], 0, 0, r);
-    const d = (bx - ax) * fx + (bz - az) * fz;
-    if (d > bd) { bd = d; best = r; }
-  }
-  return { plot: p.id, rot: best };
+  // 입구(로컬 n)가 부지 정면 쪽을 보는 각
+  return { plot: p.id, rot: Math.atan2(fx, fz) - Math.atan2(n[0], n[1]) };
+};
+// 길 정렬: 건물 가운데에서 가장 가까운 길이 (입구 앞 거리 + roadSnapDist) 안이면 입구가 그 길을 보게
+placer.roadRot = (x, z, fp) => {
+  const e = fp.layout.entrance;
+  const reach = Math.hypot(e.p[0], e.p[1]) + ROTATION.roadSnapDist;
+  const r = roadNet.nearest(x, z, reach);
+  if (!r) return null;
+  const dx = r.x - x, dz = r.z - z;
+  if (Math.hypot(dx, dz) < 0.5) return null;
+  return { edge: r.edge.id, rot: Math.atan2(dx, dz) - Math.atan2(e.n[0], e.n[1]) };
 };
 /** 건물을 감싸는 부지를 만든다 (처음 집·예전 세이브) */
 function plotAround(b: BuildingState, type: PlotTypeId): PlotState {
@@ -294,6 +315,7 @@ game.bus.on('node:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
+new SettingsPanel(ui, hud.settingsButton);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
 const panel = new BuildingPanel(ui, construction, gather, stock);
@@ -360,7 +382,7 @@ function build(defId: string, variantId: string, seed: number, fp: Footprint, ba
   const b = construction.create(defId, fp.x, fp.z, fp.rot, baseY, { variantId, seed });
   occupancy.occupy(b.uid, fp);
   clearNature(fp.rects);
-  pathfinder.invalidate();
+  // 길찾기는 occupancy.onDirty로 그 범위만
   return b;
 }
 
@@ -439,7 +461,7 @@ dev.onCrowd = (n) => {
     state.units.push({ id: state.nextUnitId++, role: child ? 'child' : 'villager', home: -1, x, z, state: 'idle', timer: rand() * 3, cx: x, cz: z, ...person });
   }
 };
-game.bus.on('building:removed', ({ uid }) => { occupancy.release(uid); pathfinder.invalidate(); labels.remove(`noroad${uid}`); });
+game.bus.on('building:removed', ({ uid }) => { occupancy.release(uid); labels.remove(`noroad${uid}`); });
 
 /** 속도 비교: 맨땅·소로·중로·대로·소달구지를 나란히 출발 */
 dev.onSpeedTest = () => {
@@ -667,7 +689,7 @@ dev.onCouple = () => {
 const setSpeed = (s: number) => { game.speed = s; hud.setSpeed(s); };
 hud.onSpeed = setSpeed;
 let lastSpeed = 1;
-window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); });
+window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); placer.keyup(e); });
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (roadTool.key(e)) return;
@@ -740,6 +762,7 @@ resize();
 let hover = '-';
 renderer.domElement.addEventListener('mousemove', (e) => {
   const p = cam.pickGround(e.clientX, e.clientY);
+  placer.pointer(e.clientX);
   placer.move(p);
   roadTool.move(p, e.shiftKey);
   plotTool.move(p);

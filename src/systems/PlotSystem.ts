@@ -3,8 +3,9 @@ import type { GameState } from '../core/GameState';
 import { PLOT_RULES, plotType, wallRank, type PlotTypeId } from '../data/plots';
 import { roadGrade } from '../data/roads';
 import type { BuildingState } from '../entities/Building';
-import { localToWorld, type Rect } from '../entities/BuildingLayout';
-import { distToEdges, emptyWall, inPoly, migratePlots, polyArea, type P2, type PlotState } from '../entities/Plot';
+import { localToWorld } from '../entities/BuildingLayout';
+import { bboxOf, polyInside, polysOverlap } from '../core/geom';
+import { emptyWall, inPoly, migratePlots, polyArea, type P2, type PlotState } from '../entities/Plot';
 import { pointAt } from '../entities/Road';
 import type { Footprint, Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
@@ -209,24 +210,25 @@ export class PlotSystem {
 
   // ── 건물 ────────────────────────────
 
-  /** 이 자리에 이 건물을 놓을 수 있는가 (부지 규칙만 — 지형·겹침은 Occupancy) */
+  /** 이 자리에 이 건물을 놓을 수 있는가 (부지 규칙만 — 지형·겹침은 Occupancy). 다각형 판정 */
   fit(fp: Footprint, ignoreUid = -1): PlotFit {
     const allowed = fp.def.allowedPlots;
-    const ids = new Set(fp.cells.map((c) => this.grid[c]));
+    const touch = this.plots.filter((p) => polysOverlap(fp.eave, p.poly) || fp.core.some((c) => polysOverlap(c, p.poly)));
     if (!allowed?.length) {
-      if ([...ids].some((i) => i)) return { ok: false, reason: '부지 안에는 지을 수 없음' };
+      if (touch.length) return { ok: false, reason: '부지 안에는 지을 수 없음' };
       return { ok: true, reason: '' };
     }
     const names = allowed.map((a) => plotType(a).name).join('·');
-    if (ids.size === 1 && !ids.has(0)) {
-      const p = this.plot([...ids][0])!;
+    if (touch.length === 1) {
+      const p = touch[0];
       if (!allowed.includes(p.type)) return { ok: false, reason: `${plotType(p.type).name}에는 못 지음 (${names})` };
+      // 몸채는 담장 두께만큼 안쪽, 처마는 부지 안
       const m = PLOT_RULES.buildMargin;
-      for (const r of fp.rects) for (const [x, z] of samples(r)) if (!inPoly(p.poly, x, z) || distToEdges(p.poly, x, z) < m) return { ok: false, reason: '부지 경계를 넘음' };
-      for (const c of fp.clear) if (this.grid[c] && this.grid[c] !== p.id) return { ok: false, reason: '출입구가 다른 부지로 막힘' };
+      if (!fp.core.every((c) => polyInside(c, p.poly, m)) || !polyInside(fp.eave, p.poly)) return { ok: false, reason: '부지 경계를 넘음' };
+      if (this.plots.some((q) => q !== p && polysOverlap(fp.clear, q.poly))) return { ok: false, reason: '출입구가 다른 부지로 막힘' };
       return { ok: true, reason: '', plot: p };
     }
-    if (ids.size > 1) return { ok: false, reason: '부지 경계를 넘음' };
+    if (touch.length > 1) return { ok: false, reason: '부지 경계를 넘음' };
     // 부지 밖
     if (!allowed.includes('work')) return { ok: false, reason: `${names} 안에만 지을 수 있음` };
     const auto = this.autoShape(fp);
@@ -236,33 +238,30 @@ export class PlotSystem {
   }
 
   /**
-   * 건물(마당·출입로 포함)을 감싸는 사각 부지. 입구 쪽 변은 길이 가까우면(autoReach) 길까지 늘인다.
+   * 건물(몸채·처마·출입로)을 감싸는, 건물과 같은 각도로 돌린 사각 부지. 입구 쪽 변은 길이 가까우면(autoReach) 길까지 늘인다.
    * 0번째 변 = 입구 쪽 (정면)
    */
   autoShape(fp: Footprint): PlotShape {
     const L = fp.layout, m = PLOT_RULES.autoMargin;
     const [nx, nz] = L.entrance.n;
     const front = nz > 0.5 ? 'z1' : nz < -0.5 ? 'z0' : nx > 0.5 ? 'x1' : 'x0';
-    // 세 변은 건물+출입로+여유, 입구 쪽 변은 건물+여유에서 시작해 길 가장자리 앞까지 늘인다
-    const bb = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
-    const core = { ...bb };
-    for (const r of L.occupancy) { core.x0 = Math.min(core.x0, r.x0); core.x1 = Math.max(core.x1, r.x1); core.z0 = Math.min(core.z0, r.z0); core.z1 = Math.max(core.z1, r.z1); }
-    for (const r of [...L.occupancy, ...L.clearance]) { bb.x0 = Math.min(bb.x0, r.x0); bb.x1 = Math.max(bb.x1, r.x1); bb.z0 = Math.min(bb.z0, r.z0); bb.z1 = Math.max(bb.z1, r.z1); }
-    bb.x0 -= m; bb.z0 -= m; bb.x1 += m; bb.z1 += m;
+    // 로컬 좌표(건물 축)에서 범위를 잡는다
+    const coreB = bboxOf([...L.core.flat(), ...L.eave]);
+    const all = bboxOf([...L.core.flat(), ...L.eave, ...L.clearPoly]);
+    const bb = { x0: all.x0 - m, z0: all.z0 - m, x1: all.x1 + m, z1: all.z1 + m };
     const sgn = front.endsWith('1') ? 1 : -1;
-    const base = core[front as keyof typeof core];
+    const base = coreB[front as keyof typeof coreB];
     const w = (x: number, z: number) => localToWorld(x, z, fp.x, fp.z, fp.rot);
     const [ox, oz] = w(0, 0), [dx, dz] = w(nx, nz);
     const ux = dx - ox, uz = dz - oz;
-    const [mx, mz] = front[0] === 'z' ? w(0, base) : w(base, 0);
-    // 건물(마당) 끝에서 길 쪽으로: 길 가장자리 frontGap 앞까지 — 길이 없으면 출입로 + 여유까지
+    const [mx, mz] = front[0] === 'z' ? w(L.entrance.p[0], base) : w(base, L.entrance.p[1]);
+    // 건물 끝에서 길 쪽으로: 길 가장자리 frontGap 앞까지 — 길이 없으면 출입로 + 여유까지
     let edge = bb[front as keyof typeof bb];
     for (let d = 0; d <= m + PLOT_RULES.autoReach; d += 0.25) {
       if (this.net.nearest(mx + ux * d, mz + uz * d, 0)) { edge = base + sgn * Math.max(0, d - PLOT_RULES.frontGap); break; }
     }
     bb[front as keyof typeof bb] = edge;
     const { x0, x1, z0, z1 } = bb;
-    // 입구 쪽 변이 먼저 오도록 모서리 순서
     const c: Record<string, P2> = { a: [x0, z1], b: [x1, z1], c: [x1, z0], d: [x0, z0] };
     const order = front === 'z1' ? 'abcd' : front === 'z0' ? 'cdab' : front === 'x1' ? 'bcda' : 'dabc';
     return { poly: [...order].map((k) => w(c[k][0], c[k][1])), frontN: 2 };
@@ -281,10 +280,4 @@ export class PlotSystem {
     this.rebuildGrid();
     this.bus.emit('plots:changed', { id: 0 });
   }
-}
-
-/** 사각형 검사 점: 모서리·변 가운데·중심 */
-function samples(r: Rect): P2[] {
-  const mx = (r.x0 + r.x1) / 2, mz = (r.z0 + r.z1) / 2;
-  return [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1], [mx, r.z0], [mx, r.z1], [r.x0, mz], [r.x1, mz], [mx, mz]];
 }

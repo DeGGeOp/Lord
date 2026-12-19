@@ -146,7 +146,8 @@ export class RoadNetwork {
         const px = x - dz * w * k, pz = z + dx * w * k;
         if (!t.inBounds(px, pz, 3)) { reason ||= '맵 밖'; return true; }
         if (t.isWater(px, pz)) { reason ||= '물을 건널 수 없음 (다리는 나중에)'; return true; }
-        if (this.occ.ownerOf(this.occ.cellOf(px, pz))) { reason ||= '건물과 겹침'; return true; }
+        if (k === 0 && this.occ.coreNear(px, pz, w)) { reason ||= '건물과 겹침'; return true; }
+        if (this.occ.ownerOf(this.occ.cellOf(px, pz)) < 0) { reason ||= '담장과 겹침'; return true; }
         const why = this.blockAt(px, pz);
         if (why) { reason ||= why; return true; }
       }
@@ -480,8 +481,9 @@ export class RoadNetwork {
     this.bus.emit('terrain:changed', { x0: x0 - R, z0: z0 - R, x1: x1 + R, z1: z1 + R });
   }
 
-  /** 격자 색인 다시 */
+  /** 격자 색인 다시 (+ 점유 검사용 길 모양) */
   rebuild() {
+    this.occ.setRoads(this.roads.edges.map((e) => ({ id: e.id, pts: e.pts, hw: roadGrade(e.grade).width / 2 })));
     this.grid.fill(0);
     for (const e of this.roads.edges) {
       const g = RANK[e.grade];

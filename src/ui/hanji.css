@@ -235,3 +235,12 @@ html, body {
 .pp-list li { margin: 1px 0; }
 .pp-sub { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--border); }
 .pp-foot { margin-top: 10px; }
+
+/* 설정 */
+.hud-set { margin-left: 8px; }
+.settings { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); width: 330px; padding: 10px 12px; font-size: 12.5px; z-index: 5; }
+.set-row { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 2px; gap: 8px; }
+.set-row .seg { display: flex; gap: 3px; }
+.set-row .seg .btn { padding: 1px 7px; }
+.set-hint { font-size: 11px; color: var(--ink-soft); line-height: 1.4; }
+.wlabel .ang { display: block; font-size: 10.5px; opacity: 0.8; }

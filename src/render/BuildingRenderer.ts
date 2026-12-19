@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
 import type { BuildingState } from '../entities/Building';
-import { boundarySegments, getLayout, rectToWorld } from '../entities/BuildingLayout';
+import { getLayout, polyToWorld } from '../entities/BuildingLayout';
+import { pointInPoly, samplesIn, unxform } from '../core/geom';
 import type { ResourceId } from '../data/resources';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import { RESOURCES } from '../data/resources';
@@ -42,11 +43,10 @@ export class BuildingRenderer {
 
   private padDepth(b: BuildingState): number {
     let min = Infinity;
-    for (const lr of this.layout(b).occupancy) {
-      const r = rectToWorld(lr, b.x, b.z, b.rot);
-      for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
-        min = Math.min(min, this.terrain.heightAt(r.x0 + ((r.x1 - r.x0) * i) / 4, r.z0 + ((r.z1 - r.z0) * j) / 4));
-      }
+    // 몸채 다각형 안·둘레 샘플 (돌린 건물도 실제 모양대로)
+    for (const lp of this.layout(b).core) {
+      const p = polyToWorld(lp, b.x, b.z, b.rot);
+      for (const [x, z] of [...samplesIn(p, 1), ...p]) min = Math.min(min, this.terrain.heightAt(x, z));
     }
     return Math.max(0.4, b.baseY - min + 0.4);
   }
@@ -60,7 +60,7 @@ export class BuildingRenderer {
     const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: this.padDepth(b), variantId: b.variantId });
     const v = new BuildingVisual(def, model);
     v.group.position.set(b.x, b.baseY, b.z);
-    v.group.rotation.y = (b.rot * Math.PI) / 2;
+    v.group.rotation.y = b.rot;
     v.onSangryang = () => {
       this.labels.flash('<b>上樑</b><span>상량 — 종도리를 올렸다</span>', 'sangryang', v.group.localToWorld(model.ridge.clone()), 3.2);
     };
@@ -121,10 +121,9 @@ export class BuildingRenderer {
   /** 지면 좌표에 있는 건물 */
   pick(x: number, z: number, buildings: BuildingState[]): number | null {
     for (const b of buildings) {
-      for (const lr of this.layout(b).occupancy) {
-        const r = rectToWorld(lr, b.x, b.z, b.rot);
-        if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return b.uid;
-      }
+      const L = this.layout(b);
+      const [lx, lz] = unxform(x, z, b.x, b.z, b.rot);
+      if (pointInPoly(lx, lz, L.eave) || L.core.some((p) => pointInPoly(lx, lz, p))) return b.uid;
     }
     return null;
   }
@@ -137,15 +136,21 @@ export class BuildingRenderer {
     // 실제 점유 영역(ㄱ자 등)의 테두리
     const mat = new THREE.MeshBasicMaterial({ color: 0x9c2f26, transparent: true, opacity: 0.85, depthWrite: false });
     const t = 0.12;
-    for (const [a, c] of boundarySegments(this.layout(b).occupancy)) {
-      const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(c[0] - a[0]) + t, 0.06, Math.abs(c[1] - a[1]) + t), mat);
-      if (len < 1e-4) continue;
-      m.position.set((a[0] + c[0]) / 2, 0.06, (a[1] + c[1]) / 2);
-      this.selection.add(m);
+    // 몸채 외곽(ㄱ자 등)을 따라 — 각 변을 그 방향으로 돌린 얇은 띠
+    const L = this.layout(b);
+    for (const poly of L.core.slice(0, 1)) {
+      poly.forEach((a, i) => {
+        const c = poly[(i + 1) % poly.length];
+        const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        if (len < 1e-4) return;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(len + t, 0.06, t), mat);
+        m.position.set((a[0] + c[0]) / 2, 0.06, (a[1] + c[1]) / 2);
+        m.rotation.y = -Math.atan2(c[1] - a[1], c[0] - a[0]);
+        this.selection.add(m);
+      });
     }
     this.selection.position.set(b.x, b.baseY, b.z);
-    this.selection.rotation.y = (b.rot * Math.PI) / 2;
+    this.selection.rotation.y = b.rot;
     this.selection.visible = true;
   }
 

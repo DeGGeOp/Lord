@@ -37,6 +37,8 @@ export class Mover implements System {
   readonly name = 'movement';
   private paths = new Map<number, PathState>();
   private budget = 0;
+  /** 한 틱 길찾기 시간 예산 끝 (넘으면 그 틱은 곧장) */
+  private until = 0;
   private sweep = 0;
   /** 이 일꾼이 길을 쓸 수 있는가 (소속 건물이 길과 연결됐는가) */
   useRoads: (u: UnitStateData) => boolean = () => true;
@@ -61,6 +63,7 @@ export class Mover implements System {
 
   update(): void {
     this.budget = MOVEMENT.path.maxPerTick;
+    this.until = performance.now() + MOVEMENT.path.tickMs;
     this.pf.sync();
     if (++this.sweep % 50 === 0) {
       const alive = new Set(this.state.units.map((u) => u.id));
@@ -87,7 +90,7 @@ export class Mover implements System {
     const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > 0.6;
     if (p && !moved && p.ver !== this.pf.ver) p.stale = true;
     if (!p || moved || p.stale) {
-      if (this.budget > 0) {
+      if (this.budget > 0 && performance.now() < this.until) {
         this.budget--;
         const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u));
         p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false };

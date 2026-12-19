@@ -7,6 +7,13 @@ import type { WorldLabels } from './WorldLabels';
 import { localToWorld } from '../entities/BuildingLayout';
 import { RoadLink, type LinkInfo } from '../systems/RoadLink';
 import type { PlotFit } from '../systems/PlotSystem';
+import { settings } from '../core/Settings';
+import { ROTATION } from '../data/occupancy';
+import { pointInPoly, wrapAngle } from '../core/geom';
+
+const DEG = Math.PI / 180;
+/** 화면에 보이는 각도 (북쪽 기준 시계 방향, 0~359°) */
+export const showDeg = (rot: number) => ((Math.round(-rot / DEG) % 360) + 360) % 360;
 
 export interface Placement {
   defId: string;
@@ -21,7 +28,9 @@ export interface Placement {
 /**
  * 건물 배치 모드.
  * - 고스트를 띄울 때 가중치에 따라 변형을 무작위로 고른다
- * - R 회전, Tab 변형 바꾸기, Esc / 우클릭 취소, 좌클릭 짓기 (Shift를 누르고 있으면 계속 짓기)
+ * - R / Shift+R: 설정한 단위만큼 시계 / 반시계 회전. R을 누른 채 마우스를 좌우로 → 자유 회전 (놓으면 단위로 스냅, Alt면 그대로)
+ * - 부지 안이면 정면(길 쪽)으로, 길 근처면 출입구가 길을 보게 자동으로 돈다 (직접 돌리면 그 자리에서는 유지)
+ * - Tab 변형 바꾸기, Esc / 우클릭 취소, 좌클릭 짓기 (Shift를 누르고 있으면 계속 짓기)
  */
 export class PlacementTool {
   active = false;
@@ -30,14 +39,20 @@ export class PlacementTool {
   private seed = 1;
   private rot = 0;
   private at: { x: number; z: number } | null = null;
-  private last: { fp: Footprint; ev: Evaluation; fit?: PlotFit } | null = null;
+  last: { fp: Footprint; ev: Evaluation; fit?: PlotFit } | null = null;
   /** R로 직접 돌렸는가 (아니면 부지 정면 쪽으로 입구를 자동으로 돌린다) */
   private manualRot = false;
-  private lastPlot = 0;
+  /** 자동 회전 맥락 (부지 id / 길 간선) — 바뀌면 직접 돌린 표시를 푼다 */
+  private ctx = '';
+  /** R을 누른 채 끌기 */
+  private hold: { x0: number; rot0: number; dragged: boolean; ccw: boolean } | null = null;
+  private px = 0;
   /** 부지 규칙 (main이 PlotSystem에 잇는다) */
   plotFit: ((fp: Footprint) => PlotFit) | null = null;
   /** 이 자리 부지 id와 그 부지에서 입구가 길을 향하는 회전 (부지 밖이면 0) */
   plotRot: ((x: number, z: number, fp: Footprint) => { plot: number; rot: number }) | null = null;
+  /** 길 정렬: 이 자리에서 출입구가 길을 보는 각도와 그 길 (없으면 null) */
+  roadRot: ((x: number, z: number, fp: Footprint) => { edge: number; rot: number } | null) | null = null;
   /** 자동 생산 부지 미리보기 */
   onFit: (fit: PlotFit | null) => void = () => {};
   onPlace: (p: Placement) => void = () => {};
@@ -59,11 +74,10 @@ export class PlacementTool {
   private showLink(fp: Footprint): string {
     if (!this.linkProbe || this.def?.requiresRoad === false) { this.link.visible = false; return ''; }
     const e = fp.layout.entrance;
-    const own = new Set(fp.cells);
     const [dx, dz] = RoadLink.front(
       localToWorld(e.p[0] + e.n[0], e.p[1] + e.n[1], fp.x, fp.z, fp.rot),
       localToWorld(e.p[0] + e.n[0] * 2, e.p[1] + e.n[1] * 2, fp.x, fp.z, fp.rot),
-      (x, z) => own.has(this.occ.cellOf(x, z)));
+      (x, z) => fp.core.some((p) => pointInPoly(x, z, p)));
     const info = this.linkProbe(dx, dz);
     if (!info.near) { this.link.visible = false; return ' · <i class="nolink">길 없음</i>'; }
     const y = (x: number, z: number) => this.heightAt(x, z) + 0.3;
@@ -77,7 +91,8 @@ export class PlacementTool {
   start(defId: string) {
     this.def = Registry.building(defId);
     this.manualRot = false;
-    this.lastPlot = 0;
+    this.ctx = '';
+    this.hold = null;
     this.newRoll();
     this.active = true;
     this.onChange(true);
@@ -104,9 +119,8 @@ export class PlacementTool {
   key(e: KeyboardEvent): boolean {
     if (!this.active || !this.def) return false;
     if (e.code === 'KeyR') {
-      this.rot = (this.rot + (e.shiftKey ? 3 : 1)) % 4;
-      this.manualRot = true;
-      this.refresh();
+      e.preventDefault();
+      if (!e.repeat && !this.hold) this.hold = { x0: this.px, rot0: this.rot, dragged: false, ccw: e.shiftKey };
       return true;
     }
     if (e.code === 'Tab') {
@@ -123,6 +137,40 @@ export class PlacementTool {
     }
     return false;
   }
+
+  /** 설정 단위 (라디안, 0 = 자유) */
+  private get unit() { return settings.rotStep * DEG; }
+
+  /** 키를 놓음: R을 끌지 않았으면 한 단위, 끌었으면 단위로 스냅 (Alt면 그대로) */
+  keyup(e: KeyboardEvent): boolean {
+    if (!this.active || e.code !== 'KeyR' || !this.hold) return false;
+    const h = this.hold;
+    this.hold = null;
+    const u = this.unit;
+    if (!h.dragged) {
+      const step = u || ROTATION.freeKeyStep * DEG;
+      // 시계 = 위에서 볼 때 각이 줄어드는 쪽. 단위 격자에 맞춘다
+      const k = Math.round(this.rot / step) + (h.ccw ? 1 : -1);
+      this.rot = wrapAngle(u ? k * step : this.rot + (h.ccw ? step : -step));
+    } else if (u && !e.altKey) this.rot = wrapAngle(Math.round(this.rot / u) * u);
+    this.manualRot = true;
+    this.refresh();
+    return true;
+  }
+
+  /** 화면 좌표 (R 끌기 회전) */
+  pointer(clientX: number) {
+    this.px = clientX;
+    if (!this.active || !this.hold) return;
+    const dx = clientX - this.hold.x0;
+    if (Math.abs(dx) > 2) this.hold.dragged = true;
+    if (!this.hold.dragged) return;
+    this.rot = wrapAngle(this.hold.rot0 - dx * ROTATION.dragPerPx * DEG);
+    this.manualRot = true;
+    this.refresh();
+  }
+
+  get angle() { return this.rot; }
 
   move(p: THREE.Vector3 | null) {
     if (!this.active) return;
@@ -145,15 +193,16 @@ export class PlacementTool {
     this.ghost.setModel(this.def, this.variantId, this.seed);
     if (!this.at) { this.ghost.hide(); return; }
     let fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
-    // 부지에 들어서면 입구가 길(부지 정면)을 향하게 돌린다 (R로 직접 돌리기 전까지)
-    if (this.plotRot) {
-      const pr = this.plotRot(this.at.x, this.at.z, fp);
-      if (pr.plot !== this.lastPlot) {
-        this.lastPlot = pr.plot;
-        if (pr.plot && !this.manualRot && pr.rot !== this.rot) {
-          this.rot = pr.rot;
-          fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
-        }
+    // 자동 회전: 부지 안이면 정면(길 쪽), 아니면 가까운 길을 보게 — 그 맥락에서 R로 직접 돌리면 유지
+    if (!this.hold?.dragged) {
+      const pr = this.plotRot?.(this.at.x, this.at.z, fp);
+      const rr = !pr?.plot && settings.roadSnap ? this.roadRot?.(this.at.x, this.at.z, fp) ?? null : null;
+      const ctx = pr?.plot ? `p${pr.plot}` : rr ? `r${rr.edge}` : '';
+      if (ctx !== this.ctx) { this.ctx = ctx; this.manualRot = false; }
+      const want = pr?.plot ? pr.rot : rr?.rot;
+      if (want !== undefined && !this.manualRot && Math.abs(wrapAngle(want - this.rot)) > 1e-4) {
+        this.rot = want;
+        fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
       }
     }
     let ev = this.occ.evaluate(fp);
@@ -165,7 +214,8 @@ export class PlacementTool {
     const v = resolveVariant(this.def, this.variantId);
     const many = variantsOf(this.def).length > 1;
     const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
-      + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`;
+      + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
+      + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : ' · 길 정렬') : ''}</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);
     this.labels.set('ghost', html, ev.ok ? 'ghost' : 'ghost bad', () => pos);
   }

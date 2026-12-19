@@ -1,4 +1,5 @@
 import { mulberry32 } from '../core/rng';
+import { OCCUPY_RULES } from '../data/occupancy';
 import {
   resolveMaru, resolveSpec, resolveVariant, variantsOf,
   type BayKind, type BuildingDef, type MaruSpec, type PropDef, type PropKind, type ResolvedSpec, type VariantDef,
@@ -97,8 +98,14 @@ export interface Layout {
   /** 기단 윗면에서 마루 윗면까지 */
   maruHeight: number;
   props: PlacedProp[];
-  /** 점유 영역 (겹치지 않는 사각형들) */
+  /** 점유 영역 (겹치지 않는 사각형들 — 예전 칸 판정용, 외접 범위 계산에만 쓴다) */
   occupancy: Rect[];
+  /** 몸채 다각형들 (기단+여유·계단·굴뚝·소품) — 겹침 불가. ㄱ자집은 ㄱ자 그대로 */
+  core: P2[][];
+  /** 처마 외곽 — 겹침 허용 영역 (처마끼리는 겹쳐도 되고 남의 몸채와는 안 됨) */
+  eave: P2[];
+  /** 출입로 다각형 */
+  clearPoly: P2[];
   /** 비워 둘 출입 통로 */
   clearance: Rect[];
   /** 점유 영역의 외접 사각형 */
@@ -700,6 +707,22 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
   }
   const occupancy = unionRects(occ);
   const site = bbox(occupancy);
+  // 다각형 점유: 몸채(겹침 불가)와 처마(겹침 허용)를 나눈다
+  const R = OCCUPY_RULES;
+  const core: P2[][] = [offsetPolygon(foundation, () => R.coreMargin)];
+  for (const p of props) {
+    if (p.def.kind === 'paving') continue;
+    const [w, d] = propSize(p.def);
+    const c = Math.cos(p.rot), sn = Math.sin(p.rot);
+    const hw = w / 2 + R.propMargin, hd = d / 2 + R.propMargin;
+    core.push(([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as P2[]).map(([x, z]) => [p.x + x * c + z * sn, p.z - x * sn + z * c] as P2));
+  }
+  if (chimney) core.push(rectP(chimney[0] - 0.5, chimney[1] - 0.5, chimney[0] + 0.5, chimney[1] + 0.5));
+  if (spec.steps) {
+    const st = occ[occ.length - 1];
+    core.push(rectP(st.x0, st.z0, st.x1, st.z1));
+  }
+  const eave = offsetPolygon(outline, () => ov + R.eaveMargin);
 
   // 출입 통로: 출입구 앞 점유 경계 밖으로 2.4m
   const e = entrance;
@@ -725,7 +748,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
 
   return {
     variant, spec, maruSpec, masses, outline, pillars, facades, cells, foundation, foundationRects,
-    maru, doors: resolveDoors(facades), maruHeight, props, occupancy, clearance, site, entrance, chimney, center, vary,
+    maru, doors: resolveDoors(facades), maruHeight, props, occupancy, core, eave, clearPoly: rectP(clearance[0].x0, clearance[0].z0, clearance[0].x1, clearance[0].z1), clearance, site, entrance, chimney, center, vary,
   };
 }
 
@@ -759,18 +782,24 @@ export function boundarySegments(rects: Rect[]): [P2, P2][] {
   return out;
 }
 
-/** 건물 로컬 → 월드 (rot: 90도 단위) */
+/** 건물 로컬 → 월드 (rot: 라디안, 시계 반대 = +) */
 export function localToWorld(x: number, z: number, bx: number, bz: number, rot: number): P2 {
-  const a = (rot * Math.PI) / 2;
-  const c = Math.cos(a), s = Math.sin(a);
+  const c = Math.cos(rot), s = Math.sin(rot);
   return [bx + x * c + z * s, bz - x * s + z * c];
 }
 
-/** 로컬 사각형 → 월드 사각형 (90도 단위 회전이라 축 정렬 유지) */
+/** 로컬 사각형 → 월드 외접 사각형 (돌린 네 귀퉁이를 감싼다) */
 export function rectToWorld(r: Rect, bx: number, bz: number, rot: number): Rect {
-  const a = localToWorld(r.x0, r.z0, bx, bz, rot), b = localToWorld(r.x1, r.z1, bx, bz, rot);
-  return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) };
+  const ps = [localToWorld(r.x0, r.z0, bx, bz, rot), localToWorld(r.x1, r.z0, bx, bz, rot), localToWorld(r.x1, r.z1, bx, bz, rot), localToWorld(r.x0, r.z1, bx, bz, rot)];
+  return { x0: Math.min(...ps.map((p) => p[0])), x1: Math.max(...ps.map((p) => p[0])), z0: Math.min(...ps.map((p) => p[1])), z1: Math.max(...ps.map((p) => p[1])) };
 }
+
+/** 로컬 다각형 → 월드 */
+export function polyToWorld(p: readonly P2[], bx: number, bz: number, rot: number): P2[] {
+  return p.map(([x, z]) => localToWorld(x, z, bx, bz, rot));
+}
+
+const rectP = (x0: number, z0: number, x1: number, z1: number): P2[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 
 /**
  * 검증: 모든 건물·변형을 여러 시드로 만들어 보고, 앞에 마루가 없는 문을 찾는다.

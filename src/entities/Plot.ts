@@ -80,6 +80,15 @@ export function perimeter(poly: P2[]) {
   return acc;
 }
 
+/** 닫힌 둘레의 [s0, s1] 부분 꺾은선 */
+export function subPerimeter(poly: P2[], acc: number[], s0: number, s1: number): P2[] {
+  const a = alongPerimeter(poly, acc, s0), b = alongPerimeter(poly, acc, s1);
+  const out: P2[] = [[a.x, a.z]];
+  for (let i = 0; i < poly.length; i++) if (acc[i] > s0 + 1e-6 && acc[i] < s1 - 1e-6) out.push(poly[i]);
+  out.push([b.x, b.z]);
+  return out;
+}
+
 /** 둘레 거리 s의 점과 진행 방향 */
 export function alongPerimeter(poly: P2[], acc: number[], s: number): { x: number; z: number; dx: number; dz: number } {
   const L = acc[acc.length - 1];
