@@ -206,3 +206,14 @@ html, body {
 .wlabel.noroad::before { content: '⛌ '; }
 .wlabel .nolink { color: #b5651d; font-style: normal; }
 .wlabel.noroad { flex-direction: row; }
+
+/* 아래 도구 막대들 (길 · 부지) */
+.toolbars {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  display: flex; gap: 10px; align-items: center; pointer-events: none;
+}
+.toolbars .roadbar { position: static; transform: none; pointer-events: auto; }
+.plotbar .pb-split { display: flex; align-items: center; gap: 3px; font-size: 12px; margin-left: 2px; }
+.plotbar input[type=range] { width: 80px; }
+.plotbar [data-wv] { font-size: 12px; min-width: 2.6em; }
+.toolbars .btn, .toolbars label, .toolbars .rb-title { white-space: nowrap; }

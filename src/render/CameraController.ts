@@ -18,6 +18,8 @@ export interface CameraLimits {
  * 목표값으로 부드럽게 수렴한다(감쇠).
  */
 export class CameraController {
+  /** 휠을 도구가 먼저 쓴다 (true면 확대·축소 안 함) */
+  wheelHook: ((dy: number) => boolean) | null = null;
   readonly camera: THREE.PerspectiveCamera;
   readonly target = new THREE.Vector3();
   distance = 120;
@@ -74,6 +76,7 @@ export class CameraController {
     document.addEventListener('mouseleave', () => { this.mouse.inside = false; });
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (this.wheelHook?.(e.deltaY)) return;
       const f = Math.exp(e.deltaY * 0.0012);
       this.goal.distance = clamp(this.goal.distance * f, this.limits.minDistance, this.limits.maxDistance);
     }, { passive: false });

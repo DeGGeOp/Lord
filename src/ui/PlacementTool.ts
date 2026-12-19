@@ -6,6 +6,7 @@ import type { Evaluation, Footprint, Occupancy } from '../systems/Occupancy';
 import type { WorldLabels } from './WorldLabels';
 import { localToWorld } from '../entities/BuildingLayout';
 import { RoadLink, type LinkInfo } from '../systems/RoadLink';
+import type { PlotFit } from '../systems/PlotSystem';
 
 export interface Placement {
   defId: string;
@@ -13,6 +14,8 @@ export interface Placement {
   seed: number;
   fp: Footprint;
   baseY: number;
+  /** 부지 판정 (들어갈 부지 / 자동으로 만들 생산 부지) */
+  fit?: PlotFit;
 }
 
 /**
@@ -27,7 +30,16 @@ export class PlacementTool {
   private seed = 1;
   private rot = 0;
   private at: { x: number; z: number } | null = null;
-  private last: { fp: Footprint; ev: Evaluation } | null = null;
+  private last: { fp: Footprint; ev: Evaluation; fit?: PlotFit } | null = null;
+  /** R로 직접 돌렸는가 (아니면 부지 정면 쪽으로 입구를 자동으로 돌린다) */
+  private manualRot = false;
+  private lastPlot = 0;
+  /** 부지 규칙 (main이 PlotSystem에 잇는다) */
+  plotFit: ((fp: Footprint) => PlotFit) | null = null;
+  /** 이 자리 부지 id와 그 부지에서 입구가 길을 향하는 회전 (부지 밖이면 0) */
+  plotRot: ((x: number, z: number, fp: Footprint) => { plot: number; rot: number }) | null = null;
+  /** 자동 생산 부지 미리보기 */
+  onFit: (fit: PlotFit | null) => void = () => {};
   onPlace: (p: Placement) => void = () => {};
   onChange: (active: boolean) => void = () => {};
 
@@ -64,6 +76,8 @@ export class PlacementTool {
 
   start(defId: string) {
     this.def = Registry.building(defId);
+    this.manualRot = false;
+    this.lastPlot = 0;
     this.newRoll();
     this.active = true;
     this.onChange(true);
@@ -76,6 +90,7 @@ export class PlacementTool {
     this.ghost.hide();
     this.labels.remove('ghost');
     this.last = null;
+    this.onFit(null);
     this.onChange(false);
   }
 
@@ -90,6 +105,7 @@ export class PlacementTool {
     if (!this.active || !this.def) return false;
     if (e.code === 'KeyR') {
       this.rot = (this.rot + (e.shiftKey ? 3 : 1)) % 4;
+      this.manualRot = true;
       this.refresh();
       return true;
     }
@@ -117,7 +133,7 @@ export class PlacementTool {
   click(shift: boolean) {
     if (!this.active || !this.def || !this.last) return;
     if (!this.last.ev.ok) return;
-    this.onPlace({ defId: this.def.id, variantId: this.variantId, seed: this.seed, fp: this.last.fp, baseY: this.last.ev.baseY });
+    this.onPlace({ defId: this.def.id, variantId: this.variantId, seed: this.seed, fp: this.last.fp, baseY: this.last.ev.baseY, fit: this.last.fit });
     if (shift) {
       this.newRoll();
       this.refresh();
@@ -128,14 +144,28 @@ export class PlacementTool {
     if (!this.active || !this.def) return;
     this.ghost.setModel(this.def, this.variantId, this.seed);
     if (!this.at) { this.ghost.hide(); return; }
-    const fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
-    const ev = this.occ.evaluate(fp);
-    this.last = { fp, ev };
+    let fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
+    // 부지에 들어서면 입구가 길(부지 정면)을 향하게 돌린다 (R로 직접 돌리기 전까지)
+    if (this.plotRot) {
+      const pr = this.plotRot(this.at.x, this.at.z, fp);
+      if (pr.plot !== this.lastPlot) {
+        this.lastPlot = pr.plot;
+        if (pr.plot && !this.manualRot && pr.rot !== this.rot) {
+          this.rot = pr.rot;
+          fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
+        }
+      }
+    }
+    let ev = this.occ.evaluate(fp);
+    const fit = this.plotFit ? this.plotFit(fp) : undefined;
+    if (ev.ok && fit && !fit.ok) ev = { ...ev, ok: false, reason: fit.reason };
+    this.onFit(ev.ok && fit?.auto ? fit : null);
+    this.last = { fp, ev, fit };
     this.ghost.update(fp, ev);
     const v = resolveVariant(this.def, this.variantId);
     const many = variantsOf(this.def).length > 1;
     const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
-      + `<span>${ev.ok ? '클릭해서 짓기' : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`;
+      + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);
     this.labels.set('ghost', html, ev.ok ? 'ghost' : 'ghost bad', () => pos);
   }

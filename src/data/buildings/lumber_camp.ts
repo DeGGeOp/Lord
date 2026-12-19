@@ -41,6 +41,7 @@ const def: BuildingDef = {
     { kind: 'logPile', from: 'front', x: 1.6, z: 1.25, stage: 'site', params: { len: 2.4, n: 5 } },
   ],
   buildable: true,
+  allowedPlots: ['work'],
 };
 
 export default def;

@@ -2,6 +2,8 @@ import type { BuildingState } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
 import { emptyRoads, type RoadState } from '../entities/Road';
+import type { PlotState } from '../entities/Plot';
+import type { Household } from '../entities/Household';
 
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
@@ -16,6 +18,12 @@ export class GameState {
   faction?: string;
   /** 길 그래프 + 구간 공정 */
   roads: RoadState = emptyRoads();
+  /** 건축 부지 */
+  plots: PlotState[] = [];
+  nextPlotId = 1;
+  /** 가구 */
+  households: Household[] = [];
+  nextHouseholdId = 1;
 
   constructor(seed: number) {
     this.seed = seed;

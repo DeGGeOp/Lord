@@ -52,6 +52,8 @@ export class RoadNetwork {
   canPay: (m: Materials) => boolean = () => true;
   pay: (m: Materials) => void = () => {};
   refund: (m: Materials) => void = () => {};
+  /** 이 자리에 길을 놓을 수 없는 이유 (부지 등, main이 잇는다) */
+  blockAt: (x: number, z: number) => string | null = () => null;
 
   constructor(private state: GameState, private terrain: Terrain, private occ: Occupancy, private bus: EventBus) {
     this.n = occ.n;
@@ -145,6 +147,8 @@ export class RoadNetwork {
         if (!t.inBounds(px, pz, 3)) { reason ||= '맵 밖'; return true; }
         if (t.isWater(px, pz)) { reason ||= '물을 건널 수 없음 (다리는 나중에)'; return true; }
         if (this.occ.ownerOf(this.occ.cellOf(px, pz))) { reason ||= '건물과 겹침'; return true; }
+        const why = this.blockAt(px, pz);
+        if (why) { reason ||= why; return true; }
       }
       const h0 = t.heightAt(prev[0], prev[1]), h1 = t.heightAt(next[0], next[1]);
       const along = Math.abs(h1 - h0) / Math.max(L, 0.5);

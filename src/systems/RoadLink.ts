@@ -27,7 +27,13 @@ export interface LinkInfo {
 export class RoadLink {
   private cache = new Map<number, { ver: number; info: LinkInfo }>();
 
+  /** 건물이 선 부지가 길에 닿았는가 (main이 PlotSystem에 잇는다) */
+  plotLinked: (b: BuildingState) => boolean = () => false;
+
   constructor(private state: GameState, private net: RoadNetwork, private occ: Occupancy) {}
+
+  /** 부지가 바뀌면 다시 판정 */
+  invalidate() { this.cache.clear(); }
 
   /**
    * 입구 앞 (마당이 있으면 마당 끝): 문에서 바깥쪽으로 걸어 나가 건물 칸을 벗어난 첫 점.
@@ -54,7 +60,11 @@ export class RoadLink {
     const door = RoadLink.front(doorPoint(b, 1), doorPoint(b, 2), (x, z) => this.occ.ownerOf(this.occ.cellOf(x, z)) === b.uid);
     let info: LinkInfo;
     if (Registry.building(b.defId).requiresRoad === false) info = { connected: true, door, dist: 0 };
-    else info = this.probe(door[0], door[1]);
+    else {
+      info = this.probe(door[0], door[1]);
+      // 부지가 길에 닿아 있으면 연결
+      if (!info.connected && this.plotLinked(b)) info = { ...info, connected: true };
+    }
     this.cache.set(b.uid, { ver: this.net.version, info });
     return info;
   }

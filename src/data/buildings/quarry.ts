@@ -63,6 +63,7 @@ const def: BuildingDef = {
     { kind: 'splitStone', from: 'right', x: 2.4, z: 2.5, rot: -30 },
   ],
   buildable: true,
+  allowedPlots: ['work'],
 };
 
 export default def;

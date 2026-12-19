@@ -34,6 +34,7 @@ const def: BuildingDef = {
     },
   },
   buildable: true,
+  allowedPlots: ['work'],
 };
 
 export default def;

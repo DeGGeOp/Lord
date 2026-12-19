@@ -69,4 +69,13 @@ export interface UnitStateData {
   direct?: boolean;
   /** 발밑 지면을 이것으로 친다 (디버그 속도 비교) */
   surface?: import('../data/roads').Surface;
+  /** 가구 id (주민) */
+  household?: number;
+  /** 배우자 unit id */
+  spouse?: number;
+  /** 부모 unit id (형제·부모와는 맺어지지 않는다) */
+  mother?: number;
+  father?: number;
+  /** 성씨 (가구를 새로 꾸릴 때) */
+  surname?: string;
 }

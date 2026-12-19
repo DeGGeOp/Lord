@@ -25,7 +25,7 @@ const def: BuildingDef = {
   // 비율(칸 폭·기둥 높이·물매·처마·볏짚 두께)은 types.ts의 CHOGA_STYLE에서 조정
   variants: [
     {
-      id: 'ilja', name: '일자집', weight: 60,
+      id: 'ilja', name: '일자집', weight: 60, capacity: 5,
       plan: { shape: 'rect', front: 3, side: 2 },
       walls: { front: ['door', 'door', 'window'], back: ['wall', 'window', 'wall'] },
       // 두 방 앞에 툇마루 (부엌 문 앞도 문 규칙에 따라 마루가 이어진다)
@@ -34,7 +34,7 @@ const def: BuildingDef = {
     {
       // 긴 쪽(몸채 5칸) 정중앙 칸에 문, 마당(꺾인 안쪽)을 향한다
       // 몸채 칸 폭: 모서리 칸(=날개채 너비 3.0)과 합이 같도록 [2.6, 2.6 | 3.0 | 2.2, 3.0] → 가운데 칸이 정확히 중심
-      id: 'giyeok', name: 'ㄱ자집', weight: 16,
+      id: 'giyeok', name: 'ㄱ자집', weight: 16, capacity: 6,
       plan: { shape: 'L', main: [5, 1], wing: [2, 1], wingSide: 'right' },
       bay: [2.4, 3.0],
       bayWidths: { front: [2.6, 2.6, 3.0, 2.2], wing: [2.6, 2.6] },
@@ -46,7 +46,7 @@ const def: BuildingDef = {
     },
     {
       // ㄱ자집을 좌우로 뒤집은 꼴 (창호 데이터도 자동으로 뒤집힌다)
-      id: 'nieun', name: 'ㄴ자집', weight: 16, aliases: ['giyeok_l'],
+      id: 'nieun', name: 'ㄴ자집', weight: 16, capacity: 6, aliases: ['giyeok_l'],
       plan: { shape: 'L', main: [5, 1], wing: [2, 1], wingSide: 'left' },
       bay: [2.4, 3.0],
       bayWidths: { front: [2.6, 2.6, 3.0, 2.2], wing: [2.6, 2.6] },
@@ -58,13 +58,14 @@ const def: BuildingDef = {
     },
     {
       // 흔하지 않은 구조라 가끔만 나온다. 트인 칸 전체가 앞뒤로 트인 마루 — 양쪽 방채를 잇는다
-      id: 'tong', name: '가운데 트인 집', weight: 8,
+      id: 'tong', name: '가운데 트인 집', weight: 8, capacity: 5,
       plan: { shape: 'rect', front: 4, side: 2, openBay: 1 },
       walls: { front: ['window', 'open', 'door', 'window'], back: ['wall', 'open', 'window', 'wall'] },
       maru: { type: 'toet' },
     },
   ],
   buildable: true,
+  allowedPlots: ['commoner'],
 };
 
 export default def;

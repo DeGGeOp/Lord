@@ -1,5 +1,6 @@
 import type { ResourceId } from '../resources';
 import type { BuildStageId, StageId } from '../stages';
+import type { PlotTypeId } from '../plots';
 
 export interface StageDef {
   id: BuildStageId;
@@ -120,6 +121,8 @@ export interface VariantDef {
   bayWidths?: { front?: number[]; side?: number[]; wing?: number[] };
   /** 이 변형만의 소품 (있으면 건물 props 대신 쓴다) */
   props?: PropDef[];
+  /** 거주 건물: 이 변형의 수용 인원 (없으면 role.capacity) */
+  capacity?: number;
 }
 
 /** 소품. 위치는 from으로 정한 기단 가장자리 기준 (z+ = 정면, x+ = 오른쪽) */
@@ -216,6 +219,8 @@ export interface BuildingDef {
   buildable?: boolean;
   /** 길과 연결되어야 제대로 돌아가는가 (기본 true, 논·밭 등만 false) */
   requiresRoad?: boolean;
+  /** 지을 수 있는 부지 종류 (없으면 부지 밖에만 — 관아 같은 특수 건물) */
+  allowedPlots?: PlotTypeId[];
 }
 
 export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase'>> & {
