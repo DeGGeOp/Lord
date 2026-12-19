@@ -1,0 +1,257 @@
+# 「분열된 조선」 게임 설계 문서 (GAME_DESIGN)
+
+> 이 문서는 프로젝트의 단일 기준 문서다. 결정 사항이 생길 때마다 **§8 결정 기록**과 해당 절을 갱신한다.
+
+---
+
+## 1. 게임 컨셉
+- **장르**: Manor Lords식 유기적 도시건설 + Settlers식 물류·일꾼 시각화 + Total War식 영지·군사 + Civilization식 국가 성장·고유 능력.
+- **배경**: 조선이 여러 세력으로 분할된 가상의 조선 후기. 산업혁명 직전의 원산업화(proto-industrial) 단계 — 수공업 공방, 가마, 물레방아, 조총·화포 수준.
+- **최종 목표**: 분열된 조선의 통일.
+- 플레이어는 한 세력의 지도자로 마을을 세우고 경제를 키우고 군대를 길러 다른 세력과 경쟁한다.
+- AI 세력도 같은 규칙으로 성장한다. **AI 구현은 MVP 범위 밖**이며 인터페이스(`FactionController`)만 둔다.
+
+## 2. ★ 최우선 핵심: 건물이 지어지는 과정 ★
+게임의 정체성은 **건물이 단계별로 실제로 올라가는 모습**이다. 다른 기능보다 이 부분의 완성도를 먼저 챙긴다.
+
+### 2-1. 건설 단계 (한옥 공정 기준)
+| # | id | 단계 | 연출 | 주 자재 |
+|---|----|------|------|---------|
+| 1 | `site` | 터 닦기(정지) | 부지 평탄화, 흙 색 변화, 말뚝·새끼줄 경계 | – |
+| 2 | `foundation` | 기단 쌓기 | 돌/흙 기단이 한 켜씩 쌓임 | 석재 |
+| 3 | `plinth` | 주춧돌 놓기 | 기둥 위치마다 주춧돌이 하나씩 | 석재 |
+| 4 | `pillars` | 기둥 세우기 | 기둥이 기울어진 상태에서 일어섬 | 목재 |
+| 5 | `frame` | 뼈대 짜기(가구) | 창방 → 보 → 도리 순 결구 | 목재 |
+| 6 | `rafters` | 서까래 걸기 | 서까래가 한 개씩 경사를 따라 놓임 | 목재 |
+| 7 | `walls` | 벽 올리기 | 외엮기 → 흙벽 바르기 → 창호 달기 | 흙, 볏짚 |
+| 8 | `roof` | 지붕 덮기 | 개판·적심 → 초가/기와가 아래에서 위로 | 볏짚 또는 기와 |
+| 9 | `complete` | 완공 | 비계 철거, 연기·깃발로 가동 표시 | – |
+
+- 단계 구성과 비율(work, materials)은 건물 정의 데이터로 바꿀 수 있다. `complete`는 데이터에 적지 않아도 마지막에 자동으로 붙는다.
+
+### 2-2. 요구사항
+- 3D 모델은 **부재(part) 단위로 절차적 생성**(Three.js 기본 지오메트리). 모든 부재는 `stage`, `order`를 가진다.
+- 진행도(0~1)에 따라 부재가 **하나씩** 나타나며, 등장 시 스케일·위치·투명도를 짧게 트윈한다.
+- 진행도는 타이머가 아니라 **투입 노동량 + 투입 자재량**으로 결정된다.
+- 단계마다 필요한 자재가 다르고, 자재가 없으면 그 단계에서 멈추며 "자재 부족"을 표시한다.
+- **일꾼이 창고에서 자재를 들고 현장까지 걸어와** 내려놓고 작업한다. 작업 중 망치질 애니메이션.
+- 건설 중 비계(대나무/나무 가설재) 표시.
+- 건물 클릭 시 패널: 현재 단계, 진행률, 필요 자재, 투입 인원.
+- 디버그: 건설 배속 1x/5x/20x, 특정 단계로 바로 건너뛰기.
+- `ConstructionSystem`(로직)과 `BuildingVisual`(부재 생성·표시) 분리.
+- 부재 생성기는 **파라메트릭**: 정면·측면 칸 수와 지붕 형식(초가/맞배/팔작)을 받아 기둥·보·서까래 배치를 자동 계산.
+
+건물 정의 예시:
+```js
+{
+  id: "choga_house",
+  name: "초가집",
+  footprint: [2, 3],          // 칸 수 (정면 x 측면)
+  stages: [
+    { id: "site",       work: 10, materials: {} },
+    { id: "foundation", work: 20, materials: { stone: 4 } },
+    { id: "plinth",     work: 8,  materials: { stone: 6 } },
+    { id: "pillars",    work: 20, materials: { wood: 6 } },
+    { id: "frame",      work: 25, materials: { wood: 8 } },
+    { id: "rafters",    work: 15, materials: { wood: 5 } },
+    { id: "walls",      work: 25, materials: { clay: 10, straw: 4 } },
+    { id: "roof",       work: 20, materials: { straw: 12 } }
+  ],
+  role: { type: "housing", capacity: 5 }
+}
+```
+
+## 3. MVP 범위
+### 3-1. 맵과 카메라
+- 절차적 지형(높이맵, 산, 평지, 강 하나). 저폴리 + 산수화풍 옅은 안개와 색감.
+- RTS 카메라: WASD/가장자리 이동, 휠 줌, 회전, 기울기 제한.
+- 나무·바위 자원 노드 배치.
+
+### 3-2. 건물 배치
+- 메뉴 선택 → 고스트 미리보기(설치 가능 초록/불가 빨강), R키 회전, 클릭 배치.
+- 경사·물·건물 겹침 검사.
+- MVP 건물(모두 §2의 건설 단계를 거침): **관아**(본부, 시작 시 1개), **초가집**(주거), **벌목장**(목재), **채석장**(석재), **논·밭**(쌀, 영역 지정, 계절별 성장 표시), **창고**(저장·물류 거점), **기와가마**(흙+목재 → 기와), **훈련장**(농민병 징집).
+
+### 3-3. 경제
+- 자원: 목재, 석재, 흙, 볏짚, 쌀, 기와, 엽전.
+- 인구: 주민이 직업을 배정받아 일터와 집을 오간다(단순 길찾기).
+- 식량 소비, 부족 시 만족도 하락.
+- 시간·계절: 하루 주기, 사계절(농사 연동). 일시정지/1x/2x/3x.
+- 상단 HUD: 자원, 인구, 날짜·계절.
+
+### 3-4. 세력(팩션)
+- 팩션은 데이터로 정의, 고유 능력은 **수정자(modifier) 시스템**으로 적용. 건물·유닛·자원 계산은 모두 수정자를 거친다.
+- MVP에서는 플레이어 팩션 1개만 선택 가능, 나머지는 데이터만.
+  - **호남**: 작물 수확량 +25%, 성장 속도 +20%
+  - **영남**: 농민병 전투력 +30%, 훈련 시간 -25%
+  - **경기**: 엽전 수입 +20%, 건물 비용 -10%
+  - **관북**: 방어 건물 체력 +30%, 추위에 강함
+  - **해서**: 석재·기와 생산 +25%
+
+### 3-5. 군사(뼈대)
+- 훈련장에서 주민 → 농민병. 스탯(공격·방어·사기·체력). 부대 선택·이동 명령. 전투 계산은 인터페이스만.
+
+### 3-6. 확장용 뼈대(구조만)
+- `FactionController`: 플레이어와 AI가 같은 인터페이스(`placeBuilding`, `assignWorker`, `recruit` …)로 게임 상태를 조작.
+- `CampaignMap`: 조선 팔도를 영지(region)로 나누고 소유 세력 기록.
+- `EventBus`: 시스템 간 결합도 감소.
+
+### 3-7. 저장
+- localStorage 저장/불러오기(건설 진행 상태 포함).
+
+## 4. 기술 스택과 제약
+- Vite + Three.js + TypeScript.
+- 외부 3D 모델·텍스처 없음. 절차적 지오메트리와 머티리얼만.
+- UI는 HTML/CSS 오버레이(프레임워크 없음), 모든 글자 한국어, 한지 느낌 패널.
+- 반복 부재(기와, 서까래, 나무)는 InstancedMesh. 건물 50채+에서 60fps 목표.
+- `systems/`, `entities/`, `data/`, `render/`, `ui/` 역할별 분리(ECS 불필요).
+
+## 5. GitHub Pages 배포
+- `vite.config.ts`의 `base`는 `/<repo-name>/`, 환경변수로 변경 가능.
+- `.github/workflows/deploy.yml`: main push → 빌드 → Pages 배포(upload-pages-artifact, deploy-pages).
+- README: 로컬 실행, 배포 설정(Settings → Pages → Source: GitHub Actions), 조작법.
+
+## 6. 개발 단계
+1. **기반**: 프로젝트 세팅, 배포 워크플로, 지형, 카메라, 빈 화면이 Pages에서 뜨는지 확인
+2. **★ 건설 시스템 ★**: 파라메트릭 한옥 부재 생성기, 단계별 표시, 배속·디버그. 초가집 하나가 터 닦기부터 지붕까지. **퀄리티가 충분해질 때까지 다음 단계로 넘어가지 않는다.**
+3. **배치와 자원**: 배치 UI, 자원·창고, 일꾼 운반, 노동량 기반 진행
+4. **경제 루프**: 생산 건물, 인구, 식량, 시간·계절, 농사
+5. **팩션과 군사 뼈대**: 수정자, 팩션 데이터, 훈련장, 농민병
+6. **마무리**: 저장/불러오기, HUD 정리, README, 배포 확인
+
+## 7. 완료 기준
+- GitHub Pages 주소에서 바로 실행된다.
+- 관아에서 시작해 집·벌목장·채석장·밭을 짓고, 일꾼이 자재를 날라 **각 건물이 9단계를 거쳐 눈에 보이게 완성되는** 루프가 동작한다.
+- 팩션 수정자가 실제 수치에 반영된다(예: 호남 선택 시 수확량 증가).
+- 새 건물·새 팩션을 데이터 파일 하나만 추가해서 넣을 수 있다.
+
+---
+
+## 8. 구현 계획 (초안 — 확인 대기)
+
+### 8-1. 폴더 구조
+```
+/
+├─ index.html
+├─ vite.config.ts            # base = process.env.VITE_BASE ?? '/Lord/'
+├─ tsconfig.json, package.json
+├─ .github/workflows/deploy.yml
+├─ docs/GAME_DESIGN.md
+└─ src/
+   ├─ main.ts                # 부트스트랩
+   ├─ core/                  # 엔진 비의존 핵심
+   │  ├─ Game.ts             # 고정 틱(10Hz) 시뮬 루프 + 렌더 루프
+   │  ├─ EventBus.ts         # 타입 안전 pub/sub
+   │  ├─ GameState.ts        # 직렬화 가능한 순수 데이터 상태
+   │  ├─ Registry.ts         # data/ 자동 수집(import.meta.glob)
+   │  └─ rng.ts              # 시드 난수
+   ├─ data/                  # ★ 데이터 주도: 파일 하나 = 정의 하나
+   │  ├─ resources.ts
+   │  ├─ buildings/*.ts      # gwana.ts, choga_house.ts, lumber_camp.ts …
+   │  ├─ factions/*.ts       # honam.ts, yeongnam.ts …
+   │  ├─ units/*.ts          # peasant_militia.ts
+   │  ├─ seasons.ts
+   │  └─ campaign.ts         # 팔도 영지 데이터
+   ├─ world/
+   │  ├─ Terrain.ts          # 높이맵(노이즈), 강, 경사 샘플링
+   │  ├─ Grid.ts             # 점유·통행·설치 가능 판정
+   │  └─ Pathfinder.ts       # 그리드 A* + 경로 캐시
+   ├─ entities/              # 상태 타입 + 팩토리 (Three 객체 없음)
+   │  ├─ Building.ts, Villager.ts, Squad.ts, ResourceNode.ts
+   ├─ systems/               # 로직 (모두 GameState + EventBus만 의존)
+   │  ├─ ConstructionSystem.ts
+   │  ├─ LogisticsSystem.ts  # 운반 작업 큐(창고 → 현장/생산지 → 창고)
+   │  ├─ JobSystem.ts        # 직업 배정, 일꾼 상태 머신
+   │  ├─ ProductionSystem.ts, FarmingSystem.ts
+   │  ├─ PopulationSystem.ts # 식량·만족도·인구 증가
+   │  ├─ TimeSystem.ts       # 날짜·하루·계절·배속
+   │  ├─ ModifierSystem.ts
+   │  ├─ MilitarySystem.ts   # 징집·이동 / CombatResolver 인터페이스
+   │  └─ SaveSystem.ts
+   ├─ controllers/
+   │  ├─ FactionController.ts   # 인터페이스
+   │  ├─ PlayerController.ts    # UI 입력 → 명령
+   │  └─ AIController.ts        # 빈 스텁
+   ├─ render/                # Three.js 전용 (상태를 읽기만 함)
+   │  ├─ Renderer.ts, SceneSetup.ts (안개·조명·산수화 팔레트)
+   │  ├─ CameraController.ts, TerrainMesh.ts, NatureMesh.ts (Instanced 나무·바위)
+   │  ├─ hanok/
+   │  │  ├─ HanokGenerator.ts   # 파라메트릭: 칸수·지붕형식 → PartSpec[]
+   │  │  ├─ parts/*.ts          # 기단, 주춧돌, 기둥, 창방·보·도리, 서까래, 벽, 창호
+   │  │  └─ roofs/*.ts          # choga, matbae, paljak
+   │  ├─ BuildingVisual.ts      # PartSpec → 메시, 진행도에 따라 공개·트윈
+   │  ├─ Scaffolding.ts, Tween.ts, Ghost.ts
+   │  └─ VillagerVisual.ts      # 걷기·운반·망치질 애니메이션
+   └─ ui/
+      ├─ hanji.css, HUD.ts, BuildMenu.ts, BuildingPanel.ts, DebugPanel.ts
+```
+
+### 8-2. 핵심 데이터 구조
+```ts
+type ResourceId = 'wood'|'stone'|'clay'|'straw'|'rice'|'tile'|'coin';
+
+interface StageDef { id: StageId; work: number; materials: Partial<Record<ResourceId, number>>; }
+interface BuildingDef {
+  id: string; name: string;
+  footprint: [number, number];                 // 칸 (정면 x 측면)
+  bayWidth?: number;                           // 칸 너비(m)
+  roof: 'choga'|'matbae'|'paljak';
+  stages: StageDef[];
+  role: { type: 'hq'|'housing'|'production'|'storage'|'farm'|'military'; [k: string]: unknown };
+  visual?: { extras?: string[] };              // 굴뚝, 가마, 깃발 등 추가 부재
+}
+
+// 렌더 쪽: 생성기가 뽑는 부재 명세 (로직과 무관, 결정론적)
+interface PartSpec {
+  stage: StageId; order: number;               // 단계 내 등장 순서
+  kind: string;                                // 'pillar' | 'rafter' | 'tile' …
+  geom: GeomKey; material: MatKey;
+  matrix: Matrix4;                              // 최종 위치
+  appear: 'rise'|'drop'|'tiltUp'|'grow'|'fade'; // 등장 트윈 종류
+}
+
+// 로직 쪽: 저장 대상 (순수 JSON)
+interface BuildingState {
+  uid: number; defId: string; owner: FactionId;
+  x: number; z: number; rot: 0|1|2|3;
+  stageIndex: number;
+  stageWork: number;                           // 현 단계 누적 노동
+  delivered: Partial<Record<ResourceId, number>>; // 현 단계에 반입된 자재
+  workers: number[]; complete: boolean;
+}
+
+interface Modifier { key: string; op: 'add'|'mul'; value: number; source: string; }
+// 예: { key: 'yield.rice', op: 'mul', value: 1.25, source: 'faction:honam' }
+// 사용: mods.apply('yield.rice', base, ctx)
+
+interface FactionController {
+  placeBuilding(defId, x, z, rot): Result;
+  cancelBuilding(uid): Result;
+  assignWorker(villagerId, buildingUid): Result;
+  recruit(trainingGroundUid, count): Result;
+  moveSquad(squadId, x, z): Result;
+}
+```
+
+### 8-3. 건설 진행 규칙
+- 단계 진행률 = `min(stageWork / work, 반입자재비율)` — 자재가 30%만 들어왔으면 노동을 넣어도 30%에서 멈춘다(= "자재 부족").
+- 전체 진행도 0~1 = 단계별 work 가중 합.
+- `BuildingVisual`은 단계별 부재 목록을 `order`로 정렬하고 `floor(단계진행률 × 부재 수)`개를 공개, 새로 공개된 부재만 0.3~0.6초 트윈.
+- 로직은 렌더를 모른다 → 저장/불러오기 시 상태만 복원하면 부재는 진행도로 즉시 재구성.
+- 일꾼 상태 머신: `Idle → GoToStore → PickUp → Carry → DropOff → Work(망치질) → …`
+
+### 8-4. 성능 방침
+- 서까래·기와·볏짚 켜·나무는 InstancedMesh. 공개 개수는 `mesh.count` 조절, 트윈 중인 인스턴스만 행렬 갱신.
+- 완공된 건물의 정적 부재는 지오메트리 병합으로 드로우콜 감소.
+- 시뮬레이션은 고정 틱, 렌더는 보간.
+
+---
+
+## 9. 결정 기록
+| 날짜 | 결정 | 이유 |
+|------|------|------|
+| 2026-12-19 | TypeScript 사용 | 데이터 정의(건물·팩션·수정자) 스키마를 타입으로 강제해 "파일 하나 추가" 확장 시 실수를 컴파일 단계에서 잡기 위함 |
+| 2026-12-19 | Pages base 기본값 `/Lord/` (`VITE_BASE`로 변경) | 저장소 이름이 `Lord` |
+| 2026-12-19 | 9단계 중 `complete`는 자동 단계 | 데이터 예시가 8단계이고 완공은 자재·노동이 없는 전환 연출이므로 |
+| 2026-12-19 | (제안) 볏짚 = 논 수확 부산물, 흙 = 채석장 부산물 + 시작 비축량 | MVP 건물 목록에 흙·볏짚 생산처가 없음 — 확인 대기 |
+| 2026-12-19 | (제안) 엽전 = 관아가 인구 기반으로 세금 징수 | 엽전 생산처가 없음 — 확인 대기 |
