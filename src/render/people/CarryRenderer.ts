@@ -111,8 +111,25 @@ export class CarryRenderer {
     }
 
     // 3) 슬롯
+    this.addLoad(l, c.filled, frame, far, c.seed, put, c.moving, c.pile);
+
+    // 4) 새끼줄: 채운 짐을 실제로 감싸는 자리에
+    if (c.rope && !far && l.rope && c.filled > 0 && l.pattern !== 'mound') this.ropes(l, c.filled, frame, c.style, put);
+  }
+
+
+  /**
+   * 짐 조각 (레이아웃 슬롯을 아래부터 filled개) — 주어진 틀 행렬 기준.
+   * 지게·머리 짐과 수레 짐칸이 함께 쓴다.
+   */
+  addLoad(l: CarryLayout, filled: number, frame: THREE.Matrix4, far: boolean, seed: number,
+    put: (geo: THREE.BufferGeometry, m: THREE.Matrix4, key: string, mat?: THREE.Material, shade?: number) => void,
+    moving?: { index: number; f: number }, pile?: { x: number; y: number; z: number }) {
+    const { smooth } = peopleMaterials();
+    const g = P();
+    const c = { filled, moving, pile };
     const total = l.slots.length;
-    const rand = mulberry32(c.seed * 131 + 7);
+    const rand = mulberry32(seed * 131 + 7);
     const jit = l.slots.map(() => [rand(), rand(), rand(), rand()]);
     if (l.pattern === 'mound') {
       // 흙: 봉우리 하나가 담긴 만큼 높아진다
@@ -146,8 +163,6 @@ export class CarryRenderer {
       put(g[piece], _m.compose(_p2, _q, _s), piece, smooth, 0.92 + jt[3] * 0.14);
     }
 
-    // 4) 새끼줄: 채운 짐을 실제로 감싸는 자리에
-    if (c.rope && !far && l.rope && c.filled > 0 && l.pattern !== 'mound') this.ropes(l, c.filled, frame, c.style, put);
   }
 
   /** 몸에 진(인) 자리: 지게 = 몸통 뒤 + 흔들림, 머리 = 정수리, 안기 = 가슴 앞 */

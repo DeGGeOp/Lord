@@ -1,4 +1,4 @@
-import { carryItems, carryStyleOf } from '../data/carry';
+import { carryItems, carryStyleOf, type CarryStyle } from '../data/carry';
 import type { ResourceId } from '../data/resources';
 import { ECONOMY } from '../data/economy';
 import type { CarryAct, UnitStateData } from '../entities/Unit';
@@ -41,8 +41,7 @@ export function actPhase(a: CarryAct, t: number): { phase: ActPhase; f: number; 
 }
 
 /** 싣기·내리기 시작 */
-export function startAct(u: UnitStateData, kind: 'load' | 'unload', res: ResourceId, amt: number, set = true) {
-  const style = carryStyleOf(u.sex, res);
+export function startAct(u: UnitStateData, kind: 'load' | 'unload', res: ResourceId, amt: number, set = true, style: CarryStyle = carryStyleOf(u.sex, res)) {
   u.act = { kind, style, res, amt, items: carryItems(style, res, amt), set };
   u.state = kind;
   u.timer = 0;

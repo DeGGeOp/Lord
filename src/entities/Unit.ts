@@ -7,7 +7,7 @@ import type { CarryStyle } from '../data/carry/types';
  * gather: 채집 거점(home)에 배정되어 노드에서 캐 온다
  * haul: 창고(home)에 딸려 임시 저장 건물에서 창고로 나른다
  */
-export type UnitRole = 'gather' | 'haul' | 'child' | 'villager';
+export type UnitRole = 'gather' | 'haul' | 'child' | 'villager' | 'cart' | 'test';
 
 export type UnitState =
   | 'idle'      // 다음 일을 고른다
@@ -63,4 +63,10 @@ export interface UnitStateData {
   tz?: number;
   /** 뛰어다니는 중 (아이) */
   run?: boolean;
+  /** 탈것 (data/vehicles id) — 있으면 수레 이동 */
+  vehicle?: string;
+  /** 길찾기 없이 곧장 걷는다 (디버그 속도 비교) */
+  direct?: boolean;
+  /** 발밑 지면을 이것으로 친다 (디버그 속도 비교) */
+  surface?: import('../data/roads').Surface;
 }

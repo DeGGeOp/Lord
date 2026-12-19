@@ -1,0 +1,417 @@
+import { MOVEMENT } from '../data/movement';
+import { roadGrade, type Surface, type TravelMode } from '../data/roads';
+import type { Terrain } from '../world/Terrain';
+import type { Occupancy } from './Occupancy';
+import type { RoadNetwork } from './RoadNetwork';
+
+export type Pt = [number, number];
+
+/** 지면 배율 (0 = 못 지나감) */
+export const speedMult = (mode: TravelMode, s: Surface) => MOVEMENT.speed[mode][s];
+
+/** 길 그래프의 꼭짓점 (노드·구간 경계) */
+interface GV { x: number; z: number; links: { to: number; cost: number[]; pts: Pt[] }[] }
+
+/**
+ * 길찾기.
+ * - 격자 A* (2m 칸, 8방향): 비용 = 칸 거리 / 지면 배율 × 경사 가산. 물·급경사·건물 칸은 막힘.
+ *   길(완성된 구간)이 빠르므로 사람은 자연스럽게 길을 따라간다. 수레는 소로·맨땅을 피한다.
+ * - 먼 거리는 길 그래프(구간 경계 꼭짓점)에서 다익스트라로 큰 경로를 잡고,
+ *   길까지 올라타는 앞뒤 구간만 격자 A*로 잇는다.
+ * - 결과는 캐시 (길·지형·건물이 바뀌면 비운다).
+ */
+export class Pathfinder {
+  readonly n: number;
+  private half: number;
+  private cell: number;
+  /** 지형만으로 막힌 칸 / 경사 가산 */
+  private terrainBlock: Uint8Array;
+  private slopeCost: Float32Array;
+  /** 모드·길 사용별 칸 비용 (Infinity = 막힘), ver가 다르면 다시 */
+  private costs = new Map<string, { ver: number; c: Float32Array }>();
+  private cache = new Map<string, Pt[] | null>();
+  private graph: { ver: number; key: string; vs: GV[] } | null = null;
+  /** 길·건물·지형이 바뀔 때 증가 */
+  ver = 1;
+  private seenRoadVer = -1;
+
+  // A* 작업 버퍼
+  private g: Float32Array;
+  private parent: Int32Array;
+  private stamp: Uint32Array;
+  private closed: Uint32Array;
+  private gen = 0;
+  private heapC: Int32Array;
+  private heapF: Float32Array;
+
+  /** 통계 (디버그) */
+  stats = { computed: 0, cached: 0, failed: 0 };
+
+  constructor(private terrain: Terrain, private occ: Occupancy, private roads: RoadNetwork) {
+    this.n = occ.n;
+    this.half = terrain.half;
+    this.cell = occ.cell;
+    const N = this.n * this.n;
+    this.terrainBlock = new Uint8Array(N);
+    this.slopeCost = new Float32Array(N);
+    this.g = new Float32Array(N);
+    this.parent = new Int32Array(N);
+    this.stamp = new Uint32Array(N);
+    this.closed = new Uint32Array(N);
+    this.heapC = new Int32Array(N * 2);
+    this.heapF = new Float32Array(N * 2);
+    this.refreshTerrain();
+  }
+
+  /** 지형이 바뀜 (길 아래 평탄화) */
+  refreshTerrain(x0 = -Infinity, z0 = -Infinity, x1 = Infinity, z1 = Infinity) {
+    const t = this.terrain;
+    for (let j = 0; j < this.n; j++) {
+      const z = -this.half + (j + 0.5) * this.cell;
+      if (z < z0 - 3 || z > z1 + 3) continue;
+      for (let i = 0; i < this.n; i++) {
+        const x = -this.half + (i + 0.5) * this.cell;
+        if (x < x0 - 3 || x > x1 + 3) continue;
+        const c = j * this.n + i;
+        const s = t.slopeAt(x, z);
+        this.terrainBlock[c] = t.isWater(x, z) || s > MOVEMENT.slopeBlock ? 1 : 0;
+        this.slopeCost[c] = 1 + s * MOVEMENT.slopePenalty;
+      }
+    }
+    this.invalidate();
+  }
+
+  invalidate() { this.ver++; this.cache.clear(); }
+
+  center(c: number): Pt {
+    const i = c % this.n, j = (c / this.n) | 0;
+    return [-this.half + (i + 0.5) * this.cell, -this.half + (j + 0.5) * this.cell];
+  }
+  cellOf(x: number, z: number) { return this.occ.cellOf(x, z); }
+
+  private sync() {
+    if (this.roads.version !== this.seenRoadVer) { this.seenRoadVer = this.roads.version; this.invalidate(); }
+  }
+
+  /** 칸 비용 표 */
+  private costTable(mode: TravelMode, useRoads: boolean): Float32Array {
+    this.sync();
+    const key = mode + (useRoads ? 'R' : '-');
+    let e = this.costs.get(key);
+    if (e && e.ver === this.ver) return e.c;
+    const N = this.n * this.n;
+    const c = e?.c ?? new Float32Array(N);
+    const ground = speedMult(mode, 'ground');
+    for (let k = 0; k < N; k++) {
+      if (this.terrainBlock[k] || this.occ.ownerOf(k)) { c[k] = Infinity; continue; }
+      let m = useRoads ? speedMult(mode, this.roads.surfaceOfCell(k)) : ground;
+      // 수레가 못 다니는 소로 칸: 맨땅처럼 (길을 가로지를 수는 있다)
+      if (m <= 0) m = ground;
+      c[k] = m > 0 ? this.slopeCost[k] / m : Infinity;
+    }
+    this.costs.set(key, { ver: this.ver, c });
+    return c;
+  }
+
+  /** 가장 빠른 배율 (A* 휴리스틱 — 과대평가하지 않게) */
+  private maxMult(mode: TravelMode, useRoads: boolean) {
+    const s = MOVEMENT.speed[mode];
+    return useRoads ? Math.max(s.ground, s.small, s.medium, s.large) : s.ground;
+  }
+
+  /** 경로 (첫 점 = 출발, 끝 점 = 도착). 실패하면 null → 부르는 쪽이 직선 */
+  find(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Pt[] | null {
+    const cs = this.cellOf(sx, sz), ct = this.cellOf(tx, tz);
+    if (cs < 0 || ct < 0) return null;
+    this.sync();
+    const key = `${cs}|${ct}|${mode}|${useRoads ? 1 : 0}`;
+    const hit = this.cache.get(key);
+    if (hit !== undefined) {
+      this.stats.cached++;
+      this.cache.delete(key);
+      this.cache.set(key, hit);
+      return hit ? fixEnds(hit, sx, sz, tx, tz) : null;
+    }
+    this.stats.computed++;
+    let path: Pt[] | null = null;
+    const d = Math.hypot(tx - sx, tz - sz);
+    if (useRoads && d > MOVEMENT.path.longDist && this.roads.roads.edges.length) path = this.viaRoads(sx, sz, tx, tz, mode);
+    if (!path) {
+      // 출발·도착이 건물 안(마당·문 앞)이면 건물 밖 가장 가까운 칸까지 나와서 잇는다
+      const cost = this.costTable(mode, useRoads);
+      const es = this.exitCell(cs, cost), et = this.exitCell(ct, cost);
+      if (es === cs && et === ct) path = this.grid(cs, ct, mode, useRoads, sx, sz, tx, tz);
+      else {
+        const [ax, az] = es === cs ? [sx, sz] : this.center(es);
+        const [bx, bz] = et === ct ? [tx, tz] : this.center(et);
+        const mid = es === et ? [[ax, az], [bx, bz]] as Pt[] : this.grid(es, et, mode, useRoads, ax, az, bx, bz);
+        if (mid) path = [[sx, sz], ...mid, [tx, tz]];
+      }
+    }
+    if (!path) this.stats.failed++;
+    this.cache.set(key, path);
+    if (this.cache.size > MOVEMENT.path.cacheSize) this.cache.delete(this.cache.keys().next().value!);
+    return path ? fixEnds(path, sx, sz, tx, tz) : null;
+  }
+
+  /** 막힌 칸(건물 안)이면 같은 건물 칸을 지나 가장 가까운 열린 칸 (없으면 그대로) */
+  private exitCell(c: number, cost: Float32Array): number {
+    if (cost[c] !== Infinity) return c;
+    const owner = this.occ.ownerOf(c);
+    const n = this.n;
+    const seen = new Set<number>([c]);
+    let frontier = [c];
+    for (let ring = 0; ring < 12 && frontier.length; ring++) {
+      const next: number[] = [];
+      let best = -1, bd = Infinity;
+      for (const f of frontier) {
+        const fi = f % n, fj = (f / n) | 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const i = fi + di, j = fj + dj;
+          if (i < 0 || j < 0 || i >= n || j >= n) continue;
+          const k = j * n + i;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          if (cost[k] !== Infinity) {
+            const d = Math.hypot(i - (c % n), j - ((c / n) | 0));
+            if (d < bd) { bd = d; best = k; }
+          } else if (!owner || this.occ.ownerOf(k) === owner) next.push(k);
+        }
+      }
+      if (best >= 0) return best;
+      frontier = next;
+    }
+    return c;
+  }
+
+  // ── 격자 A* ──────────────────────
+
+  private grid(cs: number, ct: number, mode: TravelMode, useRoads: boolean, sx: number, sz: number, tx: number, tz: number): Pt[] | null {
+    if (cs === ct) return [[sx, sz], [tx, tz]];
+    const cost = this.costTable(mode, useRoads);
+    const n = this.n;
+    const hk = 1 / this.maxMult(mode, useRoads);
+    const gen = ++this.gen;
+    const [gx, gz] = [ct % n, (ct / n) | 0];
+    const h = (c: number) => {
+      const dx = Math.abs((c % n) - gx), dz = Math.abs(((c / n) | 0) - gz);
+      return (Math.max(dx, dz) + 0.41421 * Math.min(dx, dz)) * hk;
+    };
+    // 출발·도착 칸은 막혀 있어도 (문 앞·건물 안) 지나갈 수 있다
+    const cellCost = (c: number) => (c === cs || c === ct ? Math.min(cost[c], 3) : cost[c]);
+    let size = 0;
+    const push = (c: number, f: number) => {
+      let i = size++;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (this.heapF[p] <= f) break;
+        this.heapF[i] = this.heapF[p]; this.heapC[i] = this.heapC[p]; i = p;
+      }
+      this.heapF[i] = f; this.heapC[i] = c;
+    };
+    const pop = () => {
+      const top = this.heapC[0];
+      const lf = this.heapF[--size], lc = this.heapC[size];
+      let i = 0;
+      for (;;) {
+        let k = 2 * i + 1;
+        if (k >= size) break;
+        if (k + 1 < size && this.heapF[k + 1] < this.heapF[k]) k++;
+        if (this.heapF[k] >= lf) break;
+        this.heapF[i] = this.heapF[k]; this.heapC[i] = this.heapC[k]; i = k;
+      }
+      this.heapF[i] = lf; this.heapC[i] = lc;
+      return top;
+    };
+    this.g[cs] = 0; this.stamp[cs] = gen; this.parent[cs] = -1;
+    push(cs, h(cs));
+    let expanded = 0, found = false;
+    const max = MOVEMENT.path.maxExpand;
+    while (size > 0) {
+      const c = pop();
+      if (this.closed[c] === gen) continue;
+      this.closed[c] = gen;
+      if (c === ct) { found = true; break; }
+      if (++expanded > max) break;
+      const ci = c % n, cj = (c / n) | 0;
+      const gc = this.g[c];
+      const cc = cellCost(c);
+      for (let dj = -1; dj <= 1; dj++) {
+        const nj = cj + dj;
+        if (nj < 0 || nj >= n) continue;
+        for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const ni = ci + di;
+          if (ni < 0 || ni >= n) continue;
+          const nc = nj * n + ni;
+          if (this.closed[nc] === gen) continue;
+          const k = cellCost(nc);
+          if (k === Infinity) continue;
+          const diag = di && dj;
+          // 대각선은 양옆이 막혀 있으면 못 간다 (모서리 끼임 방지)
+          if (diag && (cellCost(cj * n + ni) === Infinity || cellCost(nj * n + ci) === Infinity)) continue;
+          const ng = gc + (diag ? 1.41421 : 1) * (cc + k) * 0.5;
+          if (this.stamp[nc] === gen && this.g[nc] <= ng) continue;
+          this.stamp[nc] = gen; this.g[nc] = ng; this.parent[nc] = c;
+          push(nc, ng + h(nc));
+        }
+      }
+    }
+    if (!found) return null;
+    const cells: number[] = [];
+    for (let c = ct; c !== -1; c = this.parent[c]) cells.push(c);
+    cells.reverse();
+    return this.smooth(cells, cost, cs, ct, sx, sz, tx, tz);
+  }
+
+  /** 시선이 통하고 지면 배율이 나빠지지 않는 곳은 건너뛴다 (지그재그 제거) */
+  private smooth(cells: number[], cost: Float32Array, cs: number, ct: number, sx: number, sz: number, tx: number, tz: number): Pt[] {
+    const pts: Pt[] = cells.map((c) => this.center(c));
+    pts[0] = [sx, sz];
+    pts[pts.length - 1] = [tx, tz];
+    const cellCost = (c: number) => (c === cs || c === ct ? Math.min(cost[c], 3) : cost[c]);
+    const out: Pt[] = [pts[0]];
+    let a = 0;
+    while (a < pts.length - 1) {
+      let worst = cellCost(cells[a]);
+      let b = a + 1;
+      for (let k = a + 1; k < pts.length; k++) {
+        worst = Math.max(worst, cellCost(cells[k]));
+        if (k - a > 24) break;
+        if (this.lineOk(pts[a], pts[k], cost, worst * 1.02, cs, ct)) b = k;
+        else break;
+      }
+      out.push(pts[b]);
+      a = b;
+    }
+    return out;
+  }
+
+  private lineOk(p: Pt, q: Pt, cost: Float32Array, limit: number, cs: number, ct: number) {
+    const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const steps = Math.ceil(L / (this.cell * 0.5));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const c = this.cellOf(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t);
+      if (c < 0) return false;
+      const k = c === cs || c === ct ? Math.min(cost[c], 3) : cost[c];
+      if (k > limit) return false;
+    }
+    return true;
+  }
+
+  // ── 길 그래프 ────────────────────
+
+  private buildGraph(): GV[] {
+    const key = `${this.roads.version}`;
+    if (this.graph && this.graph.key === key) return this.graph.vs;
+    const vs: GV[] = [];
+    const nodeV = new Map<number, number>();
+    const vOfNode = (id: number) => {
+      let v = nodeV.get(id);
+      if (v === undefined) {
+        const nd = this.roads.node(id)!;
+        v = vs.push({ x: nd.x, z: nd.z, links: [] }) - 1;
+        nodeV.set(id, v);
+      }
+      return v;
+    };
+    for (const e of this.roads.roads.edges) {
+      const acc = this.roads.lengths(e);
+      const n = e.segs.length;
+      let prevV = vOfNode(e.a), prevI = 0;
+      for (let k = 1; k <= n; k++) {
+        let v: number, idx: number;
+        if (k === n) { v = vOfNode(e.b); idx = e.pts.length - 1; }
+        else {
+          const s = this.roads.segRange(e, k)[0];
+          idx = nearestIdx(acc, s);
+          if (idx <= prevI) continue;
+          v = vs.push({ x: e.pts[idx][0], z: e.pts[idx][1], links: [] }) - 1;
+        }
+        const pts = e.pts.slice(prevI, idx + 1) as Pt[];
+        const len = acc[idx] - acc[prevI];
+        const done = this.roads.segComplete(e, Math.min(n - 1, k - 1));
+        const surf: Surface = done ? e.grade : 'ground';
+        // 모드별 비용 [foot, cart]
+        const cost = (['foot', 'cart'] as TravelMode[]).map((m) => {
+          let mult = speedMult(m, surf);
+          if (!roadGrade(e.grade).allows.includes(m) && done) mult = 0;
+          if (mult <= 0) mult = m === 'cart' ? 0 : speedMult(m, 'ground');
+          return mult > 0 ? len / mult : Infinity;
+        });
+        vs[prevV].links.push({ to: v, cost, pts });
+        vs[v].links.push({ to: prevV, cost, pts: [...pts].reverse() });
+        prevV = v; prevI = idx;
+      }
+    }
+    this.graph = { ver: this.ver, key, vs };
+    return vs;
+  }
+
+  private viaRoads(sx: number, sz: number, tx: number, tz: number, mode: TravelMode): Pt[] | null {
+    const vs = this.buildGraph();
+    const P = MOVEMENT.path;
+    const gCost = 1 / speedMult(mode, 'ground');
+    const near = (x: number, z: number) => vs
+      .map((v, i) => ({ i, d: Math.hypot(v.x - x, v.z - z) }))
+      .filter((o) => o.d <= P.roadEntryRadius)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, P.entryCandidates);
+    const S = near(sx, sz), T = near(tx, tz);
+    if (!S.length || !T.length) return null;
+    const mi = mode === 'foot' ? 0 : 1;
+    const dist = new Float64Array(vs.length).fill(Infinity);
+    const prev = new Int32Array(vs.length).fill(-1);
+    const prevLink = new Int32Array(vs.length).fill(-1);
+    const open: number[] = [];
+    for (const s of S) { dist[s.i] = s.d * gCost * 1.15; open.push(s.i); }
+    const exit = new Map(T.map((t) => [t.i, t.d * gCost * 1.15]));
+    // 작은 그래프 → 배열 다익스트라
+    const done = new Uint8Array(vs.length);
+    for (;;) {
+      let bi = -1, bd = Infinity;
+      for (let k = 0; k < open.length; k++) if (!done[open[k]] && dist[open[k]] < bd) { bd = dist[open[k]]; bi = k; }
+      if (bi < 0) break;
+      const v = open[bi];
+      open.splice(bi, 1);
+      done[v] = 1;
+      vs[v].links.forEach((l, li) => {
+        const nd = dist[v] + l.cost[mi];
+        if (nd < dist[l.to]) { dist[l.to] = nd; prev[l.to] = v; prevLink[l.to] = li; open.push(l.to); }
+      });
+    }
+    let best = -1, bc = Infinity;
+    for (const [v, ex] of exit) if (dist[v] + ex < bc) { bc = dist[v] + ex; best = v; }
+    const direct = Math.hypot(tx - sx, tz - sz) * gCost * 1.1;
+    if (best < 0 || bc >= direct) return null;
+    // 길 위 꺾은선
+    const chain: Pt[][] = [];
+    let v = best;
+    while (prev[v] !== -1) { chain.push(vs[prev[v]].links[prevLink[v]].pts); v = prev[v]; }
+    chain.reverse();
+    const entry = vs[v], exitV = vs[best];
+    const road: Pt[] = chain.flat();
+    const leg = (ax: number, az: number, bx: number, bz: number): Pt[] => {
+      const ca = this.cellOf(ax, az), cb = this.cellOf(bx, bz);
+      return (ca >= 0 && cb >= 0 && this.grid(ca, cb, mode, true, ax, az, bx, bz)) || [[ax, az], [bx, bz]];
+    };
+    const a = leg(sx, sz, entry.x, entry.z);
+    const b = leg(exitV.x, exitV.z, tx, tz);
+    return [...a, ...road.slice(1), ...b.slice(1)];
+  }
+}
+
+function nearestIdx(acc: number[], s: number) {
+  let lo = 0, hi = acc.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (acc[m] < s) lo = m + 1; else hi = m; }
+  return lo > 0 && s - acc[lo - 1] < acc[lo] - s ? lo - 1 : lo;
+}
+
+/** 캐시된 경로의 끝점을 지금 위치·목표로 바꾼다 */
+function fixEnds(p: Pt[], sx: number, sz: number, tx: number, tz: number): Pt[] {
+  const out = p.slice();
+  out[0] = [sx, sz];
+  out[out.length - 1] = [tx, tz];
+  return out;
+}

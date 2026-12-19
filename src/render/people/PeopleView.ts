@@ -41,7 +41,12 @@ interface Vis extends PersonView {
   lag: { p: number; pv: number; r: number; rv: number };
   cv: CarryView;
   seed: number;
+  /** 수레: 수레 가운데(부드럽게 따라간 위치)와 바퀴가 굴러간 거리 */
+  base?: { x: number; z: number; dist: number };
 }
+
+/** 수레 모는 사람 자리 (수레 기준: 왼쪽, 소 머리 옆) */
+export const DRIVER_OFFSET = { left: 0.95, fwd: 2.9 };
 
 /** 한 사람의 짐 상황 (시뮬레이션 유닛이든 갤러리 견본이든) */
 interface CarryCtx {
@@ -135,6 +140,7 @@ export class PeopleView {
         v = this.newVis(look, u.seed!, v?.x ?? u.x, v?.z ?? u.z, v?.heading ?? 0);
         this.vis.set(u.id, v);
       }
+      if (u.vehicle) { this.driver(v, u.x, u.z, dt, k, cam, u.id, u.sex !== 'f'); continue; }
       const ox = v.x, oz = v.z, oh = v.heading;
       v.x += (u.x - v.x) * k;
       v.z += (u.z - v.z) * k;
@@ -184,6 +190,39 @@ export class PeopleView {
 
     this.poseShowcase(dt);
     this.renderer.update(this.views(), camera);
+  }
+
+  /** 수레 가운데 위치·방향 (VehicleRenderer가 같은 값을 쓴다) */
+  vehicleBase(id: number): { x: number; z: number; heading: number; dist: number } | undefined {
+    const v = this.vis.get(id);
+    return v?.base ? { x: v.base.x, z: v.base.z, heading: v.heading, dist: v.base.dist } : undefined;
+  }
+
+  /** 수레 모는 사람: 수레를 부드럽게 따라가고, 소 머리 옆에서 걷는다 */
+  private driver(v: Vis, ux: number, uz: number, dt: number, k: number, cam: THREE.Vector3, id: number, male: boolean) {
+    const b = (v.base ??= { x: ux, z: uz, dist: 0 });
+    const ox = b.x, oz = b.z, oh = v.heading;
+    b.x += (ux - b.x) * k;
+    b.z += (uz - b.z) * k;
+    const moved = Math.hypot(b.x - ox, b.z - oz);
+    b.dist += moved;
+    const moving = dt > 0 && moved / dt > 0.15;
+    if (moving) {
+      let d = Math.atan2(b.x - ox, b.z - oz) - v.heading;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      v.heading += d * Math.min(1, dt * 4);
+    }
+    const s = Math.sin(v.heading), c = Math.cos(v.heading);
+    const O = DRIVER_OFFSET;
+    v.x = b.x + s * O.fwd + c * O.left;
+    v.z = b.z + c * O.fwd - s * O.left;
+    v.y = this.terrain.heightAt(v.x, v.z);
+    if (moving) v.phase += (moved / (CYCLE_WALK * (v.look.scale ?? 1))) * Math.PI * 2;
+    const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
+    const stride = dist > 110 ? 4 : dist > 60 ? 2 : 1;
+    const posing = this.frameNo - v.posedAt >= stride;
+    if (posing) v.posedAt = this.frameNo;
+    this.update(v, { male, jigeOwner: false, amt: 0, workT: 0, moving, running: false, time: this.t + id * 0.37, far: dist > ACT_DETAIL_DIST, pileFront: false, recompute: false }, dt, posing, oh);
   }
 
   private *views(): Iterable<PersonView> {

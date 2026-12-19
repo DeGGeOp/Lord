@@ -4,6 +4,8 @@ import { pickVariant, resolveVariant, variantsOf, type BuildingDef } from '../da
 import type { Ghost } from '../render/Ghost';
 import type { Evaluation, Footprint, Occupancy } from '../systems/Occupancy';
 import type { WorldLabels } from './WorldLabels';
+import { localToWorld } from '../entities/BuildingLayout';
+import { RoadLink, type LinkInfo } from '../systems/RoadLink';
 
 export interface Placement {
   defId: string;
@@ -29,7 +31,36 @@ export class PlacementTool {
   onPlace: (p: Placement) => void = () => {};
   onChange: (active: boolean) => void = () => {};
 
-  constructor(private ghost: Ghost, private occ: Occupancy, private labels: WorldLabels) {}
+  /** 입구 앞에서 본 길 연결 (RoadLink.probe) */
+  linkProbe: ((x: number, z: number) => LinkInfo) | null = null;
+  heightAt: (x: number, z: number) => number = () => 0;
+  private link: THREE.Line;
+
+  constructor(private ghost: Ghost, private occ: Occupancy, private labels: WorldLabels) {
+    this.link = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.5, gapSize: 0.3, depthTest: false, transparent: true }));
+    this.link.renderOrder = 6;
+    this.link.frustumCulled = false;
+    ghost.group.add(this.link);
+  }
+
+  /** 입구 앞 길 연결 표시 → 라벨 문구 */
+  private showLink(fp: Footprint): string {
+    if (!this.linkProbe || this.def?.requiresRoad === false) { this.link.visible = false; return ''; }
+    const e = fp.layout.entrance;
+    const own = new Set(fp.cells);
+    const [dx, dz] = RoadLink.front(
+      localToWorld(e.p[0] + e.n[0], e.p[1] + e.n[1], fp.x, fp.z, fp.rot),
+      localToWorld(e.p[0] + e.n[0] * 2, e.p[1] + e.n[1] * 2, fp.x, fp.z, fp.rot),
+      (x, z) => own.has(this.occ.cellOf(x, z)));
+    const info = this.linkProbe(dx, dz);
+    if (!info.near) { this.link.visible = false; return ' · <i class="nolink">길 없음</i>'; }
+    const y = (x: number, z: number) => this.heightAt(x, z) + 0.3;
+    this.link.geometry.setFromPoints([new THREE.Vector3(dx, y(dx, dz), dz), new THREE.Vector3(info.near[0], y(info.near[0], info.near[1]), info.near[1])]);
+    this.link.computeLineDistances();
+    (this.link.material as THREE.LineDashedMaterial).color.set(info.connected ? 0x9be08a : 0xe8a060);
+    this.link.visible = true;
+    return info.connected ? ' · 길과 연결됨' : ` · <i class="nolink">길과 연결되지 않음 (${info.dist.toFixed(0)}m)</i>`;
+  }
 
   start(defId: string) {
     this.def = Registry.building(defId);
@@ -104,7 +135,7 @@ export class PlacementTool {
     const v = resolveVariant(this.def, this.variantId);
     const many = variantsOf(this.def).length > 1;
     const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
-      + `<span>${ev.ok ? '클릭해서 짓기' : ev.reason}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`;
+      + `<span>${ev.ok ? '클릭해서 짓기' : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);
     this.labels.set('ghost', html, ev.ok ? 'ghost' : 'ghost bad', () => pos);
   }

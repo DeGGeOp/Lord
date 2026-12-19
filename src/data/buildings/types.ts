@@ -26,6 +26,8 @@ export type BuildingRole =
     haulers?: number;
     /** 운반 일꾼이 한 번에 나르는 양 */
     haulCarry?: number;
+    /** 보유 탈것 (data/vehicles id → 대수) */
+    vehicles?: Record<string, number>;
   }
   | GatherRole
   | { type: 'military'; trains: string };
@@ -212,6 +214,8 @@ export interface BuildingDef {
   entrance?: 'front' | 'back' | 'left' | 'right';
   /** 개발자 메뉴·건설 메뉴에 노출 여부 */
   buildable?: boolean;
+  /** 길과 연결되어야 제대로 돌아가는가 (기본 true, 논·밭 등만 false) */
+  requiresRoad?: boolean;
 }
 
 export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase'>> & {

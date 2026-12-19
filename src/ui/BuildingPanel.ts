@@ -51,6 +51,17 @@ export class BuildingPanel {
     this.acc = 1;
   }
 
+  /** 길 연결 (main이 RoadLink로 채운다): 연결 여부·효율 배율 */
+  roadInfo: (b: BuildingState) => { connected: boolean; efficiency: number; required: boolean } = () => ({ connected: true, efficiency: 1, required: false });
+
+  private roadRow(b: BuildingState) {
+    const r = this.roadInfo(b);
+    if (!r.required) return '';
+    return r.connected
+      ? `<div class="bp-row"><span>길</span><span>연결됨</span></div>`
+      : `<div class="bp-row"><span>길</span><span class="bp-full">연결되지 않음 · 일꾼 맨땅 속도 · 효율 ${Math.round(r.efficiency * 100)}%</span></div>`;
+  }
+
   update(dt: number, b: BuildingState | undefined) {
     if (!b) { this.el.classList.add('hidden'); return; }
     this.acc += dt;
@@ -119,6 +130,7 @@ export class BuildingPanel {
         <span class="bp-status s-${b.status}">${STATUS[b.status]}</span>
       </div>
       <div class="bp-desc">${def.description}</div>
+      ${this.roadRow(b)}
       <div class="bp-row"><span>전체 진행</span><span>${Math.floor(prog * 100)}%</span></div>
       <div class="bar"><i style="width:${prog * 100}%"></i></div>
       <ol class="stages">${stageRows}</ol>

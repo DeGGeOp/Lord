@@ -3,7 +3,6 @@ import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { gatherOf, type GatherRole } from '../data/buildings/types';
-import { ECONOMY } from '../data/economy';
 import type { BuildingState } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
@@ -22,16 +21,8 @@ export function workSpot(n: ResourceNode, slot: number): [number, number] {
   return [n.x + Math.cos(a) * r, n.z + Math.sin(a) * r];
 }
 
-/** 한 틱 동안 (x,z)를 목표 쪽으로 걷는다. 도착하면 true */
-export function walk(u: UnitStateData, tx: number, tz: number, dt: number): boolean {
-  const dx = tx - u.x, dz = tz - u.z;
-  const d = Math.hypot(dx, dz);
-  const step = ECONOMY.walkSpeed * dt;
-  if (d <= step) { u.x = tx; u.z = tz; return true; }
-  u.x += (dx / d) * step;
-  u.z += (dz / d) * step;
-  return false;
-}
+export { walk } from './Movement';
+import { walk } from './Movement';
 
 /**
  * 채집: 채집 거점(채석장 등)에 배정된 일꾼의 행동.
@@ -43,6 +34,8 @@ export function walk(u: UnitStateData, tx: number, tz: number, dt: number): bool
 export class GatherSystem implements System {
   readonly name = 'gather';
   private status = new Map<number, GatherStatus>();
+  /** 생산 효율 배율 (길과 연결되지 않은 건물은 낮다 — RoadLink가 채운다) */
+  efficiency: (uid: number) => number = () => 1;
 
   constructor(private state: GameState, private bus: EventBus, private faction: FactionController) {}
 
@@ -59,8 +52,8 @@ export class GatherSystem implements System {
   }
 
   /** 이 건물 일꾼이 한 번 일하는 시간 (수정자 yield.<자원>으로 빨라진다) */
-  workTime(g: GatherRole) {
-    return g.workTime / this.faction.apply(`yield.${g.output}`, 1);
+  workTime(g: GatherRole, uid?: number) {
+    return g.workTime / this.faction.apply(`yield.${g.output}`, 1) / (uid === undefined ? 1 : this.efficiency(uid));
   }
 
   carry(g: GatherRole) {
@@ -185,7 +178,7 @@ export class GatherSystem implements System {
         // 다 캐였거나 구역이 줄어 밖이 됐으면 손을 놓고 다시 고른다
         if (!n || n.amount <= 0 || !this.inArea(b, g, n)) { u.state = 'idle'; u.target = undefined; u.timer = 0; return; }
         u.timer += dt;
-        if (u.timer < this.workTime(g)) return;
+        if (u.timer < this.workTime(g, b.uid)) return;
         const amt = Math.min(n.amount, this.carry(g));
         n.amount = Math.max(0, n.amount - amt);
         this.bus.emit('node:changed', { id: n.id, amount: n.amount });

@@ -1,6 +1,7 @@
 import type { BuildingState } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
+import { emptyRoads, type RoadState } from '../entities/Road';
 
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
@@ -13,6 +14,8 @@ export class GameState {
   nextUnitId = 1;
   /** 플레이어 세력 (없으면 수정자 없음) */
   faction?: string;
+  /** 길 그래프 + 구간 공정 */
+  roads: RoadState = emptyRoads();
 
   constructor(seed: number) {
     this.seed = seed;

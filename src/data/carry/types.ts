@@ -9,7 +9,8 @@ import type { ResourceId } from '../resources';
  *  - 머리(head): 원점 = 정수리. 똬리·함지가 그 위에 얹힌다.
  *  - 안기(arms): 원점 = 가슴 앞 (몸통 기준 높이 0.2, 앞 0.3).
  */
-export type CarryStyle = 'jige' | 'head' | 'arms';
+/** cart: 수레 짐칸 (원점 = 짐칸 바닥 가운데, +Z = 소 쪽) */
+export type CarryStyle = 'jige' | 'head' | 'arms' | 'cart';
 export type Container = 'none' | 'bajige' | 'hamji' | 'gwangju';
 /** brick: 엇갈려 쌓기 · bundle: 다발을 나란히 · pile: 큰 것 아래 작은 것 위 · mound: 봉우리 하나 · stack: 세워 겹친 묶음 */
 export type Pattern = 'brick' | 'bundle' | 'pile' | 'mound' | 'stack';

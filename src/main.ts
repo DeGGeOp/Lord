@@ -10,7 +10,21 @@ import { Terrain } from './world/Terrain';
 import { generateNature } from './world/NatureGen';
 import { createRenderer } from './render/Renderer';
 import { setupScene } from './render/SceneSetup';
-import { buildTerrainMesh, buildWater } from './render/TerrainMesh';
+import { buildTerrainMesh, buildWater, updateTerrainMesh } from './render/TerrainMesh';
+import * as THREE from 'three';
+import { RoadNetwork } from './systems/RoadNetwork';
+import { Pathfinder } from './systems/Pathfinder';
+import { Mover } from './systems/Movement';
+import { RoadConstruction } from './systems/RoadConstruction';
+import { RoadLink } from './systems/RoadLink';
+import { CartSystem } from './systems/CartSystem';
+import { SpeedTest } from './systems/SpeedTest';
+import { RoadRenderer } from './render/RoadRenderer';
+import { VehicleRenderer } from './render/VehicleRenderer';
+import { RoadBar, RoadTool } from './ui/RoadTool';
+import { ROAD_RULES, roadGrade } from './data/roads';
+import { emptyRoads, nearestOnPoly, pointAt, type RoadState } from './entities/Road';
+import { localToWorld } from './entities/BuildingLayout';
 import { NatureMesh } from './render/NatureMesh';
 import { CameraController } from './render/CameraController';
 import { BuildingRenderer } from './render/BuildingRenderer';
@@ -56,17 +70,32 @@ const crew = new DebugCrewSystem(state, construction, stock);
 const gather = new GatherSystem(state, game.bus, faction);
 const haul = new HaulSystem(state, stock);
 const occupancy = new Occupancy(terrain, nature);
+// 길·이동: 경로 예산을 먼저 채우고(이동), 나머지 시스템이 walk()로 움직인다
+const roadNet = new RoadNetwork(state, terrain, occupancy, game.bus);
+const pathfinder = new Pathfinder(terrain, occupancy, roadNet);
+const mover = new Mover(state, roadNet, pathfinder);
+const roadBuild = new RoadConstruction(state, roadNet, crew, stock);
+const link = new RoadLink(state, roadNet, occupancy);
+const carts = new CartSystem(state, stock);
+const speedTest = new SpeedTest(state, terrain, roadNet);
+gather.efficiency = (uid) => link.efficiency(uid);
+mover.useRoads = (u) => link.unitUsesRoads(u);
+game.addSystem(mover);
 game.addSystem(construction);
+game.addSystem(roadBuild);
 game.addSystem(crew);
 game.addSystem(gather);
 game.addSystem(haul);
+game.addSystem(carts);
+game.addSystem(speedTest);
 const villagers = new VillagerSystem(state);
 game.addSystem(villagers);
 
 // ── 렌더 ─────────────────────────────
 const renderer = createRenderer(app);
 const rig = setupScene(SEED, terrain.half);
-rig.scene.add(buildTerrainMesh(terrain));
+const terrainMesh = buildTerrainMesh(terrain);
+rig.scene.add(terrainMesh);
 rig.scene.add(buildWater(terrain));
 const natureMesh = new NatureMesh(terrain, nature);
 rig.scene.add(natureMesh.group);
@@ -74,6 +103,10 @@ game.bus.on('node:changed', ({ id, amount }) => natureMesh.setAmount(id, amount)
 const people = new PeopleView(terrain, state);
 rig.scene.add(people.group);
 const cam = new CameraController(terrain, renderer.domElement);
+const roadView = new RoadRenderer(terrain, roadNet, roadBuild);
+rig.scene.add(roadView.group);
+const vehicles = new VehicleRenderer(terrain, state, people);
+rig.scene.add(vehicles.group);
 
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
@@ -81,6 +114,37 @@ rig.scene.add(buildings.group);
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
+placer.linkProbe = (x, z) => link.probe(x, z);
+placer.heightAt = (x, z) => terrain.heightAt(x, z);
+const roadTool = new RoadTool(roadNet, roadView, terrain, labels, rig.scene);
+const roadBar = new RoadBar(ui);
+roadBar.onPick = (m) => {
+  placer.cancel();
+  if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
+};
+roadTool.onChange = (m) => roadBar.setActive(m);
+placer.onChange = (on) => { if (on) roadTool.cancel(); };
+
+// 지형이 바뀌면 (길 아래 평탄화) 메시·길찾기·길 띠를 다시
+game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
+  updateTerrainMesh(terrainMesh, terrain, x0, z0, x1, z1);
+  pathfinder.refreshTerrain(x0, z0, x1, z1);
+  roadView.terrainChanged();
+});
+game.bus.on('roads:changed', ({ edges }) => {
+  roadView.changed();
+  // 새 길 자리의 나무·바위를 치운다
+  for (const id of edges) {
+    const e = roadNet.edge(id);
+    if (!e) continue;
+    const r = roadGrade(e.grade).width / 2 + 0.8;
+    for (const n of nature) {
+      if (n.amount <= 0) continue;
+      if (nearestOnPoly(e.pts, n.x, n.z).d < r + 0.6 * n.scale) { n.amount = 0; natureMesh.hide(n.id); }
+    }
+  }
+});
+game.bus.on('roads:progress', ({ edge }) => roadView.progressed(edge));
 /** 선택한 채집 건물의 채집 구역 */
 const selArea = new AreaRing(terrain, 0xe9d68a);
 rig.scene.add(selArea.group);
@@ -101,6 +165,7 @@ const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
 const panel = new BuildingPanel(ui, construction, gather, stock);
 panel.onAssign = (uid, d) => gather.assign(uid, d);
+panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
 
 const select = (uid: number | null) => {
@@ -131,6 +196,7 @@ function build(defId: string, variantId: string, seed: number, fp: Footprint, ba
   const b = construction.create(defId, fp.x, fp.z, fp.rot, baseY, { variantId, seed });
   occupancy.occupy(b.uid, fp);
   clearNature(fp.rects);
+  pathfinder.invalidate();
   return b;
 }
 
@@ -153,7 +219,7 @@ function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = 
 }
 
 placer.onPlace = (p) => {
-  haul.enabled = true;
+  haul.enabled = true; carts.enabled = true;
   const b = build(p.defId, p.variantId, p.seed, p.fp, p.baseY);
   select(b.uid);
 };
@@ -162,8 +228,11 @@ dev.onSpawn = (id) => { select(null); placer.start(id); };
 const removeAll = () => {
   [...state.buildings].forEach((b) => construction.remove(b.uid));
   occupancy.clearAll();
+  speedTest.stop();
+  roadNet.clear();
+  pathfinder.invalidate();
   state.units = [];
-  haul.enabled = true;
+  haul.enabled = true; carts.enabled = true;
   select(null);
 };
 dev.onReset = removeAll;
@@ -199,7 +268,72 @@ dev.onCrowd = (n) => {
     state.units.push({ id: state.nextUnitId++, role: child ? 'child' : 'villager', home: -1, x, z, state: 'idle', timer: rand() * 3, cx: x, cz: z, ...person });
   }
 };
-game.bus.on('building:removed', ({ uid }) => occupancy.release(uid));
+game.bus.on('building:removed', ({ uid }) => { occupancy.release(uid); pathfinder.invalidate(); labels.remove(`noroad${uid}`); });
+
+/** 속도 비교: 맨땅·소로·중로·대로·소달구지를 나란히 출발 */
+dev.onSpeedTest = () => {
+  placer.cancel();
+  roadTool.cancel();
+  const c = speedTest.start(cam.target.x, cam.target.z);
+  if (!c) { labels.flash('<b>평평한 자리를 못 찾음</b>', 'warn', cam.target.clone(), 2); return; }
+  cam.lookAt(c[0], c[1]);
+  cam.setView({ distance: 70, pitch: 0.75, yaw: 0 }, false);
+};
+speedTest.onLabel = (i, html, x, z) => {
+  const p = new THREE.Vector3(x, terrain.heightAt(x, z) + 2.6, z);
+  labels.set(`speed${i}`, html, 'ghost', () => p);
+};
+dev.onRoadsDone = () => roadNet.completeAll();
+/** 경로 보기: 움직이는 일꾼의 남은 경로를 선으로 */
+const pathLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffe08a, depthTest: false, transparent: true, opacity: 0.8 }));
+pathLines.renderOrder = 7;
+pathLines.frustumCulled = false;
+pathLines.visible = false;
+rig.scene.add(pathLines);
+dev.onShowPaths = (on) => { pathLines.visible = on; };
+function drawPaths() {
+  if (!pathLines.visible) return;
+  const pos: number[] = [];
+  for (const u of state.units) {
+    const p = mover.pathOf(u.id);
+    if (!p || !p.length) continue;
+    let px = u.x, pz = u.z;
+    for (const [x, z] of p) {
+      pos.push(px, terrain.heightAt(px, pz) + 0.3, pz, x, terrain.heightAt(x, z) + 0.3, z);
+      px = x; pz = z;
+    }
+  }
+  pathLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+}
+
+/** 길과 연결되지 않은 건물 위에 표시 */
+let linkAcc = 0;
+function updateLinkIcons(dt: number) {
+  if ((linkAcc += dt) < 0.4) return;
+  linkAcc = 0;
+  for (const b of state.buildings) {
+    const key = `noroad${b.uid}`;
+    if (gallery.includes(b.uid) || link.info(b).connected) { labels.remove(key); continue; }
+    const pos = new THREE.Vector3(b.x, b.baseY + 7.5, b.z);
+    labels.set(key, '길과 연결되지 않음', 'noroad', () => pos);
+  }
+  // 자재가 없어 멈춘 길 구간
+  const live = new Set<string>();
+  for (const e of roadNet.roads.edges) {
+    const st = roadBuild.stall(e);
+    if (!st) continue;
+    const key = `roadstall${e.id}`;
+    live.add(key);
+    const [a, b2] = roadNet.segRange(e, st.seg);
+    const pt = pointAt(e.pts, roadNet.lengths(e), (a + b2) / 2);
+    const pos = new THREE.Vector3(pt.x, terrain.heightAt(pt.x, pt.z) + 2.2, pt.z);
+    const need = Object.entries(st.missing).map(([k, v]) => `${RESOURCES.find((r) => r.id === k)?.name ?? k} ${Math.ceil(v!)}`).join(' · ');
+    labels.set(key, `<b>길 공사 멈춤</b><span>자재 부족 · ${need}</span>`, 'stall', () => pos);
+  }
+  for (const k of roadStallKeys) if (!live.has(k)) labels.remove(k);
+  roadStallKeys = live;
+}
+let roadStallKeys = new Set<string>();
 
 /** 건물 갤러리: 모든 건물과 모든 변형을 한 줄로 늘어놓고 같은 진행도로 맞춘다 */
 let gallery: number[] = [];
@@ -208,7 +342,7 @@ dev.onGallery = () => {
   validateDoorMaru(Registry.buildings());
   placer.cancel();
   removeAll();
-  haul.enabled = false;
+  haul.enabled = false; carts.enabled = false;
   const items = Registry.buildings().flatMap((def) => variantsOf(def).map((v) => ({ def, v })));
   const seed = 4242;
   const widths = items.map(({ def, v }) => {
@@ -270,6 +404,27 @@ dev.onStock = (f) => {
 
 // 시작: 초가집 한 채를 바로 짓기 시작
 const first = autoPlace('choga_house', { variantId: 'ilja', seed: 7 });
+/** 처음 집 입구 앞에 소로 한 줄 (완공 상태로) */
+function startRoad(b: BuildingState) {
+  const l = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
+  const e = l.entrance;
+  // 입구에서 조금씩 멀리 (건물 칸과 겹치지 않는 가장 가까운 줄)
+  for (const gap of [0.6, 1.2, 1.8, 2.4]) {
+    const out = 1 + roadGrade('small').width / 2 + gap;
+    const [dx, dz] = localToWorld(e.p[0] + e.n[0] * out, e.p[1] + e.n[1] * out, b.x, b.z, b.rot);
+    const [ax, az] = localToWorld(e.p[0], e.p[1], b.x, b.z, b.rot);
+    let nx = dx - ax, nz = dz - az;
+    const L = Math.hypot(nx, nz) || 1; nx /= L; nz /= L;
+    const tx = -nz, tz = nx;
+    for (const half of [14, 10, 7, 5]) {
+      const ctrl: [number, number][] = [[dx - tx * half, dz - tz * half], [dx, dz], [dx + tx * half, dz + tz * half]];
+      if (!roadNet.plan(ctrl, 'small').ok) continue;
+      roadNet.completeAll(roadNet.commit(ctrl, 'small'));
+      return;
+    }
+  }
+}
+if (first) startRoad(first);
 cam.lookAt(first?.x ?? 0, first?.z ?? 0);
 cam.setView({ distance: 30, pitch: 0.6 }, true);
 if (first) select(first.uid);
@@ -280,6 +435,7 @@ hud.onSpeed = setSpeed;
 let lastSpeed = 1;
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (roadTool.key(e)) return;
   if (placer.key(e)) return;
   if (e.code === 'Tab') e.preventDefault();
   if (e.code === 'Space') { e.preventDefault(); if (game.speed) { lastSpeed = game.speed; setSpeed(0); } else setSpeed(lastSpeed); }
@@ -299,7 +455,7 @@ renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) r
 renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음) = 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5) placer.cancel();
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5) { placer.cancel(); roadTool.cancel(); }
     rdown = null;
     return;
   }
@@ -307,10 +463,13 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   down = null;
   if (moved > 5) return;
+  if (roadTool.active) { roadTool.click(); return; }
   if (placer.active) { placer.click(e.shiftKey); return; }
   const p = cam.pickGround(e.clientX, e.clientY);
   select(p ? buildings.pick(p.x, p.z, state.buildings) : null);
 });
+
+renderer.domElement.addEventListener('dblclick', () => roadTool.dblclick());
 
 const resize = () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -323,6 +482,7 @@ let hover = '-';
 renderer.domElement.addEventListener('mousemove', (e) => {
   const p = cam.pickGround(e.clientX, e.clientY);
   placer.move(p);
+  roadTool.move(p);
   hover = p
     ? `${p.x.toFixed(1)}, ${p.z.toFixed(1)} · 높이 ${terrain.heightAt(p.x, p.z).toFixed(1)} · 경사 ${terrain.slopeAt(p.x, p.z).toFixed(2)}${terrain.isWater(p.x, p.z) ? ' · 물' : ''}`
     : '-';
@@ -359,6 +519,10 @@ game.addFrameUpdater({
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
     people.frame(dt, cam.camera);
+    vehicles.frame(dt, cam.camera);
+    roadView.frame(dt);
+    updateLinkIcons(dt);
+    drawPaths();
     if (nodeDirty) { nodeDirty = false; showSelArea(); }
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
     renderer.render(rig.scene, cam.camera);
@@ -370,6 +534,7 @@ game.addFrameUpdater({
       '삼각형': info.triangles.toLocaleString(),
       '건물': `${st.count}채 · 부재 ${st.parts.toLocaleString()} · 병합 ${st.baked}`,
       '틱': game.tick,
+      '길': `${roadNet.roads.edges.length}개 · 경로 계산 ${pathfinder.stats.computed} · 캐시 ${pathfinder.stats.cached} · 실패 ${pathfinder.stats.failed}`,
       '사람': `${state.units.length + people.showcase.length} (그림 ${people.drawn} · 묶음 ${people.renderer.batchCount})`,
       '지면': hover,
     });
@@ -382,7 +547,7 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  game, state, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
+  game, state, roadNet, pathfinder, mover, link, roadBuild, carts, speedTest, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);
@@ -393,6 +558,12 @@ Object.assign(window as object, {
     occupancy.occupy(b.uid, fp);
     return b;
   },
+  /** 길 상태를 불러온다 (세이브 호환 확인용 — 없으면 빈 길) */
+  loadRoads(raw?: Partial<RoadState>) {
+    state.roads = { ...emptyRoads(), ...(raw ?? {}) };
+    roadNet.reapply();
+  },
+  ROAD_RULES,
   rectToWorld,
   validateDoorMaru: () => validateDoorMaru(Registry.buildings()),
   layoutOf: (defId: string, v?: string, seed = 4242) => getLayout(Registry.building(defId), v, seed),

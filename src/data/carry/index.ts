@@ -2,11 +2,12 @@ import type { Sex } from '../appearance/types';
 import type { ResourceId } from '../resources';
 import { ARMS_LAYOUTS, HEAD_LAYOUTS } from './head';
 import { JIGE_LAYOUTS } from './jige';
+import { CART_LAYOUTS } from './cart';
 import { filledCount, type CarryLayout, type CarryStyle } from './types';
 
 export * from './types';
 
-const BY_STYLE: Record<CarryStyle, CarryLayout[]> = { jige: JIGE_LAYOUTS, head: HEAD_LAYOUTS, arms: ARMS_LAYOUTS };
+const BY_STYLE: Record<CarryStyle, CarryLayout[]> = { jige: JIGE_LAYOUTS, head: HEAD_LAYOUTS, arms: ARMS_LAYOUTS, cart: CART_LAYOUTS };
 
 /** 레이아웃 (없으면 같은 방식의 석재 레이아웃으로) */
 export function carryLayout(style: CarryStyle, res: ResourceId): CarryLayout {

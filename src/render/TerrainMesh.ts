@@ -8,10 +8,39 @@ import { PALETTE } from './palette';
  * 각진 산수화풍 표면을 만든다. 삼각형 분할 방향은 Terrain.heightAt과 동일.
  */
 export function buildTerrainMesh(terrain: Terrain): THREE.Mesh {
-  const { res, cell, half } = terrain;
+  const { res } = terrain;
   const quads = (res - 1) * (res - 1);
   const pos = new Float32Array(quads * 6 * 3);
   const col = new Float32Array(quads * 6 * 3);
+  fillTerrain(terrain, pos, col, 0, 0, res - 2, res - 2);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  mesh.name = 'terrain';
+  return mesh;
+}
+
+/** 지형 높이가 바뀐 영역(월드 좌표)만 다시 채운다 (길 아래 평탄화) */
+export function updateTerrainMesh(mesh: THREE.Mesh, terrain: Terrain, x0: number, z0: number, x1: number, z1: number) {
+  const { res, cell, half } = terrain;
+  const i0 = Math.max(0, Math.floor((x0 + half) / cell) - 1), i1 = Math.min(res - 2, Math.ceil((x1 + half) / cell) + 1);
+  const j0 = Math.max(0, Math.floor((z0 + half) / cell) - 1), j1 = Math.min(res - 2, Math.ceil((z1 + half) / cell) + 1);
+  const geo = mesh.geometry;
+  const pa = geo.getAttribute('position') as THREE.BufferAttribute, ca = geo.getAttribute('color') as THREE.BufferAttribute;
+  fillTerrain(terrain, pa.array as Float32Array, ca.array as Float32Array, i0, j0, i1, j1);
+  pa.needsUpdate = true;
+  ca.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+
+function fillTerrain(terrain: Terrain, pos: Float32Array, col: Float32Array, i0: number, j0: number, i1: number, j1: number) {
+  const { res, cell, half } = terrain;
   const tint = new Noise2D(terrain.seed + 7);
   const c = new THREE.Color();
   const tmp = new THREE.Color();
@@ -61,8 +90,9 @@ export function buildTerrainMesh(terrain: Terrain): THREE.Mesh {
     }
   };
 
-  for (let j = 0; j < res - 1; j++) {
-    for (let i = 0; i < res - 1; i++) {
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      p = (j * (res - 1) + i) * 18;
       const x0 = i * cell - half, x1 = x0 + cell;
       const z0 = j * cell - half, z1 = z0 + cell;
       const h00 = terrain.vertexHeight(i, j), h10 = terrain.vertexHeight(i + 1, j);
@@ -72,18 +102,6 @@ export function buildTerrainMesh(terrain: Terrain): THREE.Mesh {
       pushTri(x0, h00, z0, x0, h01, z1, x1, h11, z1);
     }
   }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  mesh.name = 'terrain';
-  return mesh;
 }
 
 /** 수면. 약하게 일렁이는 반투명 평면. */

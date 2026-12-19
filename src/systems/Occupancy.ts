@@ -37,11 +37,26 @@ export class Occupancy {
   private reserve: Int32Array;
   private byUid = new Map<number, { cells: number[]; clear: number[] }>();
 
+  /** 길이 놓인(계획 포함) 칸인가 — RoadNetwork가 채운다 */
+  roadAt: (cell: number) => boolean = () => false;
+
   constructor(private terrain: Terrain, private nodes: ResourceNode[] = []) {
     this.half = terrain.half;
     this.n = Math.ceil((this.half * 2) / this.cell);
     this.owner = new Int32Array(this.n * this.n);
     this.reserve = new Int32Array(this.n * this.n);
+  }
+
+  /** 좌표가 든 칸 (맵 밖이면 -1) */
+  cellOf(x: number, z: number): number {
+    const i = Math.floor((x + this.half) / this.cell), j = Math.floor((z + this.half) / this.cell);
+    if (i < 0 || j < 0 || i >= this.n || j >= this.n) return -1;
+    return j * this.n + i;
+  }
+
+  /** 칸을 차지한 건물 uid (0 = 빈 칸) */
+  ownerOf(cell: number): number {
+    return cell < 0 ? 0 : this.owner[cell];
   }
 
   center(i: number): [number, number] {
@@ -91,6 +106,7 @@ export class Occupancy {
       if (t.isWater(x, z) || t.heightAt(x, z) < 0.15) { fail(c, '물가'); continue; }
       const o = this.owner[c];
       if (o && o !== ignoreUid) { fail(c, '다른 건물과 겹침'); continue; }
+      if (this.roadAt(c)) { fail(c, '길과 겹침'); continue; }
       const r = this.reserve[c];
       if (r && r !== ignoreUid) { fail(c, '다른 건물의 출입로'); continue; }
       if (t.slopeAt(x, z) > 0.5 || Math.abs(t.heightAt(x, z) - baseY) > 1.6) { fail(c, '경사가 급함'); continue; }
