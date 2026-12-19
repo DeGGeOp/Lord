@@ -5,6 +5,7 @@ import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import type { DebugCrewSystem } from '../systems/DebugCrewSystem';
 import { FACTIONS } from '../systems/FactionController';
 import { gatherOf } from '../data/buildings/types';
+import { MOTIONS } from '../render/people/PeopleView';
 
 /** 개발자 도구: 건설 배속, 가상 인부, 자재 공급, 단계 건너뛰기, 건물 생성 */
 export class ConstructionDebug {
@@ -23,6 +24,11 @@ export class ConstructionDebug {
   onFaction: (id: string | undefined) => void = () => {};
   /** 선택한 채집 건물의 채집 구역 반경 */
   onRadius: (uid: number, r: number) => void = () => {};
+  /** 백성 갤러리 켜기/끄기 */
+  onPeople: () => void = () => {};
+  onMotion: (m: string) => void = () => {};
+  onAge: (years: number) => void = () => {};
+  onCrowd: (n: number) => void = () => {};
   private radiusRow: HTMLElement;
   private radiusIn: HTMLInputElement;
   private sel: BuildingState | undefined;
@@ -49,6 +55,10 @@ export class ConstructionDebug {
       <label class="dbg-slider"><span>진행도</span><input type="range" min="0" max="100" value="100" data-gp><b data-gpv>100%</b></label>
       <label class="dbg-slider"><span>소품 재고</span><input type="range" min="0" max="100" value="100" data-stock><b data-stv>100%</b></label>
       <label class="dbg-slider"><span>채석장 저장량</span><input type="range" min="0" max="100" value="50" data-buf><b data-bufv>50%</b></label>
+      <div class="dbg-sec">백성 갤러리</div>
+      <div class="dbg-grid"><button class="btn" data-act="people">남·여·아이·병사 세우기</button></div>
+      <label class="dbg-row"><span>동작</span><select data-motion>${MOTIONS.map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select></label>
+      <div class="dbg-grid"><button class="btn" data-act="age">나이 +5년</button><button class="btn" data-act="crowd">주민 300명</button></div>
       <div class="dbg-sec">선택한 건물 <span class="muted" data-selinfo>— 없음</span></div>
       <div class="dbg-grid stages" data-stages></div>
       <label class="dbg-row hidden" data-radrow><span>채집 구역 반경 (m)</span><input type="number" min="2" max="80" step="1" data-radius style="width:4.5em"></label>
@@ -94,6 +104,10 @@ export class ConstructionDebug {
     });
     this.el.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.onReset());
     this.el.querySelector('[data-act="gallery"]')!.addEventListener('click', () => this.onGallery());
+    this.el.querySelector('[data-act="people"]')!.addEventListener('click', () => this.onPeople());
+    this.el.querySelector('[data-act="age"]')!.addEventListener('click', () => this.onAge(5));
+    this.el.querySelector('[data-act="crowd"]')!.addEventListener('click', () => this.onCrowd(300));
+    this.el.querySelector<HTMLSelectElement>('[data-motion]')!.addEventListener('change', (e) => this.onMotion((e.target as HTMLSelectElement).value));
     const gp = this.el.querySelector<HTMLInputElement>('[data-gp]')!, gpv = this.el.querySelector('[data-gpv]')!;
     gp.addEventListener('input', () => { gpv.textContent = `${gp.value}%`; this.onGalleryProgress(Number(gp.value) / 100); });
     const st = this.el.querySelector<HTMLInputElement>('[data-stock]')!, stv = this.el.querySelector('[data-stv]')!;

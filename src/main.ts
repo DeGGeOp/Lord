@@ -20,7 +20,9 @@ import { FactionController } from './systems/FactionController';
 import { GatherSystem } from './systems/GatherSystem';
 import { HaulSystem } from './systems/HaulSystem';
 import { Stockpile } from './systems/Stockpile';
-import { UnitRenderer } from './render/UnitRenderer';
+import { PeopleView, galleryLooks, type Motion } from './render/people/PeopleView';
+import { VillagerSystem } from './systems/VillagerSystem';
+import { newPerson } from './systems/People';
 import { AreaRing } from './render/AreaRing';
 import { Occupancy, type Footprint } from './systems/Occupancy';
 import { Ghost } from './render/Ghost';
@@ -57,6 +59,8 @@ game.addSystem(construction);
 game.addSystem(crew);
 game.addSystem(gather);
 game.addSystem(haul);
+const villagers = new VillagerSystem(state);
+game.addSystem(villagers);
 
 // ── 렌더 ─────────────────────────────
 const renderer = createRenderer(app);
@@ -66,8 +70,8 @@ rig.scene.add(buildWater(terrain));
 const natureMesh = new NatureMesh(terrain, nature);
 rig.scene.add(natureMesh.group);
 game.bus.on('node:changed', ({ id, amount }) => natureMesh.setAmount(id, amount));
-const unitsMesh = new UnitRenderer(terrain, state);
-rig.scene.add(unitsMesh.group);
+const people = new PeopleView(terrain, state);
+rig.scene.add(people.group);
 const cam = new CameraController(terrain, renderer.domElement);
 
 const labels = new WorldLabels(ui);
@@ -162,6 +166,32 @@ const removeAll = () => {
   select(null);
 };
 dev.onReset = removeAll;
+
+/** 백성 갤러리: 성인 남·여, 어린이 남·여, 병사(비교용)를 나란히 세우고 같은 동작을 시킨다 */
+dev.onPeople = () => {
+  if (!people.showcase.length) { placer.cancel(); removeAll(); }
+  const p = cam.target;
+  const looks = galleryLooks();
+  const gap = 1.3;
+  people.showcase = people.showcase.length ? [] : looks.map((look, i) => ({
+    look, seed: 11 + i * 3, x: p.x + (i - (looks.length - 1) / 2) * gap, z: p.z, heading: 0,
+  }));
+  if (people.showcase.length) cam.setView({ distance: 7, pitch: 0.22, yaw: 0 }, false);
+};
+dev.onMotion = (m) => { people.motion = m as Motion; };
+dev.onAge = (years) => { for (const u of state.units) u.age = (u.age ?? 30) + years; };
+/** 성능 확인: 카메라 둘레에 주민 n명 (아이·어른 섞어서, 돌아다닌다) */
+dev.onCrowd = (n) => {
+  const p = cam.target;
+  const rand = mulberry32(state.nextUnitId * 13 + 1);
+  for (let i = 0; i < n; i++) {
+    const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * 30;
+    const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+    const child = rand() < 0.3;
+    const person = newPerson(child ? 'child' : 'migrant', rand);
+    state.units.push({ id: state.nextUnitId++, role: child ? 'child' : 'villager', home: -1, x, z, state: 'idle', timer: rand() * 3, cx: x, cz: z, ...person });
+  }
+};
 game.bus.on('building:removed', ({ uid }) => occupancy.release(uid));
 
 /** 건물 갤러리: 모든 건물과 모든 변형을 한 줄로 늘어놓고 같은 진행도로 맞춘다 */
@@ -321,7 +351,7 @@ game.addFrameUpdater({
     updateBufferHud(dt);
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
-    unitsMesh.frame(dt);
+    people.frame(dt, cam.camera);
     if (nodeDirty) { nodeDirty = false; showSelArea(); }
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
     renderer.render(rig.scene, cam.camera);
@@ -333,7 +363,7 @@ game.addFrameUpdater({
       '삼각형': info.triangles.toLocaleString(),
       '건물': `${st.count}채 · 부재 ${st.parts.toLocaleString()} · 병합 ${st.baked}`,
       '틱': game.tick,
-      '일꾼': unitsMesh.count,
+      '사람': `${state.units.length + people.showcase.length} (그림 ${people.drawn} · 묶음 ${people.renderer.batchCount})`,
       '지면': hover,
     });
   },
@@ -345,7 +375,7 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  game, state, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, autoPlace, cam, buildings, placer,
+  game, state, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

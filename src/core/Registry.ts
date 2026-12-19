@@ -1,4 +1,5 @@
 import type { BuildingDef } from '../data/buildings/types';
+import type { AppearanceDef } from '../data/appearance/types';
 
 /**
  * 데이터 레지스트리. data/ 폴더의 정의 파일을 빌드 시점에 자동으로 모은다.
@@ -17,7 +18,28 @@ for (const [path, mod] of Object.entries(buildingModules)) {
   buildings.set(def.id, def);
 }
 
+const appearanceModules = import.meta.glob<{ default: AppearanceDef[] }>(
+  '../data/appearance/*.ts',
+  { eager: true },
+);
+const appearances = new Map<string, AppearanceDef>();
+for (const [path, mod] of Object.entries(appearanceModules)) {
+  if (path.endsWith('/types.ts') || !mod.default) continue;
+  for (const a of mod.default) {
+    if (appearances.has(a.id)) console.warn(`[Registry] 외형 id 중복: ${a.id} (${path})`);
+    appearances.set(a.id, a);
+  }
+}
+
 export const Registry = {
+  appearance(id: string): AppearanceDef {
+    const a = appearances.get(id);
+    if (!a) throw new Error(`알 수 없는 외형: ${id}`);
+    return a;
+  },
+  appearances(): AppearanceDef[] {
+    return [...appearances.values()];
+  },
   building(id: string): BuildingDef {
     const d = buildings.get(id);
     if (!d) throw new Error(`알 수 없는 건물: ${id}`);

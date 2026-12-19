@@ -40,6 +40,8 @@ export interface BuildingState {
   workArea?: WorkArea;
   /** 창고에 쌓인 자원 (HUD 총량은 이것만 센다) */
   store?: Partial<Record<ResourceId, number>>;
+  /** (집) 처음 함께 사는 아이들을 이미 들였는가 */
+  family?: boolean;
 }
 
 export interface WorkArea {

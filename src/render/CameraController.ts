@@ -30,7 +30,7 @@ export class CameraController {
   private mouse = { x: -1, y: -1, inside: false };
   private drag: { button: number; x: number; y: number } | null = null;
   private limits: CameraLimits = {
-    minDistance: 14, maxDistance: 320,
+    minDistance: 6, maxDistance: 320,
     minPitch: THREE.MathUtils.degToRad(22), maxPitch: THREE.MathUtils.degToRad(80),
   };
 

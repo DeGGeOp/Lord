@@ -9,6 +9,7 @@ import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
 import type { FactionController } from './FactionController';
 import { doorPoint } from './Stockpile';
+import { newPerson } from './People';
 
 /** 채집 거점 상태 (패널 표시용) */
 export type GatherStatus = 'none' | 'working' | 'full' | 'noNode';
@@ -114,7 +115,7 @@ export class GatherSystem implements System {
       if (mine.length < want) {
         const [x, z] = doorPoint(b);
         for (let i = mine.length; i < want; i++) {
-          st.units.push({ id: st.nextUnitId++, role: 'gather', home: b.uid, x: x + (i - 1.5) * 0.6, z, state: 'idle', timer: 0 });
+          st.units.push({ id: st.nextUnitId++, role: 'gather', home: b.uid, x: x + (i - 1.5) * 0.6, z, state: 'idle', timer: 0, ...newPerson('migrant') });
         }
       } else if (mine.length > want) {
         // 쉬는 일꾼부터 뺀다

@@ -143,3 +143,7 @@ export default def;
 `role: { type: 'gather', node: 'rock', output: 'stone', maxWorkers: 4, workTime: 6, carry: 2, nodeLimit: 2, workArea: { defaultRadius: 25 }, buffer: { resource: 'stone', capacity: 12 } }`.
 일꾼은 건물의 `workArea`(기본: 건물 위치 + `defaultRadius`) 안 노드만 고르고, 창고(`role.storage`의 `haulers`)의 운반 일꾼이 buffer를 창고로 나릅니다.
 작업 시간·운반량은 세력 수정자(`data/factions`, 키 `yield.<자원>`·`carry.<자원>`)를 거칩니다. 벽 아래 막돌은 `visual.wallBase: { height: 1.05 }` 입니다.
+
+백성(사람) 외형은 `src/data/appearance/*.ts`에 데이터로 있습니다 (`{ageGroup, sex, top, outer?, bottom, shoes, hair, palette}`). 새 복식은 파일 하나를 추가하면 됩니다.
+나이·성장 수치는 `src/data/population.ts`. 개발자 도구 '백성 갤러리'에서 네 유형과 병사를 나란히 세우고 동작을 바꿔 볼 수 있습니다.
+이전 프로젝트에서 가져올 만한 시스템 목록은 `docs/PORTING_NOTES.md`에 있습니다.

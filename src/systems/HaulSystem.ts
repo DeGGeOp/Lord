@@ -6,6 +6,7 @@ import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
 import { doorPoint, type Stockpile } from './Stockpile';
+import { newPerson } from './People';
 
 /**
  * 운반: 창고에 딸린 운반 일꾼이 임시 저장 건물(채석장 헛간 등)에서 창고로 나른다.
@@ -48,7 +49,7 @@ export class HaulSystem implements System {
     for (const { b, n } of homes.values()) {
       const mine = st.units.filter((u) => u.role === 'haul' && u.home === b.uid).length;
       const [x, z] = doorPoint(b);
-      for (let i = mine; i < n; i++) st.units.push({ id: st.nextUnitId++, role: 'haul', home: b.uid, x: x + i * 0.7, z, state: 'idle', timer: 0 });
+      for (let i = mine; i < n; i++) st.units.push({ id: st.nextUnitId++, role: 'haul', home: b.uid, x: x + i * 0.7, z, state: 'idle', timer: 0, ...newPerson('migrant') });
     }
   }
 
