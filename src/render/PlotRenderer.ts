@@ -3,7 +3,10 @@ import { PLOT_RULES, plotType } from '../data/plots';
 import type { P2, PlotState } from '../entities/Plot';
 import type { PlotDraft, PlotHandle, PlotSystem } from '../systems/PlotSystem';
 import type { Terrain } from '../world/Terrain';
-import { PolyOverlay } from './PolyOverlay';
+import { PolyOverlay, type OverlayShape } from './PolyOverlay';
+
+/** 표시 고리 종류 */
+export type DrawMark = 'start' | 'vertex' | 'edge' | 'road' | 'bad';
 
 /**
  * 부지 그리기.
@@ -20,6 +23,10 @@ export class PlotRenderer {
   private sel: PolyOverlay;
   private drafts: PolyOverlay;
   private handleMesh: THREE.InstancedMesh;
+  /** 표시 점: 시작점 강조·스냅 대상·문제 위치 */
+  private markMesh: THREE.InstancedMesh;
+  /** 그리기 미리보기 (점선 닫는 변 포함) */
+  private draw: PolyOverlay;
   private m = new THREE.Matrix4();
   overlayOn = false;
   selected: number | null = null;
@@ -46,6 +53,59 @@ export class PlotRenderer {
     this.handleMesh.renderOrder = 7;
     this.handleMesh.frustumCulled = false;
     this.group.add(this.handleMesh);
+    this.markMesh = new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.18, 6, 20).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }), 16);
+    this.markMesh.count = 0;
+    this.markMesh.renderOrder = 8;
+    this.markMesh.frustumCulled = false;
+    this.group.add(this.markMesh);
+    this.draw = new PolyOverlay(terrain, PLOT_RULES.lineLift + 0.02, 0.3, false);
+    this.group.add(this.draw.group);
+  }
+
+  /**
+   * 클릭 꼭짓점 그리기 미리보기.
+   * line: 찍은 점 + 커서까지 (길 맞춤 변은 길 곡선), close: 커서 → 시작점 (점선), fill: 닫았다고 가정한 모양
+   * bad: 막힌 변 (빨강), marks: 시작점 강조·스냅 표시·문제 위치
+   */
+  showDraw(o: { line: P2[]; close: P2[]; fill: P2[] | null; ok: boolean; bad?: P2[] | null; verts: P2[]; marks: { x: number; z: number; kind: DrawMark }[] }) {
+    const ok = o.ok ? 0x9be08a : 0xe0604a;
+    const shapes: OverlayShape[] = [];
+    if (o.fill && o.fill.length >= 3) shapes.push({ pts: o.fill, color: ok, fill: true });
+    if (o.line.length >= 2) shapes.push({ pts: o.line, color: ok, fill: false, open: true });
+    // 점선: 0.6m 긋고 0.4m 띄움
+    for (let i = 0; i < o.close.length - 1; i++) {
+      const a = o.close[i], b = o.close[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let t = 0; t < L; t += 1) {
+        const t1 = Math.min(L, t + 0.6);
+        shapes.push({ pts: [[a[0] + ((b[0] - a[0]) * t) / L, a[1] + ((b[1] - a[1]) * t) / L], [a[0] + ((b[0] - a[0]) * t1) / L, a[1] + ((b[1] - a[1]) * t1) / L]], color: 0xf4ecd8, fill: false, open: true });
+      }
+    }
+    if (o.bad && o.bad.length >= 2) shapes.push({ pts: o.bad, color: 0xff3020, fill: false, open: true });
+    this.draw.set(shapes);
+    this.draw.group.visible = true;
+    this.drafts.group.visible = false;
+    this.showHandles(o.verts.map(([x, z], i) => ({ kind: 'v' as const, i, x, z })));
+    this.showMarks(o.marks);
+  }
+
+  hideDraw() { this.draw.group.visible = false; this.showMarks([]); }
+
+  /** 표시 고리: 시작점(노랑·큼), 꼭짓점 스냅(주황), 변 스냅(하늘), 길 가장자리(초록), 문제(빨강·큼) */
+  showMarks(ms: { x: number; z: number; kind: DrawMark }[]) {
+    const col = new THREE.Color();
+    const look: Record<DrawMark, [number, number]> = { start: [0.75, 0xffd34a], vertex: [0.45, 0xf0a040], edge: [0.45, 0x7fd8ff], road: [0.45, 0x8fe07a], bad: [0.9, 0xff3020] };
+    let n = 0;
+    for (const m of ms) {
+      if (n >= 16) break;
+      const [r, c] = look[m.kind];
+      this.m.makeScale(r, r, r).setPosition(m.x, this.y(m.x, m.z) + 0.2, m.z);
+      this.markMesh.setMatrixAt(n, this.m);
+      this.markMesh.setColorAt(n, col.setHex(c));
+      n++;
+    }
+    this.markMesh.count = n;
+    this.markMesh.instanceMatrix.needsUpdate = true;
+    if (this.markMesh.instanceColor) this.markMesh.instanceColor.needsUpdate = true;
   }
 
   private y(x: number, z: number) { return Math.max(this.terrain.heightAt(x, z), 0.05) + PLOT_RULES.lineLift; }

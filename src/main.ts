@@ -229,10 +229,24 @@ plotBar.onPick = (t) => {
   if (plotTool.type === t) plotTool.cancel(); else plotTool.start(t);
 };
 plotBar.onSplit = (on) => plotTool.setSplit(on);
-plotBar.onFree = (on) => plotTool.setFree(on);
+plotBar.onMode = (m) => plotTool.setMode(m);
+plotBar.onFollow = (on) => plotTool.setFollow(on);
+plotTool.onMode = () => plotBar.setMode(plotTool.mode, plotTool.follow);
+plotBar.setMode(plotTool.mode, plotTool.follow);
+/** 화면 1픽셀이 (x, z)에서 몇 m인가 (스냅 반경) */
+const metersPerPx = (x: number, z: number) => {
+  const y = terrain.heightAt(x, z);
+  const a = new THREE.Vector3(x, y, z).project(cam.camera), b = new THREE.Vector3(x + 1, y, z).project(cam.camera);
+  const c = new THREE.Vector3(x, y, z + 1).project(cam.camera);
+  const W = renderer.domElement.clientWidth / 2, H = renderer.domElement.clientHeight / 2;
+  const px = Math.max(Math.hypot((b.x - a.x) * W, (b.y - a.y) * H), Math.hypot((c.x - a.x) * W, (c.y - a.y) * H));
+  return px > 1e-6 ? 1 / px : 1;
+};
+plotTool.metersPerPx = metersPerPx;
 /** 고른 부지 고치기 (핸들 끌기) */
 const plotEdit = new PlotEditor(plots, plotView, terrain, labels);
 plotEdit.onEdit = (id) => { const p = plots.plot(id); if (p) walls.reshape(p); };
+plotEdit.metersPerPx = metersPerPx;
 plotBar.onWidth = (w) => plotTool.setSplitWidth(w);
 plotTool.onSplit = (w) => plotBar.setWidth(w);
 plotTool.onChange = (t) => plotBar.setActive(t);
@@ -254,6 +268,8 @@ function plotLabels() {
 const plotLabelKeys = new Set<string>();
 const plotTypeName = (p: PlotState) => plotType(p.type).name.replace(' 부지', '');
 game.bus.on('plots:changed', ({ id }) => {
+  // 이웃 부지와 맞댄 변이 달라진 담장 (한 줄만 짓기)
+  walls.plotsChanged();
   plotView.changed(); wallView.changed(); fieldView.changed(); link.invalidate(); plotLabels();
   // 논·밭 자리의 나무·바위는 치운다
   for (const p of plots.plots) {
@@ -300,6 +316,8 @@ game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
 game.bus.on('roads:changed', ({ edges }) => {
   roadView.changed();
   walls.roadsChanged();
+  // 길을 따르는 부지 변: 새 길 모양으로 갱신 (길이 없어졌으면 그 모양으로 고정)
+  for (const id of plots.roadsChanged()) { const p = plots.plot(id); if (p) walls.reshape(p); }
   plotView.changed();
   plotLabels();
   // 새 길 자리의 나무·바위를 치운다
@@ -799,7 +817,7 @@ dev.onCouple = () => {
 const setSpeed = (s: number) => { game.speed = s; hud.setSpeed(s); };
 hud.onSpeed = setSpeed;
 let lastSpeed = 1;
-window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); placer.keyup(e); });
+window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); plotTool.modKey(e); placer.keyup(e); });
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (roadTool.key(e)) return;
@@ -829,7 +847,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   // 부지 고치기: 고른 부지의 핸들
   else if (gatePlot == null && !placer.active && !roadTool.active && !plotTool.active && plotPanel.shown != null) {
     const g = cam.pickGround(e.clientX, e.clientY);
-    if (g && plotEdit.press(plotPanel.shown, g.x, g.z)) down = null;
+    if (g && plotEdit.press(plotPanel.shown, g.x, g.z, e.ctrlKey || e.metaKey)) down = null;
   }
 });
 function dragGate(cx: number, cy: number, start: boolean): boolean {
@@ -847,8 +865,13 @@ let rdown: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) rdown = { x: e.clientX, y: e.clientY }; });
 renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 2 && rdown) {
-    // 우클릭(끌지 않음) = 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5) { placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
+    // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 고른 부지의 꼭짓점이면 지우기, 아니면 배치 취소
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5) {
+      const g = cam.pickGround(e.clientX, e.clientY);
+      if (plotTool.undo()) { /* 한 점 취소 */ }
+      else if (!plotTool.active && !placer.active && !roadTool.active && plotPanel.shown != null && g && plotEdit.remove(plotPanel.shown, g.x, g.z)) { /* 꼭짓점 지움 */ }
+      else { placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
+    }
     rdown = null;
     return;
   }
@@ -880,9 +903,9 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   placer.pointer(e.clientX);
   placer.move(p);
   roadTool.move(p, e.shiftKey);
-  plotTool.move(p);
+  plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
   if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
-  if (plotEdit.dragging && p) plotEdit.move(p.x, p.z);
+  if (plotEdit.dragging && p) plotEdit.move(p.x, p.z, e.altKey);
   hover = p
     ? `${p.x.toFixed(1)}, ${p.z.toFixed(1)} · 높이 ${terrain.heightAt(p.x, p.z).toFixed(1)} · 경사 ${terrain.slopeAt(p.x, p.z).toFixed(2)}${terrain.isWater(p.x, p.z) ? ' · 물' : ''}`
     : '-';

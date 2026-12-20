@@ -173,15 +173,46 @@ export class WallRenderer {
     return this.walls.stageFrac(p, g);
   }
 
-  /** 구간을 간격 gap으로 나눈 조각들 (가운데 점·방향·길이) */
+  /**
+   * 구간을 간격 gap으로 나눈 조각들 (가운데 점·방향·길이). 모서리에서 끊어서 나눈다 → 조각이 모서리를 가로지르지 않고,
+   * 말뚝은 모서리마다 하나 서고, 돌은 모서리 쪽 끝을 표시해(c0·c1) 모서리 돌과 겹치지 않게 줄인다.
+   */
   private pieces(p: PlotState, g: WallSeg, gap: number) {
-    const n = Math.max(1, Math.round((g.s1 - g.s0) / gap));
-    const out: { x: number; z: number; yaw: number; len: number; i: number; n: number }[] = [];
-    for (let i = 0; i < n; i++) {
-      const a = this.walls.at(p, g.s0 + ((g.s1 - g.s0) * i) / n), b = this.walls.at(p, g.s0 + ((g.s1 - g.s0) * (i + 1)) / n);
-      const dx = b.x - a.x, dz = b.z - a.z;
-      out.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, yaw: Math.atan2(-dz, dx), len: Math.hypot(dx, dz), i, n });
+    const L = this.walls.path(p).length;
+    const cuts: number[] = [];
+    for (const c of this.walls.corners(p)) for (let lap = -1; lap <= 2; lap++) { const s = c + lap * L; if (s > g.s0 + 0.05 && s < g.s1 - 0.05) cuts.push(s); }
+    cuts.sort((a, b) => a - b);
+    const bounds = [g.s0, ...cuts, g.s1];
+    const runs: { a: number; b: number; k: number; c0: boolean; c1: boolean }[] = [];
+    let total = 0;
+    for (let r = 0; r < bounds.length - 1; r++) {
+      const k = Math.max(1, Math.round((bounds[r + 1] - bounds[r]) / gap));
+      runs.push({ a: bounds[r], b: bounds[r + 1], k, c0: r > 0 || this.isCorner(p, g.s0), c1: r < bounds.length - 2 || this.isCorner(p, g.s1) });
+      total += k;
     }
+    const out: { x: number; z: number; yaw: number; len: number; i: number; n: number; s0: number; c0: boolean; c1: boolean }[] = [];
+    let i = 0;
+    for (const r of runs) {
+      for (let j = 0; j < r.k; j++, i++) {
+        const sa = r.a + ((r.b - r.a) * j) / r.k, sb = r.a + ((r.b - r.a) * (j + 1)) / r.k;
+        const a = this.walls.at(p, sa), b = this.walls.at(p, sb);
+        const dx = b.x - a.x, dz = b.z - a.z;
+        out.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, yaw: Math.atan2(-dz, dx), len: Math.hypot(dx, dz), i, n: total, s0: sa, c0: j === 0 && r.c0, c1: j === r.k - 1 && r.c1 });
+      }
+    }
+    return out;
+  }
+
+  /** 둘레 거리 s가 모서리인가 */
+  private isCorner(p: PlotState, s: number) {
+    const L = this.walls.path(p).length;
+    return this.walls.corners(p).some((c) => Math.abs(((s - c) % L + L + L / 2) % L - L / 2) < 0.05);
+  }
+
+  /** 구간 [s0, s1] 안의 모서리 (돌담 모서리 돌) */
+  private cornersIn(p: PlotState, s0: number, s1: number) {
+    const L = this.walls.path(p).length, out: number[] = [];
+    for (const c of this.walls.corners(p)) for (let lap = -1; lap <= 2; lap++) { const s = c + lap * L; if (s >= s0 - 1e-6 && s < s1 - 1e-6) out.push(s); }
     return out;
   }
 
@@ -201,7 +232,7 @@ export class WallRenderer {
     const fPost = this.shown(p, g, 0), fRail = this.shown(p, g, 1), fWeave = this.shown(p, g, 2);
     for (const c of ps) {
       const t = (c.i + 1) / c.n;
-      const a = this.walls.at(p, g.s0 + (g.s1 - g.s0) * (c.i / c.n));
+      const a = this.walls.at(p, c.s0);
       if (t <= fPost + 1e-6 || fPost >= 1) this.put('post', a.x, this.h(a.x, a.z) - 0.05, a.z, c.yaw, 0.09, H + 0.05, 0.09);
     }
     const len = g.s1 - g.s0;
@@ -244,7 +275,17 @@ export class WallRenderer {
         if ((c.i + 1) / c.n > f + 1e-6) break;
         const jit = (rand() - 0.5) * 0.06;
         const sz = 0.85 + rand() * 0.3;
-        this.put(rand() < 0.5 ? 'stone' : 'stoneDark', c.x, this.h(c.x, c.z) + 0.08 + k * courseH + jit, c.z, c.yaw + (rand() - 0.5) * 0.25, c.len * 1.05 * sz, courseH * (0.9 + rand() * 0.2), T * (0.9 + rand() * 0.15), (rand() - 0.5) * 0.12);
+        // 모서리 쪽 끝은 모서리 돌(두께 T 네모) 자리만큼 줄인다 → 안쪽·바깥 모서리 모두 겹치거나 비지 않게
+        const cut0 = c.c0 ? T / 2 : 0, cut1 = c.c1 ? T / 2 : 0;
+        const len = Math.max(0.05, c.len - cut0 - cut1);
+        const sh = (cut0 - cut1) / 2, ux = Math.cos(c.yaw), uz = -Math.sin(c.yaw);
+        const x = c.x + ux * sh, z = c.z + uz * sh;
+        this.put(rand() < 0.5 ? 'stone' : 'stoneDark', x, this.h(x, z) + 0.08 + k * courseH + jit, z, c.yaw + (c.c0 || c.c1 ? 0 : (rand() - 0.5) * 0.25), len * (c.c0 || c.c1 ? 1 : 1.05 * sz), courseH * (0.9 + rand() * 0.2), T * (0.9 + rand() * 0.15), (rand() - 0.5) * 0.12);
+      }
+      for (const cs of this.cornersIn(p, g.s0, g.s0 + len * f)) {
+        const a = this.walls.at(p, cs - 0.05), b = this.walls.at(p, cs + 0.05), m = this.walls.at(p, cs);
+        const yaw = Math.atan2(-(b.z - a.z), b.x - a.x);
+        this.put(rand() < 0.5 ? 'stone' : 'stoneDark', m.x, this.h(m.x, m.z) + 0.08 + k * courseH, m.z, yaw, T * 1.02, courseH * (0.95 + rand() * 0.1), T * 1.02);
       }
     }
     // 담 지붕

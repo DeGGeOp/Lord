@@ -218,6 +218,11 @@ export function quadPts(a: P2, c: P2, b: P2, n: number): P2[] {
  * (촘촘한 곡선 꺾은선에서도 모서리 근처를 좁다고 잘못 보지 않는다)
  */
 export function narrowest(p: readonly P2[], step: number, skip: number): number {
+  return narrowestAt(p, step, skip).w;
+}
+
+/** narrowest + 가장 좁은 곳의 두 점 (문제 위치 표시) */
+export function narrowestAt(p: readonly P2[], step: number, skip: number): { w: number; a: P2; b: P2 } {
   const q: P2[] = [], s: number[] = [];
   let acc = 0;
   for (let i = 0; i < p.length; i++) {
@@ -227,12 +232,44 @@ export function narrowest(p: readonly P2[], step: number, skip: number): number 
     for (let j = 0; j < k; j++) { q.push([a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k]); s.push(acc + (L * j) / k); }
     acc += L;
   }
-  let w = Infinity;
+  let w = Infinity, a: P2 = p[0], b: P2 = p[0];
   for (let i = 0; i < q.length; i++)
     for (let j = i + 1; j < q.length; j++) {
       const d = Math.min(s[j] - s[i], acc - (s[j] - s[i]));
       if (d < skip) continue;
-      w = Math.min(w, Math.hypot(q[i][0] - q[j][0], q[i][1] - q[j][1]));
+      const h = Math.hypot(q[i][0] - q[j][0], q[i][1] - q[j][1]);
+      if (h < w) { w = h; a = q[i]; b = q[j]; }
     }
-  return w;
+  return { w, a, b };
+}
+
+/** 첫 번째 자기 교차 지점 (없으면 null) */
+export function selfCrossAt(p: readonly P2[]): P2 | null {
+  const n = p.length;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const a = p[i], b = p[(i + 1) % n], c = p[j], d = p[(j + 1) % n];
+      if (segsCross(a, b, c, d)) return segPoint(a, b, c, d);
+    }
+  }
+  return null;
+}
+
+/** 두 선분(직선)의 교점 */
+export function segPoint(a: P2, b: P2, c: P2, d: P2): P2 {
+  const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+  const den = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(den) < 1e-12) return [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+  const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+  return [a[0] + r[0] * t, a[1] + r[1] * t];
+}
+
+/** 점에서 선분 위 가장 가까운 점 */
+export function closestOnSeg(p: P2, a: P2, b: P2): { pt: P2; t: number; d: number } {
+  const dx = b[0] - a[0], dz = b[1] - a[1];
+  const L = dx * dx + dz * dz;
+  const t = L > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L)) : 0;
+  const pt: P2 = [a[0] + dx * t, a[1] + dz * t];
+  return { pt, t, d: Math.hypot(pt[0] - p[0], pt[1] - p[1]) };
 }

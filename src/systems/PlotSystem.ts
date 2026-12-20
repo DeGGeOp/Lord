@@ -4,14 +4,19 @@ import { PLOT_RULES, plotType, wallRank, type PlotTypeId } from '../data/plots';
 import { roadGrade } from '../data/roads';
 import type { BuildingState } from '../entities/Building';
 import { localToWorld } from '../entities/BuildingLayout';
-import { bboxOf, narrowest, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, selfIntersects, type Box } from '../core/geom';
+import { bboxOf, centroid, closestOnSeg, narrowestAt, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, segPoint, segsCross, selfCrossAt, type Box } from '../core/geom';
 import { buildPoly, emptyWall, migratePlots, polyArea, type P2, type PlotEdge, type PlotState } from '../entities/Plot';
 import { nearestOnPoly, pointAt } from '../entities/Road';
 import type { Footprint, Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
 import type { Terrain } from '../world/Terrain';
 
-export interface PlotEval { ok: boolean; reason: string; area: number }
+export interface PlotEval { ok: boolean; reason: string; area: number; /** 문제 위치 (빨간 표시) */ at?: P2 }
+/** 그리기 스냅: 붙은 대상 */
+export type SnapKind = 'none' | 'start' | 'vertex' | 'edge' | 'road';
+/** 길 가장자리 위의 점 (길 간선·거리·쪽) */
+export interface RoadMark { edge: number; s: number; side: number }
+export interface DrawSnap { x: number; z: number; kind: SnapKind; road?: RoadMark }
 /** 부지 모양: 꼭짓점·변 + 풀어 낸 꺾은선 */
 export interface PlotShape { verts: P2[]; edges: PlotEdge[]; poly: P2[]; frontN: number }
 export interface PlotDraft extends PlotShape, PlotEval {}
@@ -26,7 +31,7 @@ export interface PlotFit {
   auto?: PlotShape;
 }
 
-/** 편집 핸들: 꼭짓점(v) / 변 가운데(m, 끌면 곡선) */
+/** 편집 핸들: 꼭짓점(v) / 변 가운데(m, 누르면 꼭짓점 추가 · Ctrl+끌기는 곡선) */
 export interface PlotHandle { kind: 'v' | 'm'; i: number; x: number; z: number }
 
 export const shapeOf = (verts: P2[], edges: PlotEdge[]): PlotShape => ({ verts, edges, ...buildPoly(verts, edges) });
@@ -138,34 +143,41 @@ export class PlotSystem {
     return out;
   }
 
-  /** 부지 자리 검사 (다각형) */
+  /** 부지 자리 검사 (다각형) — 실패하면 문제 위치(at)도 */
   evaluate(poly: P2[], type: PlotTypeId, opts: { ignore?: number; allow?: Set<number> } = {}): PlotEval {
     const area = polyArea(poly);
     const t = this.terrain;
+    let at: P2 | undefined;
     const why = (): string => {
       if (poly.length < 3 || area < 1) return '너무 작음';
-      if (selfIntersects(poly)) return '변이 서로 꼬임';
+      const x = selfCrossAt(poly);
+      if (x) { at = x; return '변이 서로 꼬임'; }
       const W = PLOT_RULES.minWidth;
-      if (narrowest(poly, 1, W * 2) < W) return `너무 좁은 곳이 있음 (${W}m 이상)`;
-      for (const [x, z] of poly) if (!t.inBounds(x, z, 2)) return '맵 밖';
-      for (const [x, z] of samplesIn(poly, PLOT_RULES.sampleStep * 2)) {
-        if (!t.inBounds(x, z, 2)) return '맵 밖';
-        if (t.isWater(x, z)) return '물이 있음';
+      const nw = narrowestAt(poly, 1, W * 2);
+      if (nw.w < W) { at = [(nw.a[0] + nw.b[0]) / 2, (nw.a[1] + nw.b[1]) / 2]; return `너무 좁은 곳이 있음 (${W}m 이상)`; }
+      for (const q of poly) if (!t.inBounds(q[0], q[1], 2)) { at = q; return '맵 밖'; }
+      for (const q of samplesIn(poly, PLOT_RULES.sampleStep * 2)) {
+        if (!t.inBounds(q[0], q[1], 2)) { at = q; return '맵 밖'; }
+        if (t.isWater(q[0], q[1])) { at = q; return '물이 있음'; }
       }
       // 이웃 부지와 변을 맞댄 것은 겹침이 아니다 → 살짝 줄여서 본다
       const bb = bboxOf(poly), shrunk = offsetPoly(poly, -PLOT_RULES.touchTol);
-      for (const q of this.plots) if (q.id !== opts.ignore && polysOverlap(shrunk, q.poly, bb, this.box(q.poly))) return '다른 부지와 겹침';
-      for (const s of this.occ.index.query(bb, ['core'])) {
-        if (opts.allow?.has(s.owner)) continue;
-        if (polysOverlap(poly, s.pts, bb, s.box)) return '건물과 겹침';
+      for (const q of this.plots) if (q.id !== opts.ignore && polysOverlap(shrunk, q.poly, bb, this.box(q.poly))) { at = overlapAt(shrunk, q.poly); return '다른 부지와 겹침'; }
+      for (const sh of this.occ.index.query(bb, ['core'])) {
+        if (opts.allow?.has(sh.owner)) continue;
+        if (polysOverlap(poly, sh.pts, bb, sh.box)) { at = overlapAt(poly, sh.pts); return '건물과 겹침'; }
       }
-      if (this.occ.firstHit(poly, ['road'])) return '길과 겹침';
+      if (this.occ.firstHit(poly, ['road'])) {
+        let bd = Infinity;
+        for (const q of poly) { const r = this.net.nearest(q[0], q[1], 3); if (r && r.d < bd) { bd = r.d; at = q; } }
+        return '길과 겹침';
+      }
       const min = plotType(type).minArea;
-      if (area < min) return `넓이 부족 (${min}㎡ 이상)`;
+      if (area < min) { at = centroid(poly); return `넓이 부족 (${min}㎡ 이상)`; }
       return '';
     };
     const reason = why();
-    return { ok: !reason, reason, area };
+    return { ok: !reason, reason, area, at: reason ? at : undefined };
   }
 
   create(type: PlotTypeId, shape: PlotShape, auto = false): PlotState {
@@ -273,7 +285,7 @@ export class PlotSystem {
    * - 꼭짓점: 길 변의 양 끝은 길을 따라 미끄러진다(정면을 다시 계산), 나머지는 자유
    * - 변 가운데: 그 점을 지나는 2차 곡선 (조절점 = 2m − (a+b)/2), 거의 곧으면 곧은 변
    */
-  dragged(p: PlotState, h: PlotHandle, x: number, z: number): PlotShape {
+  dragged(p: { verts: P2[]; edges: PlotEdge[] }, h: PlotHandle, x: number, z: number): PlotShape {
     const verts = p.verts.map((v) => [v[0], v[1]] as P2);
     const edges = p.edges.map((e) => ({ ...e })) as PlotEdge[];
     const n = verts.length;
@@ -314,7 +326,7 @@ export class PlotSystem {
     if (!p.auto && !this.touchesRoad(sh.poly)) return { ...ev, ok: false, reason: '길에 닿아야 함' };
     for (const b of bs) {
       const fp = this.occ.footprintOf(b.uid);
-      if (fp && !(fp.core.every((c) => polyInside(c, sh.poly, PLOT_RULES.buildMargin)) && polyInside(fp.eave, sh.poly))) return { ...ev, ok: false, reason: '안의 건물이 경계 밖으로 나감' };
+      if (fp && !(fp.core.every((c) => polyInside(c, sh.poly, PLOT_RULES.buildMargin)) && polyInside(fp.eave, sh.poly))) return { ...ev, ok: false, reason: '안의 건물이 경계 밖으로 나감', at: centroid(fp.core[0]) };
     }
     return ev;
   }
@@ -328,24 +340,189 @@ export class PlotSystem {
     this.changed(id);
   }
 
+  // ── 클릭 꼭짓점 그리기 ──────────────
+
+  /** 길 간선 s 지점의 side 쪽 가장자리(길 폭/2 + frontGap) 점 */
+  roadPoint(edgeId: number, s: number, side: number): P2 | null {
+    const e = this.net.edge(edgeId);
+    if (!e) return null;
+    const q = this.normalAt(e.pts, this.net.lengths(e), s, side);
+    const off = roadGrade(e.grade).width / 2 + PLOT_RULES.frontGap;
+    return [q.x + q.nx * off, q.z + q.nz * off];
+  }
+
+  /** 길 간선 s 지점의 진행 방향 (단위) */
+  roadDir(edgeId: number, s: number): P2 | null {
+    const e = this.net.edge(edgeId);
+    if (!e) return null;
+    const q = this.normalAt(e.pts, this.net.lengths(e), s, 1);
+    return [q.nz, -q.nx];
+  }
+
   /**
-   * 자유 그리기: 찍은 점들 → 부지 모양. 길에 가장 가까운 변을 정면(0번째 변)으로 돌린다.
+   * 그리기 스냅 (반경 r, m). 우선순위: 이웃 부지 꼭짓점 → 이웃 부지 변 → 길 가장자리. (시작점은 도구가 먼저 본다)
+   * ignore: 고치는 중인 부지 (자기 자신에는 붙지 않는다)
+   */
+  snap(x: number, z: number, r: number, ignore?: number): DrawSnap {
+    const near = this.plotsNear({ x0: x - r, z0: z - r, x1: x + r, z1: z + r }).filter((p) => p.id !== ignore);
+    let best: DrawSnap | null = null, bd = r;
+    for (const p of near) for (const v of p.poly) {
+      // 꼭짓점: 사용자 꼭짓점 + 곡선·길 변의 끝 (poly 점 전부를 쓰되 꼭짓점을 조금 우대)
+      const d = Math.hypot(v[0] - x, v[1] - z) - (p.verts.includes(v) ? 0.05 : 0);
+      if (d < bd) { bd = d; best = { x: v[0], z: v[1], kind: 'vertex' }; }
+    }
+    if (best) return best;
+    bd = r;
+    for (const p of near) {
+      const n = p.poly.length;
+      for (let i = 0; i < n; i++) {
+        const c = closestOnSeg([x, z], p.poly[i], p.poly[(i + 1) % n]);
+        if (c.d < bd) { bd = c.d; best = { x: c.pt[0], z: c.pt[1], kind: 'edge' }; }
+      }
+    }
+    if (best) return best;
+    const rn = this.net.nearest(x, z, PLOT_RULES.frontGap + r);
+    if (rn) {
+      const e = rn.edge, acc = this.net.lengths(e);
+      const q = this.normalAt(e.pts, acc, rn.s, 1);
+      const side = (x - q.x) * q.nx + (z - q.z) * q.nz >= 0 ? 1 : -1;
+      const pt = this.roadPoint(e.id, rn.s, side)!;
+      if (Math.hypot(pt[0] - x, pt[1] - z) < r) return { x: pt[0], z: pt[1], kind: 'road', road: { edge: e.id, s: rn.s, side } };
+    }
+    return { x, z, kind: 'none' };
+  }
+
+  /** 두 길 표시를 길 곡선으로 이을 수 있는가 (같은 간선·같은 쪽) → 길 변 */
+  followEdge(a: RoadMark | null | undefined, b: RoadMark | null | undefined): PlotEdge | null {
+    if (!a || !b || a.edge !== b.edge || a.side !== b.side) return null;
+    if (Math.abs(b.s - a.s) < PLOT_RULES.draw.followMin) return null;
+    const pts = this.frontLine(a.edge, a.s, b.s, a.side);
+    return pts ? { k: 'road', road: a.edge, s0: a.s, s1: b.s, side: a.side, pts } : null;
+  }
+
+  /** 미리보기 꺾은선: 점 i → i+1 (길 맞춤이면 길 곡선) */
+  segPts(a: P2, b: P2, e: PlotEdge | null): P2[] {
+    return e && e.k === 'road' ? [a, ...e.pts.slice(1, -1), b] : [a, b];
+  }
+
+  /**
+   * 찍은 점들 (+ 길 표시, 길 맞춤) → 부지 모양. 길에 닿은 변을 정면(0번째 변)으로 돌린다 (길 변이 있으면 가장 긴 길 변).
    * 어느 변도 길에 닿지 않으면 shape = null + 까닭
    */
-  freeShape(pts: P2[]): { shape: PlotShape | null; reason: string } {
+  drawShape(pts: P2[], marks: (RoadMark | null)[] = [], follow = false): { shape: PlotShape | null; reason: string } {
     if (pts.length < 3) return { shape: null, reason: '점을 3개 이상 찍으세요' };
     const n = pts.length;
+    const edges: PlotEdge[] = pts.map((_, i) => (follow ? this.followEdge(marks[i], marks[(i + 1) % n]) : null) ?? { k: 'line' });
+    const sh = this.orient(pts.map((q) => [q[0], q[1]] as P2), edges);
+    return sh ? { shape: sh, reason: '' } : { shape: null, reason: '한 변은 길에 닿아야 함' };
+  }
+
+  /** 예전 이름 (자유 그리기) */
+  freeShape(pts: P2[]) { return this.drawShape(pts); }
+
+  /** 정면 고르기: 가장 긴 길 변, 없으면 길에 닿은 변 중 길에 가장 가까운 변을 0번째로 */
+  private orient(verts: P2[], edges: PlotEdge[]): PlotShape | null {
+    const n = verts.length;
     let best = -1, bd = Infinity;
     for (let i = 0; i < n; i++) {
-      if (!this.touchesRoad(pts, i, i + 1)) continue;
-      const a = pts[i], b = pts[(i + 1) % n];
-      const r = this.net.nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 60);
-      const d = r ? r.d : 60;
-      if (d < bd) { bd = d; best = i; }
+      const e = edges[i];
+      if (e.k === 'road' && e.road >= 0) { const d = -Math.abs(e.s1 - e.s0) - 1e3; if (d < bd) { bd = d; best = i; } }
     }
-    if (best < 0) return { shape: null, reason: '한 변은 길에 닿아야 함' };
-    const verts = [...pts.slice(best), ...pts.slice(0, best)];
-    return { shape: shapeOf(verts, lines(n)), reason: '' };
+    if (best < 0) {
+      for (let i = 0; i < n; i++) {
+        const seg = buildPoly([verts[i], verts[(i + 1) % n]], [edges[i], { k: 'line' }]).poly;
+        if (!this.touchesRoad([...seg, verts[(i + 1) % n]], 0, seg.length)) continue;
+        const a = verts[i], b = verts[(i + 1) % n];
+        const r = this.net.nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 60);
+        const d = r ? r.d : 60;
+        if (d < bd) { bd = d; best = i; }
+      }
+    }
+    if (best < 0) return null;
+    return shapeOf([...verts.slice(best), ...verts.slice(0, best)], [...edges.slice(best), ...edges.slice(0, best)]);
+  }
+
+  /** 변 i 위 (x, z)에 꼭짓점 넣기 — 곡선 변은 둘로 나눈 곡선, 길 변은 곧은 변 둘 */
+  insertVertex(p: { verts: P2[]; edges: PlotEdge[] }, i: number, x: number, z: number): PlotShape {
+    const verts = p.verts.map((v) => [v[0], v[1]] as P2);
+    const edges = p.edges.map((e) => ({ ...e })) as PlotEdge[];
+    const n = verts.length, e = edges[i], a = verts[i], b = verts[(i + 1) % n];
+    let e1: PlotEdge = { k: 'line' }, e2: PlotEdge = { k: 'line' };
+    if (e.k === 'curve') {
+      // t = 0.5에서 나눈 두 곡선 (조절점 = 반씩)
+      e1 = { k: 'curve', c: [(a[0] + e.c[0]) / 2, (a[1] + e.c[1]) / 2] };
+      e2 = { k: 'curve', c: [(e.c[0] + b[0]) / 2, (e.c[1] + b[1]) / 2] };
+    }
+    verts.splice(i + 1, 0, [x, z]);
+    edges.splice(i, 1, e1, e2);
+    return shapeOf(verts, edges);
+  }
+
+  /** 꼭짓점 i 지우기 (3개 미만이면 null) — 이웃 두 변은 곧은 변 하나로 */
+  deleteVertex(p: { verts: P2[]; edges: PlotEdge[] }, i: number): PlotShape | null {
+    const n = p.verts.length;
+    if (n <= 3) return null;
+    const verts = p.verts.filter((_, k) => k !== i).map((v) => [v[0], v[1]] as P2);
+    const edges = p.edges.map((e) => ({ ...e })) as PlotEdge[];
+    edges[(i + n - 1) % n] = { k: 'line' };
+    edges.splice(i, 1);
+    return this.orient(verts, edges) ?? shapeOf(verts, edges);
+  }
+
+  /**
+   * 길이 바뀜 (새 길·잘림·철거): 길을 따르는 변은 양 끝을 새 길에 다시 붙여 모양을 갱신한다.
+   * 붙일 길이 없거나(길이 사라짐·다른 간선으로 갈라짐) 갱신한 모양이 판정에 걸리면 그 시점 모양으로 고정(road = -1).
+   * 모양이 바뀐 부지 id를 돌려준다 (담장 다시 깔기).
+   */
+  roadsChanged(): number[] {
+    const out: number[] = [];
+    for (const p of this.plots) {
+      const n = p.verts.length;
+      let next: { verts: P2[]; edges: PlotEdge[] } | null = null;
+      const freeze: number[] = [];
+      p.edges.forEach((e, i) => {
+        if (e.k !== 'road' || e.road < 0) return;
+        const A = p.verts[i], B = p.verts[(i + 1) % n];
+        const f = this.refit(e, A, B);
+        if (!f) { freeze.push(i); return; }
+        const same = f.pts.length === e.pts.length && f.pts.every((q, k) => Math.hypot(q[0] - e.pts[k][0], q[1] - e.pts[k][1]) < 0.01);
+        if (same) { e.road = f.road; e.s0 = f.s0; e.s1 = f.s1; e.side = f.side; e.pts = f.pts; return; }
+        next ??= { verts: p.verts.map((v) => [v[0], v[1]] as P2), edges: p.edges.map((x) => ({ ...x })) as PlotEdge[] };
+        next.edges[i] = f;
+        next.verts[i] = f.pts[0];
+        next.verts[(i + 1) % n] = f.pts[f.pts.length - 1];
+      });
+      const fix = (k: number) => { const e = p.edges[k]; if (e.k === 'road') e.road = -1; };
+      freeze.forEach(fix);
+      const nx = next as { verts: P2[]; edges: PlotEdge[] } | null;
+      if (nx) {
+        const sh = shapeOf(nx.verts, nx.edges);
+        if (this.evaluateEdit(p, sh).ok) { this.setShape(p.id, sh); out.push(p.id); continue; }
+        // 갱신하면 안 맞음 → 길 변 모두 그 시점 모양으로 고정
+        p.edges.forEach((_, k) => fix(k));
+      }
+      if (freeze.length || next) this.linkCache.delete(p.id);
+    }
+    return out;
+  }
+
+  /** 길 변 양 끝 A, B를 지금 길에 다시 붙인다 (원래 간선 우선, 같은 간선의 가장자리 refit 안) */
+  private refit(e: Extract<PlotEdge, { k: 'road' }>, A: P2, B: P2): Extract<PlotEdge, { k: 'road' }> | null {
+    const tol = PLOT_RULES.draw.refit;
+    const cand = [...this.net.roads.edges].sort((x, y) => (x.id === e.road ? -1 : y.id === e.road ? 1 : 0));
+    for (const R of cand) {
+      const off = roadGrade(R.grade).width / 2 + PLOT_RULES.frontGap;
+      const nA = nearestOnPoly(R.pts, A[0], A[1]), nB = nearestOnPoly(R.pts, B[0], B[1]);
+      if (Math.abs(nA.d - off) > tol || Math.abs(nB.d - off) > tol) continue;
+      if (Math.abs(nB.s - nA.s) < PLOT_RULES.draw.followMin) continue;
+      for (const side of [e.side, -e.side]) {
+        const pa = this.roadPoint(R.id, nA.s, side)!, pb = this.roadPoint(R.id, nB.s, side)!;
+        if (Math.hypot(pa[0] - A[0], pa[1] - A[1]) > tol || Math.hypot(pb[0] - B[0], pb[1] - B[1]) > tol) continue;
+        const pts = this.frontLine(R.id, nA.s, nB.s, side);
+        if (pts) return { k: 'road', road: R.id, s0: nA.s, s1: nB.s, side, pts };
+      }
+    }
+    return null;
   }
 
   // ── 건물 ────────────────────────────
@@ -424,4 +601,13 @@ export class PlotSystem {
     this.linkCache.clear();
     this.bus.emit('plots:changed', { id: 0 });
   }
+}
+
+/** 두 다각형이 겹치는 한 점 (변 교차점, 없으면 안에 든 꼭짓점) */
+function overlapAt(a: readonly P2[], b: readonly P2[]): P2 {
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i], q = a[(i + 1) % a.length];
+    for (let j = 0; j < b.length; j++) if (segsCross(p, q, b[j], b[(j + 1) % b.length])) return segPoint(p, q, b[j], b[(j + 1) % b.length]);
+  }
+  return b.find((v) => pointInPoly(v[0], v[1], a)) ?? a.find((v) => pointInPoly(v[0], v[1], b)) ?? centroid(b);
 }
