@@ -8,11 +8,13 @@ import type { CarryAct } from '../../entities/Unit';
 import { actDuration, actPhase } from '../../systems/Carry';
 import { lookOf, personDefaults } from '../../systems/People';
 import type { Terrain } from '../../world/Terrain';
-import { applyCarry, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type ToolKind, type WorkAction } from './anim';
-import { ACTIONS } from '../../data/workMotion';
+import { applyCarry, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type ToolKind, type WorkAction } from './anim';
+import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, type Posture } from '../../data/fidget';
+import type { UnitStateData } from '../../entities/Unit';
+import { BODY } from './Rig';
 import type { CarryView } from './CarryRenderer';
 import { PeopleRenderer, pickColors, type PersonColors, type PersonView } from './PeopleRenderer';
-import { createPose } from './Pose';
+import { copyPose, createPose, lerpPose, type Pose } from './Pose';
 
 /** 갤러리에서 고를 수 있는 동작 */
 export type Motion = string;
@@ -50,6 +52,21 @@ interface Vis extends PersonView {
   /** 건설·농사 동작: 지금 동작과 그 진행 시각 (시뮬레이션 10Hz를 부드럽게) */
   wAct?: string;
   wT: number;
+  /** 크로스페이드: 자세 출처(걷기·서기·자세+조각…)가 바뀌면 직전 화면 자세에서 섞어 넘어간다 */
+  src: string;
+  from: Pose;
+  fadeAt: number;
+  fadeDur: number;
+  /** 높이를 따라가기 시작했나 */
+  yInit: boolean;
+  /** 이 조각에서 먼지를 낸 두드림 수 */
+  hits: number;
+  hitKey: string;
+  /** 점프 검사: 직전 몸 높이·시각 */
+  jRoot?: number;
+  jT: number;
+  /** 손망치가 손에 있나 (꺼내기·꽂기 조각 가운데서 바뀜) */
+  inHand?: boolean;
 }
 
 /** 수레 모는 사람 자리 (수레 기준: 왼쪽, 소 머리 옆) */
@@ -70,6 +87,12 @@ interface CarryCtx {
   workT: number;
   /** 클립 재생 시각 (없으면 time) */
   clipT?: number;
+  /** 건설 동작 (주섬주섬·뚝딱) */
+  fid?: FidgetIn;
+  /** 마루에 걸터앉음: 골반 오프셋 */
+  sitY?: number;
+  /** 카메라 거리 (먼지 생략) */
+  camDist?: number;
   moving: boolean;
   running: boolean;
   time: number;
@@ -86,6 +109,10 @@ const CYCLE_WALK = 1.25, CYCLE_RUN = 1.9;
 /** 이보다 멀면 싣기·내리기를 하나씩 보여 주지 않는다 */
 const ACT_DETAIL_DIST = 60;
 const REST_POSE = createPose();
+/** 망치가 닿는 곳 (사람 기준 앞으로 m, 땅에서 높이 m) — 자세별 */
+const HIT_AT: Record<Posture, [number, number]> = { squat: [0.5, 0.06], kneel: [0.5, 0.06], stand: [0.5, 0.95], reach: [0.42, 1.75] };
+/** 건설 동작 조각 (sim BuildCrewSystem) */
+const PIECES = new Set(['settle', 'fiddle', 'tap', 'pause', 'tilt', 'look', 'step', 'turn', 'draw', 'holster']);
 
 const sm = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
 /** 하나씩 싣기 주기 t → 조각 위치 (0 더미 ~ 1 슬롯): 집는 동안 더미에, 올리는 동안 이동 */
@@ -111,6 +138,11 @@ export class PeopleView {
   private t = 0;
   private frameNo = 0;
   private colorCache = new Map<string, PersonColors>();
+  /** 건설 단계가 손망치 단계인가 (main이 construction으로 채운다) */
+  malletStage: (u: UnitStateData) => boolean = () => false;
+  /** 디버그: 일꾼 몸 높이가 한 프레임에 너무 많이 바뀌면 경고 */
+  jumpCheck = false;
+  jumps = 0;
 
   constructor(private terrain: Terrain, private state: GameState) {}
 
@@ -131,6 +163,7 @@ export class PeopleView {
     return {
       look, lookId: look.id, colors: this.colors(look, seed), x, y: 0, z, heading,
       pose: createPose(), phase: 0, posedAt: -99, actT: 0, seed, wT: 0,
+      src: '', from: createPose(), fadeAt: -99, fadeDur: 0, yInit: false, hits: 0, hitKey: '', jT: 0,
       lag: { p: 0, pv: 0, r: 0, rv: 0 },
       cv: { style: 'jige', filled: 0, rope: false, place: 0, lagPitch: 0, lagRoll: 0, stick: 'none', container: false, seed, ground: 0 },
     };
@@ -165,7 +198,7 @@ export class PeopleView {
       else if (u.state === 'work' && u.target !== undefined && u.role === 'gather') {
         const n = this.state.node(u.target);
         if (n) face = Math.atan2(n.x - v.x, n.z - v.z);
-      } else if ((u.state === 'work' || u.state === 'chore') && u.fx !== undefined && u.fz !== undefined) {
+      } else if ((u.state === 'work' || u.state === 'sit') && u.fx !== undefined && u.fz !== undefined) {
         face = Math.atan2(u.fx - v.x, u.fz - v.z);
       }
       if (face !== null) {
@@ -175,7 +208,7 @@ export class PeopleView {
       }
       const running = moving && !!u.run;
       if (moving) v.phase += (moved / ((running ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
-      v.y = this.terrain.heightAt(v.x, v.z);
+      this.followY(v, dt, moved);
 
       const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
       const far = dist > ACT_DETAIL_DIST;
@@ -183,21 +216,34 @@ export class PeopleView {
       let work: string | undefined;
       let tool: ToolKind | undefined;
       let clipT: number | undefined;
+      let fid: FidgetIn | undefined;
       if (u.role === 'gather' && u.state === 'work' && u.target !== undefined) {
         const w: WorkAction = this.state.node(u.target)?.kind === 'tree' ? 'axe' : 'pick';
         work = w; tool = WORK_TOOL[w];
-      } else if ((u.state === 'work' || u.state === 'chore') && u.action && ACTIONS[u.action]?.clip) {
-        // 건설(주섬주섬·폴짝·끄덕)·농사·집안일 동작. 건설 일꾼은 빈손 (멀면 바운스만 — update에서)
+      } else if (u.role === 'build' && u.state === 'work' && PIECES.has(u.action ?? '')) {
+        // 건설: 주섬주섬(맨손) · 뚝딱(손망치). 조각 시각은 sim timer를 부드럽게 따라간다
+        work = 'fidget';
+        if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
+        else v.wT += dt;
+        fid = {
+          posture: u.posture ?? 'stand', piece: u.action!, pt: Math.max(0, v.wT), pdur: u.dur ?? 1,
+          time: this.t + v.seed * 0.001, seed: v.seed, pseed: (v.seed * 31 + Math.floor((u.dur ?? 1) * 1000)) | 0,
+          far: dist > WORK_LOD.farDist, mallet: !!u.hold,
+        };
+      } else if (u.state === 'work' && u.action && ACTIONS[u.action]?.clip) {
+        // 농사 동작
         const a = ACTIONS[u.action];
         work = a.clip!;
         tool = a.tool;
         if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
         else v.wT += dt;
-        // 주섬주섬은 이어서 (다시 시작해도 자세가 튀지 않게), 나머지는 동작 시작부터
-        clipT = work === 'fidget' ? this.t + v.seed * 0.001 : v.wT;
+        clipT = v.wT;
       }
       if (!work) v.wAct = undefined;
-      v.tool = tool;
+      // 건설 일꾼의 손망치: 손에 들었거나(꺼내기·꽂기 중엔 조각 가운데서 바뀜) 망치 단계면 허리춤에
+      const malletOn = u.role === 'build' && (!!u.hold || u.action === 'draw' || u.action === 'holster' || (u.task === 'work' && this.malletStage(u)));
+      v.tool = malletOn ? 'handMalletBelt' : tool;
+      const sitY = u.state === 'sit' && u.seatH !== undefined ? u.seatH / scale + 0.08 - BODY.PELVIS_H : undefined;
       // 싣기·내리기 시각: 시뮬레이션 timer를 따라가되 거꾸로 가지 않게
       if (u.act) v.actT = u.timer < v.actT - 0.5 ? u.timer : Math.max(v.actT, v.actT + (u.timer - v.actT) * Math.min(1, dt * 12));
       else v.actT = 0;
@@ -208,15 +254,42 @@ export class PeopleView {
       this.update(v, {
         male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',
         res: u.carry?.res, amt: u.carry?.amt ?? 0, act: u.act,
-        work, workT: u.state === 'work' ? u.timer : 0, clipT,
+        work, workT: u.state === 'work' ? u.timer : 0, clipT, fid, sitY, camDist: dist,
         moving, running, time: this.t + u.id * 0.37,
         far, pileFront: u.role === 'gather' && u.state === 'load', recompute: false,
       }, dt, posing, oh);
+      if (malletOn && (v.inHand ?? !!u.hold)) v.tool = 'handMallet';
+      if (this.jumpCheck && u.role === 'build') this.checkJump(v, u);
     }
     for (const id of this.vis.keys()) if (!seen.has(id)) this.vis.delete(id);
 
     this.poseShowcase(dt);
+    this.renderer.dustDt = dt;
     this.renderer.update(this.views(), camera);
+  }
+
+  /** 발 높이: 땅을 매 프레임 부드럽게 따라간다 (멀리 순간이동했거나 처음이면 바로) */
+  private followY(v: Vis, dt: number, moved: number) {
+    const g = this.terrain.heightAt(v.x, v.z);
+    if (!v.yInit || Math.abs(g - v.y) > 2) { v.y = g; v.yInit = true; return; }
+    const lim = Math.max(BLEND.maxRise, dt > 0 ? moved / dt : 0) * dt;
+    const d = (g - v.y) * Math.min(1, dt * BLEND.follow);
+    v.y += Math.max(-lim, Math.min(lim, d));
+  }
+
+  /** 디버그: 몸(골반) 높이가 한 프레임에 기준(60fps로 환산)보다 많이 바뀌면 경고 */
+  private checkJump(v: Vis, u: UnitStateData) {
+    const root = v.y + v.pose.pelvisY * (v.look.scale ?? 1);
+    const dt = this.t - v.jT;
+    if (v.jRoot !== undefined && dt > 0) {
+      const d = Math.abs(root - v.jRoot);
+      if (d > JUMP_CHECK.maxPerFrame * Math.max(1, dt * 60)) {
+        this.jumps++;
+        if (this.jumps <= 30) console.warn(`[점프] #${u.id} ${u.state}:${u.action ?? ''} Δ${(d * 100).toFixed(1)}cm (${(dt * 1000).toFixed(0)}ms)`);
+      }
+    }
+    v.jRoot = root;
+    v.jT = this.t;
   }
 
   /** 수레 가운데 위치·방향 (VehicleRenderer가 같은 값을 쓴다) */
@@ -243,7 +316,7 @@ export class PeopleView {
     const O = DRIVER_OFFSET;
     v.x = b.x + s * O.fwd + c * O.left;
     v.z = b.z + c * O.fwd - s * O.left;
-    v.y = this.terrain.heightAt(v.x, v.z);
+    this.followY(v, dt, moved);
     if (moving) v.phase += (moved / (CYCLE_WALK * (v.look.scale ?? 1))) * Math.PI * 2;
     const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
     const stride = dist > 110 ? 4 : dist > 60 ? 2 : 1;
@@ -264,15 +337,36 @@ export class PeopleView {
     if (!busy) { v.prop = undefined; v.pile = undefined; }
     else if (style && (!v.prop || c.recompute)) this.spots(v, style, c.pileFront);
 
-    // 기본 자세
+    // 기본 자세 — 출처가 바뀌면 직전 화면 자세를 잡아 두고 섞어 넘어간다
     if (posing) {
-      if (c.work === 'fidget') fidgetPose(v.pose, c.clipT ?? c.time, v.seed, !c.far);
+      const src = c.act ? 'act' : c.fid ? `f:${c.fid.posture}:${c.fid.piece}` : c.sitY !== undefined ? 'sit' : c.work ? 'w:' + c.work : c.running ? 'run' : c.moving ? 'walk' : 'idle';
+      if (src !== v.src) {
+        const postureChange = v.src.split(':')[1] !== src.split(':')[1] || src === 'sit' || v.src === 'sit';
+        if (v.src) { copyPose(v.pose, v.from); v.fadeAt = this.t; v.fadeDur = postureChange ? BLEND.posture : BLEND.normal; }
+        v.src = src;
+      }
+      v.inHand = undefined;
+      if (c.fid) {
+        const r = fidgetPose(v.pose, c.fid);
+        v.inHand = r.inHand;
+        // 두드릴 때마다 먼지 (가까울 때만)
+        const hk = c.fid.piece + c.fid.pdur;
+        if (hk !== v.hitKey) { v.hitKey = hk; v.hits = 0; }
+        if (r.hits > v.hits) {
+          v.hits = r.hits;
+          if (c.fid.piece === 'tap' && c.camDist !== undefined && c.camDist < DUST.farDist) {
+            const [f, h] = HIT_AT[c.fid.posture];
+            const sc = v.look.scale ?? 1;
+            this.renderer.dust.burst(v.x + Math.sin(v.heading) * f * sc, v.y + h * sc, v.z + Math.cos(v.heading) * f * sc);
+          }
+        }
+      } else if (c.sitY !== undefined) sitPose(v.pose, c.time, v.seed, c.sitY);
       else if (c.work) { Object.assign(v.pose, REST_POSE); sampleLoop(CLIPS[c.work] ?? WORK_CLIPS.hammer, c.clipT ?? c.time, v.pose); }
       else if (c.running) runPose(v.pose, v.phase);
       else if (c.moving) walkPose(v.pose, v.phase, strideOf(v.look));
       else idlePose(v.pose, c.time);
     }
-    if (!style || v.look.ageGroup === 'child') { v.carry = undefined; return; }
+    if (!style || v.look.ageGroup === 'child') { v.carry = undefined; this.fade(v, posing); return; }
 
     const cv = v.cv;
     cv.style = style;
@@ -329,7 +423,7 @@ export class PeopleView {
       cv.place = style === 'jige' ? sm(c.workT / 0.5) : 0;
       cv.filled = 0;
       cv.container = style === 'jige';
-      if (style !== 'jige') { v.carry = undefined; return; }
+      if (style !== 'jige') { v.carry = undefined; this.fade(v, posing); return; }
     } else {
       cv.filled = items;
       cv.rope = true;
@@ -354,6 +448,15 @@ export class PeopleView {
     cv.lagPitch = L.p;
     cv.lagRoll = L.r;
     v.carry = cv;
+    this.fade(v, posing);
+  }
+
+  /** 크로스페이드 적용 (부드러운 곡선) */
+  private fade(v: Vis, posing: boolean) {
+    if (!posing || !v.fadeDur) return;
+    const f = (this.t - v.fadeAt) / v.fadeDur;
+    if (f >= 1) { v.fadeDur = 0; return; }
+    lerpPose(v.from, v.pose, sm(f), v.pose);
   }
 
   /** 짐 틀 받침 자리(지게는 오른쪽 옆, 그릇은 앞)와 더미 자리 */
@@ -381,12 +484,21 @@ export class PeopleView {
       const oh = v.heading;
       v.heading = s.heading + yaw;
       v.y = this.terrain.heightAt(s.x, s.z);
+      v.yInit = true;
       const scale = v.look.scale ?? 1;
-      const work = m in CLIPS || m === 'fidget' ? m : undefined;
+      const [mk, mp] = m.split(':');
+      // 주섬주섬·뚝딱: 조각을 차례로 돌려 본다 (6초마다 다음 조각)
+      const fpieces = mk === 'tap' ? ['tap', 'tap', 'pause', 'tilt', 'tap', 'look'] : ['fiddle', 'pause', 'tilt', 'fiddle', 'look', 'turn'];
+      const cyc = (this.t + i * 1.7) / 4;
+      const fid: FidgetIn | undefined = mk === 'fidget' || mk === 'tap' ? {
+        posture: mp as Posture, piece: fpieces[Math.floor(cyc) % fpieces.length], pt: (cyc % 1) * 4, pdur: 4,
+        time: this.t + v.seed * 0.001, seed: v.seed, pseed: v.seed * 31 + Math.floor(cyc), far: false, mallet: mk === 'tap',
+      } : undefined;
+      const work = m in CLIPS ? m : fid ? 'fidget' : undefined;
       const walking = m === 'walk' || m === 'run' || m.startsWith('carry');
       const speed = m === 'run' ? 3.4 : 1.4;
       if (walking) v.phase += (dt * speed / ((m === 'run' ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
-      v.tool = work ? MOTION_TOOL[work] : undefined;
+      v.tool = fid ? (fid.mallet ? 'handMallet' : undefined) : work ? MOTION_TOOL[work] : undefined;
       const male = v.look.sex !== 'f';
       const forced: CarryStyle | undefined = m === 'carryJige' ? 'jige' : m === 'carryHead' ? 'head' : m === 'carryArms' ? 'arms' : undefined;
       const carrying = m.startsWith('carry') || m === 'loadCycle' || m === 'unloadCycle';
@@ -405,7 +517,7 @@ export class PeopleView {
         male, jigeOwner: carrying && style === 'jige', style: carrying ? style : undefined,
         res: carrying && this.showAmt > 0 ? res : undefined,
         amt: m === 'unloadCycle' && !act ? 0 : m === 'loadCycle' && !act ? Math.max(1, this.showAmt) : this.showAmt,
-        act, work, workT: 1, moving: walking, running: m === 'run', time: this.t + i * 0.37,
+        act, work, workT: 1, fid, sitY: m === 'sit' ? 0.45 / scale + 0.08 - BODY.PELVIS_H : undefined, camDist: 10, moving: walking, running: m === 'run', time: this.t + i * 0.37,
         far: false, pileFront: false, recompute: true,
       }, dt, true, oh);
       if (!carrying && !work) v.carry = undefined;

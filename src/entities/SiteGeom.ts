@@ -1,4 +1,4 @@
-import { WORK_SPOTS } from '../data/workMotion';
+import { WORK_SPOTS } from '../data/fidget';
 import { offsetPolygon, type Layout, type P2 } from './BuildingLayout';
 
 /**

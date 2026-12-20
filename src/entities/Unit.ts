@@ -24,7 +24,7 @@ export type UnitState =
   | 'wander'    // (아이·쉬는 주민) 돌아다니는 중
   | 'load'      // 싣는 중 (act)
   | 'unload'    // 내리는 중 (act)
-  | 'chore'     // (쉬는 주민) 집 앞에서 집안일
+  | 'sit'       // (쉬는 주민) 마루에 걸터앉아 쉬는 중 (seatH)
   | 'toSpot'    // (건설) 작업 자리로 걷는 중
   | 'toPile'    // (건설) 자재 가지러 가는 중
   | 'toSite';   // (건설) 자재를 지고 현장으로
@@ -92,12 +92,21 @@ export interface UnitStateData {
   debug?: boolean;
   /** (건설) 지금 하는 일: 단계 작업 / 자재 나르기 */
   task?: 'work' | 'haul';
-  /** (건설·농사·집안일) 지금 동작 — data/workMotion ACTIONS id */
+  /** (건설) 지금 동작 조각 — data/fidget PieceId / (농사) data/fidget ACTIONS id */
   action?: string;
   /** 동작 길이 (초) */
   dur?: number;
   /** (건설) 예약한 작업 지점 번호 */
   spot?: number;
+  /** (건설) 지금 자세 (작업 높이로 고른다) */
+  posture?: 'squat' | 'kneel' | 'stand' | 'reach';
+  /** (건설) 손망치를 손에 들었다 (false = 허리춤에 꽂힘, undefined = 망치 없음) */
+  hold?: boolean;
+  /** (건설) 이 지점에 머문 시간·머물 시간 */
+  stayT?: number;
+  stayMax?: number;
+  /** (쉬는 주민) 걸터앉은 자리 높이 (땅 기준, m) */
+  seatH?: number;
   /** 바라보는 점 */
   fx?: number;
   fz?: number;

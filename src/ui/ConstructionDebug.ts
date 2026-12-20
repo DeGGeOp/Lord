@@ -50,6 +50,8 @@ export class ConstructionDebug {
   onBuildTest: (n: number) => void = () => {};
   onCrew: (b: BuildingState, n: number) => void = () => {};
   onSpots: (on: boolean) => void = () => {};
+  /** 일꾼 점프 검사 (한 프레임 5cm 넘게 높이가 바뀌면 콘솔 경고) */
+  onJumpCheck: (on: boolean) => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   private radiusRow: HTMLElement;
   /** 판정 시간 표시 */
@@ -91,6 +93,7 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="buildtest">건설 테스트 장면</button></div>
       <label class="dbg-slider"><span>현장 인원</span><input type="range" min="1" max="${LABOR.build.maxCrew}" value="${LABOR.build.defaultCrew}" data-crew><b data-crewv>-</b></label>
       <label class="dbg-row chk"><span>작업 지점 점 (선택 현장)</span><input type="checkbox" data-spots></label>
+      <label class="dbg-row chk"><span>점프 검사 (콘솔 경고)</span><input type="checkbox" data-jump></label>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
       <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>
@@ -141,6 +144,7 @@ export class ConstructionDebug {
     });
     this.el.querySelector('[data-act="buildtest"]')!.addEventListener('click', () => this.onBuildTest(Number(crewIn.value)));
     this.el.querySelector<HTMLInputElement>('[data-spots]')!.addEventListener('change', (e) => this.onSpots((e.target as HTMLInputElement).checked));
+    this.el.querySelector<HTMLInputElement>('[data-jump]')!.addEventListener('change', (e) => this.onJumpCheck((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('#dbg-supply')!.addEventListener('change', (e) => {
       crew.autoSupply = (e.target as HTMLInputElement).checked;
     });

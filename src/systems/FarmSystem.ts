@@ -1,7 +1,7 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { samplesIn } from '../core/geom';
-import { ACTIONS } from '../data/workMotion';
+import { ACTIONS } from '../data/fidget';
 import { LABOR } from '../data/labor';
 import type { PlotState } from '../entities/Plot';
 import type { LaborSystem } from './Labor';

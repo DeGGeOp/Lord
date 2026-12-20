@@ -3,7 +3,7 @@ import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { jobOf } from '../data/buildings/types';
 import { HOUSEHOLD } from '../data/households';
-import { ACTIONS } from '../data/workMotion';
+import { ACTIONS } from '../data/fidget';
 import { LABOR, type AgeGroup, type LaborKind } from '../data/labor';
 import { plotType } from '../data/plots';
 import { STAGE_INFO } from '../data/stages';
@@ -253,6 +253,10 @@ export class LaborSystem implements System {
     u.action = undefined;
     u.dur = undefined;
     u.spot = undefined;
+    u.posture = undefined;
+    u.hold = undefined;
+    u.stayT = u.stayMax = undefined;
+    u.seatH = undefined;
     u.fx = u.fz = undefined;
   }
 
@@ -384,15 +388,19 @@ export class LaborSystem implements System {
     const before = this.state.units.length;
     this.state.units = this.state.units.filter((u) => !isWorker(u) || (u.household != null && !u.debug && this.state.households.some((h) => h.id === u.household)));
     const legacy = before - this.state.units.length;
-    // 실행 중 값(동작·지점·예전 사다리 높이)은 버리고 다시 고르게 한다 — 지운 동작 이름이 남아 있어도 된다
+    // 실행 중 값(동작·지점·자세·예전 사다리 높이)은 버리고 다시 고르게 한다 — 지운 동작·상태(집안일 등)가 남아 있어도 된다
     for (const u of this.state.units) {
       delete (u as { lift?: number }).lift;
       if (u.action && !ACTIONS[u.action]) u.action = undefined;
+      u.seatH = undefined;
       if (u.role === 'build') {
         u.spot = undefined;
+        u.hold = false;
+        u.posture = undefined;
         if (!u.carry && u.state !== 'toPile') { u.state = 'idle'; u.action = undefined; }
       }
-      if ((u.state as string) === 'climb' || ((u.state === 'work' || u.state === 'chore') && !u.action && u.role !== 'gather')) u.state = 'idle';
+      const st = u.state as string;
+      if (st === 'climb' || st === 'chore' || st === 'sit' || (st === 'work' && !u.action && u.role !== 'gather')) { u.state = 'idle'; u.timer = 0; }
     }
     const r = this.reconcile();
     const out = { legacy, mismatch: r.released, filled: r.filled };

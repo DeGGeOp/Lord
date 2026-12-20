@@ -1,5 +1,5 @@
 import type { CarryStyle } from '../../data/carry/types';
-import { FIDGET } from '../../data/workMotion';
+import { TAP, TRAITS, hash01, span, type Posture } from '../../data/fidget';
 import { createPose, POSE_KEYS, type Pose } from './Pose';
 
 /**
@@ -159,104 +159,229 @@ export const AXE = defineClip('axe', [
   { t: 1.1, pose: { shoulderR: 2.1, shoulderL: 1.8, elbowR: 0.9, elbowL: 1.1, shoulderAbdR: 0.5, shoulderAbdL: -0.25, torsoYaw: -0.6, torsoPitch: 0.0, hipL: 0.15, hipR: -0.1 } },
 ]);
 
-// ── 집안일 · 건설 (data/workMotion) ──
+// ── 건설 일꾼: 주섬주섬 · 뚝딱 (data/fidget) ──
 
-/** 한쪽 무릎 꿇기 (왼발 앞, 오른 무릎 땅) */
-const KNEEL = { pelvisY: -0.3, hipL: 1.45, kneeL: 1.55, hipR: 0.05, kneeR: 1.6, torsoPitch: 0.25 };
-
-/** 무릎 꿇고 두드리기 (다듬이질) */
-export const HAMMER_KNEEL = defineClip('hammerKneel', [
-  { t: 0, pose: { ...KNEEL, shoulderR: 1.8, elbowR: 1.2, shoulderL: 0.7, elbowL: 0.9 } },
-  { t: 0.32, ease: 'snap', pose: { ...KNEEL, torsoPitch: 0.42, shoulderR: 0.7, elbowR: 0.25, shoulderL: 0.75, elbowL: 0.9 } },
-  { t: 0.5, pose: { shoulderR: 0.75, elbowR: 0.3 } },
-  { t: 0.85, pose: { ...KNEEL, shoulderR: 1.8, elbowR: 1.2, shoulderL: 0.7, elbowL: 0.9 } },
-]);
-
-/** 사람마다 고정된 0~1 난수 (seed, k번째) */
-function hash01(seed: number, k: number): number {
-  const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
-  return x - Math.floor(x);
+/** 부드러운 1D 값 노이즈 (-1~1): 정수 칸마다 난수, 사이는 매끄럽게 — 같은 주기로 반복되지 않는다 */
+function vnoise(x: number, k: number): number {
+  const i = Math.floor(x), f = x - i;
+  const a = hash01(i, k) * 2 - 1, b = hash01(i + 1, k) * 2 - 1;
+  const u = f * f * (3 - 2 * f);
+  return a + (b - a) * u;
 }
-const span = (r: readonly [number, number], f: number) => r[0] + (r[1] - r[0]) * f;
+/** 두 겹 노이즈 */
+export function noise1(x: number, k: number): number {
+  return vnoise(x, k) * 0.68 + vnoise(x * 2.13 + 5.7, k + 101) * 0.32;
+}
+
+/** 자세 바탕 (작업 높이별) — 동글동글하게 작은 각도 */
+function postureBase(out: Pose, posture: Posture) {
+  Object.assign(out, createPose());
+  switch (posture) {
+    case 'squat':
+      out.pelvisY = -0.26; out.hipL = out.hipR = 1.05; out.kneeL = out.kneeR = 1.85; out.hipAbdL = out.hipAbdR = 0.25;
+      out.torsoPitch = 0.42; out.headPitch = 0.35;
+      out.shoulderL = out.shoulderR = 0.8; out.elbowL = out.elbowR = 0.55; out.shoulderAbdL = out.shoulderAbdR = 0.12;
+      break;
+    case 'kneel':
+      out.pelvisY = -0.3; out.hipL = 1.45; out.kneeL = 1.55; out.hipR = 0.05; out.kneeR = 1.6;
+      out.torsoPitch = 0.35; out.headPitch = 0.3;
+      out.shoulderL = out.shoulderR = 0.75; out.elbowL = out.elbowR = 0.6; out.shoulderAbdL = out.shoulderAbdR = 0.1;
+      break;
+    case 'reach':
+      out.pelvisY = -0.01; out.hipL = out.hipR = 0.04; out.kneeL = out.kneeR = 0.06;
+      out.torsoPitch = -0.1; out.headPitch = -0.5;
+      out.shoulderL = out.shoulderR = 1.75; out.elbowL = out.elbowR = 0.85; out.shoulderTwistL = out.shoulderTwistR = 0.25;
+      break;
+    default: // stand
+      out.pelvisY = -0.015; out.hipL = out.hipR = 0.08; out.kneeL = out.kneeR = 0.1;
+      out.torsoPitch = 0.14; out.headPitch = 0.22;
+      out.shoulderL = out.shoulderR = 0.85; out.elbowL = out.elbowR = 1.3; out.shoulderTwistL = out.shoulderTwistR = 0.35;
+  }
+}
+
+/** 손을 내린 (쉬는) 팔 — 자세별 */
+function restArms(out: Pose, posture: Posture, k: number) {
+  const low = posture === 'squat' || posture === 'kneel';
+  const sh = low ? 0.55 : 0.15, el = low ? 0.5 : 0.35;
+  out.shoulderL += (sh - out.shoulderL) * k; out.shoulderR += (sh - out.shoulderR) * k;
+  out.elbowL += (el - out.elbowL) * k; out.elbowR += (el - out.elbowR) * k;
+  out.shoulderTwistL *= 1 - k; out.shoulderTwistR *= 1 - k;
+}
+
+export interface FidgetIn {
+  posture: Posture;
+  piece: string;
+  /** 조각 안에서 지난 시간·조각 길이 */
+  pt: number;
+  pdur: number;
+  /** 이어지는 시각 (노이즈) */
+  time: number;
+  seed: number;
+  /** 조각마다 다른 난수 (뚝딱 리듬·고개 방향) */
+  pseed: number;
+  /** 멀면 바운스만 */
+  far: boolean;
+  /** 망치를 손에 들었나 (draw·holster 중에는 조각이 알아서) */
+  mallet: boolean;
+}
+
+/** 뚝딱 리듬: 조각 안 시간 t → 팔 드는 정도(0~1)와 지금까지 두드린 횟수 */
+export function tapRhythm(t: number, pseed: number): { lift: number; hits: number; strength: number } {
+  let at = 0, hits = 0, k = 0;
+  while (k < 40) {
+    const n = Math.round(span(TAP.count, hash01(pseed, 30 + k)));
+    const strength = span(TAP.strength, hash01(pseed, 60 + k));
+    for (let i = 0; i < n; i++) {
+      const iv = span(TAP.interval, hash01(pseed, 90 + k * 7 + i));
+      if (t < at + iv) {
+        const p = (t - at) / iv;
+        // 들 때는 둥글게, 내릴 때는 톡 (끝에서 닿는다)
+        const lift = p < 0.6 ? Math.sin((p / 0.6) * Math.PI * 0.5) : Math.cos(((p - 0.6) / 0.4) * Math.PI * 0.5);
+        return { lift: lift * strength, hits, strength };
+      }
+      at += iv;
+      hits++;
+    }
+    const gap = span(TAP.gap, hash01(pseed, 120 + k));
+    if (t < at + gap) return { lift: 0, hits, strength };
+    at += gap;
+    k++;
+  }
+  return { lift: 0, hits, strength: 1 };
+}
 
 /**
- * 주섬주섬 (건설 일꾼): 건물 쪽으로 살짝 숙이고 두 손을 몸 앞에서 번갈아 꼼지락, 작고 통통 튀는 바운스,
- * 가끔 고개 갸웃. 속도·바운스·손 크기·갸웃 간격은 사람마다 다르다 (seed). hands=false면 바운스만 (먼 거리).
+ * 건설 일꾼 한 순간의 자세. 자세 바탕(작업 높이) 위에 조각별 움직임을 노이즈로 얹는다.
+ * 반환: 지금까지 두드린 횟수 (렌더가 늘어난 순간 먼지를 튀긴다), 망치를 손에 쥐었나
  */
-export function fidgetPose(out: Pose, time: number, seed: number, hands = true): Pose {
-  const F = FIDGET;
+export function fidgetPose(out: Pose, c: FidgetIn): { hits: number; inHand: boolean } {
+  postureBase(out, c.posture);
+  const seed = c.seed;
+  const hs = span(TRAITS.handSpeed, hash01(seed, 1));
+  const size = span(TRAITS.handSize, hash01(seed, 3));
+  const bo = span(TRAITS.bounce, hash01(seed, 2));
+  const t = c.time;
+  const f = c.pdur > 0 ? Math.min(1, c.pt / c.pdur) : 1;
+  const low = c.posture === 'squat' || c.posture === 'kneel';
+  // 숨쉬기·몸 까딱 (작게, 노이즈)
+  const bob = noise1(t * 1.3 * hs, seed + 7);
+  out.pelvisY += bob * bo * (low ? 0.5 : 1);
+  out.squash = bob * bo * 1.2;
+  out.torsoPitch += noise1(t * 0.6, seed + 8) * 0.04;
+  out.headYaw += noise1(t * 0.35, seed + 9) * 0.12;
+  let hits = 0;
+  let inHand = c.mallet;
+  if (c.far) {
+    if (!c.mallet) restArms(out, c.posture, 0.3);
+    return { hits, inHand };
+  }
+  const sign = hash01(c.pseed, 5) < 0.5 ? -1 : 1;
+  const sm = (x: number) => x * x * (3 - 2 * x);
+  const env = Math.sin(f * Math.PI); // 조각 가운데서 가장 크게
+  switch (c.piece) {
+    case 'fiddle': {
+      // 두 손이 따로 노는 노이즈 (손 빠르기 성향)
+      const r = t * 1.7 * hs;
+      out.shoulderL += noise1(r, seed + 11) * 0.16 * size;
+      out.elbowL += noise1(r * 1.3, seed + 12) * 0.3 * size;
+      out.shoulderR += noise1(r * 1.1, seed + 13) * 0.16 * size;
+      out.elbowR += noise1(r * 1.25, seed + 14) * 0.3 * size;
+      out.shoulderTwistL += noise1(r * 0.8, seed + 15) * 0.12;
+      out.shoulderTwistR += noise1(r * 0.8, seed + 16) * 0.12;
+      out.torsoYaw += noise1(r * 0.5, seed + 17) * 0.06;
+      out.headPitch += noise1(r * 0.4, seed + 18) * 0.06;
+      break;
+    }
+    case 'tap': {
+      // 오른손 망치로 톡톡, 왼손은 두드리는 곳을 받친다
+      const tr = tapRhythm(c.pt * hs, c.pseed);
+      hits = tr.hits;
+      const L = tr.lift;
+      out.elbowR += L * 0.75;
+      out.shoulderR += L * (c.posture === 'reach' ? 0.25 : 0.18);
+      out.shoulderL += 0.08 + noise1(t * 0.7, seed + 19) * 0.04;
+      out.elbowL -= 0.15;
+      out.shoulderTwistL += 0.1;
+      out.headPitch += 0.05 - L * 0.03;
+      out.torsoPitch += L * 0.02;
+      break;
+    }
+    case 'pause':
+    case 'settle':
+      restArms(out, c.posture, c.mallet ? 0.45 : 0.75);
+      break;
+    case 'tilt':
+      restArms(out, c.posture, 0.4);
+      out.headRoll = env * FIDGET_TILT * sign;
+      out.headPitch -= env * 0.06;
+      break;
+    case 'look':
+      restArms(out, c.posture, 0.6);
+      out.headYaw += env * 0.75 * sign;
+      out.torsoYaw += env * 0.18 * sign;
+      out.headPitch -= env * 0.12;
+      break;
+    case 'turn':
+      restArms(out, c.posture, 0.35);
+      out.torsoYaw += env * 0.12 * sign;
+      break;
+    case 'draw':
+    case 'holster': {
+      // 오른손이 허리춤으로 갔다가 돌아온다 — 가운데서 망치가 허리 ↔ 손
+      const w = env;
+      out.shoulderR += (-0.3 - out.shoulderR) * w;
+      out.elbowR += (0.85 - out.elbowR) * w;
+      out.shoulderAbdR += 0.2 * w;
+      out.shoulderTwistR *= 1 - w;
+      out.torsoYaw -= 0.15 * w;
+      out.headPitch += 0.15 * w;
+      inHand = c.piece === 'draw' ? f > 0.5 : f < 0.5;
+      break;
+    }
+    default:
+      restArms(out, c.posture, 0.5);
+  }
+  void sm;
+  return { hits, inHand };
+}
+const FIDGET_TILT = 0.28;
+
+/** 마루에 걸터앉기: 앉은 자리 높이(땅 기준, 사람 크기로 나눈 값)에 골반을 맞추고 손은 무릎에, 고개는 노이즈로 둘러본다 */
+export function sitPose(out: Pose, time: number, seed: number, seatLocal: number): Pose {
   Object.assign(out, createPose());
-  const w = time * span(F.speed, hash01(seed, 1));
-  const bo = span(F.bounce, hash01(seed, 2));
-  // 통통: |sin|이라 바닥에서 튀어 오르는 리듬
-  const hop = Math.abs(Math.sin(w * Math.PI * F.bounceHz));
-  out.pelvisY = -0.025 + hop * bo;
-  out.squash = (hop - 0.5) * bo * 1.6;
-  out.torsoPitch = F.lean + (1 - hop) * 0.03;
-  out.hipL = out.hipR = 0.14;
-  out.kneeL = out.kneeR = 0.16 + (1 - hop) * 0.06;
-  out.headPitch = 0.28 + (1 - hop) * 0.03;
-  // 팔: 몸 앞으로 모으고 (안쪽으로 비틀어) 손끝을 맞댄 자세
-  out.shoulderL = out.shoulderR = 0.72;
-  out.elbowL = out.elbowR = 1.45;
-  out.shoulderAbdL = out.shoulderAbdR = -0.02;
-  out.shoulderTwistL = out.shoulderTwistR = 0.35;
-  if (hands) {
-    const ha = span(F.hands, hash01(seed, 3));
-    const ph = w * Math.PI * 2 * F.handHz;
-    out.shoulderL += Math.sin(ph) * 0.14 * ha;
-    out.elbowL += Math.sin(ph + 1.1) * 0.22 * ha;
-    out.shoulderR += Math.sin(ph + Math.PI) * 0.14 * ha;
-    out.elbowR += Math.sin(ph + Math.PI + 1.1) * 0.22 * ha;
-    out.torsoYaw = Math.sin(ph * 0.5) * 0.04 * ha;
-  }
-  // 고개 갸웃: 몇 초마다 한 번, 방향은 번갈아
-  const every = span(F.tiltEvery, hash01(seed, 4));
-  const c = (time + hash01(seed, 5) * every) % every;
-  if (c < F.tiltTime) {
-    const k = Math.floor((time + hash01(seed, 5) * every) / every);
-    out.headRoll = Math.sin((c / F.tiltTime) * Math.PI) * F.tiltAngle * (k % 2 ? 1 : -1);
-  }
+  out.pelvisY = seatLocal + 0.04 - 0.685;
+  out.hipL = out.hipR = 1.5;
+  out.kneeL = out.kneeR = 1.45 + noise1(time * 0.2, seed + 40) * 0.12;
+  out.hipAbdL = out.hipAbdR = 0.14;
+  out.torsoPitch = 0.08 + noise1(time * 0.3, seed + 41) * 0.03;
+  const breath = Math.sin(time * 1.6);
+  out.squash = breath * 0.012;
+  out.shoulderL = out.shoulderR = 0.55;
+  out.elbowL = out.elbowR = 0.75;
+  out.shoulderAbdL = out.shoulderAbdR = 0.15;
+  out.headYaw = noise1(time * 0.25, seed + 42) * 0.5;
+  out.headPitch = noise1(time * 0.2, seed + 43) * 0.12;
   return out;
 }
-
-const FIDGET_BASE = { torsoPitch: 0.15, hipL: 0.12, hipR: 0.12, kneeL: 0.14, kneeR: 0.14, shoulderL: 0.7, shoulderR: 0.7, elbowL: 1.4, elbowR: 1.4, shoulderTwistL: 0.35, shoulderTwistR: 0.35, headPitch: 0.2 };
-
-/** 폴짝: 살짝 웅크렸다 작게 뛰어 내려앉는다 (부재가 나타날 때) */
-export const HOP = defineClip('hop', [
-  { t: 0, pose: { ...FIDGET_BASE } },
-  { t: 0.12, pose: { ...FIDGET_BASE, pelvisY: -0.06, kneeL: 0.5, kneeR: 0.5, hipL: 0.35, hipR: 0.35, squash: -0.05 } },
-  { t: 0.26, ease: 'snap', pose: { ...FIDGET_BASE, pelvisY: 0.12, kneeL: 0.05, kneeR: 0.05, hipL: 0.05, hipR: 0.05, squash: 0.06, shoulderL: 1.2, shoulderR: 1.2, elbowL: 1.0, elbowR: 1.0, headPitch: -0.1 } },
-  { t: 0.4, pose: { ...FIDGET_BASE, pelvisY: -0.04, kneeL: 0.4, kneeR: 0.4, hipL: 0.3, hipR: 0.3, squash: -0.04 } },
-  { t: 0.5, pose: { ...FIDGET_BASE } },
-]);
-
-/** 끄덕: 고개를 두 번 작게 끄덕인다 */
-export const NOD = defineClip('nod', [
-  { t: 0, pose: { ...FIDGET_BASE } },
-  { t: 0.15, pose: { ...FIDGET_BASE, headPitch: 0.55, pelvisY: -0.015 } },
-  { t: 0.3, pose: { ...FIDGET_BASE, headPitch: 0.1 } },
-  { t: 0.45, pose: { ...FIDGET_BASE, headPitch: 0.5, pelvisY: -0.015 } },
-  { t: 0.6, pose: { ...FIDGET_BASE } },
-]);
 
 export type WorkAction = 'hammer' | 'pick' | 'hoe' | 'axe';
 export const WORK_CLIPS: Record<WorkAction, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE };
 /** 동작별로 손에 드는 연장 */
 export const WORK_TOOL: Record<WorkAction, ToolKind> = { hammer: 'mallet', pick: 'pick', hoe: 'hoe', axe: 'axe' };
 
-/** 이름 → 클립 (data/workMotion의 clip, 갤러리 동작). 'fidget'은 절차적이라 fidgetPose */
-export const CLIPS: Record<string, Clip> = {
-  hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE, hammerKneel: HAMMER_KNEEL, hop: HOP, nod: NOD,
-};
+/** 이름 → 클립 (data/fidget ACTIONS의 clip, 갤러리 동작) */
+export const CLIPS: Record<string, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE };
 
-/** 갤러리에서 고를 수 있는 일 동작 [클립, 이름, 연장] */
+/** 갤러리에서 고를 수 있는 건설·쉬기 동작 [이름, 표시, 연장] — 'fidget:자세' / 'tap:자세' / 'sit' */
 export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
-  ['fidget', '주섬주섬 (건설)', undefined], ['hop', '폴짝 (부재 반응)', undefined], ['nod', '끄덕 (부재 반응)', undefined],
-  ['hammerKneel', '다듬이질', 'mallet'],
+  ['fidget:squat', '주섬주섬 (쪼그려, 낮음)', undefined], ['fidget:kneel', '주섬주섬 (한쪽 무릎, 낮음)', undefined],
+  ['fidget:stand', '주섬주섬 (서서, 중간)', undefined], ['fidget:reach', '주섬주섬 (올려다보며, 높음)', undefined],
+  ['tap:squat', '뚝딱 (쪼그려)', 'handMallet'], ['tap:stand', '뚝딱 (서서)', 'handMallet'], ['tap:reach', '뚝딱 (위쪽)', 'handMallet'],
+  ['sit', '마루에 걸터앉기', undefined],
 ];
 
-export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe';
+/** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */
+export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt';
 /** 나르는 방식: 지게(남), 머리에 이기·안기(여) — data/carry */
 export type { CarryStyle };
 

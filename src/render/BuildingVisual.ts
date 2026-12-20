@@ -207,7 +207,12 @@ export class BuildingVisual {
   upcoming(n: number): THREE.Vector3[] {
     const list = this.byStage[this.curStage] ?? [];
     const out: THREE.Vector3[] = [];
-    for (let i = this.curReveal; i < list.length && out.length < n; i++) out.push(new THREE.Vector3().setFromMatrixPosition(list[i].spec.matrix));
+    // 위치는 지오메트리 가운데 (지붕면처럼 변환 원점이 바닥에 있는 부재도 실제 높이로)
+    for (let i = this.curReveal; i < list.length && out.length < n; i++) {
+      const g = list[i].batch.mesh.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      out.push(g.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(list[i].spec.matrix));
+    }
     return out;
   }
 

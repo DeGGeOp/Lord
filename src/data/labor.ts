@@ -86,17 +86,6 @@ export const LABOR = {
     restTime: [2, 4] as [number, number],
   },
 
-  /** 일 없는 사람의 집안일 (여자아이 등 — 가벼운 수공 건물이 생기기 전) */
-  chore: {
-    who: [{ sex: 'f' }] as LaborRule[],
-    /** 쉬다가 집안일을 고르는 확률 */
-    chance: 0.35,
-    time: [5, 10] as [number, number],
-    /** 고르는 동작과 비중 (data/workMotion ACTIONS) */
-    actions: [['pound_cloth', 1]] as [string, number][],
-    /** 집 문 앞에서 이 거리 안 */
-    radius: 2.5,
-  },
 
   /** 개척 가구: 가구가 하나도 없을 때, 짓고 있는 집이 선 민가 부지에 들어와 천막살이를 하며 집을 짓는다 */
   founders: {

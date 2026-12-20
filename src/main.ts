@@ -1,3 +1,4 @@
+import { STAGE_INFO, type StageId } from './data/stages';
 import './ui/hanji.css';
 
 import { Game } from './core/Game';
@@ -133,6 +134,7 @@ game.addSystem(carts);
 game.addSystem(speedTest);
 game.addSystem(joinTest);
 const villagers = new VillagerSystem(state);
+villagers.heightAt = (x, z) => terrain.heightAt(x, z);
 game.addSystem(villagers);
 
 // ── 렌더 ─────────────────────────────
@@ -160,7 +162,12 @@ buildCrew.upcoming = (b, n) => {
   const v = buildings.visual(b.uid);
   return v ? v.upcoming(n).map((p) => { v.group.localToWorld(p); return [p.x, p.y, p.z] as [number, number, number]; }) : [];
 };
-buildings.onPartShown = (uid, p) => buildCrew.partShown(uid, p.x, p.z);
+buildCrew.heightAt = (x, z) => terrain.heightAt(x, z);
+people.malletStage = (u) => {
+  const b = state.building(u.home);
+  const st = b && b.status !== 'complete' ? construction.stage(b) : null;
+  return !!st && STAGE_INFO[st.id as StageId]?.tool === 'mallet';
+};
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
@@ -623,6 +630,7 @@ spotDots.frustumCulled = false;
 spotDots.visible = false;
 rig.scene.add(spotDots);
 dev.onSpots = (on) => { spotDots.visible = on; };
+dev.onJumpCheck = (on) => { people.jumpCheck = on; people.jumps = 0; if (on) console.info('[점프 검사] 켬 — 일꾼 몸 높이가 한 프레임에 5cm(60fps 기준) 넘게 바뀌면 경고'); };
 function drawSpots() {
   if (!spotDots.visible) return;
   const b = buildings.selected != null ? state.building(buildings.selected) : undefined;

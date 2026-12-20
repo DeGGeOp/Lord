@@ -1,11 +1,11 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { ACTIONS, FIDGET, REACT, WORK_SPOTS, pickWeighted } from '../data/workMotion';
+import { FIXED_PIECES, HAND_PIECES, MALLET_PIECES, MOVE, TRAITS, WORK_HEIGHT, WORK_SPOTS, hash01, pickWeighted, span, type PieceDef, type PieceId, type Posture } from '../data/fidget';
 import { ECONOMY } from '../data/economy';
 import { LABOR } from '../data/labor';
 import type { ResourceId } from '../data/resources';
-import type { StageId } from '../data/stages';
+import { STAGE_INFO, type StageId } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
 import { getLayout, localToWorld, polyToWorld, type P2 } from '../entities/BuildingLayout';
 import { ringPath, ringProject, ringSamples, siteGeom } from '../entities/SiteGeom';
@@ -41,13 +41,17 @@ interface Site {
 
 /** 비계가 서 있는 단계 (둘레 길이 기단과 비계 사이로 바뀐다) */
 const SCAFFOLD_STAGES: StageId[] = ['pillars', 'frame', 'rafters', 'walls', 'roof'];
+/** 일로 치는 동작 조각 */
+const PIECE_IDS = new Set<string>(['settle', 'fiddle', 'tap', 'pause', 'tilt', 'look', 'step', 'turn', 'draw', 'holster']);
 
 /**
  * 건설 현장 일꾼 (role 'build', home = 현장 uid). 배정은 LaborSystem.
  * - 지금 단계를 할 자격이 있으면 작업, 없으면 그 단계 동안 자재를 나른다 (단계가 바뀌면 다시 판단)
  * - 작업: 다음 부재 가까운 빈 지점을 예약 → 건물 둘레를 돌아 걸어감 (몸체를 가로지르지 않는다, 언제나 땅) →
- *   주섬주섬 몇 초 → 가끔 반 발짝 옆으로·다른 지점으로·자재 가지러
- * - 부재가 나타나면 가장 가까운 일꾼이 폴짝 / 끄덕
+ *   잠깐 멈춤(자세 잡기) → 작은 동작 조각들 (data/fidget: 꼼지락·뚝딱·멈춤·갸웃·두리번·반 발짝·몸 돌리기) →
+ *   머물 시간이 지나면 다른 지점으로 (가끔 자재 가지러)
+ * - 자세는 작업 높이(가장 가까운 다음 부재 높이)로: 낮음 쪼그림·무릎 / 중간 서기 / 높음 올려다보기
+ * - 망치 단계(data/stages tool)는 허리춤의 손망치를 꺼내 들고(draw) 떠나기 전에 다시 꽂는다(holster)
  * - 자재: 창고에서 (자동 공급이면 현장 앞 길가에서) 지고 와 현장 자재더미에 내려 반입
  * 노동량은 지점에서 일하는 사람 수 × 자격 효율 × workRate, 자재가 없으면 ConstructionSystem이 멈춘다.
  */
@@ -60,6 +64,8 @@ export class BuildCrewSystem implements System {
   private rand = Math.random;
   /** 지금 단계의 다음 부재 위치 (월드 x, y, z) */
   upcoming: (b: BuildingState, n: number) => [number, number, number][] = () => [];
+  /** 땅 높이 */
+  heightAt: (x: number, z: number) => number = () => 0;
 
   constructor(
     private state: GameState,
@@ -101,7 +107,10 @@ export class BuildCrewSystem implements System {
     for (const u of this.state.units) {
       if (u.role !== 'build' || u.home !== b.uid) continue;
       u.spot = undefined;
-      if (u.state === 'work' || u.state === 'toSpot' || u.state === 'wait') this.toIdle(u);
+      // 망치를 든 채면 꽂고 나서 (holster가 끝나면 새 지점을 고른다)
+      if (u.state === 'work' && u.hold && u.action !== 'holster') this.start(u, 'holster');
+      else if (u.state === 'work' && u.action === 'holster') continue;
+      else if (u.state === 'work' || u.state === 'toSpot' || u.state === 'wait') this.toIdle(u);
     }
     return site;
   }
@@ -143,11 +152,16 @@ export class BuildCrewSystem implements System {
         if (task !== u.task) {
           // 단계가 바뀌어 할 일이 달라짐: 지고 있던 자재는 마저 나르고, 아니면 새로
           u.task = task;
-          if (!u.carry && !this.claims.has(u.id)) { this.freeSpot(u, site); this.toIdle(u); }
+          if (!u.carry && !this.claims.has(u.id)) {
+            this.freeSpot(u, site);
+            if (u.state === 'work' && u.hold) this.start(u, 'holster');
+            else if (u.action !== 'holster') this.toIdle(u);
+          }
         }
-        if (u.task === 'work' && !this.claims.has(u.id) && !u.carry) {
+        u.hold ??= false;
+        if ((u.task === 'work' || u.action === 'holster') && !this.claims.has(u.id) && !u.carry) {
           this.stepWork(u, b, site, dt);
-          if (u.state === 'work' && u.action && ACTIONS[u.action]?.work) work += this.labor.efficiency(u, kind!) * LABOR.build.workRate;
+          if (u.task === 'work' && u.state === 'work' && PIECE_IDS.has(u.action ?? '')) work += this.labor.efficiency(u, kind!) * LABOR.build.workRate;
         } else this.stepHaul(u, b, site, dt);
       }
       this.construction.applyWork(b, work * k, dt);
@@ -170,55 +184,122 @@ export class BuildCrewSystem implements System {
     u.spot = undefined;
   }
 
-  // ── 작업: 주섬주섬 ─────────────────────
+  // ── 작업: 동작 조각 ───────────────────
 
   private stepWork(u: UnitStateData, b: BuildingState, site: Site, dt: number) {
     switch (u.state) {
       case 'toSpot':
         if (this.follow(u, dt)) {
+          // 닿으면 잠깐 멈춰 자세를 잡는다 (앉기·일어서기는 렌더의 크로스페이드)
           u.state = 'work';
-          u.timer = 0;
+          u.stayT = 0;
+          u.stayMax = span(MOVE.stay, this.rand());
+          this.startRange(u, 'settle', FIXED_PIECES.settle);
         }
         return;
       case 'work':
         u.timer += dt;
-        if (u.timer < (u.dur ?? 3)) return;
-        this.after(u, b, site);
+        u.stayT = (u.stayT ?? 0) + dt;
+        // 반 발짝 옆으로: 조각 동안 천천히 옮긴다
+        if (u.action === 'step') this.follow(u, dt);
+        if (u.timer < (u.dur ?? 2)) return;
+        this.next(u, b, site);
         return;
       default:
         this.choose(u, b, site);
     }
   }
 
-  private start(u: UnitStateData, action: string) {
-    const a = ACTIONS[action];
-    u.action = action;
-    u.dur = a.time[0] + this.rand() * (a.time[1] - a.time[0]);
+  private start(u: UnitStateData, id: PieceId) {
+    const t = id === 'draw' ? FIXED_PIECES.draw : id === 'holster' ? FIXED_PIECES.holster : undefined;
+    u.action = id;
+    u.dur = t ?? 1;
     u.timer = 0;
   }
 
-  /** 한 번 끝난 뒤: 다른 지점으로 / 반 발짝 옆으로 (방향 살짝) / 그 자리에서 한 번 더 */
-  private after(u: UnitStateData, b: BuildingState, site: Site) {
-    const r = this.rand();
-    if (r < FIDGET.moveChance || u.spot === undefined) { this.freeSpot(u, site); this.toIdle(u); this.choose(u, b, site); return; }
-    const s = site.spots[u.spot];
-    this.start(u, 'fidget');
-    // 방향: 지점의 정면에서 ±turn 안
-    const turn = (this.rand() * 2 - 1) * FIDGET.turn;
-    const dx = s.fx - s.x, dz = s.fz - s.z, c = Math.cos(turn), sn = Math.sin(turn);
-    u.fx = u.x + dx * c - dz * sn; u.fz = u.z + dx * sn + dz * c;
-    if (r < FIDGET.moveChance + FIDGET.stepChance) {
-      // 반 발짝 옆 (둘레를 따라, 지점에서 너무 멀어지지 않게)
-      const d = (FIDGET.step[0] + this.rand() * (FIDGET.step[1] - FIDGET.step[0])) * (this.rand() < 0.5 ? -1 : 1);
-      const L = Math.hypot(dx, dz) || 1, tx = -dz / L, tz = dx / L;
-      let nx = u.x + tx * d, nz = u.z + tz * d;
-      if (Math.hypot(nx - s.x, nz - s.z) > FIDGET.step[1] * 1.5) { nx = u.x - tx * d; nz = u.z - tz * d; }
-      this.legs.set(u.id, [{ k: 'line', x: nx, z: nz, slow: true }]);
-      u.fx += nx - u.x; u.fz += nz - u.z;
-      u.state = 'toSpot';
+  private startRange(u: UnitStateData, id: PieceId, r: [number, number]) {
+    u.action = id;
+    u.dur = span(r, this.rand());
+    u.timer = 0;
+  }
+
+  /** 조각 하나가 끝난 뒤 다음 조각 */
+  private next(u: UnitStateData, b: BuildingState, site: Site) {
+    const was = u.action;
+    if (was === 'draw') u.hold = true;
+    if (was === 'holster') {
+      // 꽂았으면 떠난다
+      u.hold = false;
+      this.freeSpot(u, site);
+      this.toIdle(u);
+      if (u.task === 'work') this.choose(u, b, site);
       return;
     }
-    u.state = 'work';
+    const mallet = STAGE_INFO[site.stage].tool === 'mallet';
+    // 머물 시간이 지나면 다른 지점으로 (망치를 들었으면 먼저 꽂는다)
+    if ((u.stayT ?? 0) >= (u.stayMax ?? 10) || u.spot === undefined) {
+      if (u.hold) { this.start(u, 'holster'); return; }
+      this.freeSpot(u, site);
+      this.toIdle(u);
+      this.choose(u, b, site);
+      return;
+    }
+    if (mallet && !u.hold) { this.start(u, 'draw'); return; }
+    if (!mallet && u.hold) { this.start(u, 'holster'); return; }
+    const set = mallet ? MALLET_PIECES : HAND_PIECES;
+    const pos = u.posture ?? 'stand';
+    const seed = u.seed ?? u.id;
+    const list: [PieceId, number][] = [];
+    for (const [id, d] of Object.entries(set) as [PieceId, PieceDef][]) {
+      let w = d.weight[pos] ?? 0;
+      if (d.trait === 'look') w *= span(TRAITS.look, hash01(seed, 21));
+      if (d.trait === 'rest') w *= span(TRAITS.rest, hash01(seed, 22));
+      // 쉬는 조각은 연달아 고르지 않는다
+      if (id === was && id !== 'fiddle' && id !== 'tap') w *= 0.2;
+      list.push([id, w]);
+    }
+    const id = pickWeighted(list, this.rand()) ?? (mallet ? 'tap' : 'fiddle');
+    this.startRange(u, id, set[id]!.time);
+    const s = site.spots[u.spot];
+    if (id === 'step') {
+      // 반 발짝 옆 (둘레를 따라, 지점에서 너무 멀어지지 않게) + 방향 살짝
+      const dx = s.fx - s.x, dz = s.fz - s.z, L = Math.hypot(dx, dz) || 1, tx = -dz / L, tz = dx / L;
+      const d = span(WORK_SPOTS.step, this.rand()) * (this.rand() < 0.5 ? -1 : 1);
+      let nx = u.x + tx * d, nz = u.z + tz * d;
+      if (Math.hypot(nx - s.x, nz - s.z) > WORK_SPOTS.step[1] * 1.5) { nx = u.x - tx * d; nz = u.z - tz * d; }
+      this.legs.set(u.id, [{ k: 'line', x: nx, z: nz, slow: true }]);
+      this.face(u, s, nx - u.x, nz - u.z);
+    } else if (id === 'turn') {
+      this.face(u, s, 0, 0);
+    }
+  }
+
+  /** 지점의 정면에서 ±turn 안으로 방향 바꾸기 (옮긴 만큼 바라볼 점도) */
+  private face(u: UnitStateData, s: BuildSpot, ox: number, oz: number) {
+    const turn = (this.rand() * 2 - 1) * WORK_SPOTS.turn;
+    const dx = s.fx - s.x, dz = s.fz - s.z, c = Math.cos(turn), sn = Math.sin(turn);
+    u.fx = u.x + ox + dx * c - dz * sn;
+    u.fz = u.z + oz + dx * sn + dz * c;
+  }
+
+  /** 작업 높이로 자세 고르기 (가장 가까운 다음 부재, 없으면 단계 기본값) */
+  private postureAt(u: UnitStateData, b: BuildingState, site: Site, s: BuildSpot, idx: number): Posture {
+    const next = this.upcoming(b, 6);
+    let h: 'low' | 'mid' | 'high' = STAGE_INFO[site.stage].height;
+    let bd = 4.5, by: number | undefined;
+    for (const [x, y, z] of next) { const d = Math.hypot(x - s.x, z - s.z); if (d < bd) { bd = d; by = y; } }
+    if (by !== undefined) {
+      const dh = by - this.heightAt(s.x, s.z);
+      // 부재 높이로 고르되, 단계의 작업 높이에서 한 칸 아래 ~ 그 높이 안에서 (기둥은 서서, 지붕은 올려다보며)
+      const L = ['low', 'mid', 'high'] as const;
+      const want = dh < WORK_HEIGHT.lowMax ? 0 : dh > WORK_HEIGHT.highMin ? 2 : 1;
+      const top = L.indexOf(h);
+      h = L[Math.max(top - 1, Math.min(top, want))];
+    }
+    if (h === 'mid') return 'stand';
+    if (h === 'high') return 'reach';
+    // 낮음: 사람·지점마다 쪼그리기 / 한쪽 무릎
+    return hash01((u.seed ?? u.id) + idx * 7.3, 23) < WORK_HEIGHT.kneelChance * span([0.6, 1.4], hash01(u.seed ?? u.id, 24)) ? 'kneel' : 'squat';
   }
 
   /** 새 지점 고르기 */
@@ -232,7 +313,8 @@ export class BuildCrewSystem implements System {
     site.taken.set(idx, u.id);
     u.spot = idx;
     const s = site.spots[idx];
-    this.start(u, 'fidget');
+    u.posture = this.postureAt(u, b, site, s, idx);
+    u.action = undefined;
     u.fx = s.fx; u.fz = s.fz;
     this.route(u, site, s);
     u.state = 'toSpot';
@@ -261,23 +343,13 @@ export class BuildCrewSystem implements System {
     const a = (u.id * 2.3) % (Math.PI * 2);
     const [px, pz] = site.pile;
     u.spot = undefined;
-    this.start(u, 'rest');
+    u.posture = 'stand';
+    u.action = 'rest';
+    u.dur = 2 + this.rand() * 2;
+    u.timer = 0;
     this.legs.set(u.id, [{ k: 'path', x: px + Math.cos(a) * 2, z: pz + Math.sin(a) * 2 }]);
     u.fx = px; u.fz = pz;
     u.state = 'toSpot';
-  }
-
-  /** 부재가 나타남: 가장 가까운 일꾼이 제자리에서 폴짝 / 끄덕 */
-  partShown(uid: number, x: number, z: number) {
-    let best: UnitStateData | undefined, bd = REACT.radius;
-    for (const u of this.state.units) {
-      if (u.role !== 'build' || u.home !== uid || u.task !== 'work' || u.state !== 'work' || u.action !== 'fidget') continue;
-      const d = Math.hypot(u.x - x, u.z - z);
-      if (d < bd) { bd = d; best = u; }
-    }
-    if (!best) return;
-    // 반응이 끝나면 남은 주섬주섬을 이어서 (after에서 다시 고른다)
-    this.start(best, pickWeighted(REACT.kinds, this.rand())!);
   }
 
   // ── 동선: 둘레를 돌아 걷는다 ───────────

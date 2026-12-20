@@ -1,0 +1,51 @@
+import * as THREE from 'three';
+import { DUST, span } from '../../data/fidget';
+
+/** 망치가 닿을 때 튀는 먼지·나뭇조각 (작은 상자, 사람 렌더러의 인스턴스 묶음 하나로 그린다) */
+interface Bit { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; c: THREE.Color }
+
+const GEO = new THREE.BoxGeometry(1, 1, 1);
+const COLORS = [new THREE.Color(0x8a7458), new THREE.Color(0xb59a6e), new THREE.Color(0x9b8a74)];
+
+export class Dust {
+  private bits: Bit[] = [];
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private e = new THREE.Euler();
+  private p = new THREE.Vector3();
+  private s = new THREE.Vector3();
+
+  /** 한 번 두드림 */
+  burst(x: number, y: number, z: number) {
+    const n = Math.round(span(DUST.count, Math.random()));
+    for (let i = 0; i < n && this.bits.length < DUST.max; i++) {
+      const a = Math.random() * Math.PI * 2, sp = DUST.speed * (0.5 + Math.random() * 0.5);
+      this.bits.push({
+        x, y, z, vx: Math.cos(a) * sp * 0.6, vy: sp * (0.6 + Math.random() * 0.6), vz: Math.sin(a) * sp * 0.6,
+        age: 0, c: COLORS[(Math.random() * COLORS.length) | 0],
+      });
+    }
+  }
+
+  get count() { return this.bits.length; }
+
+  /** 움직이고 그리기 */
+  draw(dt: number, mat: THREE.Material, push: (geo: THREE.BufferGeometry, mat: THREE.Material, m: THREE.Matrix4, c: THREE.Color) => void) {
+    const h = Math.min(dt, 0.05);
+    let w = 0;
+    for (const b of this.bits) {
+      b.age += dt;
+      if (b.age >= DUST.life) continue;
+      b.vy -= 6 * h;
+      b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
+      this.bits[w++] = b;
+      const k = 1 - b.age / DUST.life;
+      this.p.set(b.x, b.y, b.z);
+      this.q.setFromEuler(this.e.set(b.age * 9, b.age * 7, 0));
+      this.s.setScalar(DUST.size * (0.4 + 0.6 * k));
+      this.m.compose(this.p, this.q, this.s);
+      push(GEO, mat, this.m, b.c);
+    }
+    this.bits.length = w;
+  }
+}

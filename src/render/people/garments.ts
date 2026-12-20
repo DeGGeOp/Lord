@@ -130,6 +130,9 @@ function build() {
     hoeBlade: new THREE.BoxGeometry(0.17, 0.02, 0.2).translate(0, 0, 0.09).rotateX(0.35).translate(0, -0.92, 0),
     axeHandle: new THREE.CylinderGeometry(0.018, 0.022, 0.66, 6).translate(0, -0.27, 0),
     axeHead: new THREE.BoxGeometry(0.03, 0.15, 0.2).translate(0, 0, 0.07).translate(0, -0.56, 0),
+    // 작은 손망치: 짧은 자루 + 동글동글한 나무 머리 (둥근 통을 양끝 둥글게)
+    handMalletHandle: new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6).translate(0, -0.09, 0),
+    handMalletHead: new THREE.CapsuleGeometry(0.036, 0.07, 3, 8).rotateX(Math.PI / 2).translate(0, -0.2, 0),
     // 톱: 손잡이 + 얇은 날 / 자귀: 짧은 자루 + 몸 쪽으로 꺾인 날 / 빗자루: 긴 자루 + 싸리 다발
   };
 }
@@ -261,6 +264,15 @@ export function dress(r: Rig, look: AppearanceDef) {
 export function addTool(r: Rig, tool: ToolKind) {
   const { smooth } = peopleMaterials();
   const g = G();
+  if (tool === 'handMallet' || tool === 'handMalletBelt') {
+    // 같은 모양을 손 또는 허리춤(오른쪽 허리띠, 머리가 위로)에 — 렌더러는 모양·재질로 묶으므로 한 InstancedMesh
+    const belt = tool === 'handMalletBelt';
+    const parent = belt ? r.pelvis : r.handR;
+    const o = belt ? { pos: [-0.19, -0.12, 0.16] as [number, number, number], rot: [0.25, 0, Math.PI + 0.3] as [number, number, number] } : {};
+    r.add(g.handMalletHandle, smooth, parent, 'wood', o);
+    r.add(g.handMalletHead, smooth, parent, 'woodDark', o);
+    return;
+  }
   const handle = { mallet: g.malletHandle, pick: g.pickHandle, hoe: g.hoeHandle, axe: g.axeHandle }[tool];
   const head = { mallet: g.malletHead, pick: g.pickHead, hoe: g.hoeBlade, axe: g.axeHead }[tool];
   r.add(handle, smooth, r.handR, 'wood');

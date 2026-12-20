@@ -4,6 +4,8 @@ import { mulberry32 } from '../../core/rng';
 import type { ToolKind } from './anim';
 import { CarryRenderer, type CarryView } from './CarryRenderer';
 import { addTool, dress } from './garments';
+import { peopleMaterials } from './fabric';
+import { Dust } from './Dust';
 import { Instancer } from './Instancer';
 import type { Pose } from './Pose';
 import { FIXED_COLORS, Rig, type FixedSlot, type PartSlot } from './Rig';
@@ -58,6 +60,10 @@ export class PeopleRenderer {
   drawn = 0;
   private inst = new Instancer(this.group);
   private carry = new CarryRenderer();
+  /** 망치 먼지 (같은 인스턴스 묶음으로) */
+  readonly dust = new Dust();
+  /** 이번 프레임 dt (먼지 움직임) */
+  dustDt = 0;
   private templates = new Map<string, Template>();
   private frustum = new THREE.Frustum();
   private pv = new THREE.Matrix4();
@@ -110,6 +116,7 @@ export class PeopleRenderer {
       }
       if (v.carry) this.carry.add(v.carry, r, far, this.pushFn);
     }
+    if (this.dust.count) this.dust.draw(this.dustDt, peopleMaterials().smooth, this.pushFn);
     this.inst.end();
   }
 

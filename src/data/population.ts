@@ -18,6 +18,24 @@ export const POPULATION = {
   wanderRadius: 9,
   /** 아이 뛰는 속도 (m/s) */
   runSpeed: 3.4,
+  /**
+   * 일 없는 성인의 기본 행동 (systems/VillagerSystem) — 아이는 집 근처를 뛰어다닌다 (wanderRadius)
+   * loiter 집 부지 안·집 앞 서성이기 / sit 자기 집 마루에 걸터앉기 / stroll 이웃 부지 근처를 천천히 걷기
+   */
+  idle: {
+    weights: { loiter: 5, sit: 2, stroll: 1 },
+    /** 서성이는 반경 (집 앞 기준, m)과 멈춰 서 있는 시간 */
+    loiterRadius: 4.5,
+    loiterPause: [3, 8] as [number, number],
+    /** 걸터앉아 있는 시간 */
+    sitTime: [10, 25] as [number, number],
+    /** 걸터앉을 수 있는 마루 높이 범위 (땅 기준, m) — 너무 낮거나 높으면 서성인다 */
+    seatRange: [0.3, 0.95] as [number, number],
+    /** 이웃을 찾는 반경과 이웃 집 앞에서 머무는 반경, 걷는 속도 배율 */
+    strollRadius: 30,
+    strollNear: 3,
+    strollSpeed: 0.7,
+  },
   /** 성별·나이대별 외형 (data/appearance의 id) */
   looks: {
     adult: { m: 'commoner_m', f: 'commoner_f' },
