@@ -126,8 +126,8 @@ export class PitSystem implements System {
   pay(p: PitState): boolean {
     if (p.stage >= PIT_DONE || p.paid) return true;
     const mats = Object.entries(PIT.stages[p.stage].materials) as [ResourceId, number][];
-    for (const [r, n] of mats) if (this.stock.total(r) < n - 1e-6) return false;
-    for (const [r, n] of mats) this.stock.withdraw(r, n);
+    for (const [r, n] of mats) if (this.stock.availableTotal(r) < n - 1e-6) return false;
+    for (const [r, n] of mats) this.stock.withdraw(r, n, p.uid, '구덩이 공사');
     p.paid = true;
     return true;
   }

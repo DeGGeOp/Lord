@@ -68,6 +68,10 @@ export class ConstructionDebug {
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   /** 물: 우물 장면(perf = 50가구·우물 5) · 물 쓰는 배속 · 물통 비우기 · 우물 반경 겹쳐 보기 */
   onWellTest: (perf: boolean) => void = () => {};
+  /** 흙채취장 장면 / 자원 흐름 장면 (자동 공급 끔) / 자원 장부 검사 */
+  onClayTest: () => void = () => {};
+  onEconTest: () => void = () => {};
+  onLedger: (on: boolean) => void = () => {};
   onWaterUse: (x: number) => void = () => {};
   onEmptyJars: () => void = () => {};
   onWellRadius: (on: boolean) => void = () => {};
@@ -89,6 +93,7 @@ export class ConstructionDebug {
           <button class="btn on" data-v="1">1×</button><button class="btn" data-v="5">5×</button><button class="btn" data-v="20">20×</button>
         </span></div>
       <label class="dbg-row chk"><span>자재 자동 공급</span><input type="checkbox" id="dbg-supply" checked></label>
+      <label class="dbg-row chk"><span>자원 장부 검사 (콘솔 경고)</span><input type="checkbox" id="dbg-ledger"></label>
       <label class="dbg-row"><span>세력 (수정자)</span><select data-faction><option value="">없음</option>${FACTIONS.map((f) => `<option value="${f.id}">${f.name}</option>`).join('')}</select></label>
       <div class="dbg-sec">건물 짓기</div>
       <div class="dbg-grid">${defs.map((d) => `<button class="btn" data-spawn="${d.id}">${d.name}</button>`).join('')}</div>
@@ -121,6 +126,7 @@ export class ConstructionDebug {
       <div class="dbg-row"><span>하루 배속</span><span class="seg" data-g="day"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="40">×40</button></span></div>
       <div class="dbg-sec">물 <span class="muted">(우물·물통·물 긷기)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="welltest">우물 장면</button><button class="btn" data-act="wellperf">성능: 50가구·우물 5</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="claytest">흙채취장 장면</button><button class="btn" data-act="econtest">자원 흐름 (자동 공급 끔)</button></div>
       <div class="dbg-row"><span>물 쓰는 속도</span><span class="seg" data-g="wuse"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="50">×50</button></span></div>
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
@@ -189,6 +195,9 @@ export class ConstructionDebug {
     });
     this.el.querySelector('[data-act="welltest"]')!.addEventListener('click', () => this.onWellTest(false));
     this.el.querySelector('[data-act="wellperf"]')!.addEventListener('click', () => this.onWellTest(true));
+    this.el.querySelector('[data-act="claytest"]')!.addEventListener('click', () => this.onClayTest());
+    this.el.querySelector('[data-act="econtest"]')!.addEventListener('click', () => this.onEconTest());
+    this.el.querySelector<HTMLInputElement>('#dbg-ledger')!.addEventListener('change', (e) => this.onLedger((e.target as HTMLInputElement).checked));
     this.el.querySelector('[data-act="emptyjars"]')!.addEventListener('click', () => this.onEmptyJars());
     this.el.querySelector<HTMLInputElement>('[data-wellr]')!.addEventListener('change', (e) => this.onWellRadius((e.target as HTMLInputElement).checked));
     this.el.querySelectorAll<HTMLButtonElement>('[data-g="wuse"] button').forEach((b) =>

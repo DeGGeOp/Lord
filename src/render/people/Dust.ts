@@ -11,6 +11,7 @@ const KIND_COLORS = {
   dust: COLORS,
   wood: [new THREE.Color(0xd8bf8a), new THREE.Color(0xc9a66b), new THREE.Color(0xe6d3a3)],
   stone: [new THREE.Color(0xa9a79c), new THREE.Color(0x8e8c82), new THREE.Color(0xc4c1b5)],
+  clay: [new THREE.Color(0x8a6440), new THREE.Color(0x9b7552), new THREE.Color(0x73512f)],
 };
 
 export class Dust {

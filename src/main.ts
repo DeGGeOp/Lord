@@ -47,6 +47,7 @@ import { PitTool, type PitDraft } from './ui/PitTool';
 import { doorPoint } from './systems/Stockpile';
 import { pitCorners, pitW, PIT_DONE } from './entities/Pit';
 import { PIT } from './data/quarryPit';
+import { CLAY } from './data/clayPit';
 import { FOREST } from './data/forestry';
 import { ForestSystem } from './systems/Forest';
 import { present, standing, type ResourceNode } from './entities/ResourceNode';
@@ -82,6 +83,7 @@ import { HUD } from './ui/HUD';
 import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
 import { ConstructionDebug } from './ui/ConstructionDebug';
+import { WorkerBadges } from './ui/WorkerBadges';
 import { WorldLabels } from './ui/WorldLabels';
 import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
@@ -93,7 +95,7 @@ import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 }
 import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
-import { RESOURCES } from './data/resources';
+import { RESOURCES, RES_BY_ID } from './data/resources';
 
 const SEED = Number(new URLSearchParams(location.search).get('seed')) || 20261219;
 
@@ -117,7 +119,21 @@ const labor = new LaborSystem(state, faction, construction);
 const buildCrew = new BuildCrewSystem(state, construction, labor, stock, crew);
 const farms = new FarmSystem(state, labor);
 const gather = new GatherSystem(state, game.bus, faction);
-const haul = new HaulSystem(state, stock);
+const haul = new HaulSystem(state, stock, construction);
+// 자원: 생산은 장부에 적고, 운반은 예약을 거친다 (systems/Stockpile)
+haul.sitePoint = (b) => buildCrew.site(b)?.pile ?? [b.x, b.z];
+haul.deliverSite = (b, res, amt) => buildCrew.deliverSite(b, res, amt);
+haul.autoSupply = () => crew.autoSupply;
+construction.onLost = (res, amt, uid) => stock.ledger.consume(res, amt, uid, '철거');
+gather.produce = (b, res, amt) => stock.produceTo(b, res, amt, '생산');
+gather.storeSpace = (res) => stock.anySpace(res);
+// 흙채취: 지형을 파 내리고, 길·건물·부지(제 부지 빼고)·담장·나무·구덩이 가까운 칸은 파지 않는다
+gather.terrain = terrain;
+const nodeThere = (id: number) => { const n = state.node(id); return !!n && present(n); };
+gather.blocked = (x, z, b) => occupancy.blockedNear(x, z, CLAY.yard, ['core', 'eave', 'clear'], (sh) => sh.owner !== b.uid) || occupancy.blockedNear(x, z, CLAY.keepOff, ['core', 'eave', 'clear', 'road', 'wall', 'plot', 'node'], (sh) => (sh.kind === 'plot' && sh.owner === b.plot) || (sh.kind === 'node' && !nodeThere(sh.owner)));
+labor.onDropCarry = (u) => stock.returnCarry(u, (b, res, amt) => buildCrew.deliverSite(b, res, amt));
+// 자원 장부 검사: 개발 빌드·?debug 주소·개발자 도구에서 켠다
+stock.ledger.checking = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 const occupancy = new Occupancy(terrain, nature);
 // 길·이동: 경로 예산을 먼저 채우고(이동), 나머지 시스템이 walk()로 움직인다
 const roadNet = new RoadNetwork(state, terrain, occupancy, game.bus);
@@ -144,12 +160,13 @@ gather.effOf = (u, b) => { const j = jobOf(Registry.building(b.defId)); return j
 labor.enabled = (j) => j.role !== 'haul' || haul.enabled;
 mover.useRoads = (u) => link.unitUsesRoads(u);
 // 길 설치 비용: 창고에서 바로 뺀다 (기본 0)
-roadNet.canPay = (m) => Object.entries(m).every(([k, v]) => stock.total(k as ResourceId) >= (v ?? 0));
-roadNet.pay = (m) => { for (const [k, v] of Object.entries(m)) stock.withdraw(k as ResourceId, v ?? 0); };
+roadNet.canPay = (m) => Object.entries(m).every(([k, v]) => stock.availableTotal(k as ResourceId) >= (v ?? 0));
+roadNet.pay = (m) => { for (const [k, v] of Object.entries(m)) stock.withdraw(k as ResourceId, v ?? 0, -1, '길 공사'); };
 roadNet.refund = (m) => {
   for (const [k, v] of Object.entries(m)) {
     let left = v ?? 0;
     for (const b of stock.stores()) { if (left <= 0) break; left -= stock.deposit(b, k as ResourceId, left); }
+    stock.ledger.produce(k as ResourceId, (v ?? 0) - left, -1, '길 철거');
   }
 };
 game.addSystem(forest);
@@ -281,6 +298,31 @@ people.renderer.extra = (push, cam) => waterArt.draw(push, cam);
 people.jarOf = (hh) => { const h = state.households.find((x) => x.id === hh); return h ? waterSys.jar(h) : undefined; };
 // 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
 game.addSystem(colliders.post);
+// 자원 장부 검사 (디버그): 기준 + 생산 − 소비 = 창고 + 임시 저장 + 짐 + 현장 남은 자재
+let ledgerWarnAt = -1e9;
+game.addSystem({
+  name: 'ledger',
+  update() {
+    if (!stock.ledger.checking) return;
+    const bad = stock.checkLedger();
+    if (!bad.length) return;
+    stock.ledger.warnings++;
+    if (state.time - ledgerWarnAt > 0.02) {
+      ledgerWarnAt = state.time;
+      console.warn(`[자원 장부] 합계가 맞지 않음: ${bad.map((r) => `${r} ${(stock.ledger.lastDiff.get(r) ?? 0).toFixed(2)}`).join(', ')} — 기준을 다시 잡음`);
+    }
+    stock.rebase();
+  },
+});
+// 시작 자원: 처음 완공된 창고에 한 번 (data/economy startStock)
+const startStock = ({ uid }: { uid: number }) => {
+  if (state.startGiven) return;
+  const b = state.building(uid);
+  if (b && b.status === 'complete' && Registry.building(b.defId).role.type === 'storage') { state.startGiven = true; stock.giveStart(b); }
+};
+game.bus.on('construction:completed', startStock);
+// 개발자 '바로 완공'도 처음 창고면 시작 자원을 준다
+game.bus.on('construction:skipped', startStock);
 // 하루: 밤에는 집으로 (가구 일꾼은 일을 놓는다), 담장 안쪽은 기대는 자리
 villagers.colliders = colliders;
 labor.rest = () => DAY.workersRest && isNight(state.clock);
@@ -465,9 +507,10 @@ rig.scene.add(selArea.group);
 function showSelArea() {
   const b = buildings.selected != null ? state.building(buildings.selected) : undefined;
   const g = b && gatherOf(Registry.building(b.defId));
-  if (!b || !g || g.node !== 'tree' || areaTool?.active) { selArea.hide(); return; }
+  if (!b || !g || g.node === 'rock' || areaTool?.active) { selArea.hide(); return; }
   const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea?.defaultRadius ?? 25 };
   selArea.show(wa.center[0], wa.center[1], wa.radius, gather.nodesIn(b, g));
+  if (g.node === 'soil') selArea.cells(soilMarks(b, wa.center, wa.radius, true));
 }
 let nodeDirty = false;
 game.bus.on('workArea:changed', showSelArea);
@@ -490,13 +533,29 @@ areaTool.highlight = (list) => natureMesh.highlight(list);
 areaTool.pickTol = () => Math.max(0.8, cam.distance * 0.035);
 areaTool.onConfirm = (uid, c, r) => faction.setWorkArea(uid, c, r);
 areaTool.onEnd = () => showSelArea();
+/** 흙채취 칸 표시: 제외 칸 빗금(붉게) · 다 판 칸 옅게 (selected = 선택 표시라 빗금만 옅게) */
+function soilMarks(b: BuildingState, c: [number, number], r: number, light = false) {
+  const s = gather.soilCells(b, c[0], c[1], r);
+  const marks: { x: number; z: number; color: number; hatch: boolean }[] = [];
+  for (const k of s.bad) { const [x, z] = terrain.vertexPos(k); marks.push({ x, z, color: light ? 0xc9867a : CLAY.hatchColor, hatch: true }); }
+  for (const k of s.ok) if (gather.soilLeft(b, k) <= 1e-6) { const [x, z] = terrain.vertexPos(k); marks.push({ x, z, color: 0x5b4632, hatch: false }); }
+  return marks;
+}
+areaTool.soilCells = (uid, c, r) => {
+  const b = state.building(uid);
+  if (!b) return { cells: 0, left: 0, bad: 0, marks: [] };
+  const s = gather.soilCells(b, c[0], c[1], r);
+  let left = 0, cells = 0;
+  for (const k of s.ok) { const l = gather.soilLeft(b, k); left += l; if (l > 0) cells++; }
+  return { cells, left, bad: s.bad.length, marks: soilMarks(b, c, r) };
+};
 panel.onEditArea = (uid) => {
   const b = state.building(uid);
   const g = b && gatherOf(Registry.building(b.defId));
   if (!b || !g) return;
   placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel();
   const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea?.defaultRadius ?? 25 };
-  areaTool.start(uid, [b.x, b.z], wa.center, wa.radius);
+  areaTool.start(uid, [b.x, b.z], wa.center, wa.radius, g.node === 'soil' ? 'soil' : 'tree');
   selArea.hide();
 };
 const pitTool = new PitTool(terrain, occupancy, labels, rig.scene);
@@ -595,6 +654,9 @@ const select = (uid: number | null) => {
   showSelArea();
 };
 panel.onClose = () => select(null);
+// 건물 위 일꾼 머리 아이콘 줄 (모자란 생산 건물 — 누르면 패널)
+const badges = new WorkerBadges(labels, labor, state, (uid) => { const v = buildings.visual(uid); return v ? v.group.localToWorld(v.model.top.clone().add(new THREE.Vector3(0, 1.1, 0))) : null; });
+labels.onOpen = (uid) => { if (state.building(uid)) select(uid); };
 
 game.bus.on('construction:completed', ({ uid }) => buildings.celebrate(uid));
 game.bus.on('building:removed', ({ uid }) => { if (buildings.selected === uid) select(null); });
@@ -692,6 +754,12 @@ const removeAll = () => {
   pathfinder.invalidate();
   state.units = [];
   haul.enabled = true; carts.enabled = true;
+  stock.resv.clear();
+  stock.rebase();
+  state.startGiven = false;
+  // 흙채취로 판 땅을 메운다
+  const dug = terrain.clearDug();
+  if (dug) game.bus.emit('terrain:changed', { x0: dug[0] - 2, z0: dug[1] - 2, x1: dug[2] + 2, z1: dug[3] + 2 });
   select(null);
 };
 dev.onReset = removeAll;
@@ -972,6 +1040,7 @@ function forestTest(n: number) {
     construction.skipTo(store, 99);
     men(store, 'haul', 3 * n);
     stock.deposit(store, 'wood', 12 * n);
+    stock.rebase();
   }
   // 채석장 + 구덩이
   for (let i = 0; i < n; i++) {
@@ -1003,6 +1072,63 @@ function forestTest(n: number) {
   if (camps[0] && n === 1) select(camps[0].uid);
 }
 dev.onForestTest = (n) => forestTest(n);
+
+/**
+ * 흙채취장 시험 장면: 창고(운반 일꾼) + 흙채취장(남 3·여 2), 자재 자동 공급 끔 — 실제 자원 흐름.
+ * econ = 자원 흐름 장면: 여기에 벌목장(일꾼 3)과 짓는 중인 초가 2채를 더한다 (운반 일꾼이 현장에 자재를 나른다).
+ */
+function clayTest(econ: boolean) {
+  placer.cancel(); pitTool.cancel(); select(null);
+  removeAll();
+  crew.autoSupply = false;
+  stock.ledger.checking = true;
+  const spot = (id: string, cx: number, cz: number, rMax = 80) => {
+    const def = Registry.building(id), v = pickVariant(def, 0.3).id;
+    for (let r = 0; r <= rMax; r += 4) {
+      const k = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 4);
+      for (let i = 0; i < k; i++) {
+        const a = (i / k) * Math.PI * 2;
+        const x = Math.round(cx + Math.cos(a) * r), z = Math.round(cz + Math.sin(a) * r);
+        if (terrain.isWater(x, z)) continue;
+        const fp = occupancy.footprint(def, v, 7, x, z, 0);
+        const ev = occupancy.evaluate(fp);
+        if (ev.ok) return build(id, v, 7, fp, ev.baseY);
+      }
+    }
+    return null;
+  };
+  const crewOf = (b: BuildingState, role: 'gather' | 'haul', sexes: ('m' | 'f')[]) => {
+    b.assigned = sexes.length;
+    sexes.forEach((sex, i) => {
+      const [dx0, dz0] = doorPoint(b);
+      const x = dx0 + (i - (sexes.length - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+    });
+  };
+  const store = spot('storehouse', 0, 0);
+  if (store) { construction.skipTo(store, 99); crewOf(store, 'haul', econ ? ['m', 'f', 'm', 'f'] : ['m', 'f']); }
+  const pit = spot('clay_pit', 22, 6);
+  if (pit) {
+    construction.skipTo(pit, 99);
+    crewOf(pit, 'gather', ['m', 'm', 'm', 'f', 'f']);
+    // 구역: 헛간 앞쪽 트인 땅
+    faction.setWorkArea(pit.uid, [pit.x + 10, pit.z + 8], 13);
+  }
+  if (econ) {
+    const camp = spot('lumber_camp', -26, 10);
+    if (camp) { construction.skipTo(camp, 99); crewOf(camp, 'gather', ['m', 'm', 'm']); }
+    // 짓는 초가 2채: 현장 일꾼 4명씩 (자재는 창고 운반 일꾼이 우선순위대로 나른다)
+    for (const [x, z] of [[4, 26], [-12, 28]]) { const h = spot('choga_house', x, z); if (h) syncTestCrew(h, 4); }
+  }
+  stock.rebase();
+  cam.lookAt(pit ? pit.x + 4 : 0, pit ? pit.z + 6 : 0);
+  cam.setView({ distance: econ ? 80 : 45, pitch: 0.8, yaw: 0.35 }, false);
+  colliders.insideWarnings = 0;
+  if (pit) select(pit.uid);
+}
+dev.onClayTest = () => clayTest(false);
+dev.onEconTest = () => clayTest(true);
+dev.onLedger = (on) => { stock.ledger.checking = on; if (on) stock.rebase(); };
 dev.onPitBench = (k) => {
   if (k < 0) return;
   for (const p of state.pits) {
@@ -1129,6 +1255,7 @@ dev.onGalleryProgress = (p) => {
 function setBuffer(b: BuildingState, f: number) {
   const buf = bufferOf(Registry.building(b.defId));
   if (buf) b.buffer = { ...b.buffer, [buf.resource]: Math.round(f * buf.capacity) };
+  stock.rebase();
 }
 dev.onBuffer = (f) => { for (const b of state.buildings) setBuffer(b, f); };
 dev.onFaction = (id) => faction.setFaction(id);
@@ -1221,6 +1348,8 @@ function loadGame(raw: unknown): string | null {
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
   state.waterGrace = d.waterGrace ?? 0;
+  // 흙채취장: 판 칸 깊이·흙빛을 지형에 다시
+  gather.applyDig();
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
   buildCrew.reset();
   labor.cleanLoaded();
@@ -1230,6 +1359,10 @@ function loadGame(raw: unknown): string | null {
   waterSys.reset();
   pathfinder.invalidate();
   link.invalidate();
+  // 자원: 예약은 짐 진 사람의 도착지로 다시 만들고, 장부는 불러온 총량을 새 기준으로
+  state.startGiven = d.startGiven ?? stock.stores().length > 0;
+  stock.resv.rebuild(state.units);
+  stock.rebase();
   // 충돌체는 저장하지 않는다 — 부재에서 다시 만든 뒤 건물과 겹친 사람은 가장 가까운 빈 자리로 (불러오기 보정)
   colliders.snapTicks = 30;
   game.bus.emit('plots:changed', { id: 0 });
@@ -1456,29 +1589,58 @@ renderer.domElement.addEventListener('mousemove', (e) => {
     : '-';
 });
 
-// HUD: 총량은 창고 재고만, 창고에 넣지 않은 임시 저장량은 따로 표시 ("석재 12 (+채석장 4)")
+// HUD: 창고 수량 + (생산 건물 임시 저장량) + 하루 증감 · 툴팁(어디서 생산·소비, 창고별, 예약) · 부족하면 깜빡임
 let bufAcc = 1;
+function hudShortages(): Set<string> {
+  // 건설 현장이 기다리는 자원 (모자란데 창고에도 꺼낼 게 없음)
+  const out = new Set<string>();
+  for (const b of state.buildings) {
+    if (b.status === 'complete') continue;
+    for (const [r, m] of Object.entries(construction.missing(b)) as [ResourceId, number][]) {
+      if (m - stock.resv.incoming(b.uid, r) > 0.5 && stock.availableTotal(r) < 0.5 && (b.status === 'stalled' || !crew.autoSupply)) out.add(r);
+    }
+  }
+  return out;
+}
+function bName(uid: number) {
+  const b = state.building(uid);
+  return b ? Registry.building(b.defId).name : uid < 0 ? '마을' : '(철거됨)';
+}
+hud.tipFor = (id) => {
+  const r = RES_BY_ID[id as ResourceId];
+  if (!r) return '';
+  const res = id as ResourceId;
+  const day = stock.ledger.dayDelta(res);
+  const rows = (list: [string, string][], cls = '') => list.map(([a, b]) => `<div class="row ${cls}"><span>${a}</span><span>${b}</span></div>`).join('');
+  const stores = stock.stores().map((b) => [`${Registry.building(b.defId).name} #${b.uid}`, `${Math.floor(b.store?.[res] ?? 0)} / ${stock.capOf(b, res)}`] as [string, string]);
+  const bufs = state.buildings.filter((b) => (b.buffer?.[res] ?? 0) >= 1).map((b) => [`${bName(b.uid)} 임시 저장`, `${Math.floor(b.buffer![res]!)}`] as [string, string]);
+  const flows = stock.ledger.breakdown(res);
+  const prod = flows.filter((f) => f.amt > 0).slice(0, 5).map((f) => [`${bName(f.uid)} · ${f.why}`, `+${f.amt.toFixed(1)}`] as [string, string]);
+  const cons = flows.filter((f) => f.amt < 0).slice(0, 5).map((f) => [`${bName(f.uid)} · ${f.why}`, `${f.amt.toFixed(1)}`] as [string, string]);
+  const rv = stock.resv.summary(res);
+  return `<h4>${r.icon} ${r.name}</h4>
+    <div class="sec">얻는 곳: ${r.source} · 쓰는 곳: ${r.use}</div>
+    <div class="sec">창고</div>${rows(stores.length ? stores : [['창고 없음', '-']])}
+    ${bufs.length ? `<div class="sec">생산 건물 (창고로 나르기 전)</div>${rows(bufs)}` : ''}
+    <div class="sec">최근 하루 생산 +${day.produced.toFixed(1)}</div>${rows(prod, 'plus')}
+    <div class="sec">최근 하루 소비 −${day.consumed.toFixed(1)}</div>${rows(cons, 'minus')}
+    <div class="sec">예약: 꺼내러 가는 중 ${rv.take.toFixed(1)} · 들어올 예정 ${rv.put.toFixed(1)}</div>`;
+};
 function updateBufferHud(dt: number) {
   if ((bufAcc += dt) < 0.25) return;
   bufAcc = 0;
-  const sums = new Map<string, Map<string, number>>();
-  for (const b of state.buildings) {
-    if (b.status !== 'complete') continue;
-    const def = Registry.building(b.defId);
-    const buf = bufferOf(def);
-    if (!buf) continue;
-    const per = sums.get(buf.resource) ?? new Map<string, number>();
-    per.set(def.name, (per.get(def.name) ?? 0) + (b.buffer?.[buf.resource] ?? 0));
-    sums.set(buf.resource, per);
-  }
   const pop = homes.totals();
   hud.setPopulation(pop.residents, pop.cap, state.units.filter((u) => u.role === 'gather' || u.role === 'haul' || u.role === 'build' || u.role === 'farm').length);
+  const short = hudShortages();
   for (const r of RESOURCES) {
     hud.setResource(r.id, stock.total(r.id));
-    const per = sums.get(r.id);
-    const parts = per ? [...per].filter(([, v]) => v >= 1).map(([n, v]) => `+${n} ${Math.floor(v)}`) : [];
-    hud.setExtra(r.id, parts.length ? `(${parts.join(', ')})` : '');
+    const buf = stock.buffered(r.id);
+    hud.setExtra(r.id, buf >= 1 ? `(+${Math.floor(buf)})` : '');
+    const d = stock.ledger.dayDelta(r.id);
+    hud.setDelta(r.id, d.produced - d.consumed);
+    hud.setShort(r.id, short.has(r.id));
   }
+  hud.refreshTip();
 }
 
 /** 날짜·시각 (하루 = data/daynight DAY.length 초, 30일 = 한 철) */
@@ -1516,6 +1678,7 @@ game.addFrameUpdater({
     plotPanel.update(dt);
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
     renderer.render(rig.scene, cam.camera);
+    badges.update(dt);
     labels.update(dt, cam.camera, window.innerWidth, window.innerHeight);
     const info = renderer.info.render;
     const st = buildings.stats();
@@ -1539,7 +1702,7 @@ game.start();
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

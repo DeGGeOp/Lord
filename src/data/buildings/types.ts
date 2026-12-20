@@ -24,6 +24,8 @@ export type BuildingRole =
   }
   | {
     type: 'storage'; capacity: number;
+    /** 자원별 상한 (없으면 전체 용량까지) */
+    caps?: Partial<Record<ResourceId, number>>;
     /** 이 창고에 딸린 운반 일꾼 수 (임시 저장 건물에서 창고로 나른다) */
     haulers?: number;
     /** 운반 일꾼이 한 번에 나르는 양 */
@@ -38,12 +40,12 @@ export type BuildingRole =
 
 /**
  * 채집 거점: 배정된 일꾼이 채집 구역(workArea) 안의 자원 노드로 걸어가 캐서 돌아와 buffer에 쌓는다.
- * 채석장(바위)·벌목장(나무) 공통.
+ * 채석장(바위)·벌목장(나무)·흙채취장(흙) 공통.
  */
 export interface GatherRole {
   type: 'gather';
   /** 캐는 노드 종류 */
-  node: 'rock' | 'tree';
+  node: 'rock' | 'tree' | 'soil';
   output: ResourceId;
   /** 배정할 수 있는 최대 인원 */
   maxWorkers: number;
@@ -80,7 +82,8 @@ export type MatKey =
   | 'ridgePlaster' | 'flag' | 'pole'
   | 'floor' | 'floorFrame' | 'iron' | 'rawWood' | 'split' | 'rock' | 'signboard'
   | 'jangpan' | 'ondol' | 'hearth'
-  | 'wellDark' | 'wet';
+  | 'wellDark' | 'wet'
+  | 'hwangto' | 'mud' | 'mat';
 
 /**
  * 마루.
@@ -164,7 +167,11 @@ export type PropKind =
   | 'logCrib' | 'woodpile' | 'choppingBlock' | 'chest' | 'logPile'
   | 'rockPile' | 'workbench' | 'splitStone' | 'jige'
   | 'canopy' | 'flagPole' | 'paving'
-  | 'derrick' | 'stoneStack' | 'sleepers' | 'toolStone' | 'stretcher';
+  | 'derrick' | 'stoneStack' | 'sleepers' | 'toolStone' | 'stretcher'
+  // 창고 마당 더미 (재고에 따라 늘고 준다)
+  | 'strawStack' | 'clayMound' | 'tileStack' | 'sackPile'
+  // 흙채취장
+  | 'sieve' | 'mixPit' | 'shovels' | 'baskets';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.

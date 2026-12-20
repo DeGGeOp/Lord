@@ -2,74 +2,142 @@ import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { bufferOf } from '../data/buildings/types';
+import { ECONOMY } from '../data/economy';
+import type { ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
 import { doorPoint, type Stockpile } from './Stockpile';
 import { startAct, stepAct } from './Carry';
+import type { ConstructionSystem } from './ConstructionSystem';
+
+/** 운반 일 하나 (점수가 높은 것부터) */
+interface HaulTask { kind: 'construction' | 'buffer'; from: BuildingState; to: BuildingState; res: ResourceId; amt: number; score: number }
 
 /**
- * 운반: 창고에 딸린 운반 일꾼이 임시 저장 건물(채석장 헛간 등)에서 창고로 나른다.
- * idle → (가장 많이 쌓인 곳, 이미 가는 사람 몫은 뺀다) → toPickup → 싣기 → toStore → 창고에 넣기 → 반복
- * 나를 곳이 없으면 창고 앞에서 대기.
+ * 운반: 창고에 딸린 운반 일꾼(role 'haul', home = 창고).
+ * 할 일을 모두 모아 점수가 가장 높은 것을 한다 (data/economy haulPriority + 건물 우선순위 높음/보통/낮음 − 거리).
+ *  - construction: 자재가 모자란 건설 현장으로 창고 자재를 나른다 (창고 → 현장 자재 더미)
+ *  - input: 생산 건물 투입 (생산 건물이 생기면 — 지금은 없음)
+ *  - buffer: 생산 건물 임시 저장소를 창고로 비운다 (임시 저장 → 이 창고, 창고 자원별 상한까지)
+ * 일을 고르면 출발지 자원과 도착지 자리를 예약한다(Stockpile.resv). 내리면 풀린다.
  */
 export class HaulSystem implements System {
   readonly name = 'haul';
   /** 끄면 운반 일꾼이 나오지 않는다 (건물 갤러리에서 저장량 슬라이더를 그대로 보이게) */
   enabled = true;
+  /** 건설 현장 자재 내려놓는 자리 (main이 BuildCrewSystem으로 잇는다) */
+  sitePoint: (b: BuildingState) => [number, number] = (b) => doorPoint(b, 2.5);
+  /** 현장에 자재 넣기 (main이 BuildCrewSystem.deliverSite로 잇는다) */
+  deliverSite: (b: BuildingState, res: ResourceId, amt: number) => number = () => 0;
+  /** 자동 공급 중이면 현장 운반은 하지 않는다 */
+  autoSupply: () => boolean = () => false;
 
-  constructor(private state: GameState, private stock: Stockpile) {}
+  constructor(private state: GameState, private stock: Stockpile, private construction: ConstructionSystem) {}
 
   update(dt: number): void {
-    // 운반 일꾼은 LaborSystem이 가구 주민(성인) 중에서 배정한다 (role 'haul', home = 창고)
     const homes = new Map<number, { b: BuildingState; carry: number }>();
     for (const b of this.enabled ? this.stock.stores() : []) {
       const role = Registry.building(b.defId).role;
       if (role.type === 'storage' && role.haulers) homes.set(b.uid, { b, carry: role.haulCarry ?? 4 });
     }
-
-    // 이미 가지러 가는 양 (같은 곳에 몰리지 않게)
-    const claimed = new Map<number, number>();
-    for (const u of this.state.units) {
-      if (u.role === 'haul' && u.state === 'toPickup' && u.target !== undefined) {
-        const h = homes.get(u.home);
-        claimed.set(u.target, (claimed.get(u.target) ?? 0) + (h?.carry ?? 4));
-      }
-    }
+    this.stock.resv.prune(this.state.units);
+    this.returnSurplus();
     for (const u of this.state.units) {
       if (u.role !== 'haul') continue;
       const h = homes.get(u.home);
-      if (h) this.step(u, h.b, h.carry, dt, claimed);
+      if (h) this.step(u, h.b, h.carry, dt);
     }
   }
 
-  private step(u: UnitStateData, home: BuildingState, carry: number, dt: number, claimed: Map<number, number>) {
+  /** 완공된 현장에 남은 자재는 가장 가까운 창고로 돌려보낸다 (자리 없으면 기다림) */
+  private returnSurplus() {
+    for (const b of this.state.buildings) {
+      if (b.status !== 'complete' || !b.surplus) continue;
+      for (const [res, v] of Object.entries(b.surplus) as [ResourceId, number][]) {
+        if (!(v > 1e-9)) continue;
+        const s = this.stock.nearestSpace(b.x, b.z, res);
+        if (!s) continue;
+        b.surplus[res] = v - this.stock.deposit(s, res, v);
+      }
+      if (Object.values(b.surplus).every((v) => !(v! > 1e-9))) b.surplus = undefined;
+    }
+  }
+
+  private prio(b: BuildingState) { return ECONOMY.priorityBonus[b.priority ?? 'normal']; }
+
+  /** 이 사람이 할 수 있는 운반 일 중 가장 점수가 높은 것 */
+  private pickTask(u: UnitStateData, home: BuildingState, carry: number): HaulTask | null {
+    const P = ECONOMY.haulPriority, D = ECONOMY.haulDistCost;
+    let best: HaulTask | null = null;
+    const consider = (t: HaulTask) => { if (!best || t.score > best.score) best = t; };
+    // 1) 건설 현장
+    if (!this.autoSupply()) {
+      for (const b of this.state.buildings) {
+        if (b.status === 'complete') continue;
+        const miss = this.construction.missing(b);
+        for (const [res, m] of Object.entries(miss) as [ResourceId, number][]) {
+          const left = m - this.stock.resv.incoming(b.uid, res) - (b.surplus?.[res] ?? 0);
+          if (left < 0.5) continue;
+          const src = this.stock.nearestWith(b.x, b.z, res);
+          if (!src) continue;
+          const amt = Math.min(left, carry, ECONOMY.siteCarry, this.stock.available(src, res));
+          if (amt < 0.5) continue;
+          const dist = Math.hypot(u.x - src.x, u.z - src.z) + Math.hypot(src.x - b.x, src.z - b.z);
+          consider({ kind: 'construction', from: src, to: b, res, amt, score: P.construction + this.prio(b) + amt - dist * D });
+        }
+      }
+    }
+    // 3) 임시 저장 비우기 → 이 창고
+    for (const b of this.state.buildings) {
+      if (b.status !== 'complete') continue;
+      const buf = bufferOf(Registry.building(b.defId));
+      if (!buf) continue;
+      const left = this.stock.bufferAvailable(b, buf.resource);
+      if (left < 1) continue;
+      const amt = Math.min(left, carry, this.stock.space(home, buf.resource));
+      if (amt < 1) continue;
+      const dist = Math.hypot(u.x - b.x, u.z - b.z) + Math.hypot(b.x - home.x, b.z - home.z);
+      // 많이 쌓인 곳 우선 (가득 찬 곳은 일꾼이 멈춰 있다)
+      consider({ kind: 'buffer', from: b, to: home, res: buf.resource, amt, score: P.buffer + this.prio(b) + (left / buf.capacity) * 40 - dist * D });
+    }
+    return best;
+  }
+
+  private step(u: UnitStateData, home: BuildingState, carry: number, dt: number) {
+    const R = this.stock.resv;
     switch (u.state) {
       case 'idle':
       case 'wait': {
         if (u.carry) { u.state = 'toStore'; return; }
-        if (this.stock.space(home) <= 0) { this.idleAt(u, home, dt, 'storeFull'); return; }
-        const src = this.pickSource(u, claimed);
-        if (!src) { this.idleAt(u, home, dt, 'noWork'); return; }
+        const t = this.pickTask(u, home, carry);
+        if (!t) {
+          const full = this.state.buildings.some((b) => b.status === 'complete' && (b.buffer && Object.values(b.buffer).some((v) => (v ?? 0) >= 1))) && this.stock.space(home) < 1;
+          this.idleAt(u, home, dt, full ? 'storeFull' : 'noWork');
+          return;
+        }
+        R.take(u, t.from.uid, t.res, t.amt);
+        R.put(u, t.to.uid, t.res, t.amt);
         u.state = 'toPickup';
-        u.target = src.uid;
+        u.target = t.from.uid;
+        u.dest = t.to.uid;
+        u.haulKind = t.kind;
         u.waitReason = undefined;
-        claimed.set(src.uid, (claimed.get(src.uid) ?? 0) + carry);
         return;
       }
       case 'toPickup': {
         const src = u.target !== undefined ? this.state.building(u.target) : undefined;
-        const buf = src && bufferOf(Registry.building(src.defId));
-        if (!src || !buf) { u.state = 'idle'; u.target = undefined; return; }
+        const r = R.of(u);
+        if (!src || !r?.take) { this.drop(u); return; }
         const [tx, tz] = doorPoint(src, 2.3);
         if (!walk(u, tx + ((u.id % 3) - 1) * 0.5, tz, dt)) return;
-        const have = src.buffer?.[buf.resource] ?? 0;
-        const amt = Math.min(have, carry, this.stock.space(home));
+        const { res, amt } = r.take;
+        const got = u.haulKind === 'buffer' ? this.stock.takeBuffer(src, res, amt, u) : this.stock.takeFrom(src, res, amt, u);
         u.target = undefined;
-        if (amt <= 0) { u.state = 'idle'; return; }
-        src.buffer = { ...src.buffer, [buf.resource]: have - amt };
-        u.carry = { res: buf.resource, amt };
-        startAct(u, 'load', buf.resource, amt);
+        if (got <= 1e-6) { this.drop(u); return; }
+        R.put(u, u.dest!, res, got);
+        u.carry = { res, amt: got };
+        startAct(u, 'load', res, got);
         return;
       }
       case 'load': {
@@ -77,21 +145,34 @@ export class HaulSystem implements System {
         return;
       }
       case 'toStore': {
-        const [tx, tz] = doorPoint(home);
+        // 짐을 내릴 곳: 예약한 도착지 (현장이면 자재 더미, 창고면 문 앞)
+        let dst = u.dest !== undefined ? this.state.building(u.dest) : undefined;
+        if (!dst || (u.haulKind === 'construction' && dst.status === 'complete')) { u.dest = home.uid; u.haulKind = 'buffer'; dst = home; if (u.carry) R.put(u, home.uid, u.carry.res, u.carry.amt); }
+        const site = u.haulKind === 'construction';
+        const [tx, tz] = site ? this.sitePoint(dst) : doorPoint(dst);
         if (!walk(u, tx, tz, dt)) return;
-        if (u.carry && this.stock.space(home) > 0) { startAct(u, 'unload', u.carry.res, Math.min(u.carry.amt, this.stock.space(home))); return; }
-        u.state = u.carry ? 'wait' : 'idle';
-        if (u.carry) u.waitReason = 'storeFull';
+        if (!u.carry) { this.drop(u); return; }
+        if (site) { startAct(u, 'unload', u.carry.res, u.carry.amt); return; }
+        const sp = this.stock.space(dst, u.carry.res, u.id);
+        if (sp > 0) { startAct(u, 'unload', u.carry.res, Math.min(u.carry.amt, sp)); return; }
+        u.state = 'wait';
+        u.waitReason = 'storeFull';
         return;
       }
       case 'unload': {
         if (!stepAct(u, dt)) return;
-        if (u.carry) {
-          u.carry.amt -= this.stock.deposit(home, u.carry.res, u.carry.amt);
+        const dst = u.dest !== undefined ? this.state.building(u.dest) : undefined;
+        if (u.carry && dst) {
+          if (u.haulKind === 'construction') { this.deliverSite(dst, u.carry.res, u.carry.amt); u.carry.amt = 0; R.donePut(u); }
+          else u.carry.amt -= this.stock.deposit(dst, u.carry.res, u.carry.amt, u);
           if (u.carry.amt <= 1e-6) u.carry = undefined;
         }
-        u.state = u.carry ? 'wait' : 'idle';
-        if (u.carry) u.waitReason = 'storeFull';
+        if (!u.carry) { u.dest = undefined; u.haulKind = undefined; u.state = 'idle'; return; }
+        // 다 못 넣었으면 이 창고(또는 다른 창고)에 자리가 날 때까지
+        u.dest = home.uid; u.haulKind = 'buffer';
+        R.put(u, home.uid, u.carry.res, u.carry.amt);
+        u.state = 'wait';
+        u.waitReason = 'storeFull';
         return;
       }
       default:
@@ -99,26 +180,17 @@ export class HaulSystem implements System {
     }
   }
 
+  private drop(u: UnitStateData) {
+    this.stock.resv.release(u);
+    u.state = 'idle';
+    u.target = undefined;
+    if (!u.carry) { u.dest = undefined; u.haulKind = undefined; }
+  }
+
   private idleAt(u: UnitStateData, home: BuildingState, dt: number, why: 'noWork' | 'storeFull') {
     u.state = 'wait';
     u.waitReason = why;
     const [x, z] = doorPoint(home);
     walk(u, x + ((u.id % 3) - 1) * 0.8, z + 0.5, dt);
-  }
-
-  /** 남은 양(이미 가는 사람 몫 제외)이 가장 많은 임시 저장 건물 */
-  private pickSource(u: UnitStateData, claimed: Map<number, number>): BuildingState | null {
-    let best: BuildingState | null = null, bs = 0;
-    for (const b of this.state.buildings) {
-      if (b.status !== 'complete') continue;
-      const buf = bufferOf(Registry.building(b.defId));
-      if (!buf) continue;
-      const left = (b.buffer?.[buf.resource] ?? 0) - (claimed.get(b.uid) ?? 0);
-      if (left < 1) continue;
-      // 많이 쌓인 곳 우선, 비슷하면 가까운 곳
-      const score = left - Math.hypot(b.x - u.x, b.z - u.z) * 0.02;
-      if (score > bs) { bs = score; best = b; }
-    }
-    return best;
   }
 }

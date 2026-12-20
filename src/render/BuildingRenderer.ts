@@ -88,6 +88,11 @@ export class BuildingRenderer {
           this.labels.set(fk, `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
         } else this.labels.remove(fk);
       }
+      // 창고: 마당 더미는 자원별 저장량(자원별 상한 대비)을 따른다
+      const role = v.def.role;
+      if (role.type === 'storage' && b.status === 'complete') {
+        for (const r of RESOURCES) v.setStock(r.id, (b.store?.[r.id] ?? 0) / (role.caps?.[r.id] ?? role.capacity));
+      }
       v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
       v.frame(dt);
       // 자재 부족 표시

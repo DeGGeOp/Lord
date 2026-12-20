@@ -23,8 +23,11 @@ import { WATER, WELL } from '../data/water';
  *    예전 세이브는 물독 가득(water 없음 = 가득) · 첫 하루 물 부족 벌칙 없음(waterGrace = 지금 + WATER.graceDays).
  * 8: 물그릇이 나무 양동이 (vessel 'dongi' → 'bucket'), 우물 물 긷는 자리 하나 + 줄(u.water.q). 물통 양(L)은 그대로.
  *    집 평면(문·칸막이·마루)은 저장하지 않으므로 불러오면 새 평면으로 다시 만든다 (진행 단계는 그대로).
+ * 9: + 자원 정비: 건물 운반 우선순위(b.priority), 현장 남은 자재(b.surplus), 짐 도착지(u.dest·u.haulKind), 시작 자원 받음(startGiven),
+ *    흙채취장(b.dig: 칸별 남은 흙·파인 깊이). 자원 예약은 저장하지 않는다 — 불러오면 짐 진 사람의 도착지로 다시 만들고,
+ *    가지러 가던 사람은 다시 고른다. 장부는 불러온 총량을 새 기준으로. 예전 세이브: 창고가 있으면 시작 자원을 받은 것으로.
  */
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -51,6 +54,8 @@ export interface SaveData {
   time?: number;
   /** 이 시각 전엔 물 부족 벌칙 없음 (v7 전 세이브 = 불러온 뒤 하루) */
   waterGrace?: number;
+  /** 시작 자원을 받았는가 (v9 전: 없음 → 불러오는 쪽이 창고 유무로 정한다) */
+  startGiven?: boolean;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -81,6 +86,7 @@ export function serialize(state: GameState): SaveData {
     rules: copy(state.rules),
     time: state.time,
     waterGrace: state.waterGrace,
+    startGiven: state.startGiven,
   };
 }
 
@@ -127,6 +133,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     // 규칙이 없던 세이브 → 기본 (건설 노동 = 단계별 구분)
     rules: { buildLabor: buildRuleOf(r.rules?.buildLabor) },
     time: typeof r.time === 'number' ? r.time : DAY.start,
+    startGiven: typeof r.startGiven === 'boolean' ? r.startGiven : undefined,
     waterGrace: (r.version ?? 1) < 7 ? (typeof r.time === 'number' ? r.time : DAY.start) + WATER.graceDays : (typeof r.waterGrace === 'number' ? r.waterGrace : 0),
   };
 }

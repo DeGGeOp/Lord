@@ -195,9 +195,17 @@ export class ConstructionSystem implements System {
     return b;
   }
 
+  building(uid: number) { return this.state.building(uid); }
+
+  /** 철거로 사라진 자원 (main이 장부에 잇는다) */
+  onLost: (res: ResourceId, amt: number, uid: number) => void = () => {};
+
   remove(uid: number) {
     const i = this.state.buildings.findIndex((b) => b.uid === uid);
     if (i >= 0) {
+      // 철거: 쌓여 있던 자원은 사라진다 (장부 −)
+      const b = this.state.buildings[i];
+      for (const bag of [b.store, b.buffer, b.surplus]) for (const [r, v] of Object.entries(bag ?? {})) if ((v ?? 0) > 0) this.onLost(r as ResourceId, v!, uid);
       this.state.buildings.splice(i, 1);
       this.bus.emit('building:removed', { uid });
     }

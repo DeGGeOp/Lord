@@ -18,7 +18,17 @@ export class WorldLabels {
     this.root = document.createElement('div');
     this.root.className = 'world-labels';
     parent.appendChild(this.root);
+    // 누를 수 있는 라벨 (data-open = 건물 uid → 패널)
+    this.root.addEventListener('pointerdown', (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-open]');
+      if (!t) return;
+      e.preventDefault(); e.stopPropagation();
+      this.onOpen(Number(t.dataset.open));
+    });
   }
+
+  /** data-open 라벨을 눌렀을 때 */
+  onOpen: (uid: number) => void = () => {};
 
   /** 계속 떠 있는 라벨 (같은 key면 내용만 갱신) */
   set(key: string, html: string, cls: string, pos: () => THREE.Vector3) {

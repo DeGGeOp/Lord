@@ -10,7 +10,7 @@ import type { Sex } from './appearance/types';
  *      아이 노동 금지         → { key: 'labor.*.child.*', op: 'mul', value: 0 }
  *      여자도 벌목·채석        → { key: 'labor.heavy.adult.f', op: 'add', value: 1 }
  */
-export type LaborKind = 'heavy' | 'farming' | 'light_craft' | 'build_heavy' | 'build_light' | 'haul' | 'fetch_water';
+export type LaborKind = 'heavy' | 'farming' | 'light_craft' | 'build_heavy' | 'build_light' | 'haul' | 'fetch_water' | 'dig';
 export type AgeGroup = 'child' | 'adult';
 
 /** 자격 조건 한 줄: 빈 칸은 '아무나' */
@@ -35,6 +35,8 @@ export const LABOR = {
     light_craft: { name: '가벼운 수공',   icon: '工', who: [{}], short: '일손이 부족합니다' },
     build_heavy: { name: '무거운 건설',   icon: '木', who: [{ age: 'adult', sex: 'm' }], short: '이 단계를 할 성인 남자가 없습니다' },
     build_light: { name: '가벼운 건설',   icon: '土', who: [{ age: 'adult' }], short: '이 단계를 할 성인이 없습니다' },
+    // 흙 파기: 성인 남녀 (힘쓰는 일보다 가볍다 — 남자는 바지게, 여자는 삼태기)
+    dig:         { name: '흙 파기',     icon: '掘', who: [{ age: 'adult' }], short: '흙을 팔 성인이 없습니다' },
     haul:        { name: '나르기',      icon: '運', who: [{ age: 'adult' }], short: '일할 수 있는 성인이 부족합니다' },
     // 물 긷기: who 순서가 곧 우선순위 (성인 여자 → 아이 → 성인 남자). 일하러 배정된 사람은 쉬는 동안만 (systems/WaterSystem)
     fetch_water: { name: '물 긷기',     icon: '水', who: [{ age: 'adult', sex: 'f' }, { age: 'child' }, { age: 'adult', sex: 'm' }], short: '물 길을 사람이 없습니다' },
@@ -47,6 +49,8 @@ export const LABOR = {
   shortHousehold: '가구마다 내보낼 수 있는 일손을 다 내보냈습니다',
   /** 자동 배정·해제를 확인하는 간격 (초) */
   assignInterval: 0.5,
+  /** 일터(건물·부지 가운데)에서 이 거리 안에 들면 '도착' (머리 아이콘이 다 찬다) */
+  arriveDist: 14,
 
   /** 건설 현장 */
   build: {

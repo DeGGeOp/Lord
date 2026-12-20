@@ -21,7 +21,7 @@ export const HEAD_LAYOUTS: CarryLayout[] = [
     jitter: { scale: 0.12, rot: 3.14 },
   },
   {
-    resource: 'clay', container: 'hamji', pattern: 'mound', capacity: 3,
+    resource: 'clay', container: 'samtaegi', pattern: 'mound', capacity: 3,
     slots: [0, 1, 2].map(() => ({ piece: 'clayLump' as const, pos: [0, 0.1, 0] as [number, number, number] })),
     bounds: HEAD_BOUNDS,
   },

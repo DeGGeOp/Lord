@@ -83,6 +83,18 @@ function bajige() {
 
 /** 함지: 넓고 얕은 나무 그릇 (두께 있음). 원점 = 바닥 */
 const hamji = () => lathe([[0, 0], [0.15, 0], [0.22, 0.04], [0.25, 0.1], [0.235, 0.105], [0.205, 0.055], [0.14, 0.014], [0, 0.014]], 18, 1);
+/** 삼태기: 싸리로 엮은 키 모양 — 한쪽(앞, +x)이 트이고 뒤가 높다. 원점 = 바닥 */
+function samtaegi() {
+  const g = lathe([[0, 0], [0.16, 0], [0.22, 0.06], [0.24, 0.14]], 14, 1).scale(1, 1, 0.85);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    // 앞쪽으로 갈수록 테두리가 낮아진다 (흙을 쏟는 입)
+    p.setY(i, y * Math.min(1.2, Math.max(0.12, 0.7 - x * 3.2)));
+  }
+  g.computeVertexNormals();
+  return g;
+}
 /** 광주리: 깊은 바구니 */
 const gwangju = () => lathe([[0, 0], [0.13, 0], [0.2, 0.07], [0.23, 0.16]], 16, 1);
 /** 똬리: 짚 고리 */
@@ -107,7 +119,7 @@ export function P() {
   if (cache) return cache;
   cache = {
     jigeFrame: jigeFrame(), deungtae: deungtae(), milppi: milppi(), stick: stick(),
-    bajige: bajige(), hamji: hamji(), gwangju: gwangju(), ttwari: ttwari(),
+    bajige: bajige(), hamji: hamji(), gwangju: gwangju(), ttwari: ttwari(), samtaegi: samtaegi(),
     log: new THREE.CylinderGeometry(0.055, 0.058, 0.74, 8).rotateZ(Math.PI / 2),
     stoneL: new THREE.DodecahedronGeometry(0.1, 0).scale(1.25, 0.8, 1),
     stoneM: new THREE.IcosahedronGeometry(0.075, 0).scale(1.1, 0.85, 1),
@@ -157,7 +169,7 @@ export function slotBox(s: { piece: PieceKind; pos: V3; rot?: V3; scale?: number
 /** 조각 색 */
 export const PIECE_COLOR: Record<string, number> = {
   jigeFrame: 0x8a6a46, deungtae: 0xc2a465, milppi: 0xb09a6e, stick: 0x7d5f3f,
-  bajige: 0xb59660, hamji: 0x8d6a45, gwangju: 0xb39a6b, ttwari: 0xc2a465,
+  bajige: 0xb59660, hamji: 0x8d6a45, samtaegi: 0xa88b58, gwangju: 0xb39a6b, ttwari: 0xc2a465,
   log: 0x9a7650, stoneL: 0xa3a197, stoneM: 0x9c9a90, stoneS: 0xaaa89e,
   sheaf: 0xd0b36d, clayLump: 0x9b7552, clayMound: 0x9b7552, tileRow: 0x6c6f75,
   strawPad: 0xc9b07a, sack: 0xc8b27c, rope: 0xa89466,

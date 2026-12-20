@@ -60,6 +60,9 @@ export class LaborSystem implements System {
 
   constructor(private state: GameState, private faction: FactionController, private construction: ConstructionSystem) {}
 
+  /** 패널(머리 아이콘)이 가구 이름을 찾을 때 */
+  get gameState() { return this.state; }
+
   // ── 자격 ─────────────────────────────
 
   ageGroup(u: UnitStateData): AgeGroup { return isChild(u) ? 'child' : 'adult'; }
@@ -237,6 +240,7 @@ export class LaborSystem implements System {
   }
 
   private assign(u: UnitStateData, job: Job) {
+    u.atWork = false;
     u.role = job.role as UnitRole;
     u.home = job.id;
     u.state = 'idle';
@@ -248,8 +252,14 @@ export class LaborSystem implements System {
     this.clearWork(u);
   }
 
+  /** 짐을 진 채 일에서 풀릴 때 (main이 Stockpile.returnCarry로 잇는다 — 짐을 버리지 않는다) */
+  onDropCarry: (u: UnitStateData) => void = () => {};
+
   private clearWork(u: UnitStateData) {
+    if (u.carry) this.onDropCarry(u);
     u.carry = undefined;
+    u.dest = undefined;
+    u.haulKind = undefined;
     u.act = undefined;
     u.task = undefined;
     u.action = undefined;
@@ -281,6 +291,40 @@ export class LaborSystem implements System {
     if ((this.acc += dt) < LABOR.assignInterval) return;
     this.acc = 0;
     this.reconcile();
+    this.markArrivals();
+  }
+
+  /** 일터에 닿은 일꾼 표시 (머리 아이콘: 걸어오는 중 → 채움). 일터 = 건물·부지 가운데에서 LABOR.arriveDist 안 */
+  private markArrivals() {
+    const at = new Map<string, Job>();
+    for (const u of this.state.units) {
+      if (u.atWork || !isWorker(u)) continue;
+      const k = this.keyOf(u)!;
+      let j = at.get(k);
+      if (!j) { j = u.role === 'farm' ? this.plots().map((p) => this.jobForPlot(p)).find((q) => q?.key === k) : this.jobForUid(u.home); if (j) at.set(k, j); }
+      if (!j) continue;
+      if (Math.hypot(u.x - j.x, u.z - j.z) < LABOR.arriveDist || u.carry || u.state === 'work') u.atWork = true;
+    }
+  }
+
+  /** 머리 아이콘·패널: 일꾼과 걸어오는 중 여부 (닿은 사람 먼저) */
+  slots(job: Job): { u: UnitStateData; arriving: boolean }[] {
+    return this.workersOf(job).map((u) => ({ u, arriving: !u.atWork })).sort((a, b) => Number(a.arriving) - Number(b.arriving) || a.u.id - b.u.id);
+  }
+
+  /** 원하는 인원을 n으로 (머리 아이콘 클릭·Shift) */
+  setWant(job: Job, n: number) {
+    this.setWantRaw(job, n);
+    this.reconcile();
+  }
+
+  /** 지금 더 채울 수 있는 사람이 있는가 (없으면 까닭) */
+  canAdd(job: Job): string | null {
+    const free = this.state.units.filter((u) => this.isFree(u) && this.canAny(u, job.kinds));
+    if (!free.length) return LABOR.kinds[job.kinds[0]].short;
+    const load = this.loads();
+    if (free.every((u) => !this.underCap(u, load))) return LABOR.shortHousehold;
+    return null;
   }
 
   /** 자격·인원 맞추기 → 모자란 자리 채우기 */

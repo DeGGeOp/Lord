@@ -150,6 +150,14 @@ export class Occupancy {
     return polysOverlap(p, s.pts, pb, s.box);
   }
 
+  /** 점 둘레 정사각형(반변 r)이 이 종류들과 겹치는가 (skip: 무시할 모양) — 흙채취 제외 칸 */
+  blockedNear(x: number, z: number, r: number, kinds: readonly ShapeKind[], skip: (s: IndexedShape) => boolean = () => false): boolean {
+    const p: P2[] = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
+    const pb = bboxOf(p);
+    for (const s of this.index.query(pb, kinds)) if (!skip(s) && this.hit(s, p, pb)) return true;
+    return false;
+  }
+
   /** 다각형이 이 종류들과 겹치면 그 모양 (ignore: 무시할 주인 건물 uid) */
   firstHit(p: readonly P2[], kinds: readonly ShapeKind[], ignoreUid = -1): IndexedShape | null {
     const pb = bboxOf(p);

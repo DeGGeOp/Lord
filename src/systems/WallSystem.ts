@@ -354,7 +354,7 @@ export class WallSystem implements System {
           if (budget <= 0) break;
           const want = Math.min(budget, v - (g.delivered[res] ?? 0));
           if (want <= 1e-6) continue;
-          const got = this.crew.autoSupply ? want : this.stock.withdraw(res, want);
+          const got = this.crew.autoSupply ? want : this.stock.withdraw(res, want, -1, '담장 공사');
           if (got > 0) g.delivered[res] = (g.delivered[res] ?? 0) + got;
           budget -= got;
         }

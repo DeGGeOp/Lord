@@ -14,17 +14,19 @@ import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS: Record<BuildingState['status'], string> = { building: '건설 중', stalled: '자재 부족', complete: '완공' };
-const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목' };
+const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기' };
 const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   none: '<span class="muted">일꾼을 배정하세요</span>',
   working: `${work} 중`,
   hauling: '운반 중',
   full: '<b class="bp-full">대기: 가득 참</b>',
+  storeFull: '<b class="bp-full">대기: 창고 가득 참</b>',
   noNode: '<b class="bp-full">대기: 나무 없음</b>',
   noPit: '<b class="bp-full">대기: 구덩이 없음</b>',
   pitBuild: '구덩이 공사 중',
   pitWood: '<b class="bp-full">대기: 계단 목재 부족</b>',
   depleted: '<b class="bp-full">대기: 구덩이 고갈</b>',
+  noSoil: '<b class="bp-full">대기: 채취 구역의 흙이 다했음</b>',
 }[s]);
 
 /** 건물을 클릭하면 뜨는 정보 패널 */
@@ -53,6 +55,9 @@ export class BuildingPanel {
       const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'area') this.onEditArea(this.uid);
       if (act === 'pit') this.onPlacePit(this.uid);
+      const pr = (e.target as HTMLElement).closest<HTMLElement>('[data-prio]')?.dataset.prio;
+      const pb = this.uid >= 0 ? this.construction.building(this.uid) : undefined;
+      if (pr && pb) { pb.priority = pr === 'normal' ? undefined : pr as 'high' | 'low'; this.acc = 1; }
     });
     root.appendChild(this.el);
   }
@@ -80,6 +85,18 @@ export class BuildingPanel {
         <div class="bp-row"><span></span><span><button class="btn" data-act="area">벌목 구역 설정</button></span></div>`;
   }
 
+  private soilRows(b: BuildingState, g: NonNullable<ReturnType<typeof gatherOf>>, st: GatherStatus) {
+    const wa = b.workArea ?? { center: [b.x, b.z], radius: g.workArea?.defaultRadius ?? 16 };
+    const far = Math.hypot(wa.center[0] - b.x, wa.center[1] - b.z) - wa.radius > FOREST.area.farDist;
+    const s = this.gather.soilInfo(b, g);
+    return `
+        <div class="bp-row"><span>구역</span><span>반경 ${Math.round(wa.radius)}m · 팔 수 있는 칸 ${s.cells}${s.bad ? ` · 제외 ${s.bad}` : ''}</span></div>
+        <div class="bp-row"><span>남은 흙</span><span>${Math.floor(s.left)} · 판 칸 ${s.dug}</span></div>
+        ${far ? '<div class="bp-sub bp-full">구역이 흙채취장에서 멀어서 운반 시간이 깁니다.</div>' : ''}
+        ${st === 'noSoil' || !s.cells ? '<div class="bp-sub bp-full">채취 구역의 흙이 다했음 — 구역을 옮기거나 넓히세요.</div>' : ''}
+        <div class="bp-row"><span></span><span><button class="btn" data-act="area">채취 구역 설정</button></span></div>`;
+  }
+
   private pitRows(b: BuildingState, st: GatherStatus) {
     const p = this.pits?.of(b);
     if (!p) return `
@@ -100,6 +117,13 @@ export class BuildingPanel {
 
   /** 길 연결 (main이 RoadLink로 채운다): 연결 여부·효율 배율 */
   roadInfo: (b: BuildingState) => { connected: boolean; efficiency: number; required: boolean } = () => ({ connected: true, efficiency: 1, required: false });
+
+  /** 운반 우선순위 (높음/보통/낮음) — 건설 현장·생산 건물 */
+  private prioRow(b: BuildingState) {
+    const p = b.priority ?? 'normal';
+    const btn = (id: string, t: string) => `<button class="btn${p === id ? ' on' : ''}" data-prio="${id}">${t}</button>`;
+    return `<div class="bp-row"><span>운반 우선순위</span><span class="seg">${btn('high', '높음')}${btn('normal', '보통')}${btn('low', '낮음')}</span></div>`;
+  }
 
   private roadRow(b: BuildingState) {
     const r = this.roadInfo(b);
@@ -141,19 +165,21 @@ export class BuildingPanel {
       const amt = b.buffer?.[buf.resource] ?? 0;
       const full = amt >= buf.capacity - 1e-6;
       const haulers = this.stock.stores().reduce((a, s) => a + this.labor.countAt('haul', s.uid), 0);
+      const storeFull = full && !this.stock.anySpace(buf.resource) && this.stock.stores().length > 0;
       bufHtml = `
-        <div class="bp-row"><span>임시 저장 (${resName[buf.resource]})</span><span>${Math.floor(amt)} / ${buf.capacity}${full ? ' · <b class="bp-full">저장 공간 가득 참</b>' : ''}</span></div>
+        <div class="bp-row"><span>임시 저장 (${resName[buf.resource]})</span><span>${Math.floor(amt)} / ${buf.capacity}${full ? ` · <b class="bp-full">${storeFull ? '창고 가득 참' : '저장 공간 가득 참'}</b>` : ''}</span></div>
         <div class="bar buf"><i style="width:${(amt / buf.capacity) * 100}%"></i></div>`;
       if (g) {
         const st = this.gather.statusOf(b.uid);
         const job = this.labor.jobForBuilding(b);
         bufHtml += `
         ${job ? laborHtml(this.labor, job, this.pick.picking, `${WORK_NAME[g.output] ?? '채집'} 인원`) : ''}
-        ${g.node === 'tree' ? this.lumberRows(b, g, st) : this.pitRows(b, st)}
+        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : this.pitRows(b, st)}
         <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, WORK_NAME[g.output] ?? '채집')}</span></div>`;
       }
       bufHtml += `
         <div class="bp-row"><span>운반</span><span class="${haulers ? '' : 'muted'}">${haulers ? `창고 운반 일꾼 ${haulers}명이 창고로 나름` : '창고가 없어 나를 수 없음'}</span></div>
+        ${this.prioRow(b)}
         <div class="bp-sub">창고와 달리 이 건물 일꾼이 캔 ${resName[buf.resource]}만 잠깐 쌓아 둔다. 가득 차면 일꾼이 멈추고, 창고로 나르면 다시 나간다.</div>`;
     }
     if (def.role.type === 'well' && b.status === 'complete' && this.wellInfo) {
@@ -169,7 +195,7 @@ export class BuildingPanel {
       bufHtml = `
         <div class="bp-row"><span>저장</span><span>${Math.floor(used)} / ${def.role.capacity}</span></div>
         <div class="bar buf"><i style="width:${(used / def.role.capacity) * 100}%"></i></div>
-        <div class="mats">${items.map(([k, v]) => `<span class="mat ok">${resName[k as ResourceId]} <b>${Math.floor(v!)}</b></span>`).join('') || '<span class="muted">비어 있음</span>'}</div>
+        <div class="mats">${items.map(([k, v]) => { const cap = this.stock.capOf(b, k as ResourceId); return `<span class="mat ${v! >= cap - 1e-6 ? '' : 'ok'}">${resName[k as ResourceId]} <b>${Math.floor(v!)}</b>/${cap}</span>`; }).join('') || '<span class="muted">비어 있음</span>'}</div>
         ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '운반 일꾼') : ''; })()}`;
     }
     const html = `
@@ -187,6 +213,7 @@ export class BuildingPanel {
         <div class="bp-row"><span>필요 자재</span></div>
         <div class="mats">${mats}</div>
         <div class="bp-row"><span>노동</span><span>${b.stageWork.toFixed(1)} / ${stage.work}</span></div>
+        ${this.prioRow(b)}
         ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '현장 인원') : ''; })()}` : `<div class="bp-sub">공사가 끝나 가동 중이다.</div>`}
       ${b.status === 'complete' ? bufHtml : ''}
     `;

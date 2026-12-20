@@ -1,5 +1,6 @@
 import { LABOR } from '../data/labor';
 import type { Job, LaborSystem } from '../systems/Labor';
+import { slotsClick, slotsHtml } from './WorkerSlots';
 
 /** 목록에 보여 줄 후보 수 */
 const MAX_LIST = 14;
@@ -13,22 +14,34 @@ export function laborHtml(labor: LaborSystem, job: Job, picking: boolean, title:
   const ws = labor.workersOf(job);
   const n = ws.length;
   const kinds = job.kinds.map((k) => LABOR.kinds[k].name).join('·');
-  let html = `
+  let html: string;
+  if (job.role === 'build') {
+    html = `
     <div class="bp-row"><span>${title}</span><span class="seg">
       <button class="btn" data-ljob="-1" ${job.want <= 0 ? 'disabled' : ''}>−</button><b>${n}${job.want !== n ? ` (목표 ${job.want})` : ''} / ${job.max}명</b><button class="btn ${picking ? 'on' : ''}" data-lpick="1" ${n >= job.max ? 'disabled' : ''}>+</button></span></div>`;
-  if (job.role === 'build') {
     const work = ws.filter((u) => u.task === 'work').length;
     html += `<div class="bp-row"><span>투입 인원</span><span>작업 ${work}명 · 운반 ${n - work}명</span></div>`;
     const b = labor.stageKindOf_(job);
     if (b) html += `<div class="bp-sub">이 단계: ${LABOR.kinds[b].name} — 자격이 안 되는 사람은 자재를 나른다</div>`;
   } else {
-    html += `<div class="bp-sub muted">${kinds} · 자격 있는 사람만 배정된다</div>`;
+    // 백성 머리 아이콘 (ui/WorkerSlots) — 사람을 직접 고르는 목록은 작은 버튼으로
+    html = `
+    <div class="bp-row"><span>${title}</span><span><button class="btn small ${picking ? 'on' : ''}" data-lpick="1" ${n >= job.max ? 'disabled' : ''} title="배정할 사람을 직접 고른다">사람 고르기</button></span></div>
+    ${slotsHtml(labor, labor.gameState, job)}
+    <div class="bp-sub muted">${kinds} · 자격 있는 사람만 배정된다</div>`;
+    return html + pickList(labor, job, picking, n);
   }
   const why = labor.shortReason(job);
   if (why) html += `<div class="bp-sub bp-full">${why}</div>`;
   const stageWhy = job.role === 'build' ? labor.stageShortOf(job) : null;
   if (stageWhy) html += `<div class="bp-sub bp-full">${stageWhy} — 이 단계 일이 멈춤</div>`;
-  if (picking) {
+  return html + pickList(labor, job, picking, n);
+}
+
+function pickList(labor: LaborSystem, job: Job, picking: boolean, n: number): string {
+  if (!picking) return '';
+  let html = '';
+  {
     const cs = labor.candidates(job);
     const rows = cs.slice(0, MAX_LIST).map((c) => {
       const u = c.u;
@@ -49,6 +62,7 @@ export function laborHtml(labor: LaborSystem, job: Job, picking: boolean, title:
  * picking 상태는 패널이 들고 있다 (state.picking).
  */
 export function laborClick(e: Event, labor: LaborSystem, job: Job | undefined, st: { picking: boolean }): boolean {
+  if (slotsClick(e as PointerEvent, labor, job)) { st.picking = false; return true; }
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-ljob],[data-lpick],[data-lperson]');
   if (!t || !job || (t as HTMLButtonElement).disabled) return false;
   e.preventDefault();

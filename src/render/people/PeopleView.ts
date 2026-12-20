@@ -24,6 +24,7 @@ import { PeopleRenderer, pickColors, type PersonColors, type PersonView } from '
 import { copyPose, createPose, lerpPose, type Pose } from './Pose';
 import { REST } from '../../data/restSpots';
 import { FOREST } from '../../data/forestry';
+import { CLAY } from '../../data/clayPit';
 import { PIT } from '../../data/quarryPit';
 import { gatherOf } from '../../data/buildings/types';
 
@@ -31,7 +32,7 @@ import { gatherOf } from '../../data/buildings/types';
 export type Motion = string;
 export const MOTIONS: [Motion, string][] = [
   ['idle', '대기'], ['walk', '걷기'], ['run', '뛰기'],
-  ['hammer', '망치질'], ['hoe', '괭이질'], ['axe', '도끼질'], ['pick', '돌 캐기'],
+  ['hammer', '망치질'], ['hoe', '괭이질'], ['axe', '도끼질'], ['pick', '돌 캐기'], ['shovel', '삽질'],
   ...BUILD_CLIP_LIST.map(([id, name]) => [id, `건설: ${name}`] as [Motion, string]),
   ['carry', '나르기 (남 지게 · 여 머리)'], ['carryJige', '나르기 (지게)'], ['carryHead', '나르기 (머리)'], ['carryArms', '나르기 (안기)'],
   ['loadCycle', '싣기 (반복)'], ['unloadCycle', '내리기 (반복)'],
@@ -259,8 +260,8 @@ export class PeopleView {
       // 채집 일꾼: 도끼(벌목장)·곡괭이(채석장) — 손에 들었거나 허리 뒤에 멨다
       const hb = u.role === 'gather' ? this.state.building(u.home) : undefined;
       const gk = hb ? gatherOf(Registry.building(hb.defId))?.node : undefined;
-      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : undefined;
-      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : undefined;
+      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : gk === 'soil' ? 'shovel' : undefined;
+      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : undefined;
       let gDraw = false;
       if (gk && u.state === 'work' && u.action) {
         if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
@@ -277,6 +278,20 @@ export class PeopleView {
         const cyc = 1.7, k = Math.floor(v.wT / cyc);
         work = 'fidget';
         fid = { posture: 'squat', piece: k % 3 === 2 ? 'look' : 'fiddle', pt: v.wT - k * cyc, pdur: cyc, time: this.t + v.seed * 0.001, seed: v.seed, pseed: (v.seed * 31 + k * 7) | 0, far: dist > WORK_LOD.farDist, mallet: false };
+      } else if (gAct === 'shovel') {
+        // 삽질: 밟아 박고 → 떠서 → 옆으로 던진다. 던질 때 흙이 튄다
+        const r = swingRhythm(Math.max(0, v.wT), v.seed * 5 + (u.target ?? 0) * 3, CLAY.scoop);
+        work = 'shovel';
+        clipT = r.clipT;
+        const hk = `${u.action}|${u.target}|${u.dur}`;
+        if (hk !== v.gKey) { v.gKey = hk; v.gHits = r.hits; }
+        if (r.hits > v.gHits) {
+          v.gHits = r.hits;
+          if (dist < DUST.farDist) {
+            const side = v.heading + Math.PI / 2;
+            this.renderer.dust.burst(v.x + Math.sin(side) * 0.7, v.y + 0.5, v.z + Math.cos(side) * 0.7, 'clay', 1.3);
+          }
+        }
       } else if (gAct === 'fell' || gAct === 'cut' || gAct === 'mine' || gAct === 'dig') {
         const tree = gk === 'tree';
         const cfg = tree ? FOREST.chop : PIT.pick;

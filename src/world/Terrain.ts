@@ -20,6 +20,10 @@ export class Terrain {
   readonly cell: number;
   readonly res: number; // 한 변 정점 수
   readonly heights: Float32Array;
+  /** 흙채취로 파낸 깊이 (정점마다, m) — heights에 이미 반영됨. 되돌릴 때 쓴다 */
+  readonly dug: Float32Array;
+  /** 드러난 흙 (정점마다 0~1) — 지형 색이 풀빛에서 흙빛으로 */
+  readonly soil: Float32Array;
   readonly seed: number;
   private noise: Noise2D;
   private riverPhase: number;
@@ -32,6 +36,8 @@ export class Terrain {
     this.noise = new Noise2D(opts.seed);
     this.riverPhase = (opts.seed % 1000) / 1000 * Math.PI * 2;
     this.heights = new Float32Array(this.res * this.res);
+    this.dug = new Float32Array(this.res * this.res);
+    this.soil = new Float32Array(this.res * this.res);
     this.generate();
   }
 
@@ -89,6 +95,35 @@ export class Terrain {
         this.heights[j * res + i] = this.rawHeight(i * cell - half, j * cell - half);
       }
     }
+  }
+
+  /** 정점 번호 ↔ 좌표 */
+  vertexOf(x: number, z: number): number {
+    const i = clamp(Math.round((x + this.half) / this.cell), 0, this.res - 1);
+    const j = clamp(Math.round((z + this.half) / this.cell), 0, this.res - 1);
+    return j * this.res + i;
+  }
+  vertexPos(k: number): [number, number] {
+    return [(k % this.res) * this.cell - this.half, Math.floor(k / this.res) * this.cell - this.half];
+  }
+
+  /** 파낸 깊이를 정한다 (이전 깊이와의 차이만큼 높이를 옮긴다) */
+  setDug(k: number, depth: number) {
+    this.heights[k] += this.dug[k] - depth;
+    this.dug[k] = depth;
+  }
+
+  /** 판 자리를 모두 메운다 (새 장면·불러오기 전) — 바뀐 범위 [x0, z0, x1, z1] 또는 null */
+  clearDug(): [number, number, number, number] | null {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = 0; k < this.dug.length; k++) {
+      if (!this.dug[k] && !this.soil[k]) continue;
+      this.setDug(k, 0);
+      this.soil[k] = 0;
+      const [x, z] = this.vertexPos(k);
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+    }
+    return x0 <= x1 ? [x0, z0, x1, z1] : null;
   }
 
   /** 격자 정점 높이 */

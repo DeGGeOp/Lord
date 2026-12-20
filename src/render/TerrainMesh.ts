@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Noise2D, clamp, smoothstep } from '../core/rng';
 import { Terrain } from '../world/Terrain';
 import { PALETTE } from './palette';
+import { CLAY } from '../data/clayPit';
 
 /**
  * 저폴리 지형 메시. 비색인(non-indexed) 지오메트리 + 면 단위 색으로
@@ -46,7 +47,8 @@ function fillTerrain(terrain: Terrain, pos: Float32Array, col: Float32Array, i0:
   const tmp = new THREE.Color();
   let p = 0;
 
-  const faceColor = (cx: number, cz: number, h: number, slope: number) => {
+  const soilC = new THREE.Color(CLAY.soilColor);
+  const faceColor = (cx: number, cz: number, h: number, slope: number, soil: number) => {
     const n = tint.fbm(cx * 0.03, cz * 0.03, 2);
     if (h < 0.2) {
       c.copy(PALETTE.riverBed).lerp(PALETTE.sand, smoothstep(-1.5, 0.2, h));
@@ -63,6 +65,8 @@ function fillTerrain(terrain: Terrain, pos: Float32Array, col: Float32Array, i0:
       // 높은 봉우리 → 옅은 먹빛(여백)
       c.lerp(PALETTE.peak, smoothstep(45, 80, h + n * 8));
     }
+    // 흙채취로 드러난 흙
+    if (soil > 0) c.lerp(soilC, Math.min(1, soil) * (0.85 + n * 0.15));
     // 미세한 붓 얼룩
     const jitter = 1 + n * 0.06;
     c.r *= jitter; c.g *= jitter; c.b *= jitter;
@@ -72,6 +76,7 @@ function fillTerrain(terrain: Terrain, pos: Float32Array, col: Float32Array, i0:
     ax: number, ay: number, az: number,
     bx: number, by: number, bz: number,
     cx_: number, cy: number, cz_: number,
+    soil = 0,
   ) => {
     const mx = (ax + bx + cx_) / 3, mz = (az + bz + cz_) / 3;
     const my = (ay + by + cy) / 3;
@@ -82,7 +87,7 @@ function fillTerrain(terrain: Terrain, pos: Float32Array, col: Float32Array, i0:
     const len = Math.hypot(nx, ny, nz) || 1;
     const cos = Math.abs(ny) / len;
     const slope = Math.sqrt(Math.max(0, 1 - cos * cos)) / Math.max(cos, 1e-3);
-    faceColor(mx, mz, my, slope);
+    faceColor(mx, mz, my, slope, soil);
     for (const [x, y, z] of [[ax, ay, az], [bx, by, bz], [cx_, cy, cz_]]) {
       pos[p] = x; pos[p + 1] = y; pos[p + 2] = z;
       col[p] = c.r; col[p + 1] = c.g; col[p + 2] = c.b;
@@ -98,8 +103,10 @@ function fillTerrain(terrain: Terrain, pos: Float32Array, col: Float32Array, i0:
       const h00 = terrain.vertexHeight(i, j), h10 = terrain.vertexHeight(i + 1, j);
       const h01 = terrain.vertexHeight(i, j + 1), h11 = terrain.vertexHeight(i + 1, j + 1);
       // 반시계(위에서 볼 때) 감기 → 법선이 +Y
-      pushTri(x0, h00, z0, x1, h11, z1, x1, h10, z0);
-      pushTri(x0, h00, z0, x0, h01, z1, x1, h11, z1);
+      const S = terrain.soil, k = j * res + i;
+      const s00 = S[k], s10 = S[k + 1], s01 = S[k + res], s11 = S[k + res + 1];
+      pushTri(x0, h00, z0, x1, h11, z1, x1, h10, z0, (s00 + s11 + s10) / 3);
+      pushTri(x0, h00, z0, x0, h01, z1, x1, h11, z1, (s00 + s01 + s11) / 3);
     }
   }
 }

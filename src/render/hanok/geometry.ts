@@ -63,6 +63,8 @@ export function primitives(): Record<string, THREE.BufferGeometry> {
     plinth: plinthStone(),
     sukiwa: halfPrism(),
     cone: finalize(new THREE.ConeGeometry(0.5, 1, 7)),
+    // 둥근 봉우리 (흙 더미·낟가리): 바닥 y=0, 높이 0.5, 지름 1
+    dome: finalize(new THREE.SphereGeometry(0.5, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2)),
   };
   return prims;
 }

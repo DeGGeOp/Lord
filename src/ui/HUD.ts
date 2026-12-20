@@ -1,10 +1,16 @@
-/** 상단 HUD. 1단계에서는 자리만 잡아 두고, 자원·시간 시스템이 붙으면 값이 채워진다. */
-export interface HudResource { id: string; name: string; }
+/** 상단 HUD: 자원(아이콘 · 창고 수량 · (임시 저장) · 하루 증감, 마우스를 올리면 툴팁), 인구, 날짜, 배속 */
+export interface HudResource { id: string; name: string; icon: string }
 
 export class HUD {
   readonly el: HTMLDivElement;
   private values = new Map<string, HTMLElement>();
   private extras = new Map<string, HTMLElement>();
+  private deltas = new Map<string, HTMLElement>();
+  private boxes = new Map<string, HTMLElement>();
+  private tip: HTMLDivElement;
+  private tipId: string | null = null;
+  /** 툴팁 내용 (main이 장부·창고로 채운다) */
+  tipFor: (id: string) => string = () => '';
   private dateEl: HTMLElement;
   private popEl: HTMLElement;
   private speedBtns: HTMLButtonElement[] = [];
@@ -15,7 +21,7 @@ export class HUD {
     this.el = document.createElement('div');
     this.el.className = 'hud-top hanji';
     const res = resources
-      .map((r) => `<span class="r"><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span><span class="x" data-x="${r.id}"></span></span>`)
+      .map((r) => `<span class="r" data-rr="${r.id}"><span class="ic" title="${r.name}">${r.icon}</span><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span><span class="x" data-x="${r.id}"></span><span class="d" data-d="${r.id}"></span></span>`)
       .join('');
     this.el.innerHTML = `
       <span class="hud-title">上樑 · 상량</span>
@@ -34,11 +40,44 @@ export class HUD {
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
     this.el.querySelectorAll<HTMLElement>('[data-x]').forEach((e) => this.extras.set(e.dataset.x!, e));
+    this.el.querySelectorAll<HTMLElement>('[data-d]').forEach((e) => this.deltas.set(e.dataset.d!, e));
+    this.el.querySelectorAll<HTMLElement>('[data-rr]').forEach((e) => {
+      this.boxes.set(e.dataset.rr!, e);
+      e.addEventListener('pointerenter', () => { this.tipId = e.dataset.rr!; this.showTip(); });
+      e.addEventListener('pointerleave', () => { this.tipId = null; this.tip.style.display = 'none'; });
+    });
+    this.tip = document.createElement('div');
+    this.tip.className = 'res-tip hanji';
+    this.tip.style.display = 'none';
+    root.appendChild(this.tip);
     this.dateEl = this.el.querySelector('[data-date]')!;
     this.popEl = this.el.querySelector('[data-pop]')!;
     this.speedBtns = [...this.el.querySelectorAll<HTMLButtonElement>('[data-s]')];
     this.speedBtns.forEach((b) => b.addEventListener('click', () => this.onSpeed(Number(b.dataset.s))));
   }
+
+  private showTip() {
+    if (!this.tipId) return;
+    const box = this.boxes.get(this.tipId)!.getBoundingClientRect();
+    const html = this.tipFor(this.tipId);
+    if (this.tip.innerHTML !== html) this.tip.innerHTML = html;
+    this.tip.style.display = '';
+    this.tip.style.left = `${Math.max(4, Math.min(window.innerWidth - 330, box.left - 8))}px`;
+    this.tip.style.top = `${box.bottom + 6}px`;
+  }
+  /** 툴팁이 떠 있으면 내용 갱신 */
+  refreshTip() { if (this.tipId) this.showTip(); }
+
+  /** 하루 증감 (0이면 숨김) */
+  setDelta(id: string, d: number) {
+    const e = this.deltas.get(id);
+    if (!e) return;
+    const r = Math.round(d);
+    const t = r === 0 ? '' : `${r > 0 ? '▲' : '▼'}${Math.abs(r)}/일`;
+    if (e.textContent !== t) { e.textContent = t; e.className = `d ${r > 0 ? 'up' : r < 0 ? 'down' : ''}`; }
+  }
+  /** 건설 현장에서 기다리는 자원 — 아이콘이 붉게 깜빡인다 */
+  setShort(id: string, on: boolean) { this.boxes.get(id)?.classList.toggle('short', on); }
 
   setResource(id: string, v: number) {
     const e = this.values.get(id);

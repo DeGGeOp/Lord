@@ -5,6 +5,8 @@ import { Registry } from '../core/Registry';
 import { gatherOf, type GatherRole } from '../data/buildings/types';
 import { FOREST } from '../data/forestry';
 import { PIT } from '../data/quarryPit';
+import { CLAY } from '../data/clayPit';
+import type { Terrain } from '../world/Terrain';
 import type { BuildingState } from '../entities/Building';
 import { pitDepleted, PIT_DONE, type PitState } from '../entities/Pit';
 import type { ResourceNode } from '../entities/ResourceNode';
@@ -17,7 +19,7 @@ import type { Occupancy } from './Occupancy';
 import type { PitSpot, PitSystem } from './PitSystem';
 
 /** 채집 거점 상태 (패널 표시용) */
-export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted';
+export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil';
 
 export { walk } from './Movement';
 import { walk } from './Movement';
@@ -26,7 +28,8 @@ import { walk } from './Movement';
 type Act =
   | 'fell' | 'cut' | 'logs'          // (벌목) 가는 목적 / 하는 일
   | 'draw' | 'holster' | 'back'      // 도구 꺼내기·넣기, 쓰러질 때 물러서기
-  | 'mine' | 'pick' | 'dig';         // (채석) 벽 깨기 / 돌 챙기기 / 구덩이 공사
+  | 'mine' | 'pick' | 'dig'          // (채석) 벽 깨기 / 돌 챙기기 / 구덩이 공사
+  | 'shovel';                        // (흙채취) 삽질
 
 /**
  * 채집: 벌목장·채석장에 배정된 일꾼(성인 남자, LaborSystem)의 행동.
@@ -46,6 +49,20 @@ export class GatherSystem implements System {
   /** 구덩이 (main이 넣는다) */
   pits: PitSystem | null = null;
   occ: Occupancy | null = null;
+  /** 생산 기록 (main이 Stockpile.produceTo로 잇는다) */
+  produce: (b: BuildingState, res: import('../data/resources').ResourceId, amt: number) => void = (b, res, amt) => { b.buffer = { ...b.buffer, [res]: (b.buffer?.[res] ?? 0) + amt }; };
+  /** 창고 어디에든 이 자원 자리가 있는가 (main이 Stockpile.anySpace로 잇는다) */
+  storeSpace: (res: import('../data/resources').ResourceId) => boolean = () => true;
+
+  /** 흙채취: 지형 (main이 넣는다) · 이 점이 길·건물·부지·물·구덩이 가까이라 못 파는가 */
+  terrain: Terrain | null = null;
+  blocked: (x: number, z: number, b: BuildingState) => boolean = () => false;
+  /** 지형 갱신을 모은 범위 (flushEvery마다 terrain:changed로 내보낸다) */
+  private dirty: [number, number, number, number] | null = null;
+  private flushT = 0;
+  private regrowT = 0;
+  /** 구역 칸 캐시: 건물 uid → { key, ok, bad, t } */
+  private cellCache = new Map<number, { key: string; ok: number[]; bad: number[]; t: number }>();
 
   constructor(private state: GameState, private bus: EventBus, private faction: FactionController) {}
 
@@ -61,7 +78,8 @@ export class GatherSystem implements System {
     return this.faction.apply(`yield.${g.output}`, 1) * this.efficiency(uid);
   }
 
-  carry(g: GatherRole) {
+  carry(g: GatherRole, u?: UnitStateData) {
+    if (g.node === 'soil') return Math.max(1, Math.round(this.faction.apply('carry.clay', CLAY.carry[u?.sex === 'f' ? 'f' : 'm'])));
     return Math.max(1, Math.round(this.faction.apply(`carry.${g.output}`, g.node === 'tree' ? FOREST.carryLogs : PIT.carry)));
   }
 
@@ -73,14 +91,16 @@ export class GatherSystem implements System {
     }
     // 나무 예약 (가는 중·일하는 중·싣는 중)
     const claims = new Map<number, number>();
-    for (const u of this.state.units) if (u.role === 'gather' && u.target !== undefined && u.state !== 'toHome' && u.state !== 'unload' && u.state !== 'wait') claims.set(u.target, u.id);
+    for (const u of this.state.units) if (u.role === 'gather' && homes.get(u.home)?.g.node === 'tree' && u.target !== undefined && u.state !== 'toHome' && u.state !== 'unload' && u.state !== 'wait') claims.set(u.target, u.id);
     for (const u of this.state.units) {
       if (u.role !== 'gather') continue;
       const h = homes.get(u.home);
       if (!h) continue;
       if (h.g.node === 'tree') this.lumber(u, h.b, h.g, dt, claims);
+      else if (h.g.node === 'soil') this.soil(u, h.b, h.g, dt);
       else this.quarry(u, h.b, h.g, dt);
     }
+    this.soilTick(dt);
     this.status.clear();
     for (const { b, g } of homes.values()) this.status.set(b.uid, this.computeStatus(b, g));
   }
@@ -95,8 +115,8 @@ export class GatherSystem implements System {
       if (pitDepleted(p) && !mine.some((u) => u.carry)) return 'depleted';
     }
     if (mine.every((u) => u.state === 'wait')) {
-      if (mine.some((u) => u.waitReason === 'full')) return 'full';
-      return g.node === 'tree' ? 'noNode' : 'depleted';
+      if (mine.some((u) => u.waitReason === 'full')) return this.storeSpace(g.buffer.resource) ? 'full' : 'storeFull';
+      return g.node === 'tree' ? 'noNode' : g.node === 'soil' ? 'noSoil' : 'depleted';
     }
     if (mine.some((u) => u.state === 'work')) return 'working';
     return 'hauling';
@@ -461,6 +481,222 @@ export class GatherSystem implements System {
     return -1;
   }
 
+  // ── 흙채취 ───────────────────────────
+
+  /** 구역 안 칸 (지형 정점): 팔 수 있는 칸 / 제외된 칸 (길·건물·부지·물·구덩이) */
+  soilCells(b: BuildingState, cx: number, cz: number, r: number): { ok: number[]; bad: number[] } {
+    const t = this.terrain;
+    if (!t) return { ok: [], bad: [] };
+    const ok: number[] = [], bad: number[] = [];
+    const c = t.cell, h = t.half;
+    const i0 = Math.max(1, Math.ceil((cx - r + h) / c)), i1 = Math.min(t.res - 2, Math.floor((cx + r + h) / c));
+    const j0 = Math.max(1, Math.ceil((cz - r + h) / c)), j1 = Math.min(t.res - 2, Math.floor((cz + r + h) / c));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = i * c - h, z = j * c - h;
+      if (Math.hypot(x - cx, z - cz) > r) continue;
+      const k = j * t.res + i;
+      // 이미 파던 칸은 물가 판정에서 빼고 (판 만큼 낮아졌으므로) 원래 높이로 본다
+      const water = t.heights[k] + t.dug[k] < 0.6;
+      (water || this.blocked(x, z, b) ? bad : ok).push(k);
+    }
+    return { ok, bad };
+  }
+
+  /** 건물의 구역 칸 (몇 초마다 다시 — 새로 지은 건물·길 반영) */
+  private cellsOf(b: BuildingState, g: GatherRole) {
+    const { cx, cz, r } = this.area(b, g);
+    const key = `${cx.toFixed(2)},${cz.toFixed(2)},${r}`;
+    const now = this.state.time;
+    let e = this.cellCache.get(b.uid);
+    if (!e || e.key !== key || now - e.t > 0.02) {
+      const s = this.soilCells(b, cx, cz, r);
+      e = { key, ok: s.ok, bad: s.bad, t: now };
+      this.cellCache.set(b.uid, e);
+    }
+    return e;
+  }
+
+  /** 칸에 남은 흙 */
+  soilLeft(b: BuildingState, k: number) {
+    return b.dig?.[k]?.[0] ?? CLAY.perCell;
+  }
+
+  /** 구역 안 남은 흙 (패널) */
+  soilInfo(b: BuildingState, g: GatherRole): { cells: number; left: number; bad: number; dug: number } {
+    const e = this.cellsOf(b, g);
+    let left = 0, cells = 0, dug = 0;
+    for (const k of e.ok) { const l = this.soilLeft(b, k); left += l; if (l > 0) cells++; if (l < CLAY.perCell) dug++; }
+    return { cells, left, bad: e.bad.length, dug };
+  }
+
+  private soilClaim(b: BuildingState, k: number, me: UnitStateData) {
+    for (const o of this.state.units) if (o !== me && o.role === 'gather' && o.home === b.uid && o.target === k && o.state !== 'toHome' && o.state !== 'unload' && o.state !== 'wait') return true;
+    return false;
+  }
+
+  /** 다음에 팔 칸: 파던 칸 먼저 (구덩이가 한 곳에서 넓어진다), 그다음 헛간에서 가까운 칸 */
+  private pickCell(u: UnitStateData, b: BuildingState, g: GatherRole): number | undefined {
+    const t = this.terrain!;
+    let best: number | undefined, bs = Infinity;
+    for (const k of this.cellsOf(b, g).ok) {
+      const left = this.soilLeft(b, k);
+      if (left <= 1e-6 || this.soilClaim(b, k, u)) continue;
+      const [x, z] = t.vertexPos(k);
+      const s = Math.hypot(x - b.x, z - b.z) * 0.6 + Math.hypot(x - u.x, z - u.z) * 0.4 - (left < CLAY.perCell ? 6 : 0);
+      if (s < bs) { bs = s; best = k; }
+    }
+    return best;
+  }
+
+  /** 칸 앞 설 자리 (헛간 쪽에서 칸을 바라본다) */
+  private cellSpot(b: BuildingState, k: number, u: UnitStateData) {
+    const [x, z] = this.terrain!.vertexPos(k);
+    let a = Math.atan2(b.z - z, b.x - x) + ((u.id % 3) - 1) * 0.5;
+    if (Math.hypot(b.x - x, b.z - z) < 0.5) a = 0;
+    return { x: x + Math.cos(a) * CLAY.standOff, z: z + Math.sin(a) * CLAY.standOff, fx: x, fz: z };
+  }
+
+  /** 칸을 판 만큼 지형을 낮추고 흙빛을 드러낸다 (dug = 지금까지 판 흙) */
+  private digCell(k: number, dug: number, expose: number) {
+    const t = this.terrain;
+    if (!t) return;
+    const depth = Math.min(CLAY.maxDepth, (dug / CLAY.perCell) * CLAY.maxDepth);
+    if (Math.abs(depth - t.dug[k]) < 1e-3 && t.soil[k] >= expose) return;
+    t.setDug(k, depth);
+    t.soil[k] = Math.max(t.soil[k], expose);
+    this.markDirty(k);
+  }
+
+  private markDirty(k: number) {
+    const [x, z] = this.terrain!.vertexPos(k);
+    const d = this.dirty;
+    if (!d) this.dirty = [x - 2, z - 2, x + 2, z + 2];
+    else { d[0] = Math.min(d[0], x - 2); d[1] = Math.min(d[1], z - 2); d[2] = Math.max(d[2], x + 2); d[3] = Math.max(d[3], z + 2); }
+  }
+
+  /** 모은 지형 갱신 내보내기 + 풀이 다시 자람 (보기만) */
+  private soilTick(dt: number) {
+    this.flushT += dt;
+    if (this.dirty && this.flushT >= CLAY.flushEvery) {
+      const [x0, z0, x1, z1] = this.dirty;
+      this.dirty = null;
+      this.flushT = 0;
+      this.bus.emit('terrain:changed', { x0, z0, x1, z1 });
+    }
+    this.regrowT += dt;
+    if (this.regrowT < 2 || !this.terrain) return;
+    this.regrowT = 0;
+    const t = this.terrain, now = this.state.time;
+    for (const b of this.state.buildings) {
+      if (!b.dig) continue;
+      for (const key in b.dig) {
+        const k = +key, e = b.dig[k];
+        const since = now - (e[2] ?? now);
+        // 흙이 다시 차는 규칙 (기본 끔)
+        if (CLAY.regrowClay && e[0] <= 0 && since > CLAY.regrowClayDays) { delete b.dig[k]; t.setDug(k, 0); t.soil[k] = 0; this.markDirty(k); continue; }
+        const want = Math.max(0, 1 - since / CLAY.regrowDays);
+        if (Math.abs(want - t.soil[k]) > 0.04) { t.soil[k] = want; this.markDirty(k); }
+      }
+    }
+  }
+
+  /** 불러온 뒤: 판 자리를 지형에 다시 (먼저 terrain.clearDug) */
+  applyDig() {
+    const t = this.terrain;
+    if (!t) return;
+    const now = this.state.time;
+    for (const b of this.state.buildings) {
+      if (!b.dig) continue;
+      for (const key in b.dig) {
+        const k = +key, e = b.dig[k];
+        t.setDug(k, Math.min(CLAY.maxDepth, ((CLAY.perCell - e[0]) / CLAY.perCell) * CLAY.maxDepth));
+        t.soil[k] = Math.max(0, 1 - (now - (e[2] ?? now)) / CLAY.regrowDays);
+        this.markDirty(k);
+      }
+    }
+    this.flushT = CLAY.flushEvery;
+  }
+
+  private soil(u: UnitStateData, b: BuildingState, g: GatherRole, dt: number) {
+    const home = doorPoint(b);
+    const eff = this.effOf(u, b) * this.rate(g, b.uid);
+    if (!this.terrain) { this.waitAt(u, home, dt, 'noNode'); return; }
+    switch (u.state) {
+      case 'idle':
+      case 'wait': {
+        if (u.carry) { if (!this.tryUnload(u, b, g)) this.waitAt(u, home, dt, 'full'); return; }
+        if (!this.room(b, g, this.carry(g, u))) { if (u.hold) { this.toolAct(u, 'holster'); return; } this.waitAt(u, home, dt, 'full'); return; }
+        const k = this.pickCell(u, b, g);
+        if (k === undefined) { if (u.hold) { this.toolAct(u, 'holster'); return; } this.waitAt(u, home, dt, 'noNode'); return; }
+        u.target = k; u.state = 'toNode'; u.action = 'shovel'; u.waitReason = undefined;
+        return;
+      }
+      case 'toNode': {
+        const k = u.target;
+        if (k === undefined || this.soilLeft(b, k) <= 1e-6) { this.drop(u); return; }
+        const s = this.cellSpot(b, k, u);
+        u.fx = s.fx; u.fz = s.fz;
+        if (!walk(u, s.x, s.z, dt)) return;
+        if (!u.hold) { this.toolAct(u, 'draw', 'shovel'); return; }
+        this.beginWork(u, 'shovel');
+        return;
+      }
+      case 'work': {
+        const k = u.target;
+        if (u.action === 'draw' || u.action === 'holster') {
+          u.timer += dt;
+          if (u.timer < FOREST.draw) return;
+          u.hold = u.action === 'draw';
+          const next = (u.task ?? '') as Act | '';
+          u.task = undefined;
+          if (next === 'shovel' && k !== undefined) { this.beginWork(u, 'shovel'); return; }
+          if (next === 'pick' && u.carry) { startAct(u, 'load', 'clay', u.carry.amt, true); return; }
+          u.state = 'idle';
+          return;
+        }
+        if (k === undefined) { this.drop(u); return; }
+        if (u.action === 'shovel') {
+          const left = this.soilLeft(b, k);
+          const amt = Math.min(this.carry(g, u), left);
+          if (amt <= 1e-6) { this.drop(u); return; }
+          u.timer += dt * eff;
+          const f = Math.min(1, u.timer / (CLAY.digWork * (amt / Math.max(1, this.carry(g, u))) + 0.5));
+          // 파는 동안 조금씩 꺼진다
+          this.digCell(k, CLAY.perCell - left + amt * f, Math.min(1, 0.3 + f));
+          if (f < 1) return;
+          // 다 팠다: 칸 기록, 삽을 메고 흙을 담는다
+          b.dig = b.dig ?? {};
+          b.dig[k] = [Math.max(0, left - amt), b.dig[k]?.[1] ?? 0, this.state.time];
+          b.dig[k][1] = this.terrain.dug[k];
+          u.carry = { res: 'clay', amt };
+          this.toolAct(u, 'holster', 'pick');
+          return;
+        }
+        this.drop(u);
+        return;
+      }
+      case 'load': {
+        if (!stepAct(u, dt)) return;
+        u.target = undefined; u.action = undefined;
+        u.state = 'toHome';
+        return;
+      }
+      case 'toHome': {
+        if (walk(u, home[0], home[1], dt) && !this.tryUnload(u, b, g)) this.waitAt(u, home, dt, 'full');
+        return;
+      }
+      case 'unload': {
+        if (!stepAct(u, dt)) return;
+        this.deposit(u, b, g);
+        u.state = u.carry ? 'wait' : 'idle';
+        if (u.carry) u.waitReason = 'full';
+        return;
+      }
+      default:
+        u.state = 'idle';
+    }
+  }
+
   // ── 공통 ───────────────────────────
 
   /** 헛간에 자리가 있으면 내리기 시작 (들어갈 만큼만) */
@@ -468,7 +704,8 @@ export class GatherSystem implements System {
     if (!u.carry) return false;
     const put = Math.min(u.carry.amt, g.buffer.capacity - this.bufferAmt(b, g));
     if (put <= 1e-6) return false;
-    startAct(u, 'unload', u.carry.res, put, true, 'jige');
+    if (g.node === 'soil') startAct(u, 'unload', u.carry.res, put, true);
+    else startAct(u, 'unload', u.carry.res, put, true, 'jige');
     u.waitReason = undefined;
     return true;
   }
@@ -478,7 +715,8 @@ export class GatherSystem implements System {
     const res = g.buffer.resource;
     const have = b.buffer?.[res] ?? 0;
     const put = Math.min(u.carry.amt, g.buffer.capacity - have);
-    if (put > 0) b.buffer = { ...b.buffer, [res]: have + put };
+    // 생산: 임시 저장에 새로 쌓인다 (장부 +)
+    if (put > 0) this.produce(b, res, put);
     u.carry.amt -= put;
     if (u.carry.amt <= 1e-6) u.carry = undefined;
   }

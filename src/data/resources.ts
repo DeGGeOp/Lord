@@ -1,19 +1,44 @@
-/** 자원 정의. 새 자원은 여기에 한 줄 추가하면 HUD·저장 등에 자동 반영된다. */
+/**
+ * 자원 정의 — 자원에 관한 값은 모두 여기 한 곳에 둔다. 새 자원은 한 줄 추가하면 HUD·저장·창고 더미에 자동 반영된다.
+ *
+ * - icon: HUD·패널에 쓰는 한 글자 (먹 도장 모양으로 그린다)
+ * - carry: 사람 하나가 한 번에 나르는 기본 양 (건물·수정자가 덮어쓸 수 있다)
+ * - carryMale / carryFemale: 운반 방식 (data/carry 레이아웃: jige 지게·바지게, head 머리에 이기, arms 안기)
+ * - stored: 창고에 보관하는 자원인가 (물은 가구 물통에 따로 — data/water)
+ * - order: HUD 정렬 순서
+ * - source / use: 얻는 곳·쓰는 곳 설명 (HUD 툴팁·점검 보고)
+ */
 export interface ResourceDef {
   id: string;
   name: string;
-  /** 일꾼이 한 번에 나르는 양 */
+  icon: string;
   carry: number;
+  carryMale: 'jige' | 'head' | 'arms';
+  carryFemale: 'jige' | 'head' | 'arms';
+  stored: boolean;
+  order: number;
+  source: string;
+  use: string;
 }
 
 export const RESOURCES = [
-  { id: 'wood',  name: '목재', carry: 2 },
-  { id: 'stone', name: '석재', carry: 2 },
-  { id: 'clay',  name: '흙',   carry: 3 },
-  { id: 'straw', name: '볏짚', carry: 4 },
-  { id: 'rice',  name: '쌀',   carry: 4 },
-  { id: 'tile',  name: '기와', carry: 6 },
-  { id: 'coin',  name: '엽전', carry: 10 },
+  { id: 'wood',  name: '목재', icon: '木', carry: 2,  carryMale: 'jige', carryFemale: 'arms', stored: true, order: 0, source: '벌목장', use: '기둥·뼈대·서까래·마루·울타리' },
+  { id: 'stone', name: '석재', icon: '石', carry: 2,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 1, source: '채석장', use: '기단·주춧돌·돌담·우물' },
+  { id: 'clay',  name: '흙',   icon: '土', carry: 3,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 2, source: '흙채취장', use: '벽 바르기·기와 지붕 홍두깨흙' },
+  { id: 'straw', name: '볏짚', icon: '藁', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 3, source: '논 수확 (경제 단계) · 시작 자원', use: '초가 지붕·흙벽 짚' },
+  { id: 'rice',  name: '쌀',   icon: '米', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 4, source: '논 수확 (경제 단계)', use: '식량 (경제 단계)' },
+  { id: 'tile',  name: '기와', icon: '瓦', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 5, source: '기와가마 (경제 단계) · 시작 자원', use: '기와 지붕 (창고·관아)' },
+  { id: 'coin',  name: '엽전', icon: '錢', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '세금·장터 (경제 단계)', use: '아직 없음' },
 ] as const satisfies readonly ResourceDef[];
 
 export type ResourceId = (typeof RESOURCES)[number]['id'];
+
+/** 창고 자원이 아닌 것 (가구가 따로 가진다) — 점검·툴팁 설명용 */
+export const HOUSEHOLD_GOODS = [
+  { id: 'water', name: '물', icon: '水', source: '우물 (물 긷기)', use: '가구 물통 → 만족도' },
+] as const;
+
+export const RES_BY_ID = Object.fromEntries(RESOURCES.map((r) => [r.id, r])) as Record<ResourceId, (typeof RESOURCES)[number]>;
+export const resName = (id: string) => (RES_BY_ID as Record<string, { name: string }>)[id]?.name ?? id;
+/** HUD 순서 */
+export const RESOURCE_ORDER: ResourceId[] = [...RESOURCES].sort((a, b) => a.order - b.order).map((r) => r.id);

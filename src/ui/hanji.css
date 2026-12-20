@@ -244,3 +244,67 @@ html, body {
 .set-row .seg .btn { padding: 1px 7px; }
 .set-hint { font-size: 11px; color: var(--ink-soft); line-height: 1.4; }
 .wlabel .ang { display: block; font-size: 10.5px; opacity: 0.8; }
+
+/* ── 인원 배치: 백성 머리 아이콘 (ui/WorkerSlots) ── */
+.wslots { margin: 8px 0 4px; display: flex; flex-direction: column; align-items: center; }
+.wslots .wrow { display: flex; align-items: center; gap: 6px; }
+.wslots .wicons { display: flex; gap: 3px; }
+.wslots .wbtn {
+  width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid var(--border);
+  background: var(--paper-dark); color: var(--ink); font: 700 22px/1 var(--font); cursor: pointer;
+  display: flex; align-items: center; justify-content: center; padding: 0 0 2px;
+  box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 1px 2px rgba(60,40,20,.25);
+}
+.wslots .wbtn:hover:not([disabled]) { background: #f6eedb; border-color: var(--ink-soft); }
+.wslots .wbtn[disabled] { opacity: .35; cursor: not-allowed; }
+.wslot { width: 30px; height: 33px; padding: 0; border: 0; background: none; cursor: pointer; }
+.wslot svg { width: 100%; height: 100%; overflow: visible; }
+.wslot .hd { fill: rgba(40,34,28,.55); stroke: rgba(40,34,28,.75); stroke-width: 1.2; transition: fill .2s; }
+.wslot .fill { fill: transparent; }
+.wslot:hover .hd { stroke: var(--ink); }
+.wslot.want .hd { stroke-dasharray: 2 1.6; }
+.wslot.short .hd { stroke: rgba(185,87,74,.75); stroke-width: 1.6; }
+.wslot.on .hd { fill: #f2cfa3; stroke: #8a6440; }
+.wslot.arrive .hd { fill: rgba(40,34,28,.25); stroke: #e3b37c; stroke-width: 1.8; }
+.wslot.arrive .fill { fill: #f2cfa3; opacity: .85; }
+.wslot.pop { animation: wpop .42s cubic-bezier(.3,1.6,.5,1); }
+@keyframes wpop { 0% { transform: translateY(0) scale(.85); } 45% { transform: translateY(-6px) scale(1.12); } 100% { transform: none; } }
+.wslots .wcount { font-size: 11.5px; color: var(--ink-soft); margin-top: 2px; }
+.wslots .wwhy { font-size: 11.5px; color: var(--accent); margin-top: 2px; }
+.wslots.small .wslot { width: 22px; height: 24px; }
+
+/* 건물 위 머리 아이콘 줄 (모자란 건물) */
+.wlabel.wbadge { flex-direction: row; background: var(--paper); border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 1px 3px rgba(40,30,20,.3); padding: 2px 5px 1px; cursor: pointer; pointer-events: auto; display: flex; gap: 1px; align-items: center; }
+.wlabel.wbadge i { width: 12px; height: 13px; display: inline-block; }
+.wlabel.wbadge svg { width: 100%; height: 100%; }
+.wlabel.wbadge .hd { fill: rgba(40,34,28,.5); stroke: rgba(40,34,28,.7); stroke-width: 1.4; }
+.wlabel.wbadge .fill { fill: transparent; }
+.wlabel.wbadge i.on .hd { fill: #f2cfa3; stroke: #8a6440; }
+.wlabel.wbadge i.arrive .hd { fill: rgba(40,34,28,.2); stroke: #e3b37c; }
+.wlabel.wbadge i.arrive .fill { fill: #f2cfa3; }
+.wlabel.wbadge.short { border-color: var(--accent-soft); }
+.wlabel.wbadge:hover { transform-origin: center; filter: brightness(1.05); }
+
+/* ── HUD 자원 줄 ── */
+.hud-res .r { position: relative; display: inline-flex; align-items: baseline; gap: 3px; cursor: default; }
+.hud-res .ic {
+  display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; align-self: center;
+  border: 1.4px solid var(--accent); color: var(--accent); border-radius: 3px; font-size: 12px; font-weight: 700; line-height: 1;
+  background: rgba(255,250,240,.6);
+}
+.hud-res .x { font-size: 11px; color: var(--ink-soft); }
+.hud-res .d { font-size: 10.5px; }
+.hud-res .d.up { color: #3f6b3a; }
+.hud-res .d.down { color: var(--accent); }
+.hud-res .r.short .ic { animation: resblink 1s steps(2, start) infinite; }
+@keyframes resblink { 0% { background: var(--accent); color: #fff8ec; } 100% { background: rgba(255,250,240,.6); color: var(--accent); } }
+.res-tip {
+  position: fixed; z-index: 30; min-width: 220px; max-width: 320px; padding: 8px 10px; font-size: 12px; pointer-events: none;
+  border: 1px solid var(--border); box-shadow: 0 3px 10px rgba(40,30,20,.25);
+}
+.res-tip h4 { margin: 0 0 4px; font-size: 13px; }
+.res-tip .row { display: flex; justify-content: space-between; gap: 10px; }
+.res-tip .sec { margin-top: 5px; color: var(--ink-soft); font-size: 11px; border-top: 1px dashed rgba(120,100,70,.35); padding-top: 3px; }
+.res-tip .plus { color: #3f6b3a; } .res-tip .minus { color: var(--accent); }
+.hud-res { gap: 11px; }
+.hud-res .r .k { display: none; }

@@ -145,6 +145,7 @@ export class BuildCrewSystem implements System {
       b.workers = ws.map((u) => u.id);
       const site = this.site(b);
       if (!site) continue;
+      this.useSurplus(b);
       const kind = this.labor.stageKind(b);
       let work = 0;
       // 모두 단계 일을 할 수 있어 운반할 사람이 없는데 자재가 모자라면, 몇 명은 자재를 나른다 (LABOR.build.selfHaul)
@@ -497,38 +498,32 @@ export class BuildCrewSystem implements System {
 
   // ── 나르기 ───────────────────────────
 
-  /** 가장 모자란 자재 (이미 나르러 간 몫은 뺀다) */
+  /** 가장 모자란 자재 (이미 나르러 간 몫 = 이 현장에 넣기로 예약된 양은 뺀다 — 창고 운반 일꾼 몫 포함) */
   private needed(b: BuildingState): { res: ResourceId; amt: number } | null {
     const miss = this.construction.missing(b);
     let best: { res: ResourceId; amt: number } | null = null;
     for (const [res, m] of Object.entries(miss) as [ResourceId, number][]) {
-      let left = m;
-      for (const [id, c] of this.claims) {
-        const u = this.state.units.find((x) => x.id === id);
-        if (u && u.home === b.uid && c.res === res) left -= c.amt;
-      }
-      for (const u of this.state.units) if (u.role === 'build' && u.home === b.uid && u.carry?.res === res && !this.claims.has(u.id)) left -= u.carry.amt;
+      const left = m - this.stock.resv.incoming(b.uid, res) - (b.surplus?.[res] ?? 0);
       if (left > 1e-3 && (!best || left > best.amt)) best = { res, amt: left };
     }
     return best;
   }
 
-  /** 자재 가지러 갈 계획 (없으면 false) */
+  /** 자재 가지러 갈 계획 (없으면 false) — 창고 자원과 현장 자리를 함께 예약한다 */
   private planHaul(u: UnitStateData, b: BuildingState, site: Site): boolean {
     const need = this.needed(b);
     if (!need) return false;
-    const amt = Math.min(need.amt, LABOR.build.carryAmt);
+    let amt = Math.min(need.amt, LABOR.build.carryAmt);
     let from: number | undefined;
     if (!this.crew.autoSupply) {
-      // 그 자재가 있는 가장 가까운 창고
-      let bd = Infinity;
-      for (const s of this.stock.stores()) {
-        if ((s.store?.[need.res] ?? 0) < 0.5) continue;
-        const d = Math.hypot(s.x - u.x, s.z - u.z);
-        if (d < bd) { bd = d; from = s.uid; }
-      }
-      if (from === undefined) return false;
+      // 그 자재가 (예약 빼고) 남은 가장 가까운 창고
+      const s = this.stock.nearestWith(u.x, u.z, need.res);
+      if (!s) return false;
+      from = s.uid;
+      amt = Math.min(amt, this.stock.available(s, need.res));
+      this.stock.resv.take(u, s.uid, need.res, amt);
     }
+    this.stock.resv.put(u, b.uid, need.res, amt);
     this.freeSpot(u, site);
     this.claims.set(u.id, { res: need.res, amt, from });
     u.action = undefined;
@@ -536,6 +531,25 @@ export class BuildCrewSystem implements System {
     this.legs.set(u.id, [{ k: 'path', x: tx, z: tz }]);
     u.state = 'toPile';
     return true;
+  }
+
+  /** 현장 남은 자재(surplus)를 지금 단계에 먼저 쓴다 */
+  private useSurplus(b: BuildingState) {
+    if (!b.surplus) return;
+    for (const [res, v] of Object.entries(b.surplus) as [ResourceId, number][]) {
+      if (!(v > 1e-9)) continue;
+      const got = this.construction.deliver(b, res, v);
+      if (got > 0) { b.surplus[res] = v - got; this.stock.ledger.consume(res, got, b.uid, '건설'); }
+    }
+  }
+
+  /** 현장에 자재를 내려놓는다: 받는 만큼 쓰고(장부 −), 남으면 현장 남은 자재로 */
+  deliverSite(b: BuildingState, res: ResourceId, amt: number): number {
+    const got = this.construction.deliver(b, res, amt);
+    if (got > 0) this.stock.ledger.consume(res, got, b.uid, '건설');
+    const left = amt - got;
+    if (left > 1e-9) b.surplus = { ...b.surplus, [res]: (b.surplus?.[res] ?? 0) + left };
+    return amt;
   }
 
   /** 자재를 받는 곳: 창고 문 앞 / 자동 공급이면 현장 앞 길가 */
@@ -551,9 +565,19 @@ export class BuildCrewSystem implements System {
         if (!this.follow(u, dt)) return;
         const c = this.claims.get(u.id);
         if (!c) { this.toIdle(u); return; }
-        const got = c.from === undefined ? c.amt : this.withdrawFrom(c.from, c.res, c.amt);
-        if (got <= 1e-3) { this.claims.delete(u.id); this.toIdle(u); return; }
+        let got: number;
+        if (c.from === undefined) {
+          // 자재 자동 공급 (개발자 도구): 경제 밖에서 들어온다
+          got = c.amt;
+          this.stock.ledger.produce(c.res, got, b.uid, '자동 공급');
+        } else {
+          const s = this.state.building(c.from);
+          got = s ? this.stock.takeFrom(s, c.res, c.amt, u) : 0;
+        }
+        if (got <= 1e-3) { this.claims.delete(u.id); this.stock.resv.release(u); this.toIdle(u); return; }
+        this.stock.resv.put(u, b.uid, c.res, got);
         u.carry = { res: c.res, amt: got };
+        u.dest = b.uid;
         startAct(u, 'load', c.res, got);
         return;
       }
@@ -574,9 +598,11 @@ export class BuildCrewSystem implements System {
         return;
       case 'unload':
         if (!stepAct(u, dt)) return;
-        if (u.carry) this.construction.deliver(b, u.carry.res, u.carry.amt);
-        // 단계가 바뀌어 받지 않는 자재는 현장에 두고 간다
+        // 단계가 바뀌어 받지 않는 자재는 현장 남은 자재로 (다음 단계에 쓴다)
+        if (u.carry) this.deliverSite(b, u.carry.res, u.carry.amt);
+        this.stock.resv.donePut(u);
         u.carry = undefined;
+        u.dest = undefined;
         this.toIdle(u);
         return;
       case 'toSpot':
@@ -594,14 +620,6 @@ export class BuildCrewSystem implements System {
     }
   }
 
-  private withdrawFrom(uid: number, res: ResourceId, amt: number): number {
-    const s = this.state.building(uid);
-    if (!s) return 0;
-    const have = s.store?.[res] ?? 0;
-    const t = Math.min(have, amt);
-    if (t > 0) s.store = { ...s.store, [res]: have - t };
-    return t;
-  }
 }
 
 function line(u: UnitStateData, tx: number, tz: number, step: number): boolean {

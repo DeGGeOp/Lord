@@ -47,7 +47,15 @@ export interface BuildingState {
   plot?: number;
   /** (채석장) 작업 대상 채석 구덩이 uid */
   pit?: number;
+  /** 운반 우선순위 (건물 패널 — 없으면 보통) */
+  priority?: HaulPriority;
+  /** (건설 현장) 단계가 바뀌어 받지 못한 자재 — 다음 단계에 먼저 쓰고, 완공 뒤 남으면 창고로 돌려보낸다 */
+  surplus?: Partial<Record<ResourceId, number>>;
+  /** (흙채취장) 채취 칸: 지형 정점 번호 → [남은 흙, 파인 깊이(m), 다 판 시각(날)] */
+  dig?: Record<number, [number, number, number?]>;
 }
+
+export type HaulPriority = 'high' | 'normal' | 'low';
 
 export interface WorkArea {
   center: [number, number];

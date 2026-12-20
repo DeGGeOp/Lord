@@ -161,6 +161,16 @@ export const AXE = defineClip('axe', [
   { t: 1.1, pose: { shoulderR: 2.1, shoulderL: 1.8, elbowR: 0.9, elbowL: 1.1, shoulderAbdR: 0.5, shoulderAbdL: -0.25, torsoYaw: -0.6, torsoPitch: 0.0, hipL: 0.15, hipR: -0.1 } },
 ]);
 
+/** 삽질 (흙채취): 삽날에 발을 올려 밟아 박고 → 떠서 → 몸을 틀어 옆으로 던진다 */
+export const SHOVEL = defineClip('shovel', [
+  { t: 0, pose: both({ shoulderR: 0.95, elbowR: 0.55, shoulderAbdR: -0.1, torsoPitch: 0.3, hipR: 0.55, kneeR: 0.85, hipL: 0.1, kneeL: 0.12 }) },
+  { t: 0.32, ease: 'snap', pose: both({ shoulderR: 0.7, elbowR: 0.35, torsoPitch: 0.45, hipR: 0.2, kneeR: 0.3, hipL: 0.25, kneeL: 0.35 }) },
+  { t: 0.5, pose: both({ shoulderR: 0.6, elbowR: 0.5, torsoPitch: 0.55, hipL: 0.35, kneeL: 0.45, hipR: 0.3, kneeR: 0.4 }) },
+  { t: 0.66, ease: 'snap', pose: both({ shoulderR: 1.55, elbowR: 0.3, shoulderAbdR: 0.15, torsoPitch: 0.12, torsoYaw: 0.6, hipL: 0.1, kneeL: 0.12, hipR: 0.05, kneeR: 0.1 }) },
+  { t: 0.88, pose: both({ shoulderR: 1.3, elbowR: 0.4, torsoYaw: 0.35, torsoPitch: 0.18 }) },
+  { t: 1.25, pose: both({ shoulderR: 0.95, elbowR: 0.55, shoulderAbdR: -0.1, torsoPitch: 0.3, hipR: 0.55, kneeR: 0.85, hipL: 0.1, kneeL: 0.12 }) },
+]);
+
 // ── 건설 일꾼: 주섬주섬 · 뚝딱 (data/fidget) ──
 
 /** 부드러운 1D 값 노이즈 (-1~1): 정수 칸마다 난수, 사이는 매끄럽게 — 같은 주기로 반복되지 않는다 */
@@ -481,13 +491,13 @@ export function applyPush(p: Pose, k: number) {
   p.torsoPitch += 0.08 * k;
 }
 
-export type WorkAction = 'hammer' | 'pick' | 'hoe' | 'axe';
-export const WORK_CLIPS: Record<WorkAction, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE };
+export type WorkAction = 'hammer' | 'pick' | 'hoe' | 'axe' | 'shovel';
+export const WORK_CLIPS: Record<WorkAction, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE, shovel: SHOVEL };
 /** 동작별로 손에 드는 연장 */
-export const WORK_TOOL: Record<WorkAction, ToolKind> = { hammer: 'mallet', pick: 'pick', hoe: 'hoe', axe: 'axe' };
+export const WORK_TOOL: Record<WorkAction, ToolKind> = { hammer: 'mallet', pick: 'pick', hoe: 'hoe', axe: 'axe', shovel: 'shovel' };
 
 /** 이름 → 클립 (data/fidget ACTIONS의 clip, 갤러리 동작) */
-export const CLIPS: Record<string, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE };
+export const CLIPS: Record<string, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE, shovel: SHOVEL };
 
 /** 갤러리에서 고를 수 있는 건설·쉬기 동작 [이름, 표시, 연장] — 'fidget:자세' / 'tap:자세' / 'sit' */
 export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
@@ -498,7 +508,7 @@ export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
 ];
 
 /** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */
-export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack';
+export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack' | 'shovel' | 'shovelBack';
 
 /** 도끼질·곡괭이질 리듬: 몇 번 휘두르고(swings) 잠깐 쉬고(pause) — 횟수·쉬는 길이는 사람·묶음마다 다르다 */
 export interface SwingCfg { swings: readonly number[]; pause: readonly number[]; swingTime: number; hitAt: number }

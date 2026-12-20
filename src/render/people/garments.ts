@@ -130,6 +130,13 @@ function build() {
     ])!.translate(0, -0.8, 0),
     hoeHandle: new THREE.CylinderGeometry(0.018, 0.02, 1.0, 6).translate(0, -0.43, 0),
     hoeBlade: new THREE.BoxGeometry(0.17, 0.02, 0.2).translate(0, 0, 0.09).rotateX(0.35).translate(0, -0.92, 0),
+    // 삽: 긴 자루 + 넓적한 날 (날 끝이 둥글다)
+    shovelHandle: new THREE.CylinderGeometry(0.019, 0.022, 1.05, 6).translate(0, -0.42, 0),
+    shovelBlade: mergeGeometries([
+      new THREE.BoxGeometry(0.21, 0.24, 0.025).translate(0, -0.12, 0),
+      new THREE.CylinderGeometry(0.105, 0.105, 0.025, 10, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, -0.24, 0),
+      new THREE.CylinderGeometry(0.028, 0.022, 0.1, 6).translate(0, 0.03, 0),
+    ])!.rotateX(0.25).translate(0, -0.97, 0),
     axeHandle: new THREE.CylinderGeometry(0.022, 0.026, 0.8, 6).translate(0, -0.33, 0),
     axeHead: new THREE.BoxGeometry(0.04, 0.2, 0.27).translate(0, 0, 0.1).translate(0, -0.66, 0),
     // 작은 손망치: 짧은 자루 + 동글동글한 나무 머리 (둥근 통을 양끝 둥글게)
@@ -276,6 +283,13 @@ export function addTool(r: Rig, tool: ToolKind) {
     r.add(g.handMalletHead, smooth, parent, 'woodDark', o);
     return;
   }
+  if (tool === 'shovelBack') {
+    // 삽은 등에 비스듬히 멘다 (날이 어깨 위로)
+    const o = { pos: [-0.18, -0.35, -0.16] as [number, number, number], rot: [0.15, 0.2, Math.PI * 0.12] as [number, number, number] };
+    r.add(g.shovelHandle, smooth, r.pelvis, 'wood', o);
+    r.add(g.shovelBlade, smooth, r.pelvis, 'iron', o);
+    return;
+  }
   if (tool === 'axeBack' || tool === 'pickBack') {
     // 허리 뒤 오른쪽에 비스듬히 꽂아 멘다 (지게를 져도 보인다) — 손에 든 것과 같은 모양·재질 (한 InstancedMesh)
     const axe = tool === 'axeBack';
@@ -284,8 +298,8 @@ export function addTool(r: Rig, tool: ToolKind) {
     r.add(axe ? g.axeHead : g.pickHead, smooth, r.pelvis, 'iron', o);
     return;
   }
-  const handle = { mallet: g.malletHandle, pick: g.pickHandle, hoe: g.hoeHandle, axe: g.axeHandle }[tool];
-  const head = { mallet: g.malletHead, pick: g.pickHead, hoe: g.hoeBlade, axe: g.axeHead }[tool];
+  const handle = { mallet: g.malletHandle, pick: g.pickHandle, hoe: g.hoeHandle, axe: g.axeHandle, shovel: g.shovelHandle }[tool];
+  const head = { mallet: g.malletHead, pick: g.pickHead, hoe: g.hoeBlade, axe: g.axeHead, shovel: g.shovelBlade }[tool];
   r.add(handle, smooth, r.handR, 'wood');
   r.add(head, smooth, r.handR, tool === 'mallet' ? 'woodDark' : 'iron');
 }

@@ -85,6 +85,12 @@ export interface UnitStateData {
   target?: number;
   timer: number;
   carry?: { res: ResourceId; amt: number };
+  /** 짐을 내릴 건물 uid (운반 예약 — 불러온 뒤 예약을 되살린다) */
+  dest?: number;
+  /** (운반 일꾼) 지금 하는 운반 종류: construction 창고→현장 / buffer 임시 저장→창고 */
+  haulKind?: 'construction' | 'buffer';
+  /** (일꾼) 배정된 뒤 일터에 한 번이라도 닿았는가 — 머리 아이콘 '걸어오는 중' */
+  atWork?: boolean;
   waitReason?: WaitReason;
   /** 싣기·내리기 진행 (state load/unload) — 진행 시각은 timer */
   act?: CarryAct;

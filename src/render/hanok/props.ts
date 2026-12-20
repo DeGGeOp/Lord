@@ -342,8 +342,140 @@ const GENS: Record<PropKind, PropGen> = {
     for (let i = 0; i < 3; i++) block(c, -0.3 + i * 0.32, G + 0.16, c.jitter(0.1), 0.3, 0.2, 0.26, c.rand() * 3, { mat: 'stone', appear: 'drop' });
   },
 
+  /** 볏짚 낟가리: 볏단을 둥글게 눕혀 켜켜이 쌓고 꼭대기에 짚 고깔 (볏단 하나 = 재고 한 칸) */
+  strawStack(c) {
+    const R = c.params.r ?? 0.9, layers = c.params.layers ?? 5;
+    let rank = 0;
+    for (let k = 0; k < layers; k++) {
+      const r = R * (1 - k * 0.14), y = G + 0.12 + k * 0.2;
+      const n = Math.max(4, Math.round((Math.PI * 2 * r) / 0.32));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + k * 0.3;
+        const p0 = V(Math.cos(a) * r * 0.25, y, Math.sin(a) * r * 0.25), p1 = V(Math.cos(a) * r, y - 0.05, Math.sin(a) * r);
+        c.part({ geom: 'cyl6', mat: 'thatch', matrix: seg(p0, p1, 0.24, 0.2), tint: 0.9 + c.jitter(0.1), appear: 'drop', dropH: 0.4, stockRank: rank++ });
+      }
+    }
+    c.part({ geom: 'cone', mat: 'thatch', matrix: seg(V(0, G + 0.1 + layers * 0.2, 0), V(0, G + 0.55 + layers * 0.2, 0), R * 0.9, R * 0.9), tint: 0.85, appear: 'drop', dropH: 0.4, stockRank: rank });
+  },
+
+  /** 흙 더미: 황토 봉우리를 겹쳐 쌓고 (봉우리 하나 = 재고 한 칸) 거적으로 반쯤 덮는다 (params.cover) */
+  clayMound(c) {
+    const R = c.params.r ?? 1, n = c.params.n ?? 8;
+    for (let i = 0; i < n; i++) {
+      const f = i / n, a = c.rand() * 6.3, rr = R * 0.55 * (1 - f) * Math.sqrt(c.rand());
+      const s = R * (1.25 - f * 0.75);
+      const m = new THREE.Matrix4().makeRotationY(c.rand() * 6.3);
+      m.scale(V(s * 1.15, s * (0.55 + f * 0.6), s * 0.95));
+      m.setPosition(Math.cos(a) * rr, G + f * R * 0.25, Math.sin(a) * rr * 0.8);
+      c.part({ geom: 'dome', mat: 'hwangto', matrix: m, tint: 0.9 + c.jitter(0.08), appear: 'grow', growAxis: 'y', stockRank: i });
+    }
+    if (c.params.cover ?? 1) {
+      // 거적: 뒤쪽 절반을 덮은 얇은 짚 깔개 두 장
+      for (const [x, ry] of [[-R * 0.3, 0.25], [R * 0.35, -0.2]]) {
+        const m = new THREE.Matrix4().makeRotationY(ry);
+        m.multiply(new THREE.Matrix4().makeRotationX(-0.55));
+        m.scale(V(R * 1.2, 0.05, R * 1.1));
+        m.setPosition(x, G + R * 0.45, -R * 0.35);
+        c.part({ geom: 'box', mat: 'mat', matrix: m, tint: 0.92 + c.jitter(0.08), appear: 'fade' });
+      }
+    }
+  },
+
+  /** 기와 더미: 암키와를 세워 겹친 줄 (줄 하나 = 재고 한 칸) */
+  tileStack(c) {
+    const len = c.params.len ?? 1.6, rows = c.params.rows ?? 4;
+    c.part({ geom: 'box', mat: 'rawWood', matrix: boxAt(0, G + 0.04, 0, len, 0.08, 0.75), appear: 'drop', dropH: 0.3 });
+    let rank = 0;
+    for (let r = 0; r < rows; r++) {
+      const z = -0.27 + (r * 0.54) / Math.max(1, rows - 1);
+      const n = Math.floor(len / 0.11);
+      for (let i = 0; i < n; i += 3) {
+        const x = -len / 2 + 0.08 + i * 0.11;
+        const m = new THREE.Matrix4().makeRotationZ(-0.35);
+        m.scale(V(0.33, 0.3, 0.24));
+        m.setPosition(x + 0.15, G + 0.24, z);
+        c.part({ geom: 'sukiwa', mat: 'tile', matrix: m.multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)), tint: 0.9 + c.jitter(0.08), appear: 'drop', dropH: 0.3, stockRank: rank++ });
+      }
+    }
+  },
+
+  /** 쌀가마: 짚 가마니를 두세 켜로 (가마니 하나 = 재고 한 칸) */
+  sackPile(c) {
+    const at: [number, number, number][] = [[-0.45, 0, -0.2], [0.05, 0, -0.2], [0.55, 0, -0.2], [-0.45, 0, 0.3], [0.05, 0, 0.3], [0.55, 0, 0.3], [-0.2, 1, 0.05], [0.3, 1, 0.05], [0.05, 2, 0.05]];
+    at.forEach(([x, k, z], i) => {
+      c.part({ geom: 'cyl8', mat: 'thatch', matrix: seg(V(x, G + 0.17 + k * 0.3, z - 0.32), V(x, G + 0.17 + k * 0.3, z + 0.32), 0.48, 0.34), tint: 0.82 + c.jitter(0.08), appear: 'drop', dropH: 0.4, stockRank: i });
+    });
+  },
+
+  /** 흙 체: 나무틀에 굵은 새끼 망을 친 큰 체를 받침대에 비스듬히 세웠다 */
+  sieve(c) {
+    const w = 1.1, h = 0.8, tilt = 0.95;
+    const m0 = new THREE.Matrix4().makeRotationX(-tilt).setPosition(0, G + 0.05, 0);
+    const P = (x: number, y: number) => V(x, y, 0).applyMatrix4(m0);
+    // 틀
+    for (const [a, b] of [[[-w / 2, 0], [w / 2, 0]], [[-w / 2, h], [w / 2, h]], [[-w / 2, 0], [-w / 2, h]], [[w / 2, 0], [w / 2, h]]] as [number, number][][]) {
+      c.part({ geom: 'box', mat: 'wood', matrix: seg(P(a[0], a[1]), P(b[0], b[1]), 0.06, 0.06), appear: 'drop', dropH: 0.4 });
+    }
+    // 망 (가로·세로 새끼줄)
+    for (let i = 1; i < 6; i++) c.part({ geom: 'box', mat: 'rope', matrix: seg(P(-w / 2 + (w * i) / 6, 0.03), P(-w / 2 + (w * i) / 6, h - 0.03), 0.015, 0.015), appear: 'fade' });
+    for (let j = 1; j < 4; j++) c.part({ geom: 'box', mat: 'rope', matrix: seg(P(-w / 2 + 0.03, (h * j) / 4), P(w / 2 - 0.03, (h * j) / 4), 0.015, 0.015), appear: 'fade' });
+    // 받침대 다리 두 개
+    for (const x of [-w / 2 + 0.1, w / 2 - 0.1]) log(c, V(x, G, -0.55), P(x, h - 0.05), 0.05, 'wood');
+    // 체 아래 걸러진 고운 흙
+    const m = new THREE.Matrix4().makeScale(0.9, 0.22, 0.6).setPosition(0, G, 0.2);
+    c.part({ geom: 'dome', mat: 'hwangto', matrix: m, tint: 1.05, appear: 'grow', growAxis: 'y' });
+  },
+
+  /** 반죽 웅덩이: 둥근 흙 테두리 안에 물에 갠 젖은 흙 */
+  mixPit(c) {
+    const R = c.params.r ?? 0.9, n = 12;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const m = new THREE.Matrix4().makeRotationY(-a);
+      m.scale(V(0.42, 0.22 + c.jitter(0.03), 0.3));
+      m.setPosition(Math.cos(a) * R, G, Math.sin(a) * R);
+      c.part({ geom: 'dome', mat: 'hwangto', matrix: m, tint: 0.88 + c.jitter(0.06), appear: 'grow', growAxis: 'y' });
+    }
+    c.part({ geom: 'cyl8', mat: 'mud', matrix: boxAt(0, G + 0.035, 0, R * 1.85, 0.04, R * 1.85), appear: 'fade' });
+    c.part({ geom: 'cyl8', mat: 'wet', matrix: boxAt(0.15, G + 0.058, -0.1, R * 0.9, 0.01, R * 0.7), appear: 'fade' });
+    // 반죽 막대
+    log(c, V(R * 0.2, G + 0.06, R * 0.1), V(R * 1.25, G + 0.5, R * 0.55), 0.045, 'wood');
+  },
+
+  /** 삽 두 자루와 가래 하나를 벽에 기대 세웠다 (가래: 긴 자루 + 넓은 날 + 양쪽 줄) */
+  shovels(c) {
+    const lean = (x: number, len: number, bladeW: number, gae = false) => {
+      const foot = V(x, G + 0.02, 0.32), top = V(x + 0.05, G + len, -0.08);
+      c.part({ geom: 'box', mat: 'wood', matrix: seg(foot.clone().add(V(0, 0.22, -0.05)), top, 0.045, 0.045), appear: 'drop', dropH: 0.5 });
+      const m = new THREE.Matrix4().makeRotationX(-0.25);
+      m.scale(V(bladeW, 0.3, 0.03));
+      m.setPosition(foot.x, G + 0.16, foot.z);
+      c.part({ geom: 'box', mat: gae ? 'woodDark' : 'iron', matrix: m, appear: 'drop', dropH: 0.5 });
+      if (gae) for (const s of [-1, 1]) c.part({ geom: 'box', mat: 'rope', matrix: seg(V(foot.x + s * bladeW * 0.45, G + 0.28, foot.z - 0.02), V(foot.x + s * 0.3, G + 0.9, 0.2), 0.02, 0.02), appear: 'fade' });
+      if (!gae) c.part({ geom: 'box', mat: 'wood', matrix: boxAt(top.x, top.y + 0.04, top.z, 0.16, 0.04, 0.04), appear: 'fade' });
+    };
+    lean(-0.45, 1.25, 0.24);
+    lean(-0.12, 1.2, 0.22);
+    lean(0.35, 1.6, 0.38, true);
+  },
+
+  /** 삼태기: 짚으로 엮은 쓰레받기 모양 바구니 몇 개 (하나는 흙이 담겼다) */
+  baskets(c) {
+    const one = (x: number, z: number, ry: number, full: boolean) => {
+      const m = new THREE.Matrix4().makeRotationY(ry);
+      const P = (px: number, py: number, pz: number) => V(px, py, pz).applyMatrix4(m).add(V(x, 0, z));
+      c.part({ geom: 'box', mat: 'thatch', matrix: seg(P(0, G + 0.03, -0.2), P(0, G + 0.03, 0.22), 0.42, 0.04, UPV), tint: 0.95, appear: 'drop', dropH: 0.3 });
+      for (const s of [-1, 1]) c.part({ geom: 'box', mat: 'thatch', matrix: seg(P(s * 0.2, G + 0.03, -0.2), P(s * 0.2, G + 0.12, 0.2), 0.04, 0.18), tint: 0.9, appear: 'fade' });
+      c.part({ geom: 'box', mat: 'thatch', matrix: seg(P(-0.2, G + 0.16, -0.2), P(0.2, G + 0.16, -0.2), 0.04, 0.26), tint: 0.9, appear: 'fade' });
+      if (full) { const k = new THREE.Matrix4().makeScale(0.36, 0.14, 0.32); k.setPosition(P(0, G + 0.05, -0.02)); c.part({ geom: 'dome', mat: 'hwangto', matrix: k, appear: 'grow', growAxis: 'y' }); }
+    };
+    one(-0.25, 0.05, 0.3, true);
+    one(0.3, -0.1, -0.4, false);
+  },
+
 };
 
+const UPV = V(0, 1, 0);
 const DEFAULT_APPEAR: Appear = 'drop';
 
 /**

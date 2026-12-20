@@ -20,6 +20,9 @@ export const BASE_COLORS: Record<MatKey, number> = {
   lattice: 0x6e5440,     // 창살
   deck: 0x9b7b58,        // 개판
   soil: 0x8f7a5c,        // 적심·보토
+  hwangto: 0xb4834a,     // 황토 (흙채취장 흙 더미)
+  mud: 0x7a5a3a,         // 물에 갠 젖은 흙
+  mat: 0xb7a271,         // 거적 (볏짚 깔개)
   thatch: 0xb09764,      // 볏짚
   tile: 0x5a5e62,        // 암키와
   tileDark: 0x464a4f,    // 수키와·마루

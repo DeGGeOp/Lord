@@ -377,6 +377,7 @@ export class BuildingVisual {
 }
 
 /** 등장 연출이 적용된 행렬 */
+const _gp = new THREE.Vector3();
 function animMatrix(spec: PartSpec, a: number, out: THREE.Matrix4): THREE.Matrix4 {
   out.copy(spec.matrix);
   switch (spec.appear) {
@@ -405,7 +406,8 @@ function animMatrix(spec: PartSpec, a: number, out: THREE.Matrix4): THREE.Matrix
     }
     case 'grow': {
       const e = Math.max(0.02, ease.outQuad(a));
-      const p = spec.pivot!;
+      // 기준점이 없으면 부재 자리(행렬 위치)에서 자란다
+      const p = spec.pivot ?? _gp.setFromMatrixPosition(spec.matrix);
       const sx = spec.growAxis === 'x' ? e : 1, sy = spec.growAxis === 'y' ? e : 1, sz = spec.growAxis === 'z' ? e : 1;
       out.premultiply(_t.makeTranslation(-p.x, -p.y, -p.z)).premultiply(new THREE.Matrix4().makeScale(sx, sy, sz)).premultiply(_t.makeTranslation(p.x, p.y, p.z));
       break;

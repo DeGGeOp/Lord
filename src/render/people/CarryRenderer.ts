@@ -107,6 +107,7 @@ export class CarryRenderer {
     if (c.container) {
       if (l.container === 'bajige') put(g.bajige, _m3.copy(frame).multiply(_m2.makeTranslation(0, -0.01, -0.27)), 'bajige', cloth);
       else if (l.container === 'hamji') put(g.hamji, _m3.copy(frame).multiply(_m2.makeTranslation(0, 0.04, 0)), 'hamji');
+      else if (l.container === 'samtaegi') put(g.samtaegi, _m3.copy(frame).multiply(_m2.makeTranslation(0, 0.03, 0)), 'samtaegi', cloth);
       else if (l.container === 'gwangju') put(g.gwangju, _m3.copy(frame).multiply(_m2.makeTranslation(0, 0.04, 0)), 'gwangju', cloth);
     }
 
