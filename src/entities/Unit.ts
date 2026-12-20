@@ -26,7 +26,6 @@ export type UnitState =
   | 'unload'    // 내리는 중 (act)
   | 'chore'     // (쉬는 주민) 집 앞에서 집안일
   | 'toSpot'    // (건설) 작업 자리로 걷는 중
-  | 'climb'     // (건설) 사다리 오르내리기 (lift가 바뀐다)
   | 'toPile'    // (건설) 자재 가지러 가는 중
   | 'toSite';   // (건설) 자재를 지고 현장으로
 
@@ -93,14 +92,12 @@ export interface UnitStateData {
   debug?: boolean;
   /** (건설) 지금 하는 일: 단계 작업 / 자재 나르기 */
   task?: 'work' | 'haul';
-  /** (건설·농사·집안일) 지금 동작 — data/buildActions id */
+  /** (건설·농사·집안일) 지금 동작 — data/workMotion ACTIONS id */
   action?: string;
   /** 동작 길이 (초) */
   dur?: number;
-  /** (건설) 예약한 작업 자리 번호 */
+  /** (건설) 예약한 작업 지점 번호 */
   spot?: number;
-  /** 발 높이 (비계 위·사다리 중간, m) */
-  lift?: number;
   /** 바라보는 점 */
   fx?: number;
   fz?: number;

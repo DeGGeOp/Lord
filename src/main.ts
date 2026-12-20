@@ -44,7 +44,6 @@ import type { UnitStateData } from './entities/Unit';
 import { LaborSystem } from './systems/Labor';
 import { BuildCrewSystem } from './systems/BuildCrewSystem';
 import { FarmSystem } from './systems/FarmSystem';
-import { BUILD_MOTION } from './data/buildActions';
 import { jobOf } from './data/buildings/types';
 import { FactionController } from './systems/FactionController';
 import { GatherSystem } from './systems/GatherSystem';
@@ -157,14 +156,11 @@ const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
 rig.scene.add(buildings.group);
 // 건설 일꾼: 비계 높이·다음 부재 자리는 렌더 모델에서, 부재가 나타나면 옆 일꾼이 마무리
-buildCrew.eaveOf = (b) => buildings.visual(b.uid)?.model.eave;
 buildCrew.upcoming = (b, n) => {
   const v = buildings.visual(b.uid);
   return v ? v.upcoming(n).map((p) => { v.group.localToWorld(p); return [p.x, p.y, p.z] as [number, number, number]; }) : [];
 };
-buildCrew.heightAt = (x, z) => terrain.heightAt(x, z);
-buildCrew.isFar = (x, z) => Math.hypot(x - cam.camera.position.x, z - cam.camera.position.z) > BUILD_MOTION.farDist;
-buildings.onPartShown = (uid, p, stage, dur) => buildCrew.partShown(uid, p.x, p.z, stage, dur);
+buildings.onPartShown = (uid, p) => buildCrew.partShown(uid, p.x, p.z);
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
@@ -620,21 +616,20 @@ dev.onCrew = (b, n) => {
   if (state.units.some((u) => u.debug && u.home === b.uid)) syncTestCrew(b, n);
   else b.crew = n;
 };
-/** 작업 자리 점: 선택한 공사 현장의 자리 (땅 고리 초록 · 비계 하늘 · 자재 더미 곁 노랑) */
+/** 작업 지점 점: 선택한 공사 현장의 지점 (건물 둘레 땅) */
 const spotDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 0.35, vertexColors: true, depthTest: false, transparent: true }));
 spotDots.renderOrder = 8;
 spotDots.frustumCulled = false;
 spotDots.visible = false;
 rig.scene.add(spotDots);
 dev.onSpots = (on) => { spotDots.visible = on; };
-const SPOT_COLOR = { walk: [0.4, 0.95, 0.4], plank: [0.45, 0.8, 1], bench: [1, 0.85, 0.3] } as const;
 function drawSpots() {
   if (!spotDots.visible) return;
   const b = buildings.selected != null ? state.building(buildings.selected) : undefined;
   const pos: number[] = [], col: number[] = [];
   for (const sp of b ? buildCrew.spotsOf(b.uid) : []) {
-    pos.push(sp.x, (sp.y ?? terrain.heightAt(sp.x, sp.z)) + 0.15, sp.z);
-    col.push(...SPOT_COLOR[sp.ring]);
+    pos.push(sp.x, terrain.heightAt(sp.x, sp.z) + 0.15, sp.z);
+    col.push(0.4, 0.95, 0.4);
   }
   spotDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   spotDots.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -790,6 +785,7 @@ function loadGame(raw: unknown): string | null {
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
+  buildCrew.reset();
   labor.cleanLoaded();
   warnOverlaps();
   homes.reset();

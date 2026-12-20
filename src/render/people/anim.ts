@@ -1,4 +1,5 @@
 import type { CarryStyle } from '../../data/carry/types';
+import { FIDGET } from '../../data/workMotion';
 import { createPose, POSE_KEYS, type Pose } from './Pose';
 
 /**
@@ -158,24 +159,12 @@ export const AXE = defineClip('axe', [
   { t: 1.1, pose: { shoulderR: 2.1, shoulderL: 1.8, elbowR: 0.9, elbowL: 1.1, shoulderAbdR: 0.5, shoulderAbdL: -0.25, torsoYaw: -0.6, torsoPitch: 0.0, hipL: 0.15, hipR: -0.1 } },
 ]);
 
-// ── 건설 현장 동작 (data/buildActions의 clip 이름) ──
+// ── 집안일 · 건설 (data/workMotion) ──
 
-/** 숙인 자세 (허리 굽히고 무릎 조금) */
-const BEND = { torsoPitch: 0.62, hipL: 0.55, hipR: 0.45, kneeL: 0.35, kneeR: 0.3, pelvisY: -0.06, hipAbdL: 0.12, hipAbdR: 0.12 };
 /** 한쪽 무릎 꿇기 (왼발 앞, 오른 무릎 땅) */
 const KNEEL = { pelvisY: -0.3, hipL: 1.45, kneeL: 1.55, hipR: 0.05, kneeR: 1.6, torsoPitch: 0.25 };
-/** 쪼그려 앉기 (흙·바닥 일에서만 잠깐) */
-const SQUAT = { pelvisY: -0.3, hipL: 1.05, hipR: 1.05, kneeL: 1.85, kneeR: 1.85, torsoPitch: 0.45, hipAbdL: 0.25, hipAbdR: 0.25 };
 
-/** 숙여 망치질 (말뚝·기단 다지기) */
-export const HAMMER_BEND = defineClip('hammerBend', [
-  { t: 0, pose: both({ ...BEND, shoulderR: 1.9, elbowR: 0.9, shoulderAbdR: -0.15 }) },
-  { t: 0.4, ease: 'snap', pose: both({ ...BEND, torsoPitch: 0.85, shoulderR: 0.35, elbowR: 0.12, shoulderAbdR: -0.2 }) },
-  { t: 0.58, pose: both({ shoulderR: 0.4, elbowR: 0.18 }) },
-  { t: 1.0, pose: both({ ...BEND, shoulderR: 1.9, elbowR: 0.9, shoulderAbdR: -0.15 }) },
-]);
-
-/** 무릎 꿇고 망치질 (주춧돌 고르기) */
+/** 무릎 꿇고 두드리기 (다듬이질) */
 export const HAMMER_KNEEL = defineClip('hammerKneel', [
   { t: 0, pose: { ...KNEEL, shoulderR: 1.8, elbowR: 1.2, shoulderL: 0.7, elbowL: 0.9 } },
   { t: 0.32, ease: 'snap', pose: { ...KNEEL, torsoPitch: 0.42, shoulderR: 0.7, elbowR: 0.25, shoulderL: 0.75, elbowL: 0.9 } },
@@ -183,127 +172,72 @@ export const HAMMER_KNEEL = defineClip('hammerKneel', [
   { t: 0.85, pose: { ...KNEEL, shoulderR: 1.8, elbowR: 1.2, shoulderL: 0.7, elbowL: 0.9 } },
 ]);
 
-/** 톱질 (모탕 위 나무): 왼손은 나무를 누르고 오른팔이 앞뒤로 */
-export const SAW = defineClip('saw', [
-  { t: 0, pose: { ...BEND, torsoPitch: 0.5, shoulderR: 0.55, elbowR: 1.45, shoulderL: 0.95, elbowL: 0.7, shoulderAbdL: 0.25, torsoYaw: -0.15 } },
-  { t: 0.42, pose: { shoulderR: 1.25, elbowR: 0.3, torsoYaw: 0.05 } },
-  { t: 0.84, pose: { shoulderR: 0.55, elbowR: 1.45, torsoYaw: -0.15 } },
+/** 사람마다 고정된 0~1 난수 (seed, k번째) */
+function hash01(seed: number, k: number): number {
+  const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+const span = (r: readonly [number, number], f: number) => r[0] + (r[1] - r[0]) * f;
+
+/**
+ * 주섬주섬 (건설 일꾼): 건물 쪽으로 살짝 숙이고 두 손을 몸 앞에서 번갈아 꼼지락, 작고 통통 튀는 바운스,
+ * 가끔 고개 갸웃. 속도·바운스·손 크기·갸웃 간격은 사람마다 다르다 (seed). hands=false면 바운스만 (먼 거리).
+ */
+export function fidgetPose(out: Pose, time: number, seed: number, hands = true): Pose {
+  const F = FIDGET;
+  Object.assign(out, createPose());
+  const w = time * span(F.speed, hash01(seed, 1));
+  const bo = span(F.bounce, hash01(seed, 2));
+  // 통통: |sin|이라 바닥에서 튀어 오르는 리듬
+  const hop = Math.abs(Math.sin(w * Math.PI * F.bounceHz));
+  out.pelvisY = -0.025 + hop * bo;
+  out.squash = (hop - 0.5) * bo * 1.6;
+  out.torsoPitch = F.lean + (1 - hop) * 0.03;
+  out.hipL = out.hipR = 0.14;
+  out.kneeL = out.kneeR = 0.16 + (1 - hop) * 0.06;
+  out.headPitch = 0.28 + (1 - hop) * 0.03;
+  // 팔: 몸 앞으로 모으고 (안쪽으로 비틀어) 손끝을 맞댄 자세
+  out.shoulderL = out.shoulderR = 0.72;
+  out.elbowL = out.elbowR = 1.45;
+  out.shoulderAbdL = out.shoulderAbdR = -0.02;
+  out.shoulderTwistL = out.shoulderTwistR = 0.35;
+  if (hands) {
+    const ha = span(F.hands, hash01(seed, 3));
+    const ph = w * Math.PI * 2 * F.handHz;
+    out.shoulderL += Math.sin(ph) * 0.14 * ha;
+    out.elbowL += Math.sin(ph + 1.1) * 0.22 * ha;
+    out.shoulderR += Math.sin(ph + Math.PI) * 0.14 * ha;
+    out.elbowR += Math.sin(ph + Math.PI + 1.1) * 0.22 * ha;
+    out.torsoYaw = Math.sin(ph * 0.5) * 0.04 * ha;
+  }
+  // 고개 갸웃: 몇 초마다 한 번, 방향은 번갈아
+  const every = span(F.tiltEvery, hash01(seed, 4));
+  const c = (time + hash01(seed, 5) * every) % every;
+  if (c < F.tiltTime) {
+    const k = Math.floor((time + hash01(seed, 5) * every) / every);
+    out.headRoll = Math.sin((c / F.tiltTime) * Math.PI) * F.tiltAngle * (k % 2 ? 1 : -1);
+  }
+  return out;
+}
+
+const FIDGET_BASE = { torsoPitch: 0.15, hipL: 0.12, hipR: 0.12, kneeL: 0.14, kneeR: 0.14, shoulderL: 0.7, shoulderR: 0.7, elbowL: 1.4, elbowR: 1.4, shoulderTwistL: 0.35, shoulderTwistR: 0.35, headPitch: 0.2 };
+
+/** 폴짝: 살짝 웅크렸다 작게 뛰어 내려앉는다 (부재가 나타날 때) */
+export const HOP = defineClip('hop', [
+  { t: 0, pose: { ...FIDGET_BASE } },
+  { t: 0.12, pose: { ...FIDGET_BASE, pelvisY: -0.06, kneeL: 0.5, kneeR: 0.5, hipL: 0.35, hipR: 0.35, squash: -0.05 } },
+  { t: 0.26, ease: 'snap', pose: { ...FIDGET_BASE, pelvisY: 0.12, kneeL: 0.05, kneeR: 0.05, hipL: 0.05, hipR: 0.05, squash: 0.06, shoulderL: 1.2, shoulderR: 1.2, elbowL: 1.0, elbowR: 1.0, headPitch: -0.1 } },
+  { t: 0.4, pose: { ...FIDGET_BASE, pelvisY: -0.04, kneeL: 0.4, kneeR: 0.4, hipL: 0.3, hipR: 0.3, squash: -0.04 } },
+  { t: 0.5, pose: { ...FIDGET_BASE } },
 ]);
 
-/** 자귀질: 두 손으로 짧게 내리찍으며 나무를 깎는다 */
-export const ADZE = defineClip('adze', [
-  { t: 0, pose: both({ ...BEND, torsoPitch: 0.55, shoulderR: 1.55, elbowR: 0.85, hipAbdL: 0.28, hipAbdR: 0.28 }) },
-  { t: 0.3, ease: 'snap', pose: both({ torsoPitch: 0.72, shoulderR: 0.55, elbowR: 0.3 }) },
-  { t: 0.45, pose: both({ shoulderR: 0.6, elbowR: 0.35 }) },
-  { t: 0.9, pose: both({ torsoPitch: 0.55, shoulderR: 1.55, elbowR: 0.85 }) },
-]);
-
-/** 기둥 밀어 세우기: 두 팔을 앞 위로 뻗어 밀고, 한 발을 뒤로 버틴다 (기둥이 일어서는 동안) */
-export const PUSH_UP = defineClip('pushUp', [
-  { t: 0, pose: { shoulderL: 1.9, shoulderR: 1.9, elbowL: 0.9, elbowR: 0.9, torsoPitch: 0.35, hipL: 0.45, kneeL: 0.45, hipR: -0.35, kneeR: 0.12, pelvisY: -0.05 } },
-  { t: 0.7, pose: { shoulderL: 2.35, shoulderR: 2.35, elbowL: 0.3, elbowR: 0.3, torsoPitch: 0.22, hipL: 0.35, kneeL: 0.3, hipR: -0.4, kneeR: 0.05 } },
-  { t: 1.0, pose: { shoulderL: 2.45, shoulderR: 2.45, elbowL: 0.2, elbowR: 0.2, torsoPitch: 0.15 } },
-  { t: 1.4, pose: { shoulderL: 1.9, shoulderR: 1.9, elbowL: 0.9, elbowR: 0.9, torsoPitch: 0.35, hipL: 0.45, kneeL: 0.45, hipR: -0.35, kneeR: 0.12 } },
-]);
-
-/** 흙 이기기: 괭이로 짧게 찍어 몸 쪽으로 당긴다 */
-export const MIX_MUD = defineClip('mixMud', [
-  { t: 0, pose: both({ ...BEND, torsoPitch: 0.3, shoulderR: 1.35, elbowR: 0.6 }) },
-  { t: 0.35, ease: 'snap', pose: both({ torsoPitch: 0.5, shoulderR: 0.7, elbowR: 0.25 }) },
-  { t: 0.75, pose: both({ torsoPitch: 0.42, shoulderR: 0.4, elbowR: 1.0 }) },
-  { t: 1.05, pose: both({ torsoPitch: 0.3, shoulderR: 1.35, elbowR: 0.6 }) },
-]);
-
-/** 손으로 흙 바르기: 왼손에 흙덩이, 오른손으로 벽을 쓸어 바른다 */
-export const PLASTER = defineClip('plaster', [
-  { t: 0, pose: { torsoPitch: 0.18, shoulderR: 1.15, elbowR: 0.45, shoulderAbdR: 0.35, shoulderL: 0.55, elbowL: 1.45, kneeL: 0.08, kneeR: 0.08 } },
-  { t: 0.55, pose: { shoulderR: 1.55, elbowR: 0.25, shoulderAbdR: -0.35, torsoYaw: 0.12 } },
-  { t: 0.9, pose: { shoulderR: 1.0, elbowR: 0.5, shoulderAbdR: 0.1, torsoYaw: 0 } },
-  { t: 1.4, pose: { shoulderR: 1.15, elbowR: 0.45, shoulderAbdR: 0.35 } },
-]);
-
-/** 새끼 꼬기: 무릎 꿇고 두 손바닥을 비빈다 */
-export const TWIST_ROPE = defineClip('twistRope', [
-  { t: 0, pose: { ...KNEEL, torsoPitch: 0.35, shoulderL: 0.85, shoulderR: 0.85, elbowL: 1.35, elbowR: 1.35, shoulderTwistL: 0.3, shoulderTwistR: -0.1 } },
-  { t: 0.35, pose: { shoulderTwistL: -0.1, shoulderTwistR: 0.3, shoulderL: 0.95, shoulderR: 0.75 } },
-  { t: 0.7, pose: { shoulderTwistL: 0.3, shoulderTwistR: -0.1, shoulderL: 0.85, shoulderR: 0.85 } },
-]);
-
-/** 이엉 엮기: 무릎 꿇고 숙여 짚을 번갈아 끌어올린다 */
-export const WEAVE = defineClip('weave', [
-  { t: 0, pose: { ...KNEEL, torsoPitch: 0.55, shoulderL: 0.55, shoulderR: 0.95, elbowL: 0.7, elbowR: 0.9 } },
-  { t: 0.6, pose: { shoulderL: 0.95, shoulderR: 0.55, elbowL: 0.9, elbowR: 0.7 } },
-  { t: 1.2, pose: { shoulderL: 0.55, shoulderR: 0.95, elbowL: 0.7, elbowR: 0.9 } },
-]);
-
-/** 쪼그려 바닥 일 (흙 다지기·바닥 고르기 — 잠깐만) */
-export const SQUAT_WORK = defineClip('squatWork', [
-  { t: 0, pose: { ...SQUAT, shoulderR: 0.85, elbowR: 0.45, shoulderL: 0.4, elbowL: 0.9 } },
-  { t: 0.4, pose: { shoulderR: 0.5, elbowR: 0.3 } },
-  { t: 0.8, pose: { shoulderR: 0.85, elbowR: 0.45 } },
-]);
-
-/** 비계 위 작업: 머리 위 부재를 올려다보며 망치질 */
-export const REACH_UP = defineClip('reachUp', [
-  { t: 0, pose: { headPitch: -0.45, torsoPitch: -0.12, shoulderR: 2.95, elbowR: 1.35, shoulderL: 2.5, elbowL: 0.35, kneeL: 0.06, kneeR: 0.06 } },
-  { t: 0.35, ease: 'snap', pose: { shoulderR: 2.45, elbowR: 0.35 } },
-  { t: 0.5, pose: { shoulderR: 2.5, elbowR: 0.45 } },
-  { t: 0.9, pose: { shoulderR: 2.95, elbowR: 1.35 } },
-]);
-
-/** 쉬기: 허리 펴기 (두 팔을 머리 위로) */
-export const STRETCH = defineClip('stretch', [
-  { t: 0, pose: { shoulderL: 0.1, shoulderR: 0.1, elbowL: 0.2, elbowR: 0.2, torsoPitch: 0.03 } },
-  { t: 0.7, pose: { shoulderL: 2.9, shoulderR: 2.9, elbowL: 0.25, elbowR: 0.25, torsoPitch: -0.25, headPitch: -0.3, shoulderAbdL: 0.2, shoulderAbdR: 0.2 } },
-  { t: 1.5, pose: { torsoPitch: -0.28 } },
-  { t: 2.2, pose: { shoulderL: 0.1, shoulderR: 0.1, elbowL: 0.2, elbowR: 0.2, torsoPitch: 0.03, headPitch: 0, shoulderAbdL: 0.1, shoulderAbdR: 0.1 } },
-]);
-
-/** 쉬기: 이마 땀 닦기 */
-export const WIPE_BROW = defineClip('wipeBrow', [
-  { t: 0, pose: { shoulderR: 0.1, elbowR: 0.2, shoulderAbdR: 0.1, headPitch: 0 } },
-  { t: 0.5, pose: { shoulderR: 2.1, elbowR: 2.2, shoulderAbdR: -0.15, shoulderTwistR: 0.4, headPitch: -0.12 } },
-  { t: 1.1, pose: { shoulderAbdR: 0.35, shoulderTwistR: -0.2 } },
-  { t: 1.8, pose: { shoulderR: 0.1, elbowR: 0.2, shoulderAbdR: 0.1, shoulderTwistR: 0, headPitch: 0 } },
-]);
-
-/** 쉬기: 둘러보기 (뒷짐) */
-export const LOOK_AROUND = defineClip('lookAround', [
-  { t: 0, pose: { headYaw: 0, torsoYaw: 0, shoulderL: -0.35, shoulderR: -0.35, elbowL: 1.2, elbowR: 1.2 } },
-  { t: 0.9, pose: { headYaw: 0.85, torsoYaw: 0.25 } },
-  { t: 1.8, pose: { headYaw: -0.8, torsoYaw: -0.25 } },
-  { t: 2.7, pose: { headYaw: 0, torsoYaw: 0 } },
-]);
-
-/** 마무리: 망치로 두 번 톡톡 */
-export const TAP_TWICE = defineClip('tapTwice', [
-  { t: 0, pose: both({ shoulderR: 1.8, elbowR: 1.0, torsoPitch: 0.1 }) },
-  { t: 0.22, ease: 'snap', pose: both({ shoulderR: 1.15, elbowR: 0.4, torsoPitch: 0.2 }) },
-  { t: 0.45, pose: both({ shoulderR: 1.75, elbowR: 0.95 }) },
-  { t: 0.67, ease: 'snap', pose: both({ shoulderR: 1.15, elbowR: 0.4 }) },
-  { t: 1.25, pose: both({ shoulderR: 1.8, elbowR: 1.0, torsoPitch: 0.1 }) },
-]);
-
-/** 마무리: 두 손으로 밀어 넣기 */
-export const PUSH_IN = defineClip('pushIn', [
-  { t: 0, pose: { shoulderL: 1.35, shoulderR: 1.35, elbowL: 1.3, elbowR: 1.3, torsoPitch: 0.1, hipL: 0.2, kneeL: 0.25 } },
-  { t: 0.45, ease: 'snap', pose: { shoulderL: 1.5, shoulderR: 1.5, elbowL: 0.2, elbowR: 0.2, torsoPitch: 0.3, hipL: 0.35, kneeL: 0.35, hipR: -0.25 } },
-  { t: 0.75, pose: { elbowL: 0.25, elbowR: 0.25 } },
-  { t: 1.15, pose: { shoulderL: 1.35, shoulderR: 1.35, elbowL: 1.3, elbowR: 1.3, torsoPitch: 0.1, hipL: 0.2, kneeL: 0.25, hipR: 0 } },
-]);
-
-/** 마당 쓸기: 숙여 빗자루를 좌우로 */
-export const SWEEP = defineClip('sweep', [
-  { t: 0, pose: both({ ...BEND, torsoPitch: 0.42, shoulderR: 0.75, elbowR: 0.45, torsoYaw: -0.35 }) },
-  { t: 0.6, pose: both({ torsoYaw: 0.35, shoulderR: 0.65 }) },
-  { t: 1.2, pose: both({ torsoYaw: -0.35, shoulderR: 0.75 }) },
-]);
-
-/** 사다리 오르내리기: 팔다리를 번갈아 */
-export const CLIMB = defineClip('climb', [
-  { t: 0, pose: { torsoPitch: 0.12, shoulderL: 2.75, shoulderR: 2.1, elbowL: 0.5, elbowR: 1.0, hipL: 1.05, kneeL: 1.45, hipR: 0.35, kneeR: 0.4 } },
-  { t: 0.5, pose: { shoulderL: 2.1, shoulderR: 2.75, elbowL: 1.0, elbowR: 0.5, hipL: 0.35, kneeL: 0.4, hipR: 1.05, kneeR: 1.45 } },
-  { t: 1.0, pose: { shoulderL: 2.75, shoulderR: 2.1, elbowL: 0.5, elbowR: 1.0, hipL: 1.05, kneeL: 1.45, hipR: 0.35, kneeR: 0.4 } },
+/** 끄덕: 고개를 두 번 작게 끄덕인다 */
+export const NOD = defineClip('nod', [
+  { t: 0, pose: { ...FIDGET_BASE } },
+  { t: 0.15, pose: { ...FIDGET_BASE, headPitch: 0.55, pelvisY: -0.015 } },
+  { t: 0.3, pose: { ...FIDGET_BASE, headPitch: 0.1 } },
+  { t: 0.45, pose: { ...FIDGET_BASE, headPitch: 0.5, pelvisY: -0.015 } },
+  { t: 0.6, pose: { ...FIDGET_BASE } },
 ]);
 
 export type WorkAction = 'hammer' | 'pick' | 'hoe' | 'axe';
@@ -311,26 +245,18 @@ export const WORK_CLIPS: Record<WorkAction, Clip> = { hammer: HAMMER, pick: PICK
 /** 동작별로 손에 드는 연장 */
 export const WORK_TOOL: Record<WorkAction, ToolKind> = { hammer: 'mallet', pick: 'pick', hoe: 'hoe', axe: 'axe' };
 
-/** 이름 → 클립 (data/buildActions의 clip, 갤러리 동작) */
+/** 이름 → 클립 (data/workMotion의 clip, 갤러리 동작). 'fidget'은 절차적이라 fidgetPose */
 export const CLIPS: Record<string, Clip> = {
-  hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE,
-  hammerBend: HAMMER_BEND, hammerKneel: HAMMER_KNEEL, saw: SAW, adze: ADZE, pushUp: PUSH_UP, mixMud: MIX_MUD,
-  plaster: PLASTER, twistRope: TWIST_ROPE, weave: WEAVE, squatWork: SQUAT_WORK, reachUp: REACH_UP,
-  stretch: STRETCH, wipeBrow: WIPE_BROW, lookAround: LOOK_AROUND, tapTwice: TAP_TWICE, pushIn: PUSH_IN,
-  sweep: SWEEP, climb: CLIMB,
+  hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE, hammerKneel: HAMMER_KNEEL, hop: HOP, nod: NOD,
 };
 
-/** 갤러리에서 고를 수 있는 건설 동작 [클립, 이름, 연장] */
+/** 갤러리에서 고를 수 있는 일 동작 [클립, 이름, 연장] */
 export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
-  ['hammerBend', '숙여 망치질', 'mallet'], ['hammerKneel', '무릎 꿇고 망치질', 'mallet'], ['saw', '톱질', 'saw'], ['adze', '자귀질', 'adze'],
-  ['pushUp', '기둥 밀어 세우기', undefined], ['mixMud', '흙 이기기', 'hoe'], ['plaster', '흙 바르기', undefined],
-  ['twistRope', '새끼 꼬기', undefined], ['weave', '이엉 엮기', undefined], ['squatWork', '쪼그려 바닥 일', undefined],
-  ['reachUp', '비계 위 작업', 'mallet'], ['climb', '사다리 오르기', undefined], ['stretch', '허리 펴기', undefined],
-  ['wipeBrow', '이마 닦기', undefined], ['lookAround', '둘러보기', undefined], ['tapTwice', '두 번 두드리기', 'mallet'],
-  ['pushIn', '밀어 넣기', undefined], ['sweep', '마당 쓸기', 'broom'],
+  ['fidget', '주섬주섬 (건설)', undefined], ['hop', '폴짝 (부재 반응)', undefined], ['nod', '끄덕 (부재 반응)', undefined],
+  ['hammerKneel', '다듬이질', 'mallet'],
 ];
 
-export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'saw' | 'adze' | 'broom';
+export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe';
 /** 나르는 방식: 지게(남), 머리에 이기·안기(여) — data/carry */
 export type { CarryStyle };
 

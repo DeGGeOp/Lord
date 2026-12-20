@@ -17,6 +17,8 @@ export interface Pose {
   torsoRoll: number;
   headPitch: number;
   headYaw: number;
+  /** 고개 갸웃 */
+  headRoll: number;
   hipL: number;
   hipR: number;
   hipAbdL: number;
@@ -36,7 +38,7 @@ export interface Pose {
 export function createPose(): Pose {
   return {
     pelvisY: 0, squash: 0,
-    torsoPitch: 0, torsoYaw: 0, torsoRoll: 0, headPitch: 0, headYaw: 0,
+    torsoPitch: 0, torsoYaw: 0, torsoRoll: 0, headPitch: 0, headYaw: 0, headRoll: 0,
     hipL: 0, hipR: 0, hipAbdL: 0.04, hipAbdR: 0.04, kneeL: 0, kneeR: 0,
     shoulderL: 0, shoulderR: 0, shoulderAbdL: 0.1, shoulderAbdR: 0.1,
     shoulderTwistL: 0, shoulderTwistR: 0, elbowL: 0.12, elbowR: 0.12,

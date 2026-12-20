@@ -1,7 +1,7 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { samplesIn } from '../core/geom';
-import { BUILD_ACTIONS, REST_ACTIONS, pickWeighted } from '../data/buildActions';
+import { ACTIONS } from '../data/workMotion';
 import { LABOR } from '../data/labor';
 import type { PlotState } from '../entities/Plot';
 import type { LaborSystem } from './Labor';
@@ -9,7 +9,7 @@ import { walk } from './Movement';
 
 /**
  * 논·밭 일꾼 (role 'farm', home = 부지 id). 배정은 LaborSystem (농사 자격: 성인·남자아이).
- * 부지 안 아무 자리로 걸어가 김을 매고(괭이질), 가끔 허리를 펴고 쉰다. 생산은 경제 단계에서.
+ * 부지 안 아무 자리로 걸어가 김을 매고(괭이질), 가끔 서서 쉰다. 생산은 경제 단계에서.
  */
 export class FarmSystem implements System {
   readonly name = 'farm';
@@ -42,10 +42,10 @@ export class FarmSystem implements System {
           }
           break;
         case 'work':
-          u.timer += dt * (BUILD_ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) : 1);
+          u.timer += dt * (ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) : 1);
           if (u.timer < (u.dur ?? 5)) break;
           if (u.action === 'hoe_field' && Math.random() < F.restChance) {
-            u.action = pickWeighted(REST_ACTIONS, Math.random());
+            u.action = 'rest';
             u.dur = F.restTime[0] + Math.random() * (F.restTime[1] - F.restTime[0]);
             u.timer = 0;
             break;

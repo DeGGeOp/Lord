@@ -5,7 +5,7 @@ import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
 import { isChild, personDefaults } from './People';
 import { LABOR } from '../data/labor';
-import { pickChore } from '../data/buildActions';
+import { pickWeighted } from '../data/workMotion';
 
 /**
  * 주민 (인구 시스템 전 임시):
@@ -61,7 +61,7 @@ export class VillagerSystem implements System {
       const a = Math.random() * Math.PI * 2, d = Math.random() * C.radius;
       u.tx = u.cx + Math.cos(a) * d;
       u.tz = (u.cz ?? u.z) + Math.sin(a) * d;
-      u.action = pickChore(Math.random());
+      u.action = pickWeighted(C.actions, Math.random());
       u.dur = C.time[0] + Math.random() * (C.time[1] - C.time[0]);
       u.run = false;
       u.state = 'wander';

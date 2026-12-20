@@ -1,21 +1,18 @@
-import { BUILD_MOTION } from '../data/buildActions';
+import { WORK_SPOTS } from '../data/workMotion';
 import { offsetPolygon, type Layout, type P2 } from './BuildingLayout';
 
 /**
- * 건설 현장의 자리 기하 (건물 로컬 좌표). 렌더(비계·사다리 부재)와 시뮬레이션(일꾼 자리·동선)이 함께 쓴다.
- * - scaffold: 비계 기둥 둘레 (외곽선 + 처마 + 0.38)
- * - plank: 비계 발판 위를 걷는 둘레 (기둥 둘레 안쪽 0.25), plankY = 발판 높이 (기단 바닥 기준)
+ * 건설 현장의 자리 기하 (건물 로컬 좌표). 렌더(비계 발판 높이)와 시뮬레이션(일꾼 자리·동선)이 함께 쓴다.
+ * - scaffold: 비계 기둥 둘레 (외곽선 + 처마 + 0.38), plankY = 비계 발판 높이 (기단 바닥 기준, 그림만)
  * - walk: 땅에서 건물 둘레를 도는 길 — 기단 가장자리와 비계 기둥 사이 (비계가 없을 때는 기단 + bodyGap)
- * - ladder: 첫 비계 모서리 바깥에서 발판까지 기대 세운 사다리 (발 → 꼭대기)
+ * 일꾼은 언제나 땅에 있다 (비계·지붕에 오르지 않는다).
  */
 export interface SiteGeom {
   scaffold: P2[];
-  plank: P2[];
   plankY: number;
   walk: P2[];
   /** 비계가 서 있는 동안 걷는 둘레 */
   walkScaffold: P2[];
-  ladder: { foot: P2; top: P2; dir: P2 };
   /** 현장 자재더미 (BuildingVisual 자재 더미와 같은 자리) */
   pile: P2;
 }
@@ -42,24 +39,14 @@ export function siteGeom(L: Layout, Ye = approxEave(L)): SiteGeom {
   const s = L.spec;
   const scaffOff = s.overhang + 0.38;
   const scaffold = offsetPolygon(L.outline, () => scaffOff);
-  const plank = offsetPolygon(L.outline, () => scaffOff - 0.25);
   const fEdge = s.foundation.margin;
-  const walk = offsetPolygon(L.outline, () => fEdge + BUILD_MOTION.bodyGap);
+  const walk = offsetPolygon(L.outline, () => fEdge + WORK_SPOTS.bodyGap);
   // 비계가 있으면 기단 가장자리와 비계 기둥 사이 가운데 (좁으면 비계 바깥)
   const mid = (fEdge + scaffOff) / 2;
   const walkScaffold = scaffOff - fEdge > 0.55 ? offsetPolygon(L.outline, () => mid) : offsetPolygon(L.outline, () => scaffOff + 0.45);
-  const a = scaffold[0], b = scaffold[1 % scaffold.length];
-  // 사다리: 첫 모서리 가까이, 비계 바깥으로 기대 세운다
-  const tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1;
-  const t: P2 = [tx / tl, tz / tl];
-  const out: P2 = [-t[1], t[0]];
-  const along = Math.min(0.9, tl / 3);
-  const base: P2 = [a[0] + t[0] * along, a[1] + t[1] * along];
   const plankY = plankHeight(Ye);
-  const lean = Math.max(0.6, plankY * 0.28);
   const g: SiteGeom = {
-    scaffold, plank, plankY, walk, walkScaffold,
-    ladder: { foot: [base[0] + out[0] * lean, base[1] + out[1] * lean], top: [base[0] - out[0] * 0.2, base[1] - out[1] * 0.2], dir: out },
+    scaffold, plankY, walk, walkScaffold,
     pile: [L.site.x0 + 0.45, L.site.z1 - 0.7],
   };
   m.set(key, g);

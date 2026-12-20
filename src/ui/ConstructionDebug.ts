@@ -46,7 +46,7 @@ export class ConstructionDebug {
   onGridView: (on: boolean) => void = () => {};
   onOccTest: () => void = () => {};
   onPerf: () => void = () => {};
-  /** 건설 테스트 장면 (인원 n) · 선택 현장 인원 · 작업 자리 점 */
+  /** 건설 테스트 장면 (인원 n) · 선택 현장 인원 · 작업 지점 점 */
   onBuildTest: (n: number) => void = () => {};
   onCrew: (b: BuildingState, n: number) => void = () => {};
   onSpots: (on: boolean) => void = () => {};
@@ -90,7 +90,7 @@ export class ConstructionDebug {
       <div class="dbg-sec">건설 노동 <span class="muted">(인원은 선택한 공사 현장에 적용)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="buildtest">건설 테스트 장면</button></div>
       <label class="dbg-slider"><span>현장 인원</span><input type="range" min="1" max="${LABOR.build.maxCrew}" value="${LABOR.build.defaultCrew}" data-crew><b data-crewv>-</b></label>
-      <label class="dbg-row chk"><span>작업 자리 점 (선택 현장)</span><input type="checkbox" data-spots></label>
+      <label class="dbg-row chk"><span>작업 지점 점 (선택 현장)</span><input type="checkbox" data-spots></label>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
       <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>

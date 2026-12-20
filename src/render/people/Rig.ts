@@ -150,7 +150,7 @@ export class Rig {
     this.torsoBody.scale.set(1 - sq * 0.5, 1 + sq, 1 - sq * 0.5);
     this.pelvis.position.y = BODY.PELVIS_H + p.pelvisY;
     this.torso.rotation.set(p.torsoPitch, p.torsoYaw, p.torsoRoll, 'YXZ');
-    this.head.rotation.set(p.headPitch - p.torsoPitch * 0.5, p.headYaw, 0, 'YXZ');
+    this.head.rotation.set(p.headPitch - p.torsoPitch * 0.5, p.headYaw, p.headRoll, 'YXZ');
     this.head.position.y = BODY.HEAD_Y * (1 + sq * 0.8);
     this.head.scale.setScalar(this.headScale);
     // 어깨: X = 앞뒤(앞이 음수), Z = 벌리기, Y = 비틀기

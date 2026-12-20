@@ -92,6 +92,8 @@ export const LABOR = {
     /** 쉬다가 집안일을 고르는 확률 */
     chance: 0.35,
     time: [5, 10] as [number, number],
+    /** 고르는 동작과 비중 (data/workMotion ACTIONS) */
+    actions: [['pound_cloth', 1]] as [string, number][],
     /** 집 문 앞에서 이 거리 안 */
     radius: 2.5,
   },
