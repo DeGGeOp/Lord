@@ -37,6 +37,16 @@ import { ROAD_RULES, roadGrade } from './data/roads';
 import { nearestOnPoly, type RoadState } from './entities/Road';
 import { localToWorld } from './entities/BuildingLayout';
 import { NatureMesh } from './render/NatureMesh';
+import { PitSystem } from './systems/PitSystem';
+import { PitRenderer } from './render/PitRenderer';
+import { AreaTool } from './ui/AreaTool';
+import { PitTool, type PitDraft } from './ui/PitTool';
+import { doorPoint } from './systems/Stockpile';
+import { pitCorners, pitW, PIT_DONE } from './entities/Pit';
+import { PIT } from './data/quarryPit';
+import { FOREST } from './data/forestry';
+import { ForestSystem } from './systems/Forest';
+import { present, standing, type ResourceNode } from './entities/ResourceNode';
 import { CameraController } from './render/CameraController';
 import { BuildingRenderer } from './render/BuildingRenderer';
 import { ConstructionSystem } from './systems/ConstructionSystem';
@@ -62,6 +72,7 @@ import { newPerson } from './systems/People';
 import { AreaRing } from './render/AreaRing';
 import { Occupancy, type Footprint } from './systems/Occupancy';
 import { Ghost } from './render/Ghost';
+import type { Placement } from './ui/PlacementTool';
 import { PlacementTool } from './ui/PlacementTool';
 import { mulberry32 } from './core/rng';
 import { HUD } from './ui/HUD';
@@ -115,6 +126,12 @@ const colliders = new ColliderSystem(state, occupancy);
 colliders.onDirty = (b) => pathfinder.invalidateRect(b);
 pathfinder.colliders = colliders;
 mover.colliders = colliders;
+// 벌목: 그루터기 충돌체 / 채석 구덩이: 공정·깊이·벽·계단 충돌체·바닥
+const forest = new ForestSystem(state, game.bus, colliders);
+const pits = new PitSystem(state, game.bus, stock, colliders, occupancy);
+gather.pits = pits;
+pits.heightAt = (x, z) => terrain.heightAt(x, z);
+gather.occ = occupancy;
 const link = new RoadLink(state, roadNet, occupancy);
 const carts = new CartSystem(state, stock);
 const speedTest = new SpeedTest(state, terrain, roadNet);
@@ -132,6 +149,8 @@ roadNet.refund = (m) => {
     for (const b of stock.stores()) { if (left <= 0) break; left -= stock.deposit(b, k as ResourceId, left); }
   }
 };
+game.addSystem(forest);
+game.addSystem(pits);
 game.addSystem(colliders.sync);
 game.addSystem(mover);
 game.addSystem(construction);
@@ -153,10 +172,17 @@ const renderer = createRenderer(app);
 const rig = setupScene(SEED, terrain.half);
 const terrainMesh = buildTerrainMesh(terrain);
 rig.scene.add(terrainMesh);
-rig.scene.add(buildWater(terrain));
+const water = buildWater(terrain);
+rig.scene.add(water);
 const natureMesh = new NatureMesh(terrain, nature);
 rig.scene.add(natureMesh.group);
 game.bus.on('node:changed', ({ id, amount }) => natureMesh.setAmount(id, amount));
+game.bus.on('tree:changed', ({ id }) => { const n = state.node(id); if (n) natureMesh.refresh(n); });
+// 채석 구덩이: 지형·물에 구멍 + 벽·바닥·계단·말뚝
+const pitView = new PitRenderer(state, pits, terrain, game.bus);
+rig.scene.add(pitView.group);
+pitView.holes.patch(terrainMesh.material as THREE.Material);
+pitView.holes.patch(water.material as THREE.Material);
 const people = new PeopleView(terrain, state);
 rig.scene.add(people.group);
 const cam = new CameraController(terrain, renderer.domElement);
@@ -182,7 +208,10 @@ people.malletStage = (u) => {
   return !!kind && Object.values(TOOL_RULE[kind] ?? {}).includes('mallet');
 };
 // 발 높이: 올라선 단(기단·마루·댓돌·방바닥·계단) — 충돌체 바닥 (부재가 나타나야 오른다)
-people.standY = (_u, x, z, ground) => colliders.floorAt(x, z, ground);
+people.standY = (_u, x, z, ground) => colliders.floorAt(x, z, pits.groundAt(x, z, ground));
+// 도끼·곡괭이가 맞는 순간: 나뭇조각 / 돌가루 · 나무가 땅에 닿음: 먼지
+game.bus.on('work:hit', ({ x, y, z, kind }) => people.renderer.dust.burst(x, y, z, kind));
+natureMesh.onLand = (x, y, z) => { for (let i = 0; i < 3; i++) people.renderer.dust.burst(x + (Math.random() - 0.5), y + 0.2, z + (Math.random() - 0.5), 'dust', 2); };
 // 문짝 여닫기 · 지붕 감추기 (그리기만)
 const doors = new DoorAnimator(state, colliders, buildings);
 people.pushOf = doors.pushOf;
@@ -207,7 +236,7 @@ roadBar.onPick = (m) => {
   if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
 };
 roadTool.onChange = (m) => roadBar.setActive(m);
-placer.onChange = (on) => { if (on) { roadTool.cancel(); plotTool.cancel(); } };
+placer.onChange = (on) => { if (on) { roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
 
 // ── 부지 ─────────────────────────────
 const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
@@ -273,12 +302,12 @@ function setWall(p: PlotState, type: import('./data/plots').WallId): string | nu
   if (why || type === 'none') return why;
   const w = walls.path(p);
   for (const n of nature) {
-    if (n.amount <= 0) continue;
+    if (!present(n)) continue;
     for (let i = 0; i < w.pts.length; i++) {
       const [ax, az] = w.pts[i], [bx, bz] = w.pts[(i + 1) % w.pts.length];
       const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
       const t = Math.max(0, Math.min(1, ((n.x - ax) * dx + (n.z - az) * dz) / L2));
-      if (Math.hypot(ax + dx * t - n.x, az + dz * t - n.z) < 1 + 0.6 * n.scale) { n.amount = 0; natureMesh.hide(n.id); break; }
+      if (Math.hypot(ax + dx * t - n.x, az + dz * t - n.z) < 1 + 0.6 * n.scale) { clearNode(n); break; }
     }
   }
   return null;
@@ -358,7 +387,7 @@ game.bus.on('plots:changed', ({ id }) => {
   // 논·밭 자리의 나무·바위는 치운다
   for (const p of plots.plots) {
     if ((id && p.id !== id) || !plotType(p.type).field) continue;
-    for (const n of nature) if (n.amount > 0 && pointInPoly(n.x, n.z, p.poly)) { n.amount = 0; natureMesh.hide(n.id); }
+    for (const n of nature) if (present(n) && pointInPoly(n.x, n.z, p.poly)) clearNode(n);
   }
   if (id) syncWalls(id);
   else { for (const p of plots.plots) syncWalls(p.id); }
@@ -410,8 +439,8 @@ game.bus.on('roads:changed', ({ edges }) => {
     if (!e) continue;
     const r = roadGrade(e.grade).width / 2 + 0.8;
     for (const n of nature) {
-      if (n.amount <= 0) continue;
-      if (nearestOnPoly(e.pts, n.x, n.z).d < r + 0.6 * n.scale) { n.amount = 0; natureMesh.hide(n.id); }
+      if (!present(n)) continue;
+      if (nearestOnPoly(e.pts, n.x, n.z).d < r + 0.6 * n.scale) clearNode(n);
     }
   }
 });
@@ -422,13 +451,14 @@ rig.scene.add(selArea.group);
 function showSelArea() {
   const b = buildings.selected != null ? state.building(buildings.selected) : undefined;
   const g = b && gatherOf(Registry.building(b.defId));
-  if (!b || !g) { selArea.hide(); return; }
-  const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea.defaultRadius };
+  if (!b || !g || g.node !== 'tree' || areaTool?.active) { selArea.hide(); return; }
+  const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea?.defaultRadius ?? 25 };
   selArea.show(wa.center[0], wa.center[1], wa.radius, gather.nodesIn(b, g));
 }
 let nodeDirty = false;
 game.bus.on('workArea:changed', showSelArea);
 game.bus.on('node:changed', () => { nodeDirty = true; });
+game.bus.on('tree:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
@@ -438,6 +468,56 @@ const debug = new DebugOverlay(ui);
 const panel = new BuildingPanel(ui, construction, gather, stock, labor);
 panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
+panel.pits = pits;
+
+// ── 벌목 구역 설정 · 채석 구덩이 놓기 ──
+const areaTool: AreaTool = new AreaTool(terrain, nature, labels, rig.scene);
+areaTool.highlight = (list) => natureMesh.highlight(list);
+areaTool.pickTol = () => Math.max(0.8, cam.distance * 0.035);
+areaTool.onConfirm = (uid, c, r) => faction.setWorkArea(uid, c, r);
+areaTool.onEnd = () => showSelArea();
+panel.onEditArea = (uid) => {
+  const b = state.building(uid);
+  const g = b && gatherOf(Registry.building(b.defId));
+  if (!b || !g) return;
+  placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel();
+  const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea?.defaultRadius ?? 25 };
+  areaTool.start(uid, [b.x, b.z], wa.center, wa.radius);
+  selArea.hide();
+};
+const pitTool = new PitTool(terrain, occupancy, labels, rig.scene);
+/** 아직 확정하지 않은 채석장 (구덩이를 놓아야 확정) */
+let pendingQuarry: Placement | null = null;
+const quarryGhost = new Ghost(terrain, occupancy);
+rig.scene.add(quarryGhost.group);
+/** 채석장 몸채 다각형 (구덩이 겹침 검사) */
+const polysOf = (fp: Footprint) => [...fp.core, fp.clear];
+panel.onPlacePit = (uid) => {
+  const b = state.building(uid);
+  const fp = b && occupancy.footprintOf(uid);
+  if (!b || !fp) return;
+  placer.cancel(); roadTool.cancel(); plotTool.cancel(); areaTool.active && areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' }));
+  pendingQuarry = null;
+  pitTool.start(b.x, b.z, polysOf(fp), b.rot);
+  quarryGhost.hide();
+  pitTool.quarryUid = uid;
+};
+pitTool.onCancel = () => { pendingQuarry = null; quarryGhost.hide(); };
+pitTool.onConfirm = (d) => {
+  let b: BuildingState | undefined;
+  if (pendingQuarry) { b = placeBuilding(pendingQuarry); pendingQuarry = null; quarryGhost.hide(); }
+  else if (pitTool.quarryUid != null) b = state.building(pitTool.quarryUid);
+  if (!b) return;
+  // 예전 구덩이는 남되 일하지 않는다 — 새 구덩이가 작업 대상
+  const old = pits.of(b);
+  if (old) { old.quarry = null; game.bus.emit('pit:changed', { uid: old.uid }); }
+  // 구덩이 자리의 나무·그루터기·바위를 치운다
+  const corners = pitCorners({ w: d.w + 1, d: d.d + 1 }).map(([x, z]) => pitW(d, x, z));
+  for (const n of nature) if (present(n) && pointInPoly(n.x, n.z, corners)) clearNode(n);
+  const p = pits.create(b.uid, d.x, d.z, d.rot, d.w, d.d, d.stair, d.rimY);
+  b.pit = p.uid;
+  select(b.uid);
+};
 
 /** 부지 고르기 → 부지 패널 */
 const plotPanel = new PlotPanel(ui, plots, walls, homes, labor);
@@ -482,16 +562,28 @@ game.bus.on('building:removed', () => {
   for (const p of [...plots.plots]) if (p.auto && p.type === 'work' && !plots.buildingsIn(p.id).length) plots.remove(p.id);
 });
 
-/** 터 안의 나무·바위를 치운다 */
-function clearNature(rects: Rect[]) {
+/** 터 안의 나무·바위를 치운다 — 그루터기는 터 닦기가 끝날 때 (stumps: true면 같이) */
+function clearNature(rects: Rect[], stumps = false) {
   for (const n of nature) {
-    if (n.amount <= 0) continue;
-    if (rects.some((r) => n.x > r.x0 - 1 && n.x < r.x1 + 1 && n.z > r.z0 - 1 && n.z < r.z1 + 1)) {
-      n.amount = 0;
-      natureMesh.hide(n.id);
-    }
+    if (!present(n)) continue;
+    if (!stumps && n.kind === 'tree' && n.state === 'stump') continue;
+    if (rects.some((r) => n.x > r.x0 - 1 && n.x < r.x1 + 1 && n.z > r.z0 - 1 && n.z < r.z1 + 1)) clearNode(n);
   }
 }
+/** 노드 하나를 치운다 (나무: 상태 gone — 그루터기·쓰러진 줄기까지) */
+function clearNode(n: ResourceNode) {
+  n.amount = 0;
+  if (n.kind === 'tree') {
+    n.state = 'gone'; n.logs = 0; n.cuts = undefined;
+    game.bus.emit('tree:changed', { id: n.id, what: 'gone' });
+  } else natureMesh.hide(n.id);
+}
+// 터 닦기가 끝나면 그 자리 그루터기를 캔다
+game.bus.on('construction:stageCompleted', ({ uid, stage }) => {
+  if (stage !== 'site') return;
+  const fp = occupancy.footprintOf(uid);
+  if (fp) clearNature(fp.rects, true);
+});
 
 /** 점유 판정을 통과한 자리에 건설 현장을 연다 */
 function build(defId: string, variantId: string, seed: number, fp: Footprint, baseY: number): BuildingState {
@@ -521,6 +613,21 @@ function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = 
 }
 
 placer.onPlace = (p) => {
+  // 채석장: 구덩이까지 놓아야 확정 (한 세트)
+  if (gatherOf(Registry.building(p.defId))?.node === 'rock') {
+    pendingQuarry = p;
+    quarryGhost.setModel(Registry.building(p.defId), p.variantId, p.seed);
+    if (placer.last) quarryGhost.update(p.fp, placer.last.ev);
+    // 배치 도구는 닫고 (계속 짓기 없음) 구덩이 고스트를 띄운다
+    placer.cancel();
+    pitTool.quarryUid = null;
+    pitTool.start(p.fp.x, p.fp.z, polysOf(p.fp), p.fp.rot);
+    return;
+  }
+  placeBuilding(p);
+};
+/** 배치 확정: 건설 현장 + 부지 */
+function placeBuilding(p: Placement): BuildingState {
   haul.enabled = true; carts.enabled = true;
   const b = build(p.defId, p.variantId, p.seed, p.fp, p.baseY);
   // 부지: 들어간 부지 / 부지 없이 놓은 생산 건물은 자동 생산 부지
@@ -528,7 +635,8 @@ placer.onPlace = (p) => {
   else if (p.fit?.auto) b.plot = plots.create('work', p.fit.auto, true).id;
   if (b.plot) game.bus.emit('plots:changed', { id: b.plot });
   select(b.uid);
-};
+  return b;
+}
 dev.onSpawn = (id) => { select(null); placer.start(id); };
 
 const removeAll = () => {
@@ -538,6 +646,7 @@ const removeAll = () => {
   joinTest.stop();
   roadNet.clear();
   plots.clear();
+  pits.clear();
   state.households = [];
   pathfinder.invalidate();
   state.units = [];
@@ -586,7 +695,7 @@ dev.onCrowd = (n) => {
     state.units.push({ id: state.nextUnitId++, role: child ? 'child' : 'villager', home: -1, x, z, state: 'idle', timer: rand() * 3, cx: x, cz: z, ...person });
   }
 };
-game.bus.on('building:removed', ({ uid }) => { occupancy.release(uid); labels.remove(`noroad${uid}`); });
+game.bus.on('building:removed', ({ uid }) => { occupancy.release(uid); labels.remove(`noroad${uid}`); pits.unlink(uid); });
 
 /** 속도 비교: 맨땅·소로·중로·대로·소달구지를 나란히 출발 */
 dev.onSpeedTest = () => {
@@ -701,6 +810,103 @@ function colTest(done: boolean) {
   colliders.insideWarnings = 0;
   villagers.reset();
 }
+
+/** 벌목·채석 시험 장면: 숲 옆 벌목장(일꾼 5) + 채석장과 구덩이(일꾼 5) + 창고·운반 일꾼. n = 3이면 각 3곳 (성능) */
+function forestTest(n: number) {
+  placer.cancel(); pitTool.cancel(); select(null);
+  removeAll();
+  crew.autoSupply = true;
+  const camp = Registry.building('lumber_camp'), quarry = Registry.building('quarry');
+  const mature = (x: number, z: number, r: number) => nature.filter((t) => t.kind === 'tree' && standing(t) && t.scale >= FOREST.matureScale && Math.hypot(t.x - x, t.z - z) < r).length;
+  /** 빈 자리 찾기 (가까운 곳부터) */
+  const spot = (def: typeof camp, cx: number, cz: number, rMax: number, score?: (x: number, z: number) => number) => {
+    type Hit = { fp: Footprint; ev: ReturnType<typeof occupancy.evaluate>; s: number; v: string };
+    let best = null as Hit | null;
+    const v = pickVariant(def, 0.3).id;
+    for (let r = 0; r <= rMax; r += 6) {
+      const k = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 6);
+      for (let i = 0; i < k; i++) {
+        const a = (i / k) * Math.PI * 2;
+        const x = Math.round(cx + Math.cos(a) * r), z = Math.round(cz + Math.sin(a) * r);
+        if (terrain.isWater(x, z)) continue;
+        const fp = occupancy.footprint(def, v, 7, x, z, 0);
+        const ev = occupancy.evaluate(fp);
+        if (!ev.ok) continue;
+        const s = (score ? score(x, z) : 0) - r * 0.01;
+        if (!best || s > best.s) best = { fp, ev, s, v };
+      }
+      if (best && !score) break;
+    }
+    return best;
+  };
+  const men = (b: BuildingState, role: 'gather' | 'haul', k: number) => {
+    b.assigned = k; // 일자리 인원 (노동 배정이 디버그 일꾼을 덜어내지 않게)
+    for (let i = 0; i < k; i++) {
+      // 문 앞에 옆으로 (건물 기둥·충돌체 안에서 시작하지 않게)
+      const [dx0, dz0] = doorPoint(b);
+      const x = dx0 + (i - (k - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex: 'm', age: 24 + ((i * 5) % 14), seed: (Math.random() * 1e9) | 0, debug: true });
+    }
+  };
+  // 숲이 가까운 빈 자리 (시작점 둘레 140m 안에서 나무가 많은 곳)
+  const camps: BuildingState[] = [];
+  for (let i = 0; i < n; i++) {
+    const f = spot(camp, i * 50 - (n - 1) * 25, 0, 140, (x, z) => mature(x, z, 22) - camps.reduce((a, c) => a + (Math.hypot(c.x - x, c.z - z) < 45 ? 999 : 0), 0));
+    if (!f) break;
+    const b = build(camp.id, f.v, 7, f.fp, f.ev.baseY);
+    construction.skipTo(b, 99);
+    men(b, 'gather', 5);
+    camps.push(b);
+  }
+  const c0 = camps[0] ?? { x: 0, z: 0 };
+  // 창고 + 운반 일꾼, 목재 조금 (계단 발판)
+  const sf = spot(Registry.building('storehouse'), c0.x + 14, c0.z + 10, 60);
+  let store: BuildingState | null = null;
+  if (sf) {
+    store = build('storehouse', sf.v, 7, sf.fp, sf.ev.baseY);
+    construction.skipTo(store, 99);
+    men(store, 'haul', 3 * n);
+    stock.deposit(store, 'wood', 12 * n);
+  }
+  // 채석장 + 구덩이
+  for (let i = 0; i < n; i++) {
+    const qf = spot(quarry, c0.x - 20 + i * 30, c0.z + 26, 90);
+    if (!qf) break;
+    const polys = [...qf.fp.core, qf.fp.clear];
+    let pit: PitDraft | null = null;
+    for (let r = 9; r < 30 && !pit; r += 2) for (let k = 0; k < 12 && !pit; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const d: PitDraft = { x: qf.fp.x + Math.cos(a) * r, z: qf.fp.z + Math.sin(a) * r, rot: 0, w: PIT.size.def[0], d: PIT.size.def[1], stair: 0, rimY: 0 };
+      const [lx, lz] = [qf.fp.x - d.x, qf.fp.z - d.z];
+      d.stair = Math.abs(lz) / d.d >= Math.abs(lx) / d.w ? (lz > 0 ? 0 : 1) : (lx > 0 ? 2 : 3);
+      if (!pitTool.check(qf.fp.x, qf.fp.z, polys, d)) pit = d;
+    }
+    if (!pit) continue;
+    const b = build(quarry.id, qf.v, 7, qf.fp, qf.ev.baseY);
+    construction.skipTo(b, 99);
+    const corners = pitCorners({ w: pit.w + 1, d: pit.d + 1 }).map(([x, z]) => pitW(pit!, x, z));
+    for (const t of nature) if (present(t) && pointInPoly(t.x, t.z, corners)) clearNode(t);
+    const p = pits.create(b.uid, pit.x, pit.z, pit.rot, pit.w, pit.d, pit.stair, pit.rimY);
+    b.pit = p.uid;
+    // 성능 장면은 구덩이를 다 지은 채로
+    if (n > 1) { p.stage = PIT_DONE; p.work = 0; game.bus.emit('pit:changed', { uid: p.uid }); }
+    men(b, 'gather', 5);
+  }
+  cam.lookAt(c0.x, c0.z + 12);
+  cam.setView({ distance: n > 1 ? 110 : 55, pitch: 0.75, yaw: 0.3 }, false);
+  colliders.insideWarnings = 0;
+  if (camps[0] && n === 1) select(camps[0].uid);
+}
+dev.onForestTest = (n) => forestTest(n);
+dev.onPitBench = (k) => {
+  if (k < 0) return;
+  for (const p of state.pits) {
+    if (p.stage < PIT_DONE) continue;
+    p.mined = Math.min(p.reserve - 1, (p.reserve * (k + 0.5)) / (PIT.deepen.steps + 1));
+    game.bus.emit('pit:changed', { uid: p.uid });
+  }
+};
+dev.onPitDone = () => { for (const p of state.pits) if (p.stage < PIT_DONE) { p.stage = PIT_DONE; p.work = 0; p.paid = false; game.bus.emit('pit:changed', { uid: p.uid }); } };
 dev.onColTest = () => colTest(false);
 dev.onResTest = () => colTest(true);
 dev.onTimeSkip = (to) => {
@@ -857,19 +1063,27 @@ function loadGame(raw: unknown): string | null {
   placer.cancel(); roadTool.cancel(); plotTool.cancel();
   removeAll();
   state.faction = d.faction;
-  for (const [id, amt] of d.nodes) {
+  for (const [id, amt, x] of d.nodes) {
     const n = state.node(id);
-    if (!n || n.amount === amt) continue;
+    if (!n) continue;
     n.amount = amt;
-    natureMesh.setAmount(id, amt);
+    if (n.kind === 'tree') {
+      n.state = x?.s; n.fall = x?.f; n.cuts = x?.c; n.logs = x?.l; n.grow = x?.g;
+      natureMesh.refresh(n, false);
+    } else natureMesh.setAmount(id, amt);
   }
+  forest.invalidate();
   roadNet.load(d.roads);
   for (const raw of d.buildings) {
     const b = migrateBuilding(raw);
     state.buildings.push(b);
     occupancy.occupy(b.uid, occupancy.footprint(Registry.building(b.defId), b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot));
   }
-  state.nextUid = Math.max(d.nextUid, ...state.buildings.map((b) => b.uid + 1));
+  state.pits = d.pits.map((p) => ({ ...p }));
+  state.nextUid = Math.max(d.nextUid, ...state.buildings.map((b) => b.uid + 1), ...state.pits.map((p) => p.uid + 1));
+  pits.restore();
+  // 예전 채석장: 구덩이 없음 (패널에서 놓는다) / 없어진 구덩이를 가리키는 번호는 지운다
+  for (const b of state.buildings) if (b.pit !== undefined && !state.pit(b.pit)) b.pit = undefined;
   plots.load(d.plots);
   state.nextPlotId = Math.max(state.nextPlotId, d.nextPlotId);
   // 예전 세이브: 부지 없는 집 → 자동 민가 부지, 부지 없는 생산 건물 → 자동 생산 부지
@@ -1019,6 +1233,8 @@ let lastSpeed = 1;
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); plotTool.modKey(e); placer.keyup(e); });
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (pitTool.key(e)) return;
+  if (areaTool.key(e)) return;
   if (roadTool.key(e)) return;
   if (plotTool.key(e)) return;
   if (placer.key(e)) return;
@@ -1037,8 +1253,12 @@ let down: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   down = { x: e.clientX, y: e.clientY };
+  const gp = cam.pickGround(e.clientX, e.clientY);
+  // 구덩이 핸들·안쪽 / 벌목 구역 원
+  if (gp && pitTool.press(gp.x, gp.z)) down = null;
+  else if (gp && areaTool.press(gp.x, gp.z)) down = null;
   // 철거: 누르는 순간 자르고 끌기 시작
-  if (roadTool.press(e.shiftKey)) down = null;
+  else if (roadTool.press(e.shiftKey)) down = null;
   // 부지: 누르고 길을 따라 끌기 → 놓고 깊이 → 클릭
   else if (plotTool.press()) down = null;
   // 문 옮기기: 담장 가까이 눌러 끌기
@@ -1059,13 +1279,13 @@ function dragGate(cx: number, cy: number, start: boolean): boolean {
   if (Math.abs(r.s - p.wall.gate) > 0.25) walls.moveGate(p, r.s);
   return true;
 }
-window.addEventListener('mouseup', (e) => { if (e.button === 0) { roadTool.release(); plotTool.release(); plotEdit.release(); gateDrag = false; } });
+window.addEventListener('mouseup', (e) => { if (e.button === 0) { pitTool.release(); areaTool.release(); roadTool.release(); plotTool.release(); plotEdit.release(); gateDrag = false; } });
 let rdown: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) rdown = { x: e.clientX, y: e.clientY }; });
 renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !plotTool.undo()) { placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !plotTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
     rdown = null;
     return;
   }
@@ -1073,6 +1293,12 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   down = null;
   if (moved > 5) return;
+  if (pitTool.active || areaTool.active) {
+    const g = cam.pickGround(e.clientX, e.clientY);
+    if (g && pitTool.active) pitTool.click(g.x, g.z);
+    else if (g) areaTool.click(g.x, g.z);
+    return;
+  }
   if (roadTool.active) { roadTool.click(); return; }
   if (placer.active) { placer.click(e.shiftKey); return; }
   const p = cam.pickGround(e.clientX, e.clientY);
@@ -1096,6 +1322,8 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   const p = cam.pickGround(e.clientX, e.clientY);
   placer.pointer(e.clientX);
   placer.move(p);
+  pitTool.move(p);
+  areaTool.move(p);
   roadTool.move(p, e.shiftKey);
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
   if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
@@ -1148,6 +1376,8 @@ game.addFrameUpdater({
     buildings.frame(dt, state.buildings);
     doors.frame(dt, cam.target.x, cam.target.z, cam.distance);
     colView.frame(dt, cam.target.x, cam.target.z);
+    natureMesh.update(dt * game.speed);
+    pitView.frame(dt * game.speed);
     people.frame(dt, cam.camera);
     vehicles.frame(dt, cam.camera);
     roadView.frame(dt);
@@ -1185,7 +1415,7 @@ game.start();
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, farms, colTest, doors, colView,
-  game, state, Registry, build, terrain, renderer, rig, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

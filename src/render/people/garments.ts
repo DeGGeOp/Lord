@@ -121,16 +121,17 @@ function build() {
     // ── 연장 (손 좌표: 손에서 팔 방향(−Y)으로 자루가 뻗는다) ──
     malletHandle: new THREE.CylinderGeometry(0.018, 0.02, 0.62, 6).translate(0, -0.25, 0),
     malletHead: new THREE.CylinderGeometry(0.075, 0.075, 0.25, 10).rotateX(Math.PI / 2).translate(0, -0.56, 0),
-    pickHandle: new THREE.CylinderGeometry(0.018, 0.02, 0.82, 6).translate(0, -0.34, 0),
+    // 곡괭이·도끼: 멀리서도 알아보게 조금 크게
+    pickHandle: new THREE.CylinderGeometry(0.022, 0.025, 0.9, 6).translate(0, -0.37, 0),
     pickHead: mergeGeometries([
-      new THREE.ConeGeometry(0.03, 0.28, 6).rotateX(Math.PI / 2).translate(0, 0, 0.14),
-      new THREE.ConeGeometry(0.03, 0.22, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.11),
-      new THREE.CylinderGeometry(0.036, 0.036, 0.07, 8),
-    ])!.translate(0, -0.74, 0),
+      new THREE.ConeGeometry(0.04, 0.36, 6).rotateX(Math.PI / 2).translate(0, 0, 0.18),
+      new THREE.ConeGeometry(0.04, 0.28, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.14),
+      new THREE.CylinderGeometry(0.045, 0.045, 0.09, 8),
+    ])!.translate(0, -0.8, 0),
     hoeHandle: new THREE.CylinderGeometry(0.018, 0.02, 1.0, 6).translate(0, -0.43, 0),
     hoeBlade: new THREE.BoxGeometry(0.17, 0.02, 0.2).translate(0, 0, 0.09).rotateX(0.35).translate(0, -0.92, 0),
-    axeHandle: new THREE.CylinderGeometry(0.018, 0.022, 0.66, 6).translate(0, -0.27, 0),
-    axeHead: new THREE.BoxGeometry(0.03, 0.15, 0.2).translate(0, 0, 0.07).translate(0, -0.56, 0),
+    axeHandle: new THREE.CylinderGeometry(0.022, 0.026, 0.8, 6).translate(0, -0.33, 0),
+    axeHead: new THREE.BoxGeometry(0.04, 0.2, 0.27).translate(0, 0, 0.1).translate(0, -0.66, 0),
     // 작은 손망치: 짧은 자루 + 동글동글한 나무 머리 (둥근 통을 양끝 둥글게)
     // 크기는 data/fidget MALLET.scale (머리 가운데 = 손에서 0.2 × scale — anim MALLET_REACH와 같게)
     handMalletHandle: new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6).translate(0, -0.09, 0).scale(MALLET.scale, MALLET.scale, MALLET.scale),
@@ -273,6 +274,14 @@ export function addTool(r: Rig, tool: ToolKind) {
     const o = belt ? { pos: [-0.2, -0.2, 0.17] as [number, number, number], rot: [0.25, 0, Math.PI + 0.3] as [number, number, number] } : {};
     r.add(g.handMalletHandle, smooth, parent, 'wood', o);
     r.add(g.handMalletHead, smooth, parent, 'woodDark', o);
+    return;
+  }
+  if (tool === 'axeBack' || tool === 'pickBack') {
+    // 허리 뒤 오른쪽에 비스듬히 꽂아 멘다 (지게를 져도 보인다) — 손에 든 것과 같은 모양·재질 (한 InstancedMesh)
+    const axe = tool === 'axeBack';
+    const o = { pos: [-0.22, -0.5, -0.13] as [number, number, number], rot: [-0.3, axe ? 0.4 : 1.3, Math.PI + 0.35] as [number, number, number] };
+    r.add(axe ? g.axeHandle : g.pickHandle, smooth, r.pelvis, 'wood', o);
+    r.add(axe ? g.axeHead : g.pickHead, smooth, r.pelvis, 'iron', o);
     return;
   }
   const handle = { mallet: g.malletHandle, pick: g.pickHandle, hoe: g.hoeHandle, axe: g.axeHandle }[tool];

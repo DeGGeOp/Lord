@@ -62,7 +62,7 @@ export class Ghost {
     this.model.rotation.y = fp.rot;
     this.mat.color.setHex(ev.ok ? 0x7fd18b : 0xe0604c);
     const g = this.def && gatherOf(this.def);
-    if (g) {
+    if (g?.workArea) {
       const r = g.workArea.defaultRadius;
       this.area.show(fp.x, fp.z, r, this.occ.nodesIn(g.node, fp.x, fp.z, r));
     } else this.area.hide();

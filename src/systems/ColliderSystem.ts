@@ -14,7 +14,7 @@ type WShape =
   | { k: 'seg'; ax: number; az: number; bx: number; bz: number; hw: number; uid: number; box: Box; edge?: boolean }
   | { k: 'poly'; pts: P2[]; uid: number; box: Box; edge?: false };
 
-interface WFloor { pts: P2[]; y: number; ramp: number; box: Box; kind: LFloor['kind']; slope?: { ox: number; oz: number; nx: number; nz: number; len: number; y0: number } }
+export interface WFloor { pts: P2[]; y: number; ramp: number; box: Box; kind: LFloor['kind']; slope?: { ox: number; oz: number; nx: number; nz: number; len: number; y0: number } }
 
 /** 월드 문 (드나드는 곳) */
 export interface WEntry {
@@ -31,6 +31,15 @@ export interface WRest extends Omit<LRest, 'x' | 'z' | 'bx' | 'bz' | 'ax' | 'az'
   x: number; z: number; bx: number; bz: number; ax: number; az: number;
   /** 월드 높이 */
   y: number;
+}
+
+/** 건물이 아닌 충돌체 묶음 (월드 좌표) */
+export interface StaticSet {
+  shapes: LShape[];
+  floors: Omit<WFloor, 'box'>[];
+  portals: [P2, P2][];
+  entries?: WEntry[];
+  box: Box;
 }
 
 interface BEntry {
@@ -61,6 +70,7 @@ const hkey = (i: number, j: number) => (i + HB) * 4096 + (j + HB);
  */
 export class ColliderSystem {
   private per = new Map<number, BEntry>();
+  private statics = new Set<number>();
   private hash = new Map<number, WShape[]>();
   /** 막힌 칸 수 / 통로 칸 수 (길찾기) */
   readonly block: Uint16Array;
@@ -97,8 +107,40 @@ export class ColliderSystem {
 
   // ── 건물 충돌체 맞추기 ─────────────────
 
+  /**
+   * 건물이 아닌 충돌체 (채석 구덩이·그루터기): 월드 좌표로 바로 넣는다. key가 같으면 그대로.
+   * uid는 건물과 겹치지 않는 번호 (구덩이 = 건물 번호 공간, 그루터기 묶음 = 음수).
+   */
+  setStatic(uid: number, key: string, d: StaticSet) {
+    const old = this.per.get(uid);
+    if (old && old.key === key) return;
+    this.statics.add(uid);
+    const shapes: WShape[] = d.shapes.map((sh) => this.worldShape(sh, uid, (x, z) => [x, z]));
+    const floors: WFloor[] = d.floors.map((f) => ({ ...f, box: bboxOf(f.pts) }));
+    const blockCells = this.rasterShapes(shapes);
+    const portalCells: number[] = [];
+    for (const [a, q] of d.portals) this.cellsNearSeg(a, q, COLLIDE.portalHalf, (c) => portalCells.push(c));
+    let box = d.box;
+    for (const sh of shapes) box = union(box, sh.box);
+    for (const f of floors) box = union(box, f.box);
+    const same = old && sameCells(old.blockCells, blockCells) && sameCells(old.portalCells, portalCells);
+    if (old) this.unhash(old);
+    if (old && !same) { for (const c of old.blockCells) this.block[c]--; for (const c of old.portalCells) this.portal[c]--; }
+    const e: BEntry = { key, ver: 0, complete: true, ids: new Set(), shapes, floors, entries: d.entries ?? [], rests: [], blockCells, portalCells, box, hashKeys: [] };
+    if (!old || !same) { for (const c of blockCells) this.block[c]++; for (const c of portalCells) this.portal[c]++; }
+    this.hashIn(e);
+    this.per.set(uid, e);
+    this.version++;
+    if (!same) this.onDirty(old ? union(old.box, box) : box);
+  }
+
+  dropStatic(uid: number) {
+    if (!this.statics.delete(uid)) return;
+    this.drop(uid);
+  }
+
   private syncAll() {
-    const alive = new Set<number>();
+    const alive = new Set<number>(this.statics);
     for (const b of this.state.buildings) {
       alive.add(b.uid);
       const src = this.idsOf(b);

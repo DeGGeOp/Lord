@@ -1,15 +1,15 @@
 import type { BuildingDef } from './types';
 
 /**
- * 채석장 = 석재 저장 헛간 + 채집 거점. 채석 구덩이·절벽은 없다.
- * 일꾼이 채집 구역(workArea) 안의 바위에서 캐 와 헛간에 잠깐 쌓아 둔다 (role.buffer) — 창고와 다르다.
+ * 채석장 = 석재 저장 헛간 + 채석 구덩이(data/quarryPit, 한 쌍으로 짓는다).
+ * 일꾼이 구덩이 벽을 깨서 져 와 헛간에 잠깐 쌓아 둔다 (role.buffer) — 창고와 다르다. 맵의 바위는 캐지 않는다.
  * 낮고 묵직한 돌 헛간: 굵고 짧은 기둥, 낮은 처마, 허리 높이까지 막돌 벽, 트인 정면.
  */
 const def: BuildingDef = {
   id: 'quarry',
   name: '채석장',
   hanja: '採石場',
-  description: '일꾼이 근처 바위에서 돌을 캐 지게로 져 온다. 캔 돌은 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
+  description: '채석 구덩이와 한 쌍. 일꾼이 계단으로 구덩이에 내려가 곡괭이로 벽을 깨고, 돌을 바지게에 담아 져 온다. 캔 돌은 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
   footprint: [3, 1],
   stages: [
     { id: 'site',       work: 6,  materials: {} },
@@ -25,8 +25,7 @@ const def: BuildingDef = {
   // 채집 거점: 배정된 일꾼이 채집 구역 안의 바위로 걸어가 캐서 지게로 지고 와 헛간에 쌓는다
   role: {
     type: 'gather', node: 'rock', output: 'stone',
-    maxWorkers: 4, workTime: 6, carry: 2, nodeLimit: 2,
-    workArea: { defaultRadius: 25 },
+    maxWorkers: 5, workTime: 7, carry: 4, nodeLimit: 2,
     buffer: { resource: 'stone', capacity: 12 },
   },
   visual: {

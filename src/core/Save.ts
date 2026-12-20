@@ -3,6 +3,8 @@ import type { Household } from '../entities/Household';
 import type { PlotState } from '../entities/Plot';
 import type { RoadState } from '../entities/Road';
 import type { UnitStateData } from '../entities/Unit';
+import type { TreeState } from '../entities/ResourceNode';
+import type { PitState } from '../entities/Pit';
 import type { GameRules, GameState } from './GameState';
 import { buildRuleOf } from '../data/labor';
 import { DAY } from '../data/daynight';
@@ -14,8 +16,13 @@ import { DAY } from '../data/daynight';
  * 3: 건물 rot = 라디안 (예전 0~3 = 90° 단위), 부지 = 꼭짓점·변 (예전 꺾은선은 migratePlots가 바꾼다)
  * 4: 게임 규칙(rules.buildLabor), 일꾼은 가구 주민 중에서 (가구 없는 예전 일꾼은 불러올 때 풀고 다시 채운다 — Labor.cleanLoaded)
  * 5: + time (흐른 날·하루 시각). 충돌체·쉬는 자리는 저장하지 않는다 (불러오면 부재에서 다시 만든다)
+ * 6: + 나무 상태(노드 세 번째 칸: 상태·쓰러진 방향·자른 곳·남은 토막·자라기), 채석 구덩이(pits), 채석장 b.pit.
+ *    예전 채석장은 구덩이 없이 불러온다 (패널: 구덩이 놓기) — 바위를 캐던 일꾼은 대기로.
  */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
+
+/** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
+export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
 
 export interface SaveData {
   version: number;
@@ -25,8 +32,10 @@ export interface SaveData {
   faction?: string;
   buildings: BuildingState[];
   units: UnitStateData[];
-  /** 자원 노드: [id, 남은 양] (지형·노드 배치는 seed로 다시 만든다) */
-  nodes: [number, number][];
+  /** 자원 노드: [id, 남은 양, 나무 상태?] (지형·노드 배치는 seed로 다시 만든다) */
+  nodes: ([number, number] | [number, number, NodeExtra])[];
+  /** 채석 구덩이 */
+  pits: PitState[];
   roads: RoadState | null;
   plots: PlotState[];
   nextPlotId: number;
@@ -47,7 +56,16 @@ export function serialize(state: GameState): SaveData {
     faction: state.faction,
     buildings: copy(state.buildings),
     units: copy(state.units),
-    nodes: state.nodes.map((n) => [n.id, n.amount]),
+    nodes: state.nodes.map((n) => {
+      if (n.kind !== 'tree' || (n.state ?? 'stand') === 'stand') return [n.id, n.amount] as [number, number];
+      const x: NodeExtra = { s: n.state };
+      if (n.fall !== undefined) x.f = Math.round(n.fall * 1000) / 1000;
+      if (n.cuts) x.c = n.cuts;
+      if (n.logs) x.l = n.logs;
+      if (n.grow) x.g = Math.round(n.grow);
+      return [n.id, n.amount, x] as [number, number, NodeExtra];
+    }),
+    pits: copy(state.pits),
     roads: copy(state.roads),
     plots: copy(state.plots),
     nextPlotId: state.nextPlotId,
@@ -64,7 +82,13 @@ export function migrateSave(raw: unknown): SaveData | null {
   const r = raw as Partial<SaveData>;
   if (!Array.isArray(r.buildings)) return null;
   // 쉬는 자리·실내는 저장하지 않는 예약에 묶여 있다 → 불러오면 다시 고른다
-  const units = (Array.isArray(r.units) ? r.units : []).map((u) => ({ ...u, align: undefined, rest: undefined, inside: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined }));
+  const old = (r.version ?? 1) < 6;
+  const units = (Array.isArray(r.units) ? r.units : []).map((u) => {
+    const v = { ...u, align: undefined, rest: undefined, inside: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined };
+    // v6 전 채집 일꾼: 바위·나무 노드를 바로 캐던 흐름 → 처음부터 (들고 있던 짐은 그대로 헛간으로)
+    if (old && u.role === 'gather') Object.assign(v, { state: v.carry ? 'toHome' : 'idle', target: undefined, spot: undefined, action: undefined, act: undefined, task: undefined, hold: undefined });
+    return v;
+  });
   return {
     version: SAVE_VERSION,
     seed: r.seed ?? 0,
@@ -75,6 +99,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     buildings: (r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings,
     units,
     nodes: Array.isArray(r.nodes) ? r.nodes : [],
+    pits: (r.version ?? 1) >= 6 && Array.isArray(r.pits) ? r.pits : [],
     roads: r.roads ?? null,
     plots: (r.version ?? 1) >= 2 && Array.isArray(r.plots) ? r.plots : [],
     nextPlotId: r.nextPlotId ?? 1,

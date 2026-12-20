@@ -4,6 +4,7 @@ import type { UnitStateData } from '../entities/Unit';
 import { emptyRoads, type RoadState } from '../entities/Road';
 import type { PlotState } from '../entities/Plot';
 import type { Household } from '../entities/Household';
+import type { PitState } from '../entities/Pit';
 import { LABOR, type BuildLaborRule } from '../data/labor';
 import { DAY } from '../data/daynight';
 
@@ -31,6 +32,8 @@ export class GameState {
   /** 가구 */
   households: Household[] = [];
   nextHouseholdId = 1;
+  /** 채석 구덩이 (uid는 건물과 같은 번호 공간) */
+  pits: PitState[] = [];
   /** 흐른 날 (정수부 = 날짜, 소수부 = 하루 시각 0~1, 0 = 자정) — data/daynight */
   time = DAY.start;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
@@ -42,6 +45,10 @@ export class GameState {
 
   building(uid: number): BuildingState | undefined {
     return this.buildings.find((b) => b.uid === uid);
+  }
+
+  pit(uid: number): PitState | undefined {
+    return this.pits.find((p) => p.uid === uid);
   }
 
   node(id: number): ResourceNode | undefined {

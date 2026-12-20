@@ -45,6 +45,8 @@ export interface BuildingState {
   family?: boolean;
   /** 이 건물이 선 부지 */
   plot?: number;
+  /** (채석장) 작업 대상 채석 구덩이 uid */
+  pit?: number;
 }
 
 export interface WorkArea {
@@ -55,7 +57,7 @@ export interface WorkArea {
 /** 역할에 채집 구역이 있는 건물의 기본 workArea */
 export function defaultWorkArea(defId: string, x: number, z: number): WorkArea | undefined {
   const g = gatherOf(Registry.building(defId));
-  return g ? { center: [x, z], radius: g.workArea.defaultRadius } : undefined;
+  return g?.workArea ? { center: [x, z], radius: g.workArea.defaultRadius } : undefined;
 }
 
 /**

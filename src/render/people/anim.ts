@@ -498,7 +498,29 @@ export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
 ];
 
 /** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */
-export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt';
+export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack';
+
+/** 도끼질·곡괭이질 리듬: 몇 번 휘두르고(swings) 잠깐 쉬고(pause) — 횟수·쉬는 길이는 사람·묶음마다 다르다 */
+export interface SwingCfg { swings: readonly number[]; pause: readonly number[]; swingTime: number; hitAt: number }
+export function swingRhythm(t: number, seed: number, c: SwingCfg): { clipT: number; swinging: boolean; hits: number } {
+  // 묶음은 "친 뒤 낮춘 자세"에서 시작해 들어 올리고 → 치고 → … → 다시 낮춘 자세에서 끝난다 (쉬는 동안 그 자세)
+  const low = c.hitAt + (c.swingTime - c.hitAt) * 0.3;
+  let at = 0, hits = 0;
+  for (let k = 0; k < 400; k++) {
+    const n = Math.round(c.swings[0] + hash01(seed + k * 13, 21) * (c.swings[1] - c.swings[0]));
+    const sw = n * c.swingTime;
+    if (t < at + sw) {
+      const lt = t - at, x = low + lt;
+      return { clipT: x % c.swingTime, swinging: true, hits: hits + Math.floor((x - c.hitAt) / c.swingTime) };
+    }
+    hits += n;
+    at += sw;
+    const p = c.pause[0] + hash01(seed + k * 7, 33) * (c.pause[1] - c.pause[0]);
+    if (t < at + p) return { clipT: low, swinging: false, hits };
+    at += p;
+  }
+  return { clipT: low, swinging: false, hits };
+}
 /** 나르는 방식: 지게(남), 머리에 이기·안기(여) — data/carry */
 export type { CarryStyle };
 

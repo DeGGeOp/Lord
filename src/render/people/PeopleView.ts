@@ -8,14 +8,17 @@ import type { CarryAct } from '../../entities/Unit';
 import { actDuration, actPhase } from '../../systems/Carry';
 import { lookOf, personDefaults } from '../../systems/People';
 import type { Terrain } from '../../world/Terrain';
-import { applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind, type WorkAction } from './anim';
-import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, type Posture } from '../../data/fidget';
+import { applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, swingRhythm, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind } from './anim';
+import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, hash01, type Posture } from '../../data/fidget';
 import type { UnitStateData } from '../../entities/Unit';
 import { BODY } from './Rig';
 import type { CarryView } from './CarryRenderer';
 import { PeopleRenderer, pickColors, type PersonColors, type PersonView } from './PeopleRenderer';
 import { copyPose, createPose, lerpPose, type Pose } from './Pose';
 import { REST } from '../../data/restSpots';
+import { FOREST } from '../../data/forestry';
+import { PIT } from '../../data/quarryPit';
+import { gatherOf } from '../../data/buildings/types';
 
 /** 갤러리에서 고를 수 있는 동작 */
 export type Motion = string;
@@ -63,6 +66,9 @@ interface Vis extends PersonView {
   /** 이 조각에서 먼지를 낸 두드림 수 */
   hits: number;
   hitKey: string;
+  /** 도끼·곡괭이 리듬: 친 횟수 (늘면 조각이 튄다) */
+  gHits: number;
+  gKey: string;
   /** 점프 검사: 직전 몸 높이·시각 */
   jRoot?: number;
   jT: number;
@@ -90,6 +96,8 @@ interface CarryCtx {
   workT: number;
   /** 클립 재생 시각 (없으면 time) */
   clipT?: number;
+  /** 작업 자세 더 숙이기 (밑동 찍기·땅에 누운 줄기 자르기) */
+  bend?: number;
   /** 건설 동작 (주섬주섬·뚝딱) */
   fid?: FidgetIn;
   /** 마루에 걸터앉음: 골반 오프셋 */
@@ -174,7 +182,7 @@ export class PeopleView {
     return {
       look, lookId: look.id, colors: this.colors(look, seed), x, y: 0, z, heading,
       pose: createPose(), phase: 0, posedAt: -99, actT: 0, seed, wT: 0,
-      src: '', from: createPose(), fadeAt: -99, fadeDur: 0, yInit: false, hits: 0, hitKey: '', jT: 0,
+      src: '', from: createPose(), fadeAt: -99, fadeDur: 0, yInit: false, hits: 0, hitKey: '', gHits: 0, gKey: '', jT: 0,
       lag: { p: 0, pv: 0, r: 0, rv: 0 },
       cv: { style: 'jige', filled: 0, rope: false, place: 0, lagPitch: 0, lagRoll: 0, stick: 'none', container: false, seed, ground: 0 },
     };
@@ -206,10 +214,8 @@ export class PeopleView {
       // 방향: 걸으면 걷는 쪽, 일하면 노드 쪽 (싣고 내리는 동안은 그대로), 건설·농사·집안일은 바라볼 점 쪽
       let face: number | null = null;
       if (moving) face = Math.atan2(v.x - ox, v.z - oz);
-      else if (u.state === 'work' && u.target !== undefined && u.role === 'gather') {
-        const n = this.state.node(u.target);
-        if (n) face = Math.atan2(n.x - v.x, n.z - v.z);
-      } else if ((u.state === 'work' || u.state === 'sit') && u.fx !== undefined && u.fz !== undefined) {
+      if (u.role === 'gather' && u.action === 'back' && u.fx !== undefined && u.fz !== undefined) face = Math.atan2(u.fx - v.x, u.fz - v.z);
+      else if (moving) { /* 걷는 쪽 */ } else if ((u.state === 'work' || u.state === 'sit') && u.fx !== undefined && u.fz !== undefined) {
         face = Math.atan2(u.fx - v.x, u.fz - v.z);
       }
       if (face !== null) {
@@ -228,9 +234,46 @@ export class PeopleView {
       let tool: ToolKind | undefined;
       let clipT: number | undefined;
       let fid: FidgetIn | undefined;
-      if (u.role === 'gather' && u.state === 'work' && u.target !== undefined) {
-        const w: WorkAction = this.state.node(u.target)?.kind === 'tree' ? 'axe' : 'pick';
-        work = w; tool = WORK_TOOL[w];
+      let bend: number | undefined;
+      // 채집 일꾼: 도끼(벌목장)·곡괭이(채석장) — 손에 들었거나 허리 뒤에 멨다
+      const hb = u.role === 'gather' ? this.state.building(u.home) : undefined;
+      const gk = hb ? gatherOf(Registry.building(hb.defId))?.node : undefined;
+      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : undefined;
+      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : undefined;
+      let gDraw = false;
+      if (gk && u.state === 'work' && u.action) {
+        if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
+        else { v.wT += dt; v.wT += (u.timer - v.wT) * Math.min(1, dt * 2); }
+      }
+      const gAct = gk && u.state === 'work' ? u.action : undefined;
+      const digSquat = gAct === 'dig' && hash01(Math.floor(v.wT / 5) + v.seed * 3, 41) < 0.4;
+      if (gAct === 'draw' || gAct === 'holster') {
+        gDraw = true;
+        work = 'fidget';
+        fid = { posture: 'stand', piece: gAct, pt: Math.max(0, v.wT), pdur: FOREST.draw, time: this.t + v.seed * 0.001, seed: v.seed, pseed: v.seed * 17, far: dist > WORK_LOD.farDist, mallet: !!u.hold };
+      } else if (gAct === 'pick' || digSquat) {
+        // 쪼그려 앉아 돌을 챙긴다 (맨손 주섬주섬)
+        const cyc = 1.7, k = Math.floor(v.wT / cyc);
+        work = 'fidget';
+        fid = { posture: 'squat', piece: k % 3 === 2 ? 'look' : 'fiddle', pt: v.wT - k * cyc, pdur: cyc, time: this.t + v.seed * 0.001, seed: v.seed, pseed: (v.seed * 31 + k * 7) | 0, far: dist > WORK_LOD.farDist, mallet: false };
+      } else if (gAct === 'fell' || gAct === 'cut' || gAct === 'mine' || gAct === 'dig') {
+        const tree = gk === 'tree';
+        const cfg = tree ? FOREST.chop : PIT.pick;
+        const r = swingRhythm(Math.max(0, v.wT), v.seed * 7 + (u.target ?? 0) * 13 + Math.floor((u.dur ?? 0) * 10), cfg);
+        work = tree ? 'axe' : 'pick';
+        clipT = r.clipT;
+        bend = gAct === 'fell' ? 0.25 : gAct === 'cut' ? 0.45 : 0;
+        const hk = `${u.action}|${u.target}|${u.dur}`;
+        if (hk !== v.gKey) { v.gKey = hk; v.gHits = r.hits; }
+        if (r.hits > v.gHits) {
+          v.gHits = r.hits;
+          if (dist < DUST.farDist && u.fx !== undefined && u.fz !== undefined) {
+            const hy = gAct === 'mine' ? 0.95 : gAct === 'fell' ? 0.45 : 0.2;
+            const kind = tree ? 'wood' : gAct === 'dig' ? 'dust' : 'stone';
+            const hx = v.x + (u.fx - v.x) * 0.85, hz = v.z + (u.fz - v.z) * 0.85;
+            this.renderer.dust.burst(hx, v.y + hy, hz, kind, tree ? 1.4 : 1.2);
+          }
+        }
       } else if (u.role === 'build' && u.state === 'work' && PIECES.has(u.action ?? '')) {
         // 건설: 주섬주섬(맨손) · 뚝딱(손망치). 조각 시각은 sim timer를 부드럽게 따라간다
         work = 'fidget';
@@ -254,7 +297,7 @@ export class PeopleView {
       if (!work) v.wAct = undefined;
       // 건설 일꾼의 손망치: 손에 들었거나(꺼내기·꽂기 중엔 조각 가운데서 바뀜) 망치 단계면 허리춤에
       const malletOn = u.role === 'build' && (!!u.hold || u.action === 'draw' || u.action === 'holster' || (u.task === 'work' && this.malletStage(u)));
-      v.tool = malletOn ? 'handMalletBelt' : tool;
+      v.tool = malletOn ? 'handMalletBelt' : gk ? (u.hold ? gHand : gBack) : tool;
       const restK = u.state === 'sit' && (u.rest === 'cross' || u.rest === 'wall' || u.rest === 'lean') ? u.rest : undefined;
       const sitY = u.state === 'sit' && !restK && u.seatH !== undefined ? u.seatH / scale + 0.08 - BODY.PELVIS_H : undefined;
       // 싣기·내리기 시각: 시뮬레이션 timer를 따라가되 거꾸로 가지 않게
@@ -267,11 +310,12 @@ export class PeopleView {
       this.update(v, {
         male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',
         res: u.carry?.res, amt: u.carry?.amt ?? 0, act: u.act,
-        work, workT: u.state === 'work' ? u.timer : 0, clipT, fid, sitY, rest: restK, push: this.pushOf?.(u.id) ?? 0, camDist: dist,
+        work, workT: u.state === 'work' ? u.timer : 0, clipT, bend, fid, sitY, rest: restK, push: this.pushOf?.(u.id) ?? 0, camDist: dist,
         moving, running, time: this.t + u.id * 0.37,
         far, pileFront: u.role === 'gather' && u.state === 'load', recompute: false,
       }, dt, posing, oh);
       if (malletOn && (v.inHand ?? !!u.hold)) v.tool = 'handMallet';
+      if (gDraw) v.tool = (v.inHand ?? !!u.hold) ? gHand : gBack;
       if (this.jumpCheck && u.role === 'build') this.checkJump(v, u);
     }
     for (const id of this.vis.keys()) if (!seen.has(id)) this.vis.delete(id);
@@ -397,7 +441,11 @@ export class PeopleView {
       } else if (c.sitY !== undefined) sitPose(v.pose, c.time, v.seed, c.sitY);
       else if (c.rest === 'lean') leanPose(v.pose, c.time * REST.idleNoise, v.seed);
       else if (c.rest) floorSitPose(v.pose, c.time * REST.idleNoise, v.seed, c.rest);
-      else if (c.work) { Object.assign(v.pose, REST_POSE); sampleLoop(CLIPS[c.work] ?? WORK_CLIPS.hammer, c.clipT ?? c.time, v.pose); }
+      else if (c.work) {
+        Object.assign(v.pose, REST_POSE);
+        sampleLoop(CLIPS[c.work] ?? WORK_CLIPS.hammer, c.clipT ?? c.time, v.pose);
+        if (c.bend) { v.pose.torsoPitch += c.bend; v.pose.kneeL += c.bend * 0.6; v.pose.kneeR += c.bend * 0.6; v.pose.hipL += c.bend * 0.5; v.pose.hipR += c.bend * 0.5; }
+      }
       else if (c.running) runPose(v.pose, v.phase);
       else if (c.moving) walkPose(v.pose, v.phase, strideOf(v.look));
       else idlePose(v.pose, c.time);

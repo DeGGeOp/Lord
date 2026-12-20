@@ -5,19 +5,26 @@ import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import type { GatherStatus, GatherSystem } from '../systems/GatherSystem';
+import type { PitSystem } from '../systems/PitSystem';
+import { pitDepleted, PIT_DONE } from '../entities/Pit';
+import { FOREST } from '../data/forestry';
 import type { Stockpile } from '../systems/Stockpile';
 import type { LaborSystem } from '../systems/Labor';
 import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS: Record<BuildingState['status'], string> = { building: '건설 중', stalled: '자재 부족', complete: '완공' };
-const NODE_NAME = { rock: '바위', tree: '나무' } as const;
 const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목' };
-const GATHER_STATUS = (s: GatherStatus, node: string) => ({
+const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   none: '<span class="muted">일꾼을 배정하세요</span>',
-  working: '채집 중',
+  working: `${work} 중`,
+  hauling: '운반 중',
   full: '<b class="bp-full">대기: 가득 참</b>',
-  noNode: `<b class="bp-full">대기: ${node} 없음</b>`,
+  noNode: '<b class="bp-full">대기: 나무 없음</b>',
+  noPit: '<b class="bp-full">대기: 구덩이 없음</b>',
+  pitBuild: '구덩이 공사 중',
+  pitWood: '<b class="bp-full">대기: 계단 목재 부족</b>',
+  depleted: '<b class="bp-full">대기: 구덩이 고갈</b>',
 }[s]);
 
 /** 건물을 클릭하면 뜨는 정보 패널 */
@@ -41,6 +48,9 @@ export class BuildingPanel {
     this.body.addEventListener('pointerdown', (e) => {
       const job = this.labor.jobForUid(this.uid);
       if (laborClick(e, this.labor, job, this.pick)) this.acc = 1;
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act === 'area') this.onEditArea(this.uid);
+      if (act === 'pit') this.onPlacePit(this.uid);
     });
     root.appendChild(this.el);
   }
@@ -49,6 +59,41 @@ export class BuildingPanel {
     if (b?.uid !== this.uid) this.pick.picking = false;
     this.el.classList.toggle('hidden', !b);
     this.acc = 1;
+  }
+
+  /** 채석 구덩이 (main이 넣는다) */
+  pits: PitSystem | null = null;
+  /** 벌목 구역 설정 / 구덩이 놓기 버튼 */
+  onEditArea: (uid: number) => void = () => {};
+  onPlacePit: (uid: number) => void = () => {};
+
+  private lumberRows(b: BuildingState, g: NonNullable<ReturnType<typeof gatherOf>>, st: GatherStatus) {
+    const wa = b.workArea ?? { center: [b.x, b.z], radius: g.workArea?.defaultRadius ?? 25 };
+    const far = Math.hypot(wa.center[0] - b.x, wa.center[1] - b.z) - wa.radius > FOREST.area.farDist;
+    const n = this.gather.nodesIn(b, g).length;
+    return `
+        <div class="bp-row"><span>벌목 구역</span><span>반경 ${Math.round(wa.radius)}m · 벨 나무 ${n}그루</span></div>
+        ${far ? '<div class="bp-sub bp-full">구역이 벌목장에서 멀어서 운반 시간이 깁니다.</div>' : ''}
+        ${st === 'noNode' ? '<div class="bp-sub bp-full">벌목 구역에 나무가 없음 — 구역을 옮기거나 넓히세요.</div>' : ''}
+        <div class="bp-row"><span></span><span><button class="btn" data-act="area">벌목 구역 설정</button></span></div>`;
+  }
+
+  private pitRows(b: BuildingState, st: GatherStatus) {
+    const p = this.pits?.of(b);
+    if (!p) return `
+        <div class="bp-sub bp-full">채석 구덩이를 지어야 합니다.</div>
+        <div class="bp-row"><span></span><span><button class="btn" data-act="pit">구덩이 놓기</button></span></div>`;
+    const P = this.pits!;
+    const done = p.stage >= PIT_DONE;
+    const pst = !done ? `건설 중 · ${P.stageName(p)} ${Math.floor(P.progress(p) * 100)}%` : pitDepleted(p) ? '<b class="bp-full">고갈</b>' : '채굴 중';
+    const left = Math.max(0, p.reserve - p.mined);
+    return `
+        <div class="bp-row"><span>채석 구덩이</span><span>${pst}</span></div>
+        <div class="bp-row"><span>남은 매장량</span><span>${Math.floor(left)} / ${p.reserve} · 깊이 ${P.depthOf(p).toFixed(1)}m</span></div>
+        <div class="bar"><i style="width:${(left / p.reserve) * 100}%"></i></div>
+        ${st === 'depleted' ? '<div class="bp-sub bp-full">구덩이 고갈 — 새 구덩이를 놓으세요.</div>' : ''}
+        ${st === 'pitWood' ? '<div class="bp-sub bp-full">발판 계단에 목재가 필요합니다 (창고).</div>' : ''}
+        <div class="bp-row"><span></span><span><button class="btn" data-act="pit">구덩이 다시 놓기</button></span></div>`;
   }
 
   /** 길 연결 (main이 RoadLink로 채운다): 연결 여부·효율 배율 */
@@ -99,13 +144,11 @@ export class BuildingPanel {
         <div class="bar buf"><i style="width:${(amt / buf.capacity) * 100}%"></i></div>`;
       if (g) {
         const st = this.gather.statusOf(b.uid);
-        const node = NODE_NAME[g.node];
         const job = this.labor.jobForBuilding(b);
         bufHtml += `
         ${job ? laborHtml(this.labor, job, this.pick.picking, `${WORK_NAME[g.output] ?? '채집'} 인원`) : ''}
-        <div class="bp-row"><span>채집 구역</span><span>반경 ${Math.round(b.workArea?.radius ?? g.workArea.defaultRadius)}m · ${node} ${this.gather.nodesIn(b, g).length}개</span></div>
-        <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, node)}</span></div>
-        ${st === 'noNode' ? `<div class="bp-sub bp-full">채집 구역에 ${node}가 없음 — 일꾼이 건물 앞에서 기다린다.</div>` : ''}`;
+        ${g.node === 'tree' ? this.lumberRows(b, g, st) : this.pitRows(b, st)}
+        <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, WORK_NAME[g.output] ?? '채집')}</span></div>`;
       }
       bufHtml += `
         <div class="bp-row"><span>운반</span><span class="${haulers ? '' : 'muted'}">${haulers ? `창고 운반 일꾼 ${haulers}명이 창고로 나름` : '창고가 없어 나를 수 없음'}</span></div>

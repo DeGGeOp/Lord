@@ -16,6 +16,12 @@ export interface GameEvents {
   'workArea:changed': { uid: number; center: [number, number]; radius: number };
   /** 노드 남은 양이 바뀜 (채집) */
   'node:changed': { id: number; amount: number };
+  /** 나무 상태가 바뀜 (쓰러짐 fell / 가지치기 cut / 토막 집어 감 take / 그루터기 stump / 치워짐 gone / 자람 grow) */
+  'tree:changed': { id: number; what: 'fell' | 'cut' | 'take' | 'stump' | 'gone' | 'grow' };
+  /** 채석 구덩이가 생기거나 바뀌거나 없어짐 */
+  'pit:changed': { uid: number };
+  /** 도끼·곡괭이가 맞음 (입자) */
+  'work:hit': { x: number; y: number; z: number; kind: 'wood' | 'stone' };
   'faction:changed': { id: string | undefined };
   /** 길 모양이 바뀜 (놓기·철거·올리기) — 렌더·연결 판정 다시 */
   'roads:changed': { edges: number[] };

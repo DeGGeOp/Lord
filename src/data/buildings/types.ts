@@ -49,9 +49,10 @@ export interface GatherRole {
   workTime: number;
   /** 한 번에 지고 오는 양 — 수정자 carry.<output>를 거친다 */
   carry: number;
-  /** 한 노드에서 동시에 일할 수 있는 인원 */
+  /** 한 노드에서 동시에 일할 수 있는 인원 (벌목: 나무 한 그루에 한 명) */
   nodeLimit: number;
-  workArea: { defaultRadius: number };
+  /** 채집 구역 (벌목장) — 채석장은 구역 대신 채석 구덩이 */
+  workArea?: { defaultRadius: number };
   buffer: BufferSpec;
 }
 

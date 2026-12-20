@@ -6,6 +6,12 @@ interface Bit { x: number; y: number; z: number; vx: number; vy: number; vz: num
 
 const GEO = new THREE.BoxGeometry(1, 1, 1);
 const COLORS = [new THREE.Color(0x8a7458), new THREE.Color(0xb59a6e), new THREE.Color(0x9b8a74)];
+/** 도끼 나뭇조각 / 곡괭이 돌가루·돌조각 */
+const KIND_COLORS = {
+  dust: COLORS,
+  wood: [new THREE.Color(0xd8bf8a), new THREE.Color(0xc9a66b), new THREE.Color(0xe6d3a3)],
+  stone: [new THREE.Color(0xa9a79c), new THREE.Color(0x8e8c82), new THREE.Color(0xc4c1b5)],
+};
 
 export class Dust {
   private bits: Bit[] = [];
@@ -16,13 +22,14 @@ export class Dust {
   private s = new THREE.Vector3();
 
   /** 한 번 두드림 */
-  burst(x: number, y: number, z: number) {
-    const n = Math.round(span(DUST.count, Math.random()));
+  burst(x: number, y: number, z: number, kind: keyof typeof KIND_COLORS = 'dust', mul = 1) {
+    const n = Math.round(span(DUST.count, Math.random()) * mul);
+    const cols = KIND_COLORS[kind];
     for (let i = 0; i < n && this.bits.length < DUST.max; i++) {
       const a = Math.random() * Math.PI * 2, sp = DUST.speed * (0.5 + Math.random() * 0.5);
       this.bits.push({
         x, y, z, vx: Math.cos(a) * sp * 0.6, vy: sp * (0.6 + Math.random() * 0.6), vz: Math.sin(a) * sp * 0.6,
-        age: 0, c: COLORS[(Math.random() * COLORS.length) | 0],
+        age: 0, c: cols[(Math.random() * cols.length) | 0],
       });
     }
   }

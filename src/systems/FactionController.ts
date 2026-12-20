@@ -1,3 +1,4 @@
+import { FOREST } from '../data/forestry';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { FactionDef } from '../data/factions/types';
@@ -39,7 +40,7 @@ export class FactionController {
   setWorkArea(buildingId: number, center: [number, number], radius: number) {
     const b = this.state.building(buildingId);
     if (!b) return;
-    b.workArea = { center: [center[0], center[1]], radius: Math.max(2, Math.min(80, radius)) };
+    b.workArea = { center: [center[0], center[1]], radius: Math.max(FOREST.area.minRadius, radius) };
     this.bus.emit('workArea:changed', { uid: b.uid, center: b.workArea.center, radius: b.workArea.radius });
   }
 }

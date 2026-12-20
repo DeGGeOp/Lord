@@ -55,6 +55,7 @@ export class Occupancy {
   readonly index = new ShapeIndex(OCCUPY_RULES.bucket);
   private byUid = new Map<number, { fp: Footprint; ids: number[]; box: Box }>();
   private walls = new Map<number, { ids: number[]; box: Box }>();
+  private polys = new Map<number, number>();
   /** 래스터가 바뀐 범위 (길찾기가 가져간다) */
   onDirty: (b: Box) => void = () => {};
 
@@ -220,6 +221,19 @@ export class Occupancy {
     this.onDirty(box);
   }
 
+  /** 건물이 아닌 막힘 (채석 구덩이): 겹침 검사에만 'core'로 넣는다 (길찾기 래스터는 충돌체가 맡는다) */
+  occupyPoly(uid: number, poly: P2[]) {
+    this.releasePoly(uid);
+    this.polys.set(uid, this.index.add('core', uid, poly));
+  }
+
+  releasePoly(uid: number) {
+    const id = this.polys.get(uid);
+    if (id === undefined) return;
+    this.index.remove(id);
+    this.polys.delete(uid);
+  }
+
   release(uid: number) {
     const e = this.byUid.get(uid);
     if (!e) return;
@@ -279,6 +293,7 @@ export class Occupancy {
     for (const s of roads) this.index.add('road', s.owner, s.pts, { r: s.r });
     this.byUid.clear();
     this.walls.clear();
+    this.polys.clear();
     this.onDirty({ x0: -this.half, z0: -this.half, x1: this.half, z1: this.half });
   }
 }

@@ -4,7 +4,7 @@ const def: BuildingDef = {
   id: 'lumber_camp',
   name: '벌목장',
   hanja: '伐木場',
-  description: '일꾼이 근처 나무를 베어 지게로 져 온다. 벤 나무는 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
+  description: '일꾼이 벌목 구역 안의 다 자란 나무를 도끼로 베어 쓰러뜨리고, 가지를 쳐 토막 낸 원목을 지게로 져 온다. 원목은 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
   footprint: [2, 1],
   stages: [
     { id: 'site',       work: 6,  materials: {} },
@@ -19,7 +19,7 @@ const def: BuildingDef = {
   // 채집 거점: 배정된 일꾼이 채집 구역 안의 나무로 걸어가 도끼로 베어 지고 와 헛간에 쌓는다
   role: {
     type: 'gather', node: 'tree', output: 'wood',
-    maxWorkers: 4, workTime: 7, carry: 2, nodeLimit: 1,
+    maxWorkers: 5, workTime: 7, carry: 4, nodeLimit: 1,
     workArea: { defaultRadius: 25 },
     buffer: { resource: 'wood', capacity: 12 },
   },

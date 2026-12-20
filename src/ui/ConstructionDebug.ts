@@ -8,6 +8,7 @@ import { gatherOf } from '../data/buildings/types';
 import { MOTIONS } from '../render/people/PeopleView';
 import { RESOURCES } from '../data/resources';
 import { LABOR } from '../data/labor';
+import { PIT } from '../data/quarryPit';
 
 /** 개발자 도구: 건설 배속, 가상 인부, 자재 공급, 단계 건너뛰기, 건물 생성 */
 export class ConstructionDebug {
@@ -57,6 +58,11 @@ export class ConstructionDebug {
   /** 충돌 테스트 장면 (초가 3 + 관아, 일꾼 10씩) · 주민 장면 · 시각 넘기기 · 하루 배속 */
   onColTest: () => void = () => {};
   onResTest: () => void = () => {};
+  /** 벌목·채석 장면 (1 = 한 쌍, 3 = 성능: 벌목장 3 + 채석장 3) */
+  onForestTest: (n: number) => void = () => {};
+  /** 구덩이 깊이 단계 미리보기 (-1 = 끔) */
+  onPitBench: (k: number) => void = () => {};
+  onPitDone: () => void = () => {};
   onTimeSkip: (to: 'night' | 'morning' | 'noon') => void = () => {};
   onDaySpeed: (x: number) => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
@@ -103,6 +109,9 @@ export class ConstructionDebug {
       <label class="dbg-row chk"><span>점프 검사 (콘솔 경고)</span><input type="checkbox" data-jump></label>
       <label class="dbg-row chk"><span>충돌체 보기 (막힘·디딤·문·쉬는 자리)</span><input type="checkbox" data-colview></label>
       <div class="dbg-grid"><button class="btn" data-act="coltest">충돌 테스트 장면</button><button class="btn" data-act="restest">주민 장면 (완공)</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="foresttest">벌목·채석 장면</button><button class="btn" data-act="forestperf">벌목·채석 3+3</button></div>
+      <label class="dbg-slider"><span>구덩이 깊이 단계</span><input type="range" min="-1" max="${PIT.deepen.steps}" value="-1" data-pitd><b data-pitdv>끔</b></label>
+      <div class="dbg-grid"><button class="btn" data-act="pitdone">구덩이 공정 끝내기</button></div>
       <div class="dbg-row"><span>시각</span><span class="seg"><button class="btn" data-skip="morning">아침</button><button class="btn" data-skip="noon">한낮</button><button class="btn" data-skip="night">밤</button></span></div>
       <div class="dbg-row"><span>하루 배속</span><span class="seg" data-g="day"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="40">×40</button></span></div>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
@@ -159,6 +168,15 @@ export class ConstructionDebug {
     this.el.querySelector<HTMLInputElement>('[data-colview]')!.addEventListener('change', (e) => this.onColView((e.target as HTMLInputElement).checked));
     this.el.querySelector('[data-act="coltest"]')!.addEventListener('click', () => this.onColTest());
     this.el.querySelector('[data-act="restest"]')!.addEventListener('click', () => this.onResTest());
+    this.el.querySelector('[data-act="foresttest"]')!.addEventListener('click', () => this.onForestTest(1));
+    this.el.querySelector('[data-act="forestperf"]')!.addEventListener('click', () => this.onForestTest(3));
+    this.el.querySelector('[data-act="pitdone"]')!.addEventListener('click', () => this.onPitDone());
+    const pitIn = this.el.querySelector<HTMLInputElement>('[data-pitd]')!;
+    pitIn.addEventListener('input', () => {
+      const k = Number(pitIn.value);
+      this.el.querySelector('[data-pitdv]')!.textContent = k < 0 ? '끔' : `${k}단`;
+      this.onPitBench(k);
+    });
     this.el.querySelectorAll<HTMLButtonElement>('[data-skip]').forEach((b) => b.addEventListener('click', () => this.onTimeSkip(b.dataset.skip as 'night' | 'morning' | 'noon')));
     this.el.querySelectorAll<HTMLButtonElement>('[data-g="day"] button').forEach((b) =>
       b.addEventListener('click', () => {
@@ -295,7 +313,7 @@ export class ConstructionDebug {
     this.selInfo.textContent = `— ${def.name}`;
     const g = gatherOf(def);
     this.radiusRow.classList.toggle('hidden', !g);
-    if (g) this.radiusIn.value = String(Math.round(b.workArea?.radius ?? g.workArea.defaultRadius));
+    if (g) this.radiusIn.value = String(Math.round(b.workArea?.radius ?? g.workArea?.defaultRadius ?? 25));
     const ids = [...this.construction.stages(b).map((s) => s.id), 'complete' as const];
     this.stageBox.innerHTML = ids.map((id, i) =>
       `<button class="btn" data-skip="${i}" title="${STAGE_INFO[id].desc}">${i + 1}. ${STAGE_INFO[id].name}</button>`).join('');
