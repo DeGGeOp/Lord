@@ -11,7 +11,7 @@ export interface Household {
   couples: Couple[];
   /** 개척 가구: 집이 다 될 때까지 짓고 있는 집 부지에서 천막살이 */
   camp?: boolean;
-  /** 물독에 든 물 (L, data/water WATER.jar까지) — 없으면 가득 (예전 세이브) */
+  /** 물통에 든 물 (L, data/water WATER.tub.capacity까지) — 없으면 가득 (예전 세이브) */
   water?: number;
   /** 물이 바닥난 채 지난 날 (만족도 — 물이 있으면 천천히 준다) */
   dry?: number;

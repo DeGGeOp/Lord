@@ -13,7 +13,7 @@ const def: BuildingDef = {
     { id: 'pillars',    work: 20, materials: { wood: 6 } },
     { id: 'frame',      work: 25, materials: { wood: 8 } },
     { id: 'rafters',    work: 15, materials: { wood: 5 } },
-    { id: 'walls',      work: 25, materials: { clay: 10, straw: 4 } },
+    { id: 'walls',      work: 24, materials: { clay: 8, straw: 4 } },
     { id: 'roof',       work: 20, materials: { straw: 12 } },
   ],
   role: { type: 'housing', capacity: 5 },
@@ -27,10 +27,12 @@ const def: BuildingDef = {
     {
       id: 'ilja', name: '일자집', weight: 60, capacity: 5,
       plan: { shape: 'rect', front: 3, side: 2 },
-      walls: { front: ['door', 'door', 'window'], back: ['wall', 'window', 'wall'] },
-      bayUses: ['kitchen', 'room', 'room'],
-      // 두 방 앞에 툇마루 (부엌 문 앞도 문 규칙에 따라 마루가 이어진다)
-      maru: { type: 'toet', bays: [1, 2] },
+      // 바깥 문은 가운데 방 문 하나 — 부엌은 큰 방을 거쳐 샛문으로
+      walls: { front: ['wall', 'door', 'window'], back: ['wall', 'window', 'wall'] },
+      // [부엌 | 큰 방]
+      rooms: [{ use: 'kitchen', bays: [0] }, { use: 'room', bays: [1, 2] }],
+      partitions: [{ between: [0, 1], kind: 'kitchen' }],
+      maru: { type: 'toet' },
     },
     {
       // 긴 쪽(몸채 5칸) 정중앙 칸에 문, 마당(꺾인 안쪽)을 향한다
@@ -44,8 +46,9 @@ const def: BuildingDef = {
         outer: ['wall', 'window', 'wall'], back: ['wall', 'window', 'wall', 'window', 'wall'],
       },
       maru: { type: 'toet' },
-      // 몸채: 부엌 · 방 · 방(문) · 방 · 모서리 방 / 날개채: 방 · 헛간
-      bayUses: ['kitchen', 'room', 'room', 'room', 'room', 'room', 'barn'],
+      // 몸채: [부엌 | 안방(가운데 문)] · 모서리 칸 + 날개채: 건넌방 — 모서리 벽(방문)으로 나눈다
+      rooms: [{ use: 'kitchen', bays: [0] }, { use: 'room', bays: [1, 2, 3] }, { use: 'room', bays: [4, 5, 6] }],
+      partitions: [{ between: [0, 1], kind: 'kitchen' }, { between: [1, 2], kind: 'door' }],
     },
     {
       // ㄱ자집을 좌우로 뒤집은 꼴 (창호 데이터도 자동으로 뒤집힌다)
@@ -58,14 +61,17 @@ const def: BuildingDef = {
         outer: ['wall', 'window', 'wall'], back: ['wall', 'window', 'wall', 'window', 'wall'],
       },
       maru: { type: 'toet' },
-      bayUses: ['kitchen', 'room', 'room', 'room', 'room', 'room', 'barn'],
+      rooms: [{ use: 'kitchen', bays: [0] }, { use: 'room', bays: [1, 2, 3] }, { use: 'room', bays: [4, 5, 6] }],
+      partitions: [{ between: [0, 1], kind: 'kitchen' }, { between: [1, 2], kind: 'door' }],
     },
     {
       // 흔하지 않은 구조라 가끔만 나온다. 트인 칸 전체가 앞뒤로 트인 마루 — 양쪽 방채를 잇는다
       id: 'tong', name: '가운데 트인 집', weight: 8, capacity: 5,
       plan: { shape: 'rect', front: 4, side: 2, openBay: 1 },
       walls: { front: ['window', 'open', 'door', 'window'], back: ['wall', 'window', 'open', 'wall'] }, // 뒷면은 오른쪽 칸부터
-      bayUses: ['kitchen', 'hall', 'room', 'room'],
+      // [부엌][트인 마루 칸][큰 방] — 부엌 벽은 트인 칸 쪽 칸막이(샛문 + 벽), 오른쪽 방은 하나
+      rooms: [{ use: 'kitchen', bays: [0] }, { use: 'hall', bays: [1] }, { use: 'room', bays: [2, 3] }],
+      partitions: [],
       maru: { type: 'toet' },
     },
   ],

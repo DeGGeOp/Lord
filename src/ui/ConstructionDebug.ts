@@ -66,7 +66,7 @@ export class ConstructionDebug {
   onTimeSkip: (to: 'night' | 'morning' | 'noon') => void = () => {};
   onDaySpeed: (x: number) => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
-  /** 물: 우물 장면(perf = 50가구·우물 5) · 물 쓰는 배속 · 물독 비우기 · 우물 반경 겹쳐 보기 */
+  /** 물: 우물 장면(perf = 50가구·우물 5) · 물 쓰는 배속 · 물통 비우기 · 우물 반경 겹쳐 보기 */
   onWellTest: (perf: boolean) => void = () => {};
   onWaterUse: (x: number) => void = () => {};
   onEmptyJars: () => void = () => {};
@@ -119,10 +119,10 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="pitdone">구덩이 공정 끝내기</button></div>
       <div class="dbg-row"><span>시각</span><span class="seg"><button class="btn" data-skip="morning">아침</button><button class="btn" data-skip="noon">한낮</button><button class="btn" data-skip="night">밤</button></span></div>
       <div class="dbg-row"><span>하루 배속</span><span class="seg" data-g="day"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="40">×40</button></span></div>
-      <div class="dbg-sec">물 <span class="muted">(우물·물독·물 긷기)</span></div>
+      <div class="dbg-sec">물 <span class="muted">(우물·물통·물 긷기)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="welltest">우물 장면</button><button class="btn" data-act="wellperf">성능: 50가구·우물 5</button></div>
       <div class="dbg-row"><span>물 쓰는 속도</span><span class="seg" data-g="wuse"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="50">×50</button></span></div>
-      <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물독 비우기</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>

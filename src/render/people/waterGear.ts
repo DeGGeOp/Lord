@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import type { Vessel } from '../../data/water';
 import { WATER } from '../../data/water';
 import { peopleMaterials } from './fabric';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BODY, lathe, type Rig } from './Rig';
 
 /**
- * 물 그릇 (동글동글): 물동이(옹기)·작은 동이(아이)·똬리·물지게(막대 + 나무 물통 둘)·두레박·줄·물줄기·물방울·물독.
+ * 물 그릇 (동글동글): 모두 두레박과 같은 나무 통 — 나무 판(살짝 각진 면)을 둥글게 이어 쇠띠를 두른 통.
+ * 손잡이 양동이(여자)·작은 양동이(아이)·물지게 양끝 통(남자)·두레박·집 물통(뚜껑) + 똬리·줄·물줄기·물방울.
  * 모두 공유 InstancedMesh(사람 렌더러 Instancer)로 그린다 — 사람·우물마다 메쉬를 만들지 않는다.
  * 물 표면은 일렁이는 물 재질 하나 (waterMaterial — 시간 uniform).
  */
@@ -16,10 +18,10 @@ export interface WaterView {
   /** 그릇에 든 물 0~1 */
   fill: number;
   /**
-   * 그릇 자리: side 옆구리 / head 머리 위(똬리) / yoke 물지게 어깨 / hands 두 손 앞 / ground 땅(받침돌·물독 옆)
+   * 그릇 자리: hand 오른손에 손잡이를 잡고 / head 머리 위(똬리) / yoke 물지게 어깨 / hands 두 손 앞 / ground 땅(받침돌·물통 옆)
    * blend: ground와 몸 자리 사이 (0 = 땅, 1 = 몸) — 내려놓고 들어 올리는 중
    */
-  at: 'side' | 'head' | 'yoke' | 'hands' | 'ground';
+  at: 'hand' | 'head' | 'yoke' | 'hands' | 'ground';
   blend: number;
   /** 땅에 놓는 자리 (월드, 높이 포함), 방향 */
   ground?: { x: number; y: number; z: number; heading: number };
@@ -47,38 +49,59 @@ export interface WaterView {
 }
 
 const COL = {
-  dongi: 0x8a5a2c, dongiDark: 0x6e4422, ttari: 0xc2a465, pail: 0x8a6a46, band: 0x4a4744,
-  pole: 0x7a5a3a, rope: 0xa89466, water: 0x4d7684, wellWater: 0x2c4b55, jar: 0x5a3a24, lid: 0x4b3220, drop: 0x9cc4d0,
+  ttari: 0xc2a465, pail: 0x8a6a46, tub: 0x7c5e3e, band: 0x4a4744,
+  pole: 0x7a5a3a, rope: 0xa89466, water: 0x4d7684, wellWater: 0x2c4b55, lid: 0x6a4f33, drop: 0x9cc4d0,
 };
 
 let G: Record<string, THREE.BufferGeometry> | null = null;
 
+/**
+ * 나무 통 (원점 = 바닥 가운데, +Y 위): 아래가 조금 좁은 통, 판 12장(면을 각지게 — 판자 이음이 보인다), 두께 th.
+ */
+function staveTub(r: number, h: number, th = 0.014, n = 12): THREE.BufferGeometry {
+  const g = lathe([[0, 0], [r * 0.86, 0], [r * 0.88, 0.012], [r, h], [r - th, h], [r * 0.88 - th, 0.03], [0, 0.03]], n, 1).toNonIndexed();
+  g.computeVertexNormals();
+  return g;
+}
+/** 쇠띠 (통 둘레, 높이 y 비율들) */
+function hoops(r: number, h: number, at: number[]): THREE.BufferGeometry {
+  const parts = at.map((k) => {
+    const rr = r * (0.88 + 0.12 * k) + 0.004;
+    return new THREE.TorusGeometry(rr, 0.008, 4, 16).rotateX(Math.PI / 2).translate(0, h * k, 0);
+  });
+  return mergeGeometries(parts)!;
+}
+/** 손잡이 (통 위로 걸친 반원 — 나무 양동이·두레박) */
+const bailOf = (r: number, h: number) => new THREE.TorusGeometry(r * 0.94, 0.008, 4, 10, Math.PI).translate(0, h, 0);
+
 /** 그릇 모양 (원점 = 바닥 가운데, +Y 위) */
 export function waterGeoms() {
   if (G) return G;
-  // 물동이: 배가 볼록하고 입이 좁은 옹기 (높이 ≈ 0.34)
-  const dongi = lathe([[0, 0], [0.09, 0], [0.13, 0.04], [0.165, 0.12], [0.17, 0.17], [0.155, 0.24], [0.11, 0.3], [0.085, 0.32], [0.09, 0.345], [0.075, 0.35], [0.07, 0.33], [0, 0.33]], 16, 1);
-  const handle = new THREE.TorusGeometry(0.032, 0.012, 5, 8, Math.PI).rotateY(Math.PI / 2);
-  // 나무 물통 (물지게): 살짝 오므라든 통 + 쇠테
-  const pail = lathe([[0, 0], [0.13, 0], [0.135, 0.02], [0.145, 0.28], [0.15, 0.3], [0.138, 0.3], [0.13, 0.03], [0, 0.03]], 14, 1);
-  const band = new THREE.TorusGeometry(0.142, 0.009, 4, 16).rotateX(Math.PI / 2);
-  // 두레박: 작은 나무 통 + 쇠테 + 손잡이 줄걸이
-  const B = WATER_BUCKET;
-  const bucket = lathe([[0, 0], [B.r * 0.85, 0], [B.r * 0.9, 0.015], [B.r, B.h], [B.r * 0.9, B.h], [B.r * 0.78, 0.02], [0, 0.02]], 12, 1);
-  const bucketBand = new THREE.TorusGeometry(B.r * 0.97, 0.008, 4, 14).rotateX(Math.PI / 2).translate(0, B.h * 0.72, 0);
-  const bail = new THREE.TorusGeometry(B.r * 0.92, 0.007, 4, 10, Math.PI).translate(0, B.h, 0);
-  // 물독: 큰 옹기 (높이 0.78)
-  const jar = lathe([[0, 0], [0.2, 0], [0.28, 0.08], [0.34, 0.28], [0.345, 0.4], [0.32, 0.56], [0.25, 0.7], [0.2, 0.74], [0.21, 0.78], [0.19, 0.79], [0.18, 0.76], [0, 0.76]], 18, 1);
-  const lid = lathe([[0, 0], [0.24, 0], [0.235, 0.025], [0.15, 0.06], [0.05, 0.075], [0.05, 0.1], [0, 0.1]], 16, 1);
-  G = {
-    dongi, handle, pail, band, bucket, bucketBand, bail, jar, lid,
+  const V = WATER.vessel, T = WATER.tub, B = WATER_BUCKET;
+  const out: Record<string, THREE.BufferGeometry> = {};
+  // 양동이 (여자) · 작은 양동이 (아이) · 물지게 통 (남자) · 두레박: 같은 모양, 크기만 다르다
+  for (const [k, d, bail] of [['bucket', V.bucket, true], ['small', V.small, true], ['pail', V.jige, false], ['bucket0', B, true]] as const) {
+    out[k] = staveTub(d.r, d.h);
+    out[k + 'Band'] = hoops(d.r, d.h, [0.18, 0.78]);
+    if (bail) out[k + 'Bail'] = bailOf(d.r, d.h);
+  }
+  // 집 물통: 큰 통 + 쇠띠 셋 + 뚜껑(판자 원판 + 손잡이 막대)
+  out.tub = staveTub(T.r, T.h, 0.025, 16);
+  out.tubBand = hoops(T.r, T.h, [0.12, 0.5, 0.88]);
+  out.lid = mergeGeometries([
+    new THREE.CylinderGeometry(T.r * 0.98, T.r * 0.98, 0.035, 16).translate(0, 0.0175, 0),
+    new THREE.BoxGeometry(T.r * 1.1, 0.035, 0.05).translate(0, 0.05, 0),
+  ].map((g) => g.toNonIndexed()))!;
+  out.lid.computeVertexNormals();
+  Object.assign(out, {
     ttari: new THREE.TorusGeometry(0.085, 0.028, 5, 12).rotateX(Math.PI / 2).translate(0, 0.02, 0),
     pole: new THREE.CylinderGeometry(0.022, 0.022, 1, 6),
     rope: new THREE.CylinderGeometry(0.006, 0.006, 1, 4).translate(0, 0.5, 0),
     stream: new THREE.CylinderGeometry(0.018, 0.012, 1, 6, 1, true).translate(0, 0.5, 0),
     disk: new THREE.CircleGeometry(1, 18).rotateX(-Math.PI / 2),
     drop: new THREE.IcosahedronGeometry(0.018, 0),
-  };
+  });
+  G = out;
   return G;
 }
 
@@ -118,6 +141,7 @@ export function tickWater(dt: number) { uTime.value += dt; }
 
 export const WATER_COLORS = COL;
 
+type VesselKind = 'bucket' | 'small' | 'pail';
 type Push = (geo: THREE.BufferGeometry, mat: THREE.Material, m: THREE.Matrix4, col: THREE.Color) => void;
 
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _m3 = new THREE.Matrix4();
@@ -134,40 +158,42 @@ export function spanMatrix(a: THREE.Vector3, b: THREE.Vector3, thick: number, ou
   return out.compose(a, _q2, _s.set(thick, len, thick));
 }
 
-/** 그릇 하나 (물동이 / 작은 동이 / 물통) + 수면 */
-export function drawVessel(push: Push, kind: 'dongi' | 'small' | 'pail', frame: THREE.Matrix4, fill: number, slosh: number, far: boolean) {
+/** 그릇 하나 (나무 양동이 / 작은 양동이 / 물지게 통) + 수면 */
+export function drawVessel(push: Push, kind: VesselKind, frame: THREE.Matrix4, fill: number, slosh: number, far: boolean) {
   const g = waterGeoms(), { smooth } = peopleMaterials();
-  const put = (geo: THREE.BufferGeometry, m: THREE.Matrix4, col: number, mat: THREE.Material = smooth) => push(geo, mat, m, _c.setHex(col));
-  if (kind === 'pail') {
-    put(g.pail, frame, COL.pail);
-    if (!far) { put(g.band, _m2.copy(frame).multiply(_m3.makeTranslation(0, 0.06, 0)), COL.band); put(g.band, _m2.copy(frame).multiply(_m3.makeTranslation(0, 0.24, 0)), COL.band); }
-    if (fill > 0.02) {
-      const y = 0.03 + 0.25 * fill;
-      _m2.copy(frame).multiply(_m3.makeRotationFromEuler(_e.set(slosh, 0, slosh * 0.6))).multiply(_m3.makeTranslation(0, y, 0)).multiply(_m3.makeScale(0.135, 1, 0.135));
-      push(g.disk, waterMaterial(), _m2, _c.setHex(COL.water));
-    }
-    return;
-  }
-  const k = kind === 'small' ? WATER.vessel.small.scale : 1;
-  const f = k === 1 ? frame : _m.copy(frame).multiply(_m3.makeScale(k, k, k));
-  put(g.dongi, f, COL.dongi);
+  const d = kind === 'pail' ? WATER.vessel.jige : WATER.vessel[kind];
+  push(g[kind], smooth, frame, _c.setHex(COL.pail));
   if (!far) {
-    put(g.handle, _m2.copy(f).multiply(_m3.makeTranslation(0.165, 0.2, 0)), COL.dongiDark);
-    put(g.handle, _m2.copy(f).multiply(_m3.makeTranslation(-0.165, 0.2, 0)).multiply(_m3.makeRotationY(Math.PI)), COL.dongiDark);
+    push(g[kind + 'Band'], smooth, frame, _c.setHex(COL.band));
+    if (g[kind + 'Bail']) push(g[kind + 'Bail'], smooth, frame, _c.setHex(COL.rope));
   }
-  // 수면: 입 안에서만 보인다 (찼을 때)
-  if (fill > 0.5) {
-    const y = 0.3 + 0.03 * Math.min(1, (fill - 0.5) * 2);
-    _m2.copy(f).multiply(_m3.makeRotationFromEuler(_e.set(slosh, 0, slosh * 0.6))).multiply(_m3.makeTranslation(0, y, 0)).multiply(_m3.makeScale(0.074, 1, 0.074));
+  if (fill > 0.02) {
+    const y = 0.03 + (d.h - 0.05) * Math.min(1, fill);
+    const r = d.r * (0.86 + 0.14 * (y / d.h)) - 0.012;
+    _m2.copy(frame).multiply(_m3.makeRotationFromEuler(_e.set(slosh, 0, slosh * 0.6))).multiply(_m3.makeTranslation(0, y, 0)).multiply(_m3.makeScale(r, 1, r));
     push(g.disk, waterMaterial(), _m2, _c.setHex(COL.water));
+  }
+}
+
+/** 집 물통 (뚜껑을 열면 수면이 양에 따라 오르내린다) */
+export function drawTub(push: Push, frame: THREE.Matrix4, level: number, open: boolean, far: boolean) {
+  const g = waterGeoms(), { smooth } = peopleMaterials(), T = WATER.tub;
+  push(g.tub, smooth, frame, _c.setHex(COL.tub));
+  if (!far) push(g.tubBand, smooth, frame, _c.setHex(COL.band));
+  if (!open) { push(g.lid, smooth, _m2.copy(frame).multiply(_m3.makeTranslation(0, T.h - 0.01, 0)), _c.setHex(COL.lid)); return; }
+  // 열린 뚜껑은 물통 옆구리에 기대 둔다
+  push(g.lid, smooth, _m2.copy(frame).multiply(_m3.makeTranslation(-T.r - 0.03, T.h * 0.45, 0)).multiply(_m3.makeRotationZ(1.38)), _c.setHex(COL.lid));
+  if (level > 0.02 && !far) {
+    const y = 0.04 + (T.h - 0.07) * Math.min(1, level), r = T.r * (0.86 + 0.14 * (y / T.h)) - 0.03;
+    push(g.disk, waterMaterial(), _m2.copy(frame).multiply(_m3.makeTranslation(0, y, 0)).multiply(_m3.makeScale(r, 1, r)), _c.setHex(COL.wellWater));
   }
 }
 
 /** 두레박 (frame = 바닥 가운데) + 물 */
 export function drawBucket(push: Push, frame: THREE.Matrix4, fill: number, far: boolean) {
   const g = waterGeoms(), { smooth } = peopleMaterials();
-  push(g.bucket, smooth, frame, _c.setHex(COL.pail));
-  if (!far) { push(g.bucketBand, smooth, frame, _c.setHex(COL.band)); push(g.bail, smooth, frame, _c.setHex(COL.rope)); }
+  push(g.bucket0, smooth, frame, _c.setHex(COL.pail));
+  if (!far) { push(g.bucket0Band, smooth, frame, _c.setHex(COL.band)); push(g.bucket0Bail, smooth, frame, _c.setHex(COL.rope)); }
   if (fill > 0.05) {
     _m2.copy(frame).multiply(_m3.makeTranslation(0, WATER_BUCKET.h * (0.3 + 0.55 * fill), 0)).multiply(_m3.makeScale(WATER_BUCKET.r * 0.92, 1, WATER_BUCKET.r * 0.92));
     push(g.disk, waterMaterial(), _m2, _c.setHex(COL.water));
@@ -196,7 +222,7 @@ export function drawWaterGear(w: WaterView, rig: Rig, far: boolean, push: Push) 
   rig.handL.getWorldPosition(_hl);
   rig.handR.getWorldPosition(_hr);
   const sc = rig.root.scale.x;
-  const kind: 'dongi' | 'small' | 'pail' = w.vessel === 'jige' ? 'pail' : w.vessel;
+  const kind: VesselKind = w.vessel === 'jige' ? 'pail' : w.vessel;
   // 똬리
   if (w.ttari) push(g.ttari, cloth, _m.copy(rig.head.matrixWorld).multiply(_m2.makeTranslation(0, BODY.HEAD_R * 0.97, 0)), _c.setHex(COL.ttari));
 
@@ -234,7 +260,7 @@ export function drawWaterGear(w: WaterView, rig: Rig, far: boolean, push: Push) 
       push(g.pole, smooth, _m, _c.setHex(COL.pole));
     }
   } else if (w.at !== 'ground' || w.blend > 0 || w.ground) {
-    // 물동이: 몸 자리 행렬
+    // 양동이: 몸 자리 행렬
     const body = vesselFrame(w, rig, _m3.identity());
     let frame: THREE.Matrix4;
     if (w.ground && w.blend < 1) {
@@ -247,7 +273,8 @@ export function drawWaterGear(w: WaterView, rig: Rig, far: boolean, push: Push) 
     if (w.tilt) frame.multiply(_m2.makeRotationX(w.tilt));
     drawVessel(push, kind, frame, w.fill, w.slosh, far);
     if (w.stream && w.detail && w.fill > 0.02) {
-      const lip = new THREE.Vector3(0, 0.34, 0.08).applyMatrix4(frame);
+      const d = WATER.vessel[w.vessel];
+      const lip = new THREE.Vector3(0, d.h, d.r).applyMatrix4(frame);
       drawStream(push, lip, w.stream);
     }
   }
@@ -287,7 +314,7 @@ export function drawWaterGear(w: WaterView, rig: Rig, far: boolean, push: Push) 
   }
 }
 
-/** 몸에 붙은 물동이 자리 (옆구리 / 머리 위 똬리 / 두 손 앞) */
+/** 몸에 붙은 양동이 자리 (오른손 손잡이 / 머리 위 똬리 / 두 손 앞) */
 function vesselFrame(w: WaterView, rig: Rig, out: THREE.Matrix4): THREE.Matrix4 {
   if (w.at === 'head') {
     out.copy(rig.head.matrixWorld).multiply(_m2.makeTranslation(0, BODY.HEAD_R * 0.97 + 0.035, 0));
@@ -303,8 +330,11 @@ function vesselFrame(w: WaterView, rig: Rig, out: THREE.Matrix4): THREE.Matrix4 
     rig.root.getWorldQuaternion(_q);
     return out.compose(_p, _q, _s.set(1, 1, 1));
   }
-  // 옆구리: 오른쪽 허리에 끼고 (조금 기울여)
-  out.copy(rig.torso.matrixWorld).multiply(_m2.makeTranslation(-0.27, -0.2, 0.06)).multiply(_m2.makeRotationZ(0.35));
-  out.decompose(_p, _q, _s);
-  return out.compose(_p, _q, _s.set(1, 1, 1));
+  // 오른손에 손잡이: 손 아래로 매달린다 (몸 방향, 걸음에 따라 앞뒤로 조금 흔들림)
+  const d = WATER.vessel[w.vessel];
+  rig.handR.getWorldPosition(_hr);
+  rig.root.getWorldQuaternion(_q);
+  const top = d.h + d.r * 0.9;
+  out.compose(_hr, _q, _s.set(1, 1, 1)).multiply(_m2.makeRotationX(w.swing * 0.06)).multiply(_m2.makeTranslation(0, -top, 0));
+  return out;
 }

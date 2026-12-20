@@ -20,10 +20,21 @@ export const FLOORS = {
   slab: 0.62,
 };
 
+/** 방 하나 = 칸 묶음 */
+export interface RoomPlan { use: RoomUse; bays: number[] }
+/**
+ * 칸막이 벽 종류.
+ * kitchen = 아궁이 벽 + 정면 쪽 끝에 작은 샛문 (부엌 ↔ 방). door = 가운데 방문 / wall = 막힌 벽 / tallDoor = 분합문
+ */
+export type PartitionKind = 'kitchen' | 'door' | 'wall' | 'tallDoor';
+export interface PartitionPlan { between: [number, number]; kind: PartitionKind }
+/** 부엌 벽 샛문 폭 (칸막이 한 칸, 문짝은 이보다 좁다) */
+export const KITCHEN_DOOR_BAY = 1.1;
+
 /** 칸막이 창호: 두 칸 용도 쌍 → 칸막이 종류 (문 = 작은 방문) */
-export const PARTITION: Record<string, 'door' | 'wall' | 'tallDoor' | 'none'> = {
+export const PARTITION: Record<string, PartitionKind | 'none'> = {
   'room|room': 'door',
-  'kitchen|room': 'wall',
+  'kitchen|room': 'kitchen',
   'hall|room': 'tallDoor',
   'barn|barn': 'none',   // 헛간·창고는 칸막이 없이 트였다
   'barn|room': 'wall',

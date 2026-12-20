@@ -69,6 +69,8 @@ export interface WaterTrip {
   total: number;
   /** 지금 두레박에 든 물 (0~1, 렌더) */
   bucket: number;
+  /** 줄 선 차례표 (먼저 온 사람이 작다) */
+  q?: number;
 }
 
 export interface UnitStateData {

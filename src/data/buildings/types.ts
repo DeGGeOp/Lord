@@ -131,6 +131,13 @@ export interface VariantDef {
   capacity?: number;
   /** 칸 용도 (정면 칸 왼쪽부터, ㄱ자는 몸채 칸 뒤에 날개채 칸 — 없으면 data/rooms 기본 용도표) */
   bayUses?: import('../rooms').RoomUse[];
+  /**
+   * 방: 칸 묶음 (칸 번호는 bayUses와 같다 — 정면 칸 왼쪽부터, ㄱ자는 몸채 칸 뒤에 날개채 칸, ㄴ자는 자동으로 뒤집힌다).
+   * 있으면 bayUses 대신 쓴다. 한 방 안의 칸 사이에는 벽이 없다.
+   */
+  rooms?: import('../rooms').RoomPlan[];
+  /** 칸막이 벽: 이 목록에 적은 방 사이에만 벽이 선다 (between = rooms 번호). 없으면 용도가 다른 이웃 방 사이만 (data/rooms PARTITION) */
+  partitions?: import('../rooms').PartitionPlan[];
 }
 
 /** 소품. 위치는 from으로 정한 기단 가장자리 기준 (z+ = 정면, x+ = 오른쪽) */

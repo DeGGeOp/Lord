@@ -8,7 +8,7 @@ import type { PitState } from '../entities/Pit';
 import type { GameRules, GameState } from './GameState';
 import { buildRuleOf } from '../data/labor';
 import { DAY } from '../data/daynight';
-import { WATER } from '../data/water';
+import { WATER, WELL } from '../data/water';
 
 /**
  * 저장 파일 형식. version이 바뀌면 migrateSave에서 예전 형식을 끌어올린다.
@@ -21,8 +21,10 @@ import { WATER } from '../data/water';
  *    예전 채석장은 구덩이 없이 불러온다 (패널: 구덩이 놓기) — 바위를 캐던 일꾼은 대기로.
  * 7: + 물: 우물(건물, 진행 포함), 가구 물독(water·dry), 물 긷는 사람(role 'water' · u.water: 단계·든 물), waterGrace.
  *    예전 세이브는 물독 가득(water 없음 = 가득) · 첫 하루 물 부족 벌칙 없음(waterGrace = 지금 + WATER.graceDays).
+ * 8: 물그릇이 나무 양동이 (vessel 'dongi' → 'bucket'), 우물 물 긷는 자리 하나 + 줄(u.water.q). 물통 양(L)은 그대로.
+ *    집 평면(문·칸막이·마루)은 저장하지 않으므로 불러오면 새 평면으로 다시 만든다 (진행 단계는 그대로).
  */
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -93,6 +95,17 @@ export function migrateSave(raw: unknown): SaveData | null {
     const v = { ...u, align: undefined, rest: undefined, inside: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined };
     // v6 전 채집 일꾼: 바위·나무 노드를 바로 캐던 흐름 → 처음부터 (들고 있던 짐은 그대로 헛간으로)
     if (old && u.role === 'gather') Object.assign(v, { state: v.carry ? 'toHome' : 'idle', target: undefined, spot: undefined, action: undefined, act: undefined, task: undefined, hold: undefined });
+    // v8 전 물 긷기: 옹기 동이 → 나무 양동이, 없어진 물 긷는 자리(1번 뒤)를 쓰던 사람은 줄로 / 길었으면 집으로
+    if ((r.version ?? 1) < 8 && v.water) {
+      const w = { ...v.water };
+      if ((w.vessel as string) === 'dongi') w.vessel = 'bucket';
+      if (w.spot !== undefined && w.spot >= WELL.spots.length) {
+        w.spot = undefined;
+        if (!['toJar', 'take', 'toHome', 'jar', 'put'].includes(w.phase)) Object.assign(w, { phase: w.amt > 0 ? 'toHome' : 'toWell', t: 0, dur: 0, bucket: 0 });
+      }
+      if (w.phase === 'queue' && w.q === undefined) w.q = v.id * 1e-6;
+      v.water = w;
+    }
     return v;
   });
   return {

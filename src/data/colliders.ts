@@ -92,14 +92,7 @@ export const DOOR_ANIM = {
   hold: 0.8,
   /** 미는 동작을 하는 거리 (m) */
   pushDist: 0.9,
-};
-
-/** 지붕 감추기 (설정 roofHide, 그리기만) */
-export const ROOF_HIDE = {
-  /** 카메라 거리가 이보다 가까우면 */
-  camDist: 34,
-  /** 카메라가 보는 점에서 이 반경 안의 건물 지붕을 감춘다 (m) */
-  nearR: 16,
   /** 이 거리 밖 건물의 문은 움직이지 않는다 (m) */
   doorDist: 90,
 };
+

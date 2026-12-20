@@ -95,7 +95,7 @@ export class PlotPanel {
     for (let i = next.length; i < cur.length; i++) cur[i].remove();
   }
 
-  /** 물독 상태 · 쓰는 우물 · 물 긷는 사람 · 만족도 */
+  /** 물통 상태 · 쓰는 우물 · 물 긷는 사람 · 만족도 */
   private waterHtml(h: Household): string {
     const w = this.water;
     if (!w) return '';
@@ -105,10 +105,10 @@ export class PlotPanel {
     const who = w.fetcherOf(h);
     const sat = this.homes.satisfactionOf(h);
     return `
-      <div class="bp-row"><span>물독</span><span class="${st === 'ample' ? '' : 'bp-full'}">${JAR_TEXT[st]} · ${Math.round(lv)} / ${cap}L</span></div>
+      <div class="bp-row"><span>물통</span><span class="${st === 'ample' ? '' : 'bp-full'}">${JAR_TEXT[st]} · ${Math.round(lv)} / ${cap}L</span></div>
       <div class="bar"><i style="width:${(lv / cap) * 100}%"></i></div>
       <div class="bp-row"><span>우물</span><span>${well ? (well.plot === h.plot ? '집안 우물' : `공용 우물 · ${Math.round(Math.hypot(well.x - (w.jar(h)?.x ?? well.x), well.z - (w.jar(h)?.z ?? well.z)))}m`) : '<i class="bp-full">근처에 우물이 없음</i>'}${who ? ` · ${who.sex === 'f' ? '여' : '남'}${isChild(who) ? '(아이)' : ''} 물 긷는 중` : ''}</span></div>
-      <div class="bp-row"><span>만족도</span><span>${Math.round(sat * 100)}%${w.factor(h) < 0.999 ? ' · 물 부족' : ''} <button class="btn small" data-act="emptyJar">디버그: 물독 비우기</button></span></div>`;
+      <div class="bp-row"><span>만족도</span><span>${Math.round(sat * 100)}%${w.factor(h) < 0.999 ? ' · 물 부족' : ''} <button class="btn small" data-act="emptyJar">디버그: 물통 비우기</button></span></div>`;
   }
 
   private html(p: PlotState): string {

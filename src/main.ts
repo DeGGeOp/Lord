@@ -903,7 +903,7 @@ function wellTest(perf: boolean) {
   }
   walls.completeAll();
   // 물독을 반쯤 비워 바로 길러 가게 (집마다 조금씩 다르게)
-  state.households.forEach((h, i) => { h.water = WATER.jar * (0.15 + 0.3 * ((i * 37) % 10) / 10); h.dry = 0; });
+  state.households.forEach((h, i) => { h.water = WATER.tub.capacity * (0.15 + 0.3 * ((i * 37) % 10) / 10); h.dry = 0; });
   state.waterGrace = 0;
   waterSys.reset();
   if (!(state.clock > WATER.hours[0] && state.clock < WATER.hours[1] - 0.1)) dev.onTimeSkip('morning');
@@ -1497,7 +1497,7 @@ game.addFrameUpdater({
     updateClock();
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
-    doors.frame(dt, cam.target.x, cam.target.z, cam.distance);
+    doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
     pitView.frame(dt * game.speed);

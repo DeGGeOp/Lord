@@ -18,7 +18,7 @@ import type { LaborSystem } from './Labor';
 import { walk } from './Movement';
 import { isChild } from './People';
 
-/** 물독 자리 (월드): 물독 가운데, 다가가 서는 점, 높이 */
+/** 물통 자리 (월드): 물통 가운데, 다가가 서는 점, 높이 */
 export interface JarSpot { x: number; z: number; ax: number; az: number; house: number }
 
 export type JarStatus = 'ample' | 'low' | 'empty';
@@ -30,13 +30,13 @@ const JAR_UID = -9;
 
 /**
  * 물 (수맥 없이). 수치는 data/water.
- * - 가구마다 물독(Household.water). 시간이 지나면 가구 인원에 비례해 줄어든다.
- * - 물독이 WATER.fetchBelow 아래면 한 사람이 물을 길으러 간다 (가구마다 한 번에 한 명).
+ * - 가구마다 물통(Household.water). 시간이 지나면 가구 인원에 비례해 줄어든다.
+ * - 물통이 WATER.fetchBelow 아래면 한 사람이 물을 길으러 간다 (가구마다 한 번에 한 명).
  *   누가: 노동 종류 fetch_water 자격이 있는 쉬는 주민(villager·child) 중 who 순서(성인 여자 → 아이 → 성인 남자) → 가까운 사람.
  *   일하러 배정된 사람(일꾼 역할)은 일을 놓은 동안만 (밤·쉬는 때에는 주민으로 돌아와 있다) — 밤에는 아무도 안 간다.
  * - 우물: 집안 우물(같은 부지)이 먼저, 없으면 반경 안 가장 가까운 공용 우물. 남의 집안 우물은 안 쓴다.
- * - 동작: 물독에서 빈 그릇 챙기기 → 우물 → (자리가 다 차면 차례 기다리기) → 그릇 내려놓기 →
- *   두레박 던지기·내리기·줄 당기기·붓기 × 횟수 → 두레박 걸쳐 놓기 → 이기·메기 → 집 물독에 붓기 → 그릇 두기.
+ * - 동작: 물통에서 빈 그릇 챙기기 → 우물 → (자리가 다 차면 차례 기다리기) → 그릇 내려놓기 →
+ *   두레박 던지기·내리기·줄 당기기·붓기 × 횟수 → 두레박 걸쳐 놓기 → 이기·메기 → 집 물통에 붓기 → 그릇 두기.
  * - 물이 바닥난 가구는 만족도가 떨어진다 (수정자 'satisfaction.water'). 예전 세이브는 첫날 벌점 없음 (state.waterGrace).
  * 일하는 동안 역할은 'water', home = 우물 uid. 끝나면 주민으로 돌아간다 (집 배정은 HouseholdSystem).
  */
@@ -54,6 +54,10 @@ export class WaterSystem implements System {
   private rand = Math.random;
   private jars = new Map<number, { key: string; spot: JarSpot }>();
   private jarKey = '';
+  private slotCache = new Map<number, { key: string; pts: [number, number][] }>();
+  /** 줄이 길어 돌아간 가구: 이 시각(날) 전엔 다시 안 간다 (저장 안 함) */
+  private retryAt = new Map<number, number>();
+  private ticket = 0;
 
   constructor(private state: GameState, private labor: LaborSystem, private faction: FactionController, private colliders: ColliderSystem) {}
 
@@ -98,16 +102,62 @@ export class WaterSystem implements System {
     });
   }
 
-  /** 차례 기다리는 자리: 우물 둘레 queueR, 오는 쪽에서 가까운 빈 자리 (k번째) */
-  private queuePoint(b: BuildingState, u: UnitStateData, k: number): [number, number] {
-    const a0 = Math.atan2(u.z - b.z, u.x - b.x);
-    const step = 0.42, a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
-    return [b.x + Math.cos(a) * WELL.queueR, b.z + Math.sin(a) * WELL.queueR];
+  /**
+   * 줄 자리 (월드, 앞에서부터): 물 긷는 자리에서 우물 바깥으로 한 줄.
+   * 충돌체와 겹치는 자리는 앞자리를 축으로 조금씩 좌우로 꺾는다. 우물마다 한 번 계산해 둔다
+   */
+  queueSlots(b: BuildingState): [number, number][] {
+    const key = `${b.x}|${b.z}|${b.rot}`;
+    const hit = this.slotCache.get(b.uid);
+    if (hit && hit.key === key) return hit.pts;
+    const Q = WELL.queue;
+    const s = wellSpots()[0];
+    const [sx, sz] = localToWorld(s.x, s.z, b.x, b.z, b.rot);
+    let dx = sx - b.x, dz = sz - b.z;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l; dz /= l;
+    const pts: [number, number][] = [];
+    let px = sx, pz = sz, d = Q.first;
+    for (let k = 0; k < Q.max + 1; k++) {
+      let best: [number, number] | undefined;
+      for (const turn of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4]) {
+        const c = Math.cos(turn), sn = Math.sin(turn);
+        const ex = dx * c - dz * sn, ez = dx * sn + dz * c;
+        const x = px + ex * d, z = pz + ez * d;
+        if (!this.colliders.blockedAt(x, z)) { best = [x, z]; dx = ex; dz = ez; break; }
+      }
+      if (!best) best = [px + dx * d, pz + dz * d];
+      pts.push(best);
+      [px, pz] = best;
+      d = Q.gap;
+    }
+    this.slotCache.set(b.uid, { key, pts });
+    return pts;
   }
 
-  // ── 물독 ─────────────────────────────
+  /** 이 우물에 줄 선 사람 (차례대로) */
+  queueOf(b: BuildingState): UnitStateData[] {
+    return this.state.units.filter((x) => x.role === 'water' && x.water?.well === b.uid && x.water.phase === 'queue').sort((p, q) => (p.water!.q ?? 0) - (q.water!.q ?? 0));
+  }
 
-  /** 물독 자리: 집 부엌 칸 바깥쪽 (앞면이 아닌 쪽 먼저, 문 앞은 피한다) — 집이 없으면 부지 가운데 쯤 */
+  /** 줄이 꽉 차지 않은 다른 우물 (이 가구 물통에서 반경 안, 가까운 것) */
+  private otherWell(h: Household, not: number): BuildingState | undefined {
+    const j = this.jar(h);
+    if (!j) return undefined;
+    let best: BuildingState | undefined, bd = Infinity;
+    for (const b of this.wells()) {
+      if (b.uid === not || (b.plot != null && b.plot !== h.plot)) continue;
+      const d = Math.hypot(b.x - j.x, b.z - j.z);
+      if (d > this.radius(b.defId) || d >= bd) continue;
+      if (this.queueOf(b).length >= WELL.queue.max) continue;
+      bd = d; best = b;
+    }
+    return best;
+  }
+
+  // ── 물통 ─────────────────────────────
+
+  /** 물통 자리: 집 부엌 칸 바깥쪽 (앞면이 아닌 쪽 먼저, 문 앞은 피한다) — 집이 없으면 부지 가운데 쯤 */
   jar(h: Household): JarSpot | undefined {
     const house = this.houseOf(h);
     const key = house ? `${house.uid}|${house.x}|${house.z}|${house.rot}` : `p${h.plot}`;
@@ -126,8 +176,8 @@ export class WaterSystem implements System {
     return spot;
   }
 
-  capacity(_h?: Household) { return WATER.jar; }
-  level(h: Household) { return h.water ?? WATER.jar; }
+  capacity(_h?: Household) { return WATER.tub.capacity; }
+  level(h: Household) { return h.water ?? WATER.tub.capacity; }
 
   status(h: Household): JarStatus {
     const f = this.level(h) / this.capacity(h);
@@ -142,21 +192,21 @@ export class WaterSystem implements System {
     return Math.max(0, Math.min(1, this.faction.apply('satisfaction.water', 1 - (1 - S.floor) * k)));
   }
 
-  /** 물독 옆에 놓아 둔 그릇 — 이 집에서 물을 길을 사람(우선순위)의 그릇 */
+  /** 물통 옆에 놓아 둔 그릇 — 이 집에서 물을 길을 사람(우선순위)의 그릇 */
   vesselOfHouse(h: Household): Vessel {
     const f = this.fetcherOf(h);
     if (f?.water) return f.water.vessel;
     const ms = h.members.map((id) => this.state.units.find((u) => u.id === id)).filter((u): u is UnitStateData => !!u);
-    const order: Vessel[] = ['dongi', 'small', 'jige'];
+    const order: Vessel[] = ['bucket', 'small', 'jige'];
     let best: Vessel | undefined;
     for (const u of ms) {
       const v = vesselOf(isChild(u) ? 'child' : 'adult', u.sex ?? 'm');
       if (!best || order.indexOf(v) < order.indexOf(best)) best = v;
     }
-    return best ?? 'dongi';
+    return best ?? 'bucket';
   }
 
-  /** 디버그: 물독 비우기 */
+  /** 디버그: 물통 비우기 */
   empty(h: Household) { h.water = 0; }
 
   // ── 매 틱 ────────────────────────────
@@ -190,7 +240,7 @@ export class WaterSystem implements System {
       if (!u.water) { this.release(u); continue; }
       this.step(u, u.water, dt, taken);
     }
-    // 물독 충돌체 (집이 바뀌면 다시)
+    // 물통 충돌체 (집이 바뀌면 다시)
     this.syncJars();
     if ((this.acc += dt) < WATER.interval) return;
     this.acc = 0;
@@ -198,6 +248,7 @@ export class WaterSystem implements System {
     if (isNight(clock) || clock < WATER.hours[0] || clock > WATER.hours[1]) return;
     for (const h of st.households) {
       if (busy.has(h.id) || this.level(h) >= this.capacity(h) * WATER.fetchBelow) continue;
+      if ((this.retryAt.get(h.id) ?? -1) > st.time) continue;
       const well = this.wellFor(h);
       if (!well) continue;
       const u = this.pick(h, well);
@@ -288,24 +339,39 @@ export class WaterSystem implements System {
       case 'toWell': {
         u.state = 'toSpot';
         if (!well) return;
-        // 빈 자리 있으면 예약하고 그 자리로, 없으면 둘레에서 기다린다
-        const sp = this.reserve(u, w, well, taken);
-        if (sp !== undefined) { this.begin(u, w, 'toSpot'); return; }
-        const m = taken.get(well.uid);
-        const k = [...this.state.units].filter((x) => x.role === 'water' && x.water?.well === well.uid && x.water.phase === 'queue').length;
-        const [qx, qz] = this.queuePoint(well, u, k);
-        if (Math.hypot(u.x - well.x, u.z - well.z) < WELL.queueR + 0.4 || walk(u, qx, qz, dt)) {
-          this.begin(u, w, 'queue');
-          this.face(u, well.x, well.z);
+        const slots = this.queueSlots(well);
+        const q0 = slots[0];
+        // 가까이 오면: 자리가 비고 줄이 없으면 바로, 아니면 줄 끝에 선다 (줄이 꽉 찼으면 다른 우물 / 집으로)
+        if (Math.hypot(u.x - q0[0], u.z - q0[1]) < WELL.queue.joinDist) {
+          const line = this.queueOf(well);
+          if (!line.length && this.reserve(u, w, well, taken) !== undefined) { this.begin(u, w, 'toSpot'); return; }
+          if (line.length < WELL.queue.max) {
+            w.q = this.state.time + (++this.ticket % 1000) * 1e-7;
+            this.begin(u, w, 'queue');
+            return;
+          }
+          const other = this.otherWell(h, well.uid);
+          if (other) { w.well = other.uid; u.home = other.uid; u.target = other.uid; return; }
+          this.retryAt.set(h.id, this.state.time + WELL.queue.retry);
+          this.begin(u, w, 'toHome');
+          return;
         }
-        void m;
+        walk(u, q0[0], q0[1], dt);
         return;
       }
       case 'queue': {
-        u.state = 'wait';
         if (!well) return;
-        if (this.reserve(u, w, well, taken) !== undefined) this.begin(u, w, 'toSpot');
-        else this.face(u, well.x, well.z);
+        const line = this.queueOf(well);
+        const k = Math.max(0, line.indexOf(u));
+        // 맨 앞이고 자리가 비면 물 긷는 자리로
+        if (k === 0 && this.reserve(u, w, well, taken) !== undefined) { w.q = undefined; this.begin(u, w, 'toSpot'); return; }
+        // 내 칸으로 걸어서 당긴다 (순간이동 없음)
+        const [qx, qz] = this.queueSlots(well)[Math.min(k, WELL.queue.max)];
+        if (Math.hypot(u.x - qx, u.z - qz) > 0.12) {
+          u.state = 'toSpot';
+          if (walk(u, qx, qz, dt)) u.state = 'wait';
+        } else u.state = 'wait';
+        if (u.state === 'wait') this.face(u, well.x, well.z);
         return;
       }
       case 'toSpot': {
@@ -390,7 +456,7 @@ export class WaterSystem implements System {
   /** 이 가구의 물 긷는 사람 */
   fetcherOf(h: Household): UnitStateData | undefined { return this.state.units.find((u) => u.role === 'water' && u.water?.hh === h.id); }
 
-  /** 물독 충돌체 (작은 원) */
+  /** 물통 충돌체 (작은 원) */
   private syncJars() {
     const spots: JarSpot[] = [];
     for (const h of this.state.households) { const j = this.jar(h); if (j && j.house >= 0) spots.push(j); }
@@ -403,21 +469,21 @@ export class WaterSystem implements System {
     this.colliders.setStatic(JAR_UID, key, { shapes, floors: [], portals: [], box: { x0: Math.min(...xs) - 1, z0: Math.min(...zs) - 1, x1: Math.max(...xs) + 1, z1: Math.max(...zs) + 1 } });
   }
 
-  /** 불러온 뒤: 예약은 단위 상태에서 다시 만들어지므로 물독 캐시만 버린다 */
-  reset() { this.jars.clear(); this.jarKey = ''; }
+  /** 불러온 뒤: 예약은 단위 상태에서 다시 만들어지므로 물통 캐시만 버린다 */
+  reset() { this.jars.clear(); this.jarKey = ''; this.slotCache.clear(); this.retryAt.clear(); }
 }
 
-/** 물독 반지름 (렌더 render/WaterRenderer와 같은 값) */
-export const WATER_JAR_R = 0.34;
+/** 물통 반지름 (렌더 render/WaterRenderer와 같은 값) */
+export const WATER_JAR_R = WATER.tub.r + 0.02;
 
-/** 물독 옆 빈 그릇 자리 (물독 → 다가오는 쪽에 직각으로 비켜) */
+/** 물통 옆 빈 그릇 자리 (물통 → 다가오는 쪽에 직각으로 비켜) */
 export function vesselRestOf(j: JarSpot): { x: number; z: number; heading: number } {
   const dx = j.ax - j.x, dz = j.az - j.z, l = Math.hypot(dx, dz) || 1;
   return { x: j.x + (-dz / l) * 0.6 + (dx / l) * 0.15, z: j.z + (dx / l) * 0.6 + (dz / l) * 0.15, heading: Math.atan2(dx, dz) };
 }
 
 /**
- * 집의 물독 자리: 부엌 칸 둘레 네 변 중 (뒤·옆 먼저) 기단 바깥으로 밀어낸 점.
+ * 집의 물통 자리: 부엌 칸 둘레 네 변 중 (뒤·옆 먼저) 기단 바깥으로 밀어낸 점.
  * 문·댓돌 앞 1.1m 안이면 건너뛴다.
  */
 export function jarOfHouse(b: BuildingState, plot?: P2[]): JarSpot | undefined {
@@ -441,7 +507,7 @@ export function jarOfHouse(b: BuildingState, plot?: P2[]): JarSpot | undefined {
     const ax = px + nx * 0.75, az = pz + nz * 0.75;
     const [wx, wz] = localToWorld(px, pz, b.x, b.z, b.rot);
     const [wax, waz] = localToWorld(ax, az, b.x, b.z, b.rot);
-    // 부지 안 (담장 자리 0.6m 안쪽)에 물독과 다가설 자리가 다 들어가야 한다
+    // 부지 안 (담장 자리 0.6m 안쪽)에 물통과 다가설 자리가 다 들어가야 한다
     if (plot && (!pointInPoly(wx, wz, plot) || !pointInPoly(wax, waz, plot) || distEdge(wax, waz, plot) < 0.6)) continue;
     return { x: wx, z: wz, ax: wax, az: waz, house: b.uid };
   }

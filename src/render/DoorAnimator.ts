@@ -1,30 +1,28 @@
 import type { GameState } from '../core/GameState';
-import { DOOR_ANIM, ROOF_HIDE } from '../data/colliders';
-import { settings } from '../core/Settings';
+import { DOOR_ANIM } from '../data/colliders';
 import type { ColliderSystem } from '../systems/ColliderSystem';
 import type { BuildingRenderer } from './BuildingRenderer';
 
 /**
- * 문짝 여닫기 + 지붕 감추기 (그리기만 — 시뮬레이션·저장과 무관).
- * - 여닫이 문: 사람이 openDist 안으로 오면 열고, 떠나면 hold 뒤 닫는다. 가까운 사람은 미는 팔.
- * - 지붕: 설정이 켜져 있으면 고른 건물, 또는 카메라가 가까울 때 보는 점 둘레의 건물.
+ * 문짝 여닫기 (그리기만 — 시뮬레이션·저장과 무관).
+ * 여닫이 문: 사람이 openDist 안으로 오면 열고, 떠나면 hold 뒤 닫는다. 가까운 사람은 미는 팔.
+ * 지붕은 언제나 그대로 보인다 (가까이서 감추기는 없앴다).
  */
 export class DoorAnimator {
   private doors = new Map<string, { ang: number; hold: number }>();
   private push = new Map<number, number>();
-  private hidden = new Set<number>();
 
   constructor(private state: GameState, private colliders: ColliderSystem, private buildings: BuildingRenderer) {}
 
   pushOf = (id: number) => this.push.get(id) ?? 0;
 
-  frame(dt: number, cx: number, cz: number, camDist: number) {
+  frame(dt: number, cx: number, cz: number) {
     const D = DOOR_ANIM;
     // 사람 칸 (2m)
     const grid = new Map<number, { id: number; x: number; z: number }[]>();
     const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
     for (const u of this.state.units) {
-      if (Math.abs(u.x - cx) > ROOF_HIDE.doorDist + 4 || Math.abs(u.z - cz) > ROOF_HIDE.doorDist + 4) continue;
+      if (Math.abs(u.x - cx) > D.doorDist + 4 || Math.abs(u.z - cz) > D.doorDist + 4) continue;
       const k = key(Math.floor(u.x / 2), Math.floor(u.z / 2));
       let a = grid.get(k); if (!a) grid.set(k, (a = []));
       a.push({ id: u.id, x: u.x, z: u.z });
@@ -35,7 +33,7 @@ export class DoorAnimator {
       const v = this.buildings.visual(uid);
       if (!v) continue;
       const b = this.state.building(uid);
-      if (!b || Math.hypot(b.x - cx, b.z - cz) > ROOF_HIDE.doorDist) continue;
+      if (!b || Math.hypot(b.x - cx, b.z - cz) > D.doorDist) continue;
       for (const e of this.colliders.entriesOf(uid)) {
         if (!e.hinged) continue;
         const dk = uid + ':' + e.idx;
@@ -66,17 +64,5 @@ export class DoorAnimator {
     for (const [id, k] of this.push) { if (!pushNow.has(id)) { const n = k - dt * 4; if (n <= 0) this.push.delete(id); else this.push.set(id, n); } }
     for (const id of pushNow.keys()) this.push.set(id, Math.min(1, (this.push.get(id) ?? 0) + dt * 5));
 
-    // 지붕 감추기
-    const want = new Set<number>();
-    if (settings.roofHide) {
-      const sel = this.buildings.selected;
-      if (sel != null) want.add(sel);
-      if (camDist < ROOF_HIDE.camDist) {
-        for (const b of this.state.buildings) if (Math.hypot(b.x - cx, b.z - cz) < ROOF_HIDE.nearR) want.add(b.uid);
-      }
-    }
-    for (const uid of this.hidden) if (!want.has(uid)) this.buildings.visual(uid)?.setRoofHidden(false);
-    for (const uid of want) this.buildings.visual(uid)?.setRoofHidden(true);
-    this.hidden = want;
   }
 }

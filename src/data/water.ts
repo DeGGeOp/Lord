@@ -30,13 +30,16 @@ export const WELL = {
   barY: 1.95,
   /** 맞배 지붕: 덮는 폭(x)·깊이(z), 처마 높이, 용마루 높이, 재료 (plank 너와 판재 / thatch 볏짚) */
   roof: { span: 2.7, depth: 1.55, eaveY: 2.22, ridgeY: 2.72, material: 'plank' as 'plank' | 'thatch', boards: 7 },
-  /** 물 긷는 자리 (각도: +X에서 정면 +Z 쪽으로, 도) — 기둥(±X)을 피한다 */
-  spots: [90, -90, 38, 142],
+  /** 물 긷는 자리 (각도: +X에서 정면 +Z 쪽으로, 도) — 한 번에 한 사람만 두레박을 쓴다 */
+  spots: [90],
   /** 자리 반지름 (우물 가운데에서) — 받침돌은 자리 오른쪽 */
   spotR: 1.5,
   restStone: { side: 0.5, fwd: 0.1, r: 0.2, h: 0.12 },
-  /** 차례 기다리는 자리 반지름 */
-  queueR: 3.1,
+  /**
+   * 줄: 물 긷는 자리에서 바깥으로 한 줄 (첫 자리 거리·간격, m). 충돌체와 겹치는 자리는 조금씩 꺾는다.
+   * max명이 넘으면 다른 우물로, 없으면 집에 갔다가 retry일 뒤 다시 온다. joinDist = 우물에서 이만큼 오면 줄에 선다
+   */
+  queue: { first: 1.0, gap: 0.85, max: 5, retry: 0.04, joinDist: 12 },
   /** 우물가 소품: 빨래돌·젖은 바닥 */
   laundry: { ang: -35, r: 1.95, w: 0.75, d: 0.45, h: 0.16 },
   wet: { r: 1.75 },
@@ -54,7 +57,7 @@ export const WELL = {
   bucket: { r: 0.13, h: 0.2 },
 };
 
-export type Vessel = 'dongi' | 'small' | 'jige';
+export type Vessel = 'bucket' | 'small' | 'jige';
 
 export interface VesselDef {
   /** 한 번에 나르는 양 (L) */
@@ -63,13 +66,14 @@ export interface VesselDef {
   draws: [number, number];
   /** 물 담고 걷는 속도 배율 (빈 그릇은 1) */
   speed: number;
-  /** 크기 배율 (렌더) */
-  scale: number;
+  /** 나무 양동이 크기 (렌더, m) — 물지게는 양끝 통 하나 */
+  r: number;
+  h: number;
 }
 
 export const WATER = {
-  /** 물독(큰 옹기) 용량 (L) — 가구마다 하나, 부엌 옆 */
-  jar: 120,
+  /** 집 물통: 뚜껑 덮인 큰 나무 물통 (가구마다 하나, 부엌 옆) — 용량(L)·크기(m) */
+  tub: { capacity: 120, r: 0.36, h: 0.64 },
   /** 한 사람이 하루에 쓰는 물 (L/일, 하루 = data/daynight DAY.length 초) */
   perPerson: 30,
   /** 물독이 이 비율 아래면 한 사람이 길으러 간다 / 이 비율 이상이면 다른 사람은 안 간다 */
@@ -92,13 +96,13 @@ export const WATER = {
   /** 누가 어떤 그릇을 쓰는가 (위에서부터 맞는 줄) */
   vessels: [
     { age: 'child', vessel: 'small' },
-    { age: 'adult', sex: 'f', vessel: 'dongi' },
+    { age: 'adult', sex: 'f', vessel: 'bucket' },
     { age: 'adult', sex: 'm', vessel: 'jige' },
   ] as { age?: AgeGroup; sex?: Sex; vessel: Vessel }[],
   vessel: {
-    dongi: { capacity: 18, draws: [2, 3], speed: 0.82, scale: 1 },
-    small: { capacity: 9, draws: [1, 2], speed: 0.85, scale: 0.72 },
-    jige: { capacity: 36, draws: [3, 4], speed: 0.8, scale: 1 },
+    bucket: { capacity: 18, draws: [2, 3], speed: 0.82, r: 0.155, h: 0.3 },
+    small: { capacity: 9, draws: [1, 2], speed: 0.85, r: 0.115, h: 0.22 },
+    jige: { capacity: 36, draws: [3, 4], speed: 0.8, r: 0.145, h: 0.3 },
   } as Record<Vessel, VesselDef>,
 
   /** 물 긷는 동작 길이 (초, [최소, 최대] — 사람마다 다르다) */
@@ -124,6 +128,8 @@ export const WATER = {
     /** 빈 그릇 부엌 옆에 두기 */
     put: [0.6, 0.9],
   } as Record<string, [number, number]>,
+  /** 여자가 물 담은 양동이를 똬리 위에 이는 비율 (나머지는 손잡이를 잡고 든다, 아이는 늘 손에) */
+  headCarry: 0.55,
   /** 당기기: 한 손 한 번에 올라오는 줄 길이 (렌더), 한 번 당기는 시간 */
   pullStroke: 0.55,
   /** 기다리는 동안 고개 돌려 이야기하는 정도 (노이즈) */
@@ -137,8 +143,11 @@ export const WATER = {
 /** 이 사람이 쓰는 그릇 */
 export function vesselOf(age: AgeGroup, sex: Sex): Vessel {
   for (const r of WATER.vessels) if ((!r.age || r.age === age) && (!r.sex || r.sex === sex)) return r.vessel;
-  return 'dongi';
+  return 'bucket';
 }
+
+/** 여자가 물 담은 양동이를 머리에 이는가 (아니면 손잡이를 잡고 든다) — 사람마다 */
+export const headCarry = (seed: number) => ((seed * 2654435761) >>> 0) / 4294967296 < WATER.headCarry;
 
 /** 한 가구가 1초에 쓰는 물 (L) */
 export const usePerSecond = (members: number, dayLength: number) => (members * WATER.perPerson) / dayLength;

@@ -10,23 +10,23 @@ import type { ConstructionSystem } from '../../systems/ConstructionSystem';
 import { vesselRestOf, type JarSpot, type WaterSystem } from '../../systems/WaterSystem';
 import type { Terrain } from '../../world/Terrain';
 import { peopleMaterials } from './fabric';
-import { WATER_COLORS as COL, drawBucket, drawVessel, tickWater, waterGeoms, waterMaterial } from './waterGear';
+import { WATER_COLORS as COL, drawBucket, drawTub, drawVessel, tickWater, waterGeoms, waterMaterial } from './waterGear';
 
 type Push = (geo: THREE.BufferGeometry, mat: THREE.Material, m: THREE.Matrix4, c: THREE.Color) => void;
 
 /** 두레박이 사람 손·우물 안에 있는 단계 (우물가에 걸린 두레박을 숨긴다) */
 const BUCKET_OUT = new Set(['throw', 'lower', 'pull', 'pour']);
 
-const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _c = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
 
 /**
  * 사람에 붙지 않은 물 것들 (PeopleRenderer.extra로 같은 Instancer에 싣는다):
- * 우물 수면(두레박 걸기 단계에 차오름, 물결 셰이더) · 우물가에 걸어 둔 두레박 · 집집 물독(뚜껑) · 물독 옆 빈 그릇.
+ * 우물 수면(두레박 걸기 단계에 차오름, 물결 셰이더) · 우물가에 걸어 둔 두레박 · 집집 물통(뚜껑) · 물통 옆 빈 그릇.
  */
 export class WaterRenderer {
   private last = performance.now();
-  /** 이 거리 밖은 물독·두레박을 그리지 않는다 */
+  /** 이 거리 밖은 물통·두레박을 그리지 않는다 */
   far = 160;
 
   constructor(private state: GameState, private terrain: Terrain, private water: WaterSystem, private construction: ConstructionSystem) {}
@@ -95,26 +95,11 @@ export class WaterRenderer {
     const heading = Math.atan2(j.ax - j.x, j.az - j.z);
     _q.setFromAxisAngle(UP, heading);
     _m.compose(_p.set(j.x, y, j.z), _q, _s.set(1, 1, 1));
-    push(g.jar, smooth, _m, _c.setHex(COL.jar));
+    // 집 물통: 뚜껑 덮인 큰 나무 통 (붓는 동안 뚜껑을 열어 기대 두고, 수면이 양에 따라 오르내린다)
     const near = Math.hypot(j.x - cam.x, j.z - cam.z) < WATER.detailDist;
-    if (open) {
-      // 뚜껑은 물독에 기대 놓는다
-      _m2.copy(_m).multiply(new THREE.Matrix4().makeTranslation(-0.36, 0.22, 0)).multiply(new THREE.Matrix4().makeRotationZ(1.35));
-      push(g.lid, smooth, _m2, _c.setHex(COL.lid));
-      if (near) {
-        const lv = this.water.level(h) / this.water.capacity(h);
-        if (lv > 0.02) {
-          const yy = 0.08 + 0.64 * lv, r = lv > 0.85 ? 0.19 : 0.3;
-          _m2.copy(_m).multiply(new THREE.Matrix4().makeTranslation(0, yy, 0)).multiply(new THREE.Matrix4().makeScale(r, 1, r));
-          push(g.disk, waterMaterial(), _m2, _c.setHex(COL.wellWater));
-        }
-      }
-    } else {
-      _m2.copy(_m).multiply(new THREE.Matrix4().makeTranslation(0, 0.77, 0));
-      push(g.lid, smooth, _m2, _c.setHex(COL.lid));
-    }
+    drawTub(push, _m, this.water.level(h) / this.water.capacity(h), open, !near);
     if (!idle) return;
-    // 물독 옆 빈 그릇 (길러 갈 사람이 집어 든다)
+    // 물통 옆 빈 그릇 (길러 갈 사람이 집어 든다)
     const r = vesselRestOf(j);
     const gy = this.terrain.heightAt(r.x, r.z);
     const vessel = this.water.vesselOfHouse(h);
