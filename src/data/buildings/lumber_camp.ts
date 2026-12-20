@@ -4,7 +4,7 @@ const def: BuildingDef = {
   id: 'lumber_camp',
   name: '벌목장',
   hanja: '伐木場',
-  description: '나무를 베어 목재를 만든다. 앞이 트인 헛간에서 통나무를 말리고 장작을 팬다.',
+  description: '일꾼이 근처 나무를 베어 지게로 져 온다. 벤 나무는 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
   footprint: [2, 1],
   stages: [
     { id: 'site',       work: 6,  materials: {} },
@@ -16,7 +16,13 @@ const def: BuildingDef = {
     { id: 'walls',      work: 10, materials: { clay: 3, straw: 2 } },
     { id: 'roof',       work: 12, materials: { straw: 8 } },
   ],
-  role: { type: 'production', output: 'wood', rate: 1, workers: 2 },
+  // 채집 거점: 배정된 일꾼이 채집 구역 안의 나무로 걸어가 도끼로 베어 지고 와 헛간에 쌓는다
+  role: {
+    type: 'gather', node: 'tree', output: 'wood',
+    maxWorkers: 4, workTime: 7, carry: 2, nodeLimit: 1,
+    workArea: { defaultRadius: 25 },
+    buffer: { resource: 'wood', capacity: 12 },
+  },
   visual: {
     roof: 'choga',
     bay: [2.6, 2.8],
@@ -42,6 +48,7 @@ const def: BuildingDef = {
   ],
   buildable: true,
   allowedPlots: ['work'],
+  labor: 'heavy',
 };
 
 export default def;

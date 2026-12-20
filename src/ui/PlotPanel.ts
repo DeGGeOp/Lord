@@ -8,10 +8,12 @@ import type { HouseholdSystem } from '../systems/HouseholdSystem';
 import { isChild } from '../systems/People';
 import type { PlotSystem } from '../systems/PlotSystem';
 import type { WallSystem } from '../systems/WallSystem';
+import type { LaborSystem } from '../systems/Labor';
+import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS = { building: '건설 중', stalled: '자재 부족', complete: '완공' } as const;
-const ROLE: Record<string, string> = { child: '아이', villager: '주민', gather: '채집', haul: '운반', cart: '수레꾼' };
+const ROLE: Record<string, string> = { child: '아이', villager: '주민', gather: '채집', haul: '운반', build: '건설', farm: '농사', cart: '수레꾼' };
 
 /** 부지를 클릭하면 뜨는 패널: 종류·넓이·담장·건물·가구 */
 export class PlotPanel {
@@ -29,13 +31,17 @@ export class PlotPanel {
   onDelete: (id: number) => void = () => {};
   onCouple: (id: number) => void = () => {};
 
-  constructor(root: HTMLElement, private plots: PlotSystem, private walls: WallSystem, private homes: HouseholdSystem) {
+  private pick = { picking: false };
+
+  constructor(root: HTMLElement, private plots: PlotSystem, private walls: WallSystem, private homes: HouseholdSystem, private labor: LaborSystem) {
     this.el = document.createElement('div');
     this.el.className = 'bpanel ppanel hanji hidden';
     this.el.innerHTML = `<span class="close" title="닫기 (Esc)">✕</span><div class="body"></div>`;
     this.body = this.el.querySelector('.body')!;
     this.el.querySelector('.close')!.addEventListener('click', () => this.onClose());
     this.body.addEventListener('pointerdown', (e) => {
+      const p = this.id != null ? this.plots.plot(this.id) : undefined;
+      if (laborClick(e, this.labor, p ? this.labor.jobForPlot(p) : undefined, this.pick)) { this.acc = 1; return; }
       const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (!t || this.id == null || (t as HTMLButtonElement).disabled) return;
       e.preventDefault();
@@ -53,6 +59,7 @@ export class PlotPanel {
   }
 
   show(id: number | null) {
+    if (id !== this.id) this.pick.picking = false;
     if (id !== this.id && this.gateMode) { this.gateMode = false; if (this.id != null) this.onGate(this.id, false); }
     this.id = id;
     this.el.classList.toggle('hidden', id == null);
@@ -118,10 +125,10 @@ export class PlotPanel {
       const why = this.homes.unlivable(p);
       if (h) {
         const ms = this.homes.members(h).sort((a, b) => (b.age ?? 0) - (a.age ?? 0));
-        const rows = ms.map((u) => `<li>${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${isChild(u) ? '아이' : ROLE[u.role] ?? u.role}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
+        const rows = ms.map((u) => `<li>${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${ROLE[u.role] ?? u.role}${isChild(u) && u.role !== 'child' ? ' (아이)' : ''}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
         home = `
           <div class="bp-head pp-sub"><span class="bp-name">${h.surname}${HOUSEHOLD.nameSuffix}</span><span class="bp-var">가구</span></div>
-          <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}</span></div>
+          <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}</span></div>
           <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
           <ul class="pp-list">${rows}</ul>`;
@@ -130,6 +137,8 @@ export class PlotPanel {
       }
       home += `<div class="bp-row"><span></span><span><button class="btn small" data-act="couple" ${why ? `disabled title="${why}"` : ''}>디버그: 부부 넣기</button></span></div>`;
     }
+    const job = this.labor.jobForPlot(p);
+    const farm = job ? laborHtml(this.labor, job, this.pick.picking, '농사 일꾼') : '';
     return `
       <div class="bp-head">
         <span class="bp-name">${t.name}</span><span class="bp-var">#${p.id}${p.auto ? ' · 자동' : ''}${!p.auto && isLegacyShape(p) ? ' · 구형 부지 (모양 고치기 불가)' : ''}</span>
@@ -139,6 +148,7 @@ export class PlotPanel {
       <div class="bp-row"><span>종류</span><span class="seg">${types}</span></div>
       <div class="bp-row"><span>담장</span><span class="seg">${walls}</span></div>
       ${wallInfo}
+      ${farm}
       <div class="bp-row"><span>건물</span><span>${bs.length}채</span></div>
       <ul class="pp-list">${bRows}</ul>
       ${home}

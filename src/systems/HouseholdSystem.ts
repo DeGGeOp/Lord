@@ -6,6 +6,7 @@ import { resolveVariant } from '../data/buildings/types';
 import { HOUSEHOLD, foodFactor, satisfaction } from '../data/households';
 import { plotType, wallRank } from '../data/plots';
 import { POPULATION } from '../data/population';
+import { LABOR } from '../data/labor';
 import type { BuildingState } from '../entities/Building';
 import type { Couple, Household } from '../entities/Household';
 import type { PlotState } from '../entities/Plot';
@@ -27,6 +28,8 @@ const RESIDENT = (u: UnitStateData) => u.role === 'villager' || u.role === 'chil
  * - 이주: 만족도가 높고 빈 거주 부지가 있으면 새 가구 (부부 + 아이)
  * - 양반가 등 담장이 필요한 부지는 담장이 다 지어져야 들어온다
  * - 부지나 집이 없어지면 가구는 떠난다
+ * - 가구가 하나도 없으면 짓고 있는 집 부지에 개척 가구가 들어와 집이 다 될 때까지 천막살이 (LABOR.founders)
+ * - 일하는 사람(role gather·haul·build·farm)도 가구원이다 — 집 배정(home)은 주민일 때만 바꾼다
  * 수치는 data/households.ts
  */
 export class HouseholdSystem implements System {
@@ -104,6 +107,7 @@ export class HouseholdSystem implements System {
 
   update(dt: number): void {
     const years = dt * POPULATION.yearsPerSecond * this.speed;
+    this.found();
     this.adoptOrphans();
     this.cleanup();
     this.births(years);
@@ -134,12 +138,13 @@ export class HouseholdSystem implements System {
     this.changed(h.plot);
   }
 
+  /** 집 배정: 주민은 home = 집, 일하는 사람은 일터를 그대로 두고 돌아올 자리(cx·cz)만 */
   private home(u: UnitStateData, h: Household) {
     const p = this.plots.plot(h.plot);
     const hs = p ? this.houses(p) : [];
     if (!hs.length) return;
     const b = hs.find((x) => x.uid === u.home) ?? hs[u.id % hs.length];
-    u.home = b.uid;
+    if (RESIDENT(u)) u.home = b.uid;
     const [x, z] = doorPoint(b, 2);
     u.cx = x; u.cz = z;
   }
@@ -227,7 +232,8 @@ export class HouseholdSystem implements System {
     const leave = new Set<number>();
     for (const h of [...this.list]) {
       const p = this.plots.plot(h.plot);
-      if (!p || this.unlivable(p)) {
+      if (h.camp && p && this.houses(p).length) h.camp = undefined;
+      if (!p || (this.unlivable(p) && !this.camping(h, p))) {
         for (const id of h.members) leave.add(id);
         this.drop(h);
         continue;
@@ -239,7 +245,7 @@ export class HouseholdSystem implements System {
       if (n !== h.members.length) this.changed(h.plot);
       // 집 하나가 헐리면 남은 집으로
       const hs = this.houses(p);
-      for (const u of this.members(h)) if (!hs.some((b) => b.uid === u.home)) this.home(u, h);
+      for (const u of this.members(h)) if (RESIDENT(u) && !hs.some((b) => b.uid === u.home)) this.home(u, h);
     }
     if (leave.size) {
       this.state.units = this.state.units.filter((u) => !leave.has(u.id));
@@ -287,7 +293,7 @@ export class HouseholdSystem implements System {
   }
 
   private single(u: UnitStateData) {
-    return u.role === 'villager' && u.household != null && u.spouse == null && (u.age ?? 0) >= HOUSEHOLD.marriageAge;
+    return !isChild(u) && u.household != null && u.spouse == null && (u.age ?? 0) >= HOUSEHOLD.marriageAge;
   }
 
   private marry() {
@@ -354,6 +360,44 @@ export class HouseholdSystem implements System {
     const p = this.vacant(HOUSEHOLD.immigrationNeedsRoad)[0];
     if (!p) return;
     const h = this.settle(p);
+    this.bus.emit('household:arrived', { household: h.id });
+  }
+
+  /** 개척 가구가 천막살이를 하는 중인가 (부지에 짓고 있는 집이 있는 동안) */
+  private camping(h: Household, p: PlotState) {
+    return !!h.camp && plotType(p.type).residential &&
+      this.plots.buildingsIn(p.id).some((b) => b.status !== 'complete' && Registry.building(b.defId).role?.type === 'housing');
+  }
+
+  /**
+   * 개척 가구: 가구가 하나도 없고 짓고 있는 집이 선 거주 부지가 있으면, 그 부지에 LABOR.founders 식구가 들어와
+   * 집이 다 될 때까지 천막살이를 한다 (새 게임·주민 없는 예전 세이브의 첫 일손).
+   */
+  private found() {
+    if (this.list.length) return;
+    const p = this.plots.plots.find((q) => plotType(q.type).residential && !this.ofPlot(q.id) &&
+      this.plots.buildingsIn(q.id).some((b) => b.status !== 'complete' && Registry.building(b.defId).role?.type === 'housing'));
+    if (!p) return;
+    const h = this.create(p, this.pick(HOUSEHOLD.surnames));
+    h.camp = true;
+    let cx = 0, cz = 0;
+    for (const [x, z] of p.poly) { cx += x; cz += z; }
+    cx /= p.poly.length; cz /= p.poly.length;
+    const b = this.plots.buildingsIn(p.id)[0];
+    // 집 앞 (입구 쪽) 마당에서 지낸다
+    const at: [number, number] = b ? doorPoint(b, 3) : [cx, cz];
+    let head: UnitStateData | undefined, wife: UnitStateData | undefined;
+    const kids: UnitStateData[] = [];
+    for (const m of LABOR.founders.members) {
+      const u = this.person(m.child ? 'child' : 'adult', h, m.sex, this.between(m.age), at);
+      u.cx = at[0]; u.cz = at[1];
+      if (m.role === 'head') head = u;
+      else if (m.role === 'wife') { wife = u; u.surname = this.pick(HOUSEHOLD.surnames); }
+      else if (m.child) kids.push(u);
+      else u.surname = this.pick(HOUSEHOLD.surnames);
+    }
+    if (head && wife) this.wed(head, wife, h);
+    for (const c of kids) { c.mother = wife?.id; c.father = head?.id; }
     this.bus.emit('household:arrived', { household: h.id });
   }
 

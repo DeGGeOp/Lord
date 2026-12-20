@@ -4,6 +4,12 @@ import type { UnitStateData } from '../entities/Unit';
 import { emptyRoads, type RoadState } from '../entities/Road';
 import type { PlotState } from '../entities/Plot';
 import type { Household } from '../entities/Household';
+import { LABOR, type BuildLaborRule } from '../data/labor';
+
+export interface GameRules {
+  /** 건설 노동: 단계별 구분 / 성인 남자만 / 성인 남녀 모두 */
+  buildLabor: BuildLaborRule;
+}
 
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
@@ -24,6 +30,8 @@ export class GameState {
   /** 가구 */
   households: Household[] = [];
   nextHouseholdId = 1;
+  /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
+  rules: GameRules = { buildLabor: LABOR.build.defaultRule };
 
   constructor(seed: number) {
     this.seed = seed;

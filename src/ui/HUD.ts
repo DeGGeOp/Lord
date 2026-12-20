@@ -51,7 +51,7 @@ export class HUD {
   }
   /** 인구 = 가구 주민 / 거주 최대, 일꾼은 따로 (+일꾼 K) */
   setPopulation(n: number, cap: number, workers = 0) {
-    const t = `${n}/${cap}` + (workers ? ` (+일꾼 ${workers})` : '');
+    const t = `${n}/${cap}` + (workers ? ` (일하는 사람 ${workers})` : '');
     if (this.popEl.textContent !== t) this.popEl.textContent = t;
   }
   setDate(text: string) { this.dateEl.textContent = text; }

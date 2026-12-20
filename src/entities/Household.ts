@@ -9,11 +9,13 @@ export interface Household {
   /** 구성원 unit id */
   members: number[];
   couples: Couple[];
+  /** 개척 가구: 집이 다 될 때까지 짓고 있는 집 부지에서 천막살이 */
+  camp?: boolean;
 }
 
 export function migrateHouseholds(raw: unknown): Household[] {
   if (!Array.isArray(raw)) return [];
   return (raw as Partial<Household>[])
     .filter((h) => h && typeof h.id === 'number' && typeof h.plot === 'number')
-    .map((h) => ({ id: h.id!, plot: h.plot!, surname: h.surname ?? '김', members: Array.isArray(h.members) ? h.members : [], couples: Array.isArray(h.couples) ? h.couples.map((c) => ({ m: c.m, f: c.f, since: c.since ?? 0, wait: c.wait ?? 1 })) : [] }));
+    .map((h) => ({ id: h.id!, plot: h.plot!, surname: h.surname ?? '김', members: Array.isArray(h.members) ? h.members : [], couples: Array.isArray(h.couples) ? h.couples.map((c) => ({ m: c.m, f: c.f, since: c.since ?? 0, wait: c.wait ?? 1 })) : [], camp: h.camp || undefined }));
 }

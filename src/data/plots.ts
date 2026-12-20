@@ -1,4 +1,5 @@
 import type { ResourceId } from './resources';
+import type { LaborKind } from './labor';
 
 /**
  * 건축 부지.
@@ -20,14 +21,16 @@ export interface PlotType {
   color: number;
   /** 경작지 (건물을 지을 수 없음, 이랑·논두렁으로 채워 그린다 — 생산 규칙은 경제 단계) */
   field?: 'furrow' | 'paddy';
+  /** 이 부지에서 하는 일의 노동 종류 (data/labor — 논·밭 = 농사) */
+  labor?: LaborKind;
 }
 
 export const PLOT_TYPES: PlotType[] = [
   { id: 'commoner', name: '민가 부지', minArea: 80, minWall: 'none', residential: true, color: 0xe0c070 },
   { id: 'gentry', name: '양반가 부지', minArea: 200, minWall: 'stonewall', residential: true, color: 0xb070d0 },
   { id: 'work', name: '생산 부지', minArea: 0, minWall: 'none', residential: false, color: 0x70a8d8 },
-  { id: 'dryfield', name: '밭', minArea: 60, minWall: 'none', residential: false, color: 0xb08a50, field: 'furrow' },
-  { id: 'paddy', name: '논', minArea: 120, minWall: 'none', residential: false, color: 0x6fb0a8, field: 'paddy' },
+  { id: 'dryfield', name: '밭', minArea: 60, minWall: 'none', residential: false, color: 0xb08a50, field: 'furrow', labor: 'farming' },
+  { id: 'paddy', name: '논', minArea: 120, minWall: 'none', residential: false, color: 0x6fb0a8, field: 'paddy', labor: 'farming' },
 ];
 export const plotType = (id: PlotTypeId) => PLOT_TYPES.find((t) => t.id === id) ?? PLOT_TYPES[0];
 

@@ -2,8 +2,9 @@ import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { FactionDef } from '../data/factions/types';
 import haeseo from '../data/factions/haeseo';
+import laborTest from '../data/factions/labor_test';
 
-export const FACTIONS: FactionDef[] = [haeseo];
+export const FACTIONS: FactionDef[] = [haeseo, laborTest];
 
 /**
  * 세력 수정자와 플레이어 지시를 한곳에서 다룬다.
@@ -22,9 +23,12 @@ export class FactionController {
     this.bus.emit('faction:changed', { id: this.state.faction });
   }
 
-  /** 수정자 적용: 같은 key의 add를 먼저 더하고 mul을 곱한다 */
+  /**
+   * 수정자 적용: 같은 key의 add를 먼저 더하고 mul을 곱한다.
+   * 수정자 key의 마디가 '*'이면 아무 값과 맞는다 (예: 'labor.*.child.*' = 모든 일 · 아이 · 남녀).
+   */
   apply(key: string, base: number): number {
-    const mods = this.faction?.modifiers.filter((m) => m.key === key) ?? [];
+    const mods = this.faction?.modifiers.filter((m) => keyMatch(m.key, key)) ?? [];
     let v = base;
     for (const m of mods) if (m.op === 'add') v += m.value;
     for (const m of mods) if (m.op === 'mul') v *= m.value;
@@ -38,4 +42,12 @@ export class FactionController {
     b.workArea = { center: [center[0], center[1]], radius: Math.max(2, Math.min(80, radius)) };
     this.bus.emit('workArea:changed', { uid: b.uid, center: b.workArea.center, radius: b.workArea.radius });
   }
+}
+
+/** 수정자 key 맞추기 ('*' 마디는 아무 값) */
+export function keyMatch(pattern: string, key: string): boolean {
+  if (pattern === key) return true;
+  if (!pattern.includes('*')) return false;
+  const a = pattern.split('.'), b = key.split('.');
+  return a.length === b.length && a.every((x, i) => x === '*' || x === b[i]);
 }

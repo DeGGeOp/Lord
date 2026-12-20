@@ -130,6 +130,13 @@ function build() {
     hoeBlade: new THREE.BoxGeometry(0.17, 0.02, 0.2).translate(0, 0, 0.09).rotateX(0.35).translate(0, -0.92, 0),
     axeHandle: new THREE.CylinderGeometry(0.018, 0.022, 0.66, 6).translate(0, -0.27, 0),
     axeHead: new THREE.BoxGeometry(0.03, 0.15, 0.2).translate(0, 0, 0.07).translate(0, -0.56, 0),
+    // 톱: 손잡이 + 얇은 날 / 자귀: 짧은 자루 + 몸 쪽으로 꺾인 날 / 빗자루: 긴 자루 + 싸리 다발
+    sawHandle: new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6).translate(0, -0.05, 0),
+    sawBlade: new THREE.BoxGeometry(0.006, 0.6, 0.09).translate(0, -0.42, 0.03),
+    adzeHandle: new THREE.CylinderGeometry(0.018, 0.02, 0.45, 6).translate(0, -0.18, 0),
+    adzeHead: new THREE.BoxGeometry(0.09, 0.03, 0.15).translate(0, 0, 0.06).rotateX(-0.25).translate(0, -0.4, 0),
+    broomHandle: new THREE.CylinderGeometry(0.016, 0.018, 1.0, 6).translate(0, -0.42, 0),
+    broomHead: new THREE.ConeGeometry(0.11, 0.38, 7).rotateX(Math.PI).translate(0, -1.08, 0),
   };
 }
 
@@ -260,8 +267,8 @@ export function dress(r: Rig, look: AppearanceDef) {
 export function addTool(r: Rig, tool: ToolKind) {
   const { smooth } = peopleMaterials();
   const g = G();
-  const handle = { mallet: g.malletHandle, pick: g.pickHandle, hoe: g.hoeHandle, axe: g.axeHandle }[tool];
-  const head = { mallet: g.malletHead, pick: g.pickHead, hoe: g.hoeBlade, axe: g.axeHead }[tool];
+  const handle = { mallet: g.malletHandle, pick: g.pickHandle, hoe: g.hoeHandle, axe: g.axeHandle, saw: g.sawHandle, adze: g.adzeHandle, broom: g.broomHandle }[tool];
+  const head = { mallet: g.malletHead, pick: g.pickHead, hoe: g.hoeBlade, axe: g.axeHead, saw: g.sawBlade, adze: g.adzeHead, broom: g.broomHead }[tool];
   r.add(handle, smooth, r.handR, 'wood');
-  r.add(head, smooth, r.handR, tool === 'mallet' ? 'woodDark' : 'iron');
+  r.add(head, smooth, r.handR, tool === 'mallet' ? 'woodDark' : tool === 'broom' ? 'strawLoad' : 'iron');
 }

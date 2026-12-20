@@ -8,7 +8,6 @@ import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
 import type { FactionController } from './FactionController';
 import { doorPoint } from './Stockpile';
-import { newPerson } from './People';
 import { startAct, stepAct } from './Carry';
 
 /** 채집 거점 상태 (패널 표시용) */
@@ -25,7 +24,7 @@ export { walk } from './Movement';
 import { walk } from './Movement';
 
 /**
- * 채집: 채집 거점(채석장 등)에 배정된 일꾼의 행동.
+ * 채집: 채집 거점(채석장·벌목장)에 배정된 일꾼의 행동 (배정은 LaborSystem — 자격 있는 가구 주민).
  * idle → (구역 안 가장 가까운 노드, 노드당 동시 인원 제한) → toNode → work(망치질) → toHome(지게) → 저장 → 반복
  * - 구역에 노드가 없으면 거점 앞에서 대기 (noNode)
  * - 저장 공간이 가득 차면 대기 (full) — 운반 일꾼이 창고로 나르면 다시 나간다
@@ -43,13 +42,8 @@ export class GatherSystem implements System {
     return this.status.get(uid) ?? 'none';
   }
 
-  /** 배정 인원 바꾸기 (+/-) — 실제 일꾼 수는 다음 틱에 맞춘다 */
-  assign(uid: number, delta: number) {
-    const b = this.state.building(uid);
-    const g = b && gatherOf(Registry.building(b.defId));
-    if (!b || !g) return;
-    b.assigned = Math.max(0, Math.min(g.maxWorkers, (b.assigned ?? 0) + delta));
-  }
+  /** 일꾼 한 사람의 일 속도 배율 (노동 자격 효율 — main이 LaborSystem으로 채운다) */
+  effOf: (u: UnitStateData, b: BuildingState) => number = () => 1;
 
   /** 이 건물 일꾼이 한 번 일하는 시간 (수정자 yield.<자원>으로 빨라진다) */
   workTime(g: GatherRole, uid?: number) {
@@ -66,7 +60,7 @@ export class GatherSystem implements System {
       const g = gatherOf(Registry.building(b.defId));
       if (g && b.status === 'complete') homes.set(b.uid, { b, g });
     }
-    this.syncUnits(homes);
+    // 일꾼은 LaborSystem이 가구 주민 중에서 배정한다 (role 'gather', home = 이 건물)
 
     // 노드별 현재 인원 (가는 중 + 일하는 중)
     const claims = new Map<number, number>();
@@ -87,7 +81,7 @@ export class GatherSystem implements System {
 
     this.status.clear();
     for (const { b, g } of homes.values()) {
-      const n = b.assigned ?? 0;
+      const n = this.state.units.filter((u) => u.role === 'gather' && u.home === b.uid).length;
       let s: GatherStatus = 'none';
       if (n > 0) {
         if (this.bufferFull(b, g)) s = 'full';
@@ -95,28 +89,6 @@ export class GatherSystem implements System {
         else s = 'working';
       }
       this.status.set(b.uid, s);
-    }
-  }
-
-  /** 배정 인원만큼 일꾼을 만들고 없앤다 (인구와의 연결은 4단계) */
-  private syncUnits(homes: Map<number, { b: BuildingState; g: GatherRole }>) {
-    const st = this.state;
-    // 집이 없어졌거나 완공 전이면 돌려보낸다
-    st.units = st.units.filter((u) => u.role !== 'gather' || homes.has(u.home));
-    for (const { b } of homes.values()) {
-      const mine = st.units.filter((u) => u.role === 'gather' && u.home === b.uid);
-      const want = b.assigned ?? 0;
-      if (mine.length < want) {
-        const [x, z] = doorPoint(b);
-        for (let i = mine.length; i < want; i++) {
-          st.units.push({ id: st.nextUnitId++, role: 'gather', home: b.uid, x: x + (i - 1.5) * 0.6, z, state: 'idle', timer: 0, ...newPerson('migrant') });
-        }
-      } else if (mine.length > want) {
-        // 쉬는 일꾼부터 뺀다
-        const order = [...mine].sort((p, q) => rank(p) - rank(q));
-        const drop = new Set(order.slice(0, mine.length - want).map((u) => u.id));
-        st.units = st.units.filter((u) => !drop.has(u.id));
-      }
     }
   }
 
@@ -177,7 +149,7 @@ export class GatherSystem implements System {
         const n = u.target !== undefined ? this.state.node(u.target) : undefined;
         // 다 캐였거나 구역이 줄어 밖이 됐으면 손을 놓고 다시 고른다
         if (!n || n.amount <= 0 || !this.inArea(b, g, n)) { u.state = 'idle'; u.target = undefined; u.timer = 0; return; }
-        u.timer += dt;
+        u.timer += dt * this.effOf(u, b);
         if (u.timer < this.workTime(g, b.uid)) return;
         const amt = Math.min(n.amount, this.carry(g));
         n.amount = Math.max(0, n.amount - amt);
@@ -258,8 +230,4 @@ export class GatherSystem implements System {
     }
     return best;
   }
-}
-
-function rank(u: UnitStateData) {
-  return u.state === 'wait' || u.state === 'idle' ? 0 : u.carry ? 2 : 1;
 }

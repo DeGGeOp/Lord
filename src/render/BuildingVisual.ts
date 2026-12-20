@@ -41,6 +41,8 @@ const _m = new THREE.Matrix4(), _t = new THREE.Matrix4(), _c = new THREE.Color()
  * 건설 진행도에 맞춰 부재를 하나씩 등장시킨다 (로직은 모른다 — sync로 상태만 받는다).
  * 완공 후 애니메이션이 끝나면 재질별로 병합(bake)해 드로우콜을 줄인다.
  */
+const _v = new THREE.Vector3();
+
 export class BuildingVisual {
   readonly group = new THREE.Group();
   private parts: PartRT[] = [];
@@ -57,6 +59,11 @@ export class BuildingVisual {
   private stockFrac = new Map<ResourceId, number>();
   /** 상량(종도리) 부재가 올라가는 순간 호출 */
   onSangryang: (() => void) | null = null;
+  /** 진행 중에 부재 하나가 나타날 때 (로컬 위치, 단계, 등장 시간) — 옆 일꾼의 마무리 동작 */
+  onReveal: ((local: THREE.Vector3, stage: StageId, dur: number) => void) | null = null;
+  private byStage: PartRT[][] = [];
+  private curStage = 0;
+  private curReveal = 0;
 
   constructor(readonly def: BuildingDef, readonly model: HanokModel) {
     this.stageIds = [...def.stages.map((s) => s.id as StageId), 'complete'];
@@ -126,6 +133,7 @@ export class BuildingVisual {
       list.forEach((p, r) => (p.rank = r));
       this.stageCount[i] = list.length;
     });
+    this.byStage = byStage;
 
     this.piles = new MaterialPiles(model.pileOrigin);
     this.group.add(this.piles.group);
@@ -136,6 +144,8 @@ export class BuildingVisual {
     const cur = Math.min(stageIndex, this.stageIds.length - 1);
     const count = this.stageCount[cur] ?? 0;
     const reveal = cur === this.stageIds.length - 1 ? count : Math.floor(frac * count + 1e-6);
+    this.curStage = cur;
+    this.curReveal = reveal;
     this.piles.update(cur === this.stageIds.length - 1 ? {} : stock);
     let sk = '';
     for (const [r, f] of this.stockFrac) sk += `${r}${Math.round(f * 100)}`;
@@ -185,11 +195,20 @@ export class BuildingVisual {
       } else {
         p.delay = 0;
         if (p.spec.tag === 'sangryang' && p.target === 1) this.onSangryang?.();
+        if (p.target === 1 && this.onReveal) this.onReveal(_v.setFromMatrixPosition(p.spec.matrix), p.spec.stage, p.dur);
       }
       this.active.add(p);
     }
     if (this.baked && !stockOnly) this.unbake();
     this.bakeTimer = 0;
+  }
+
+  /** 지금 단계에서 아직 안 나타난 부재 n개의 로컬 위치 (다음에 올라갈 순서대로) */
+  upcoming(n: number): THREE.Vector3[] {
+    const list = this.byStage[this.curStage] ?? [];
+    const out: THREE.Vector3[] = [];
+    for (let i = this.curReveal; i < list.length && out.length < n; i++) out.push(new THREE.Vector3().setFromMatrixPosition(list[i].spec.matrix));
+    return out;
   }
 
   /** 재고 비율 (0~1) — 장작더미·돌더미 양이 따라 변한다 */

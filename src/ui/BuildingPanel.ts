@@ -6,6 +6,8 @@ import type { BuildingState } from '../entities/Building';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import type { GatherStatus, GatherSystem } from '../systems/GatherSystem';
 import type { Stockpile } from '../systems/Stockpile';
+import type { LaborSystem } from '../systems/Labor';
+import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS: Record<BuildingState['status'], string> = { building: '건설 중', stalled: '자재 부족', complete: '완공' };
@@ -24,12 +26,12 @@ export class BuildingPanel {
   private body: HTMLDivElement;
   private acc = 0;
   onClose: () => void = () => {};
-  /** 채집 인원 +/- (건물 uid, 증감) */
-  onAssign: (uid: number, delta: number) => void = () => {};
   private uid = -1;
+  /** 배정할 사람 목록을 연 상태 */
+  private pick = { picking: false };
   private lastHtml = '';
 
-  constructor(root: HTMLElement, private construction: ConstructionSystem, private gather: GatherSystem, private stock: Stockpile) {
+  constructor(root: HTMLElement, private construction: ConstructionSystem, private gather: GatherSystem, private stock: Stockpile, private labor: LaborSystem) {
     this.el = document.createElement('div');
     this.el.className = 'bpanel hanji hidden';
     this.el.innerHTML = `<span class="close" title="닫기 (Esc)">✕</span><div class="body"></div>`;
@@ -37,16 +39,14 @@ export class BuildingPanel {
     this.el.querySelector('.close')!.addEventListener('click', () => this.onClose());
     // 본문은 0.12초마다 다시 그려지므로 버튼 이벤트는 위임 + pointerdown으로 받는다
     this.body.addEventListener('pointerdown', (e) => {
-      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-assign]');
-      if (!t) return;
-      e.preventDefault();
-      this.onAssign(this.uid, Number(t.dataset.assign));
-      this.acc = 1;
+      const job = this.labor.jobForUid(this.uid);
+      if (laborClick(e, this.labor, job, this.pick)) this.acc = 1;
     });
     root.appendChild(this.el);
   }
 
   show(b: BuildingState | undefined) {
+    if (b?.uid !== this.uid) this.pick.picking = false;
     this.el.classList.toggle('hidden', !b);
     this.acc = 1;
   }
@@ -93,20 +93,16 @@ export class BuildingPanel {
     if (buf) {
       const amt = b.buffer?.[buf.resource] ?? 0;
       const full = amt >= buf.capacity - 1e-6;
-      const haulers = this.stock.stores().reduce((a, s) => {
-        const r = Registry.building(s.defId).role;
-        return a + (r.type === 'storage' ? r.haulers ?? 0 : 0);
-      }, 0);
+      const haulers = this.stock.stores().reduce((a, s) => a + this.labor.countAt('haul', s.uid), 0);
       bufHtml = `
         <div class="bp-row"><span>임시 저장 (${resName[buf.resource]})</span><span>${Math.floor(amt)} / ${buf.capacity}${full ? ' · <b class="bp-full">저장 공간 가득 참</b>' : ''}</span></div>
         <div class="bar buf"><i style="width:${(amt / buf.capacity) * 100}%"></i></div>`;
       if (g) {
-        const n = b.assigned ?? 0;
         const st = this.gather.statusOf(b.uid);
         const node = NODE_NAME[g.node];
+        const job = this.labor.jobForBuilding(b);
         bufHtml += `
-        <div class="bp-row"><span>${WORK_NAME[g.output] ?? '채집'} 인원</span><span class="seg">
-          <button class="btn" data-assign="-1" ${n <= 0 ? 'disabled' : ''}>−</button><b>${n} / ${g.maxWorkers}명</b><button class="btn" data-assign="1" ${n >= g.maxWorkers ? 'disabled' : ''}>+</button></span></div>
+        ${job ? laborHtml(this.labor, job, this.pick.picking, `${WORK_NAME[g.output] ?? '채집'} 인원`) : ''}
         <div class="bp-row"><span>채집 구역</span><span>반경 ${Math.round(b.workArea?.radius ?? g.workArea.defaultRadius)}m · ${node} ${this.gather.nodesIn(b, g).length}개</span></div>
         <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, node)}</span></div>
         ${st === 'noNode' ? `<div class="bp-sub bp-full">채집 구역에 ${node}가 없음 — 일꾼이 건물 앞에서 기다린다.</div>` : ''}`;
@@ -122,7 +118,7 @@ export class BuildingPanel {
         <div class="bp-row"><span>저장</span><span>${Math.floor(used)} / ${def.role.capacity}</span></div>
         <div class="bar buf"><i style="width:${(used / def.role.capacity) * 100}%"></i></div>
         <div class="mats">${items.map(([k, v]) => `<span class="mat ok">${resName[k as ResourceId]} <b>${Math.floor(v!)}</b></span>`).join('') || '<span class="muted">비어 있음</span>'}</div>
-        <div class="bp-row"><span>운반 일꾼</span><span>${def.role.haulers ?? 0}명</span></div>`;
+        ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '운반 일꾼') : ''; })()}`;
     }
     const html = `
       <div class="bp-head">
@@ -139,7 +135,7 @@ export class BuildingPanel {
         <div class="bp-row"><span>필요 자재</span></div>
         <div class="mats">${mats}</div>
         <div class="bp-row"><span>노동</span><span>${b.stageWork.toFixed(1)} / ${stage.work}</span></div>
-        <div class="bp-row"><span>투입 인원</span><span>${b.crew}명</span></div>` : `<div class="bp-sub">공사가 끝나 가동 중이다.</div>`}
+        ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '현장 인원') : ''; })()}` : `<div class="bp-sub">공사가 끝나 가동 중이다.</div>`}
       ${b.status === 'complete' ? bufHtml : ''}
     `;
     // 바뀐 게 있을 때만 다시 그린다 (버튼이 계속 갈아 끼워지면 누르기·hover가 끊긴다)

@@ -1,6 +1,7 @@
 import type { ResourceId } from '../data/resources';
 import { Registry } from '../core/Registry';
-import { bufferOf, gatherOf, resolveVariant } from '../data/buildings/types';
+import { bufferOf, gatherOf, jobOf, resolveVariant } from '../data/buildings/types';
+import { LABOR } from '../data/labor';
 
 export type BuildingStatus = 'building' | 'stalled' | 'complete';
 
@@ -21,9 +22,9 @@ export interface BuildingState {
   stageWork: number;
   /** 현재 단계에 반입된 자재 */
   delivered: Partial<Record<ResourceId, number>>;
-  /** 현재 투입된 일꾼 id (3단계부터 사용) */
+  /** (예전 칸, 쓰지 않음 — 현장 일꾼은 role 'build' · home = 이 건물인 사람) */
   workers: number[];
-  /** 2단계 임시: 가상 인부 수 */
+  /** 건설 현장에 배정할 일꾼 수 (LaborSystem이 자격 있는 주민으로 채운다) */
   crew: number;
   status: BuildingStatus;
   /** 자재가 막혀 노동이 멈춘 누적 시간 (짧은 대기는 '자재 부족'으로 보지 않음) */
@@ -34,7 +35,7 @@ export interface BuildingState {
   seed?: number;
   /** 임시 저장량 (역할에 buffer가 있는 건물: 채석장 헛간의 석재 등) */
   buffer?: Partial<Record<ResourceId, number>>;
-  /** 채집 거점에 배정한 일꾼 수 */
+  /** 완공 뒤 일자리(채집·운반)에 배정할 일꾼 수 (없으면 일자리의 처음 인원) */
   assigned?: number;
   /** 채집 구역: 일꾼은 이 원 안의 노드만 고른다 (기본: 건물 위치 + 역할 데이터의 기본 반경) */
   workArea?: WorkArea;
@@ -64,7 +65,7 @@ export function defaultWorkArea(defId: string, x: number, z: number): WorkArea |
 export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; defId: string }): BuildingState {
   return {
     owner: 'player', x: 0, z: 0, rot: 0, baseY: 0,
-    stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: 3,
+    stageIndex: 0, stageWork: 0, delivered: {}, workers: [],
     status: 'building', stallTime: 0,
     ...raw,
     // 변형이 없던 예전 세이브 → 첫 변형(초가집은 일자집), 바뀐 id는 aliases로 찾는다
@@ -74,7 +75,10 @@ export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; def
     buffer: clampBuffer(raw.defId, raw.buffer),
     // 채집 구역이 없던 예전 세이브 → 건물 위치 + 기본 반경
     workArea: raw.workArea ?? defaultWorkArea(raw.defId, raw.x ?? 0, raw.z ?? 0),
-    assigned: Math.min(raw.assigned ?? 0, gatherOf(Registry.building(raw.defId))?.maxWorkers ?? 0) || undefined,
+    // 배정 인원(채집·운반): 최대 인원을 넘지 않게, 없으면 일자리의 처음 인원
+    assigned: raw.assigned == null ? undefined : Math.min(raw.assigned, jobOf(Registry.building(raw.defId))?.max ?? 0),
+    // 건설 현장 투입 인원 (예전: 가상 인부 수 → 이제 배정할 일꾼 수)
+    crew: Math.max(0, Math.min(LABOR.build.maxCrew, raw.crew ?? LABOR.build.defaultCrew)),
   } as BuildingState;
 }
 

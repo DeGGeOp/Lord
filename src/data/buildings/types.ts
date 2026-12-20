@@ -1,6 +1,7 @@
 import type { ResourceId } from '../resources';
 import type { BuildStageId, StageId } from '../stages';
 import type { PlotTypeId } from '../plots';
+import type { LaborKind } from '../labor';
 
 export interface StageDef {
   id: BuildStageId;
@@ -221,6 +222,8 @@ export interface BuildingDef {
   requiresRoad?: boolean;
   /** 지을 수 있는 부지 종류 (없으면 부지 밖에만 — 관아 같은 특수 건물) */
   allowedPlots?: PlotTypeId[];
+  /** 완공 뒤 이 건물 일의 노동 종류 (data/labor — 자격 있는 사람만 배정된다) */
+  labor?: LaborKind;
 }
 
 export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase'>> & {
@@ -371,4 +374,15 @@ export function bufferOf(def: BuildingDef): BufferSpec | undefined {
 
 export function gatherOf(def: BuildingDef): GatherRole | undefined {
   return def.role.type === 'gather' ? def.role : undefined;
+}
+
+/**
+ * 완공된 건물의 일자리: 노동 종류·최대 인원·처음 인원 (없으면 일자리 없음).
+ * 채집 거점 = 배정 인원(b.assigned), 창고 = 운반 일꾼(b.assigned, 처음엔 role.haulers)
+ */
+export function jobOf(def: BuildingDef): { kind: LaborKind; max: number; initial: number; role: 'gather' | 'haul' } | undefined {
+  const r = def.role;
+  if (r.type === 'gather') return { kind: def.labor ?? 'heavy', max: r.maxWorkers, initial: 0, role: 'gather' };
+  if (r.type === 'storage' && r.haulers) return { kind: def.labor ?? 'haul', max: r.haulers, initial: r.haulers, role: 'haul' };
+  return undefined;
 }

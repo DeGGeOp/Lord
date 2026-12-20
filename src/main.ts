@@ -39,6 +39,13 @@ import { CameraController } from './render/CameraController';
 import { BuildingRenderer } from './render/BuildingRenderer';
 import { ConstructionSystem } from './systems/ConstructionSystem';
 import { DebugCrewSystem } from './systems/DebugCrewSystem';
+import { LABOR } from './data/labor';
+import type { UnitStateData } from './entities/Unit';
+import { LaborSystem } from './systems/Labor';
+import { BuildCrewSystem } from './systems/BuildCrewSystem';
+import { FarmSystem } from './systems/FarmSystem';
+import { BUILD_MOTION } from './data/buildActions';
+import { jobOf } from './data/buildings/types';
 import { FactionController } from './systems/FactionController';
 import { GatherSystem } from './systems/GatherSystem';
 import { HaulSystem } from './systems/HaulSystem';
@@ -85,7 +92,11 @@ state.nodes = nature;
 const construction = new ConstructionSystem(state, game.bus);
 const stock = new Stockpile(state);
 const faction = new FactionController(state, game.bus);
-const crew = new DebugCrewSystem(state, construction, stock);
+const crew = new DebugCrewSystem();
+// 노동: 모든 배정은 자격(data/labor + 수정자)을 거친다 — 일꾼은 가구 주민 중에서
+const labor = new LaborSystem(state, faction, construction);
+const buildCrew = new BuildCrewSystem(state, construction, labor, stock, crew);
+const farms = new FarmSystem(state, labor);
 const gather = new GatherSystem(state, game.bus, faction);
 const haul = new HaulSystem(state, stock);
 const occupancy = new Occupancy(terrain, nature);
@@ -99,6 +110,8 @@ const carts = new CartSystem(state, stock);
 const speedTest = new SpeedTest(state, terrain, roadNet);
 const joinTest = new RoadJoinTest(state, roadNet, terrain, game.bus, (x, z) => occupancy.ownerOf(occupancy.cellOf(x, z)) > 0);
 gather.efficiency = (uid) => link.efficiency(uid);
+gather.effOf = (u, b) => { const j = jobOf(Registry.building(b.defId)); return j ? Math.max(0.2, labor.efficiency(u, j.kind)) : 1; };
+labor.enabled = (j) => j.role !== 'haul' || haul.enabled;
 mover.useRoads = (u) => link.unitUsesRoads(u);
 // 길 설치 비용: 창고에서 바로 뺀다 (기본 0)
 roadNet.canPay = (m) => Object.entries(m).every(([k, v]) => stock.total(k as ResourceId) >= (v ?? 0));
@@ -112,8 +125,11 @@ roadNet.refund = (m) => {
 game.addSystem(mover);
 game.addSystem(construction);
 game.addSystem(crew);
+game.addSystem(labor);
+game.addSystem(buildCrew);
 game.addSystem(gather);
 game.addSystem(haul);
+game.addSystem(farms);
 game.addSystem(carts);
 game.addSystem(speedTest);
 game.addSystem(joinTest);
@@ -140,6 +156,15 @@ rig.scene.add(vehicles.group);
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
 rig.scene.add(buildings.group);
+// 건설 일꾼: 비계 높이·다음 부재 자리는 렌더 모델에서, 부재가 나타나면 옆 일꾼이 마무리
+buildCrew.eaveOf = (b) => buildings.visual(b.uid)?.model.eave;
+buildCrew.upcoming = (b, n) => {
+  const v = buildings.visual(b.uid);
+  return v ? v.upcoming(n).map((p) => { v.group.localToWorld(p); return [p.x, p.y, p.z] as [number, number, number]; }) : [];
+};
+buildCrew.heightAt = (x, z) => terrain.heightAt(x, z);
+buildCrew.isFar = (x, z) => Math.hypot(x - cam.camera.position.x, z - cam.camera.position.z) > BUILD_MOTION.farDist;
+buildings.onPartShown = (uid, p, stage, dur) => buildCrew.partShown(uid, p.x, p.z, stage, dur);
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
@@ -160,6 +185,8 @@ placer.onChange = (on) => { if (on) { roadTool.cancel(); plotTool.cancel(); } };
 
 // ── 부지 ─────────────────────────────
 const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
+labor.plots = () => plots.plots;
+farms.plots = () => plots.plots;
 plots.allowedOf = (id) => Registry.building(id).allowedPlots;
 roadNet.blockAt = (x, z) => (plots.plotAt(x, z) ? '부지와 겹침' : null);
 link.plotLinked = (b) => { const p = plots.plot(b.plot); return !!p && plots.connected(p); };
@@ -348,16 +375,15 @@ game.bus.on('node:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
-new SettingsPanel(ui, hud.settingsButton);
+new SettingsPanel(ui, hud.settingsButton, state);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
-const panel = new BuildingPanel(ui, construction, gather, stock);
-panel.onAssign = (uid, d) => gather.assign(uid, d);
+const panel = new BuildingPanel(ui, construction, gather, stock, labor);
 panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
 
 /** 부지 고르기 → 부지 패널 */
-const plotPanel = new PlotPanel(ui, plots, walls, homes);
+const plotPanel = new PlotPanel(ui, plots, walls, homes, labor);
 /** 문 옮기기 중인 부지 (패널 '문 옮기기'), 끌고 있는가 */
 let gatePlot: number | null = null;
 let gateDrag = false;
@@ -473,6 +499,15 @@ dev.onPeople = () => {
     look, seed: 11 + i * 3, x: p.x + (i - (looks.length - 1) / 2) * gap, z: p.z, heading: 0,
   }));
   if (people.showcase.length) cam.setView({ distance: 7, pitch: 0.22, yaw: 0 }, false);
+  // 노동 자격 아이콘 (수정자 반영): 사람 머리 위에
+  for (let i = 0; i < looks.length; i++) labels.remove(`elig${i}`);
+  people.showcase.forEach((s, i) => {
+    const fake = { sex: s.look.sex, age: s.look.ageGroup === 'child' ? 9 : 28 } as UnitStateData;
+    const kinds = labor.kindsOf(fake);
+    const html = `<b>${kinds.map((k) => LABOR.kinds[k].icon).join(' ') || '—'}</b>`;
+    const pos = new THREE.Vector3(s.x, terrain.heightAt(s.x, s.z) + (s.look.ageGroup === 'child' ? 1.25 : 1.85), s.z);
+    labels.set(`elig${i}`, html, 'ghost', () => pos);
+  });
 };
 dev.onMotion = (m) => { people.motion = m as Motion; };
 dev.onCarryView = ({ res, amt, yaw, spin }) => {
@@ -546,6 +581,63 @@ function drawPaths() {
     }
   }
   pathLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+}
+
+/** 건설 테스트 장면: 초가집 공사 현장 여러 곳에 디버그 일꾼(가구 없음, 남녀 섞어서)을 세운다 */
+function syncTestCrew(b: BuildingState, n: number) {
+  b.crew = n;
+  const mine = state.units.filter((u) => u.debug && u.role === 'build' && u.home === b.uid);
+  for (let i = mine.length; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const x = b.x + Math.cos(a) * 9, z = b.z + Math.sin(a) * 9;
+    state.units.push({ id: state.nextUnitId++, role: 'build', home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z,
+      sex: i % 2 ? 'f' : 'm', age: 22 + ((i * 7) % 15), seed: (Math.random() * 1e9) | 0, debug: true });
+  }
+  if (mine.length > n) {
+    const drop = new Set(mine.slice(n).map((u) => u.id));
+    state.units = state.units.filter((u) => !drop.has(u.id));
+  }
+}
+function buildTest(sites: number, n: number) {
+  placer.cancel();
+  removeAll();
+  crew.autoSupply = true;
+  const placed: BuildingState[] = [];
+  for (let i = 0; i < sites; i++) {
+    const b = autoPlace('choga_house', { variantId: 'ilja', seed: 100 + i });
+    if (!b) break;
+    syncTestCrew(b, n);
+    placed.push(b);
+  }
+  if (!placed.length) return;
+  cam.lookAt(placed[0].x, placed[0].z);
+  cam.setView({ distance: sites > 1 ? 90 : 22, pitch: 0.6, yaw: 0.4 }, false);
+  if (sites === 1) select(placed[0].uid);
+}
+dev.onBuildTest = (n) => buildTest(1, n);
+dev.onCrew = (b, n) => {
+  if (construction.isComplete(b)) return;
+  if (state.units.some((u) => u.debug && u.home === b.uid)) syncTestCrew(b, n);
+  else b.crew = n;
+};
+/** 작업 자리 점: 선택한 공사 현장의 자리 (땅 고리 초록 · 비계 하늘 · 자재 더미 곁 노랑) */
+const spotDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 0.35, vertexColors: true, depthTest: false, transparent: true }));
+spotDots.renderOrder = 8;
+spotDots.frustumCulled = false;
+spotDots.visible = false;
+rig.scene.add(spotDots);
+dev.onSpots = (on) => { spotDots.visible = on; };
+const SPOT_COLOR = { walk: [0.4, 0.95, 0.4], plank: [0.45, 0.8, 1], bench: [1, 0.85, 0.3] } as const;
+function drawSpots() {
+  if (!spotDots.visible) return;
+  const b = buildings.selected != null ? state.building(buildings.selected) : undefined;
+  const pos: number[] = [], col: number[] = [];
+  for (const sp of b ? buildCrew.spotsOf(b.uid) : []) {
+    pos.push(sp.x, (sp.y ?? terrain.heightAt(sp.x, sp.z)) + 0.15, sp.z);
+    col.push(...SPOT_COLOR[sp.ring]);
+  }
+  spotDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  spotDots.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
 }
 
 /** 길과 연결되지 않은 건물 위에 표시 */
@@ -696,6 +788,9 @@ function loadGame(raw: unknown): string | null {
   state.nextUnitId = Math.max(d.nextUnitId, ...state.units.map((u) => u.id + 1), 1);
   state.households = migrateHouseholds(d.households);
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
+  state.rules = { ...d.rules };
+  // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
+  labor.cleanLoaded();
   warnOverlaps();
   homes.reset();
   pathfinder.invalidate();
@@ -924,7 +1019,7 @@ function updateBufferHud(dt: number) {
     sums.set(buf.resource, per);
   }
   const pop = homes.totals();
-  hud.setPopulation(pop.residents, pop.cap, state.units.filter((u) => u.role === 'gather' || u.role === 'haul' || u.role === 'cart').length);
+  hud.setPopulation(pop.residents, pop.cap, state.units.filter((u) => u.role === 'gather' || u.role === 'haul' || u.role === 'build' || u.role === 'farm').length);
   for (const r of RESOURCES) {
     hud.setResource(r.id, stock.total(r.id));
     const per = sums.get(r.id);
@@ -949,6 +1044,7 @@ game.addFrameUpdater({
     updateWallStall(dt);
     updateLinkIcons(dt);
     drawPaths();
+    drawSpots();
     if (nodeDirty) { nodeDirty = false; showSelArea(); }
     plotPanel.update(dt);
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
@@ -974,6 +1070,8 @@ game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  buildTest,
+  labor, buildCrew, farms,
   game, state, Registry, build, terrain, renderer, rig, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {

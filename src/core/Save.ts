@@ -3,15 +3,17 @@ import type { Household } from '../entities/Household';
 import type { PlotState } from '../entities/Plot';
 import type { RoadState } from '../entities/Road';
 import type { UnitStateData } from '../entities/Unit';
-import type { GameState } from './GameState';
+import type { GameRules, GameState } from './GameState';
+import { buildRuleOf } from '../data/labor';
 
 /**
  * 저장 파일 형식. version이 바뀌면 migrateSave에서 예전 형식을 끌어올린다.
  * 1: 건물·일꾼·자원 노드·길 (부지·가구 없음)
  * 2: + 부지(담장 구간 진행 포함)·가구·부부
  * 3: 건물 rot = 라디안 (예전 0~3 = 90° 단위), 부지 = 꼭짓점·변 (예전 꺾은선은 migratePlots가 바꾼다)
+ * 4: 게임 규칙(rules.buildLabor), 일꾼은 가구 주민 중에서 (가구 없는 예전 일꾼은 불러올 때 풀고 다시 채운다 — Labor.cleanLoaded)
  */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export interface SaveData {
   version: number;
@@ -28,6 +30,7 @@ export interface SaveData {
   nextPlotId: number;
   households: Household[];
   nextHouseholdId: number;
+  rules: GameRules;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -46,6 +49,7 @@ export function serialize(state: GameState): SaveData {
     nextPlotId: state.nextPlotId,
     households: copy(state.households),
     nextHouseholdId: state.nextHouseholdId,
+    rules: copy(state.rules),
   };
 }
 
@@ -70,6 +74,8 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextPlotId: r.nextPlotId ?? 1,
     households: (r.version ?? 1) >= 2 && Array.isArray(r.households) ? r.households : [],
     nextHouseholdId: r.nextHouseholdId ?? 1,
+    // 규칙이 없던 세이브 → 기본 (건설 노동 = 단계별 구분)
+    rules: { buildLabor: buildRuleOf(r.rules?.buildLabor) },
   };
 }
 

@@ -6,7 +6,6 @@ import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
 import { doorPoint, type Stockpile } from './Stockpile';
-import { newPerson } from './People';
 import { startAct, stepAct } from './Carry';
 
 /**
@@ -22,12 +21,12 @@ export class HaulSystem implements System {
   constructor(private state: GameState, private stock: Stockpile) {}
 
   update(dt: number): void {
-    const homes = new Map<number, { b: BuildingState; n: number; carry: number }>();
+    // 운반 일꾼은 LaborSystem이 가구 주민(성인) 중에서 배정한다 (role 'haul', home = 창고)
+    const homes = new Map<number, { b: BuildingState; carry: number }>();
     for (const b of this.enabled ? this.stock.stores() : []) {
       const role = Registry.building(b.defId).role;
-      if (role.type === 'storage' && role.haulers) homes.set(b.uid, { b, n: role.haulers, carry: role.haulCarry ?? 4 });
+      if (role.type === 'storage' && role.haulers) homes.set(b.uid, { b, carry: role.haulCarry ?? 4 });
     }
-    this.sync(homes);
 
     // 이미 가지러 가는 양 (같은 곳에 몰리지 않게)
     const claimed = new Map<number, number>();
@@ -41,16 +40,6 @@ export class HaulSystem implements System {
       if (u.role !== 'haul') continue;
       const h = homes.get(u.home);
       if (h) this.step(u, h.b, h.carry, dt, claimed);
-    }
-  }
-
-  private sync(homes: Map<number, { b: BuildingState; n: number }>) {
-    const st = this.state;
-    st.units = st.units.filter((u) => u.role !== 'haul' || homes.has(u.home));
-    for (const { b, n } of homes.values()) {
-      const mine = st.units.filter((u) => u.role === 'haul' && u.home === b.uid).length;
-      const [x, z] = doorPoint(b);
-      for (let i = mine; i < n; i++) st.units.push({ id: st.nextUnitId++, role: 'haul', home: b.uid, x: x + i * 0.7, z, state: 'idle', timer: 0, ...newPerson('migrant') });
     }
   }
 

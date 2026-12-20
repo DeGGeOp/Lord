@@ -73,6 +73,8 @@ export interface HanokModel {
   /** 점유 영역 외접 사각형 (로컬) */
   site: Rect;
   layout: Layout;
+  /** 처마 높이 (기단 바닥 기준) — 비계 발판·사다리 높이 (entities/SiteGeom) */
+  eave: number;
   /** 이 건물에 쓴 재질 색 (시드에 따른 흙벽 색 등) */
   palette: Partial<Record<MatKey, number>>;
   /** 현장 자재 더미 자리 (로컬) */

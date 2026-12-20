@@ -3,11 +3,15 @@ import type { Sex } from '../data/appearance/types';
 import type { CarryStyle } from '../data/carry/types';
 
 /**
- * 일꾼. 순수 데이터 — 저장 대상.
- * gather: 채집 거점(home)에 배정되어 노드에서 캐 온다
- * haul: 창고(home)에 딸려 임시 저장 건물에서 창고로 나른다
+ * 사람. 순수 데이터 — 저장 대상.
+ * villager·child: 가구에 속한 주민 (일이 없을 때)
+ * 일하는 동안 (가구 소속은 그대로, 일이 끝나면 villager·child로 돌아간다 — systems/Labor):
+ *  gather: 채집 거점(home)에서 노드를 캐 온다
+ *  haul: 창고(home)에 딸려 임시 저장 건물에서 창고로 나른다
+ *  build: 건설 현장(home)에서 일하거나 자재를 나른다
+ *  farm: 논·밭(home = 부지 id)에서 김을 맨다
  */
-export type UnitRole = 'gather' | 'haul' | 'child' | 'villager' | 'cart' | 'test';
+export type UnitRole = 'gather' | 'haul' | 'build' | 'farm' | 'child' | 'villager' | 'cart' | 'test';
 
 export type UnitState =
   | 'idle'      // 다음 일을 고른다
@@ -19,7 +23,12 @@ export type UnitState =
   | 'wait'      // 대기 (waitReason)
   | 'wander'    // (아이·쉬는 주민) 돌아다니는 중
   | 'load'      // 싣는 중 (act)
-  | 'unload';   // 내리는 중 (act)
+  | 'unload'    // 내리는 중 (act)
+  | 'chore'     // (쉬는 주민) 집 앞에서 집안일
+  | 'toSpot'    // (건설) 작업 자리로 걷는 중
+  | 'climb'     // (건설) 사다리 오르내리기 (lift가 바뀐다)
+  | 'toPile'    // (건설) 자재 가지러 가는 중
+  | 'toSite';   // (건설) 자재를 지고 현장으로
 
 export type WaitReason = 'full' | 'noNode' | 'noWork' | 'storeFull';
 
@@ -78,4 +87,21 @@ export interface UnitStateData {
   father?: number;
   /** 성씨 (가구를 새로 꾸릴 때) */
   surname?: string;
+  /** 손으로 골라 배정한 사람 (자동 배정이 빼지 않는다) */
+  pinned?: boolean;
+  /** 가구 없이 디버그로 만든 일꾼 (일이 끝나면 없어진다) */
+  debug?: boolean;
+  /** (건설) 지금 하는 일: 단계 작업 / 자재 나르기 */
+  task?: 'work' | 'haul';
+  /** (건설·농사·집안일) 지금 동작 — data/buildActions id */
+  action?: string;
+  /** 동작 길이 (초) */
+  dur?: number;
+  /** (건설) 예약한 작업 자리 번호 */
+  spot?: number;
+  /** 발 높이 (비계 위·사다리 중간, m) */
+  lift?: number;
+  /** 바라보는 점 */
+  fx?: number;
+  fz?: number;
 }

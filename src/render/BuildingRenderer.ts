@@ -24,6 +24,8 @@ export class BuildingRenderer {
   readonly stock = new Map<ResourceId, number>();
   private selection: THREE.Group;
   selected: number | null = null;
+  /** 공사 중 부재 하나가 나타남 (월드 위치) — 옆 일꾼의 마무리 동작 */
+  onPartShown: ((uid: number, p: THREE.Vector3, stage: import('../data/stages').StageId, dur: number) => void) | null = null;
 
   constructor(
     private terrain: Terrain,
@@ -64,6 +66,7 @@ export class BuildingRenderer {
     v.onSangryang = () => {
       this.labels.flash('<b>上樑</b><span>상량 — 종도리를 올렸다</span>', 'sangryang', v.group.localToWorld(model.ridge.clone()), 3.2);
     };
+    v.onReveal = (local, stage, dur) => { if (b.status !== 'complete') this.onPartShown?.(b.uid, v.group.localToWorld(local.clone()), stage, dur); };
     this.group.add(v.group);
     this.visuals.set(b.uid, v);
     return v;

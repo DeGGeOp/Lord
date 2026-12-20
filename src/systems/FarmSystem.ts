@@ -1,0 +1,71 @@
+import type { System } from '../core/Game';
+import type { GameState } from '../core/GameState';
+import { samplesIn } from '../core/geom';
+import { BUILD_ACTIONS, REST_ACTIONS, pickWeighted } from '../data/buildActions';
+import { LABOR } from '../data/labor';
+import type { PlotState } from '../entities/Plot';
+import type { LaborSystem } from './Labor';
+import { walk } from './Movement';
+
+/**
+ * 논·밭 일꾼 (role 'farm', home = 부지 id). 배정은 LaborSystem (농사 자격: 성인·남자아이).
+ * 부지 안 아무 자리로 걸어가 김을 매고(괭이질), 가끔 허리를 펴고 쉰다. 생산은 경제 단계에서.
+ */
+export class FarmSystem implements System {
+  readonly name = 'farm';
+  private spots = new Map<number, { key: string; pts: [number, number][] }>();
+  plots: () => PlotState[] = () => [];
+
+  constructor(private state: GameState, private labor: LaborSystem) {}
+
+  private pts(p: PlotState): [number, number][] {
+    const key = p.poly.map((q) => q.join(',')).join(';');
+    const hit = this.spots.get(p.id);
+    if (hit && hit.key === key) return hit.pts;
+    const pts = samplesIn(p.poly, 1.6) as [number, number][];
+    this.spots.set(p.id, { key, pts: pts.length ? pts : [[p.poly[0][0], p.poly[0][1]]] });
+    return this.spots.get(p.id)!.pts;
+  }
+
+  update(dt: number): void {
+    const F = LABOR.farm;
+    const byId = new Map(this.plots().map((p) => [p.id, p]));
+    for (const u of this.state.units) {
+      if (u.role !== 'farm') continue;
+      const p = byId.get(u.home);
+      if (!p) continue;
+      switch (u.state) {
+        case 'toSpot':
+          if (u.tx !== undefined && u.tz !== undefined && walk(u, u.tx, u.tz, dt)) {
+            u.state = 'work';
+            u.timer = 0;
+          }
+          break;
+        case 'work':
+          u.timer += dt * (BUILD_ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) : 1);
+          if (u.timer < (u.dur ?? 5)) break;
+          if (u.action === 'hoe_field' && Math.random() < F.restChance) {
+            u.action = pickWeighted(REST_ACTIONS, Math.random());
+            u.dur = F.restTime[0] + Math.random() * (F.restTime[1] - F.restTime[0]);
+            u.timer = 0;
+            break;
+          }
+          u.state = 'idle';
+          break;
+        default: {
+          const pts = this.pts(p);
+          const [x, z] = pts[Math.floor(Math.random() * pts.length)];
+          u.tx = x; u.tz = z;
+          // 이랑 방향으로 앞을 본다
+          u.fx = x + Math.cos(u.id) * 2; u.fz = z + Math.sin(u.id) * 2;
+          u.action = 'hoe_field';
+          u.dur = F.workTime[0] + Math.random() * (F.workTime[1] - F.workTime[0]);
+          u.state = 'toSpot';
+        }
+      }
+    }
+  }
+
+  /** 디버그 (외부에서 부지 바뀜) */
+  forget(id: number) { this.spots.delete(id); }
+}

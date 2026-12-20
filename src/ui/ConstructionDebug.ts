@@ -7,6 +7,7 @@ import { FACTIONS } from '../systems/FactionController';
 import { gatherOf } from '../data/buildings/types';
 import { MOTIONS } from '../render/people/PeopleView';
 import { RESOURCES } from '../data/resources';
+import { LABOR } from '../data/labor';
 
 /** 개발자 도구: 건설 배속, 가상 인부, 자재 공급, 단계 건너뛰기, 건물 생성 */
 export class ConstructionDebug {
@@ -45,6 +46,10 @@ export class ConstructionDebug {
   onGridView: (on: boolean) => void = () => {};
   onOccTest: () => void = () => {};
   onPerf: () => void = () => {};
+  /** 건설 테스트 장면 (인원 n) · 선택 현장 인원 · 작업 자리 점 */
+  onBuildTest: (n: number) => void = () => {};
+  onCrew: (b: BuildingState, n: number) => void = () => {};
+  onSpots: (on: boolean) => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   private radiusRow: HTMLElement;
   /** 판정 시간 표시 */
@@ -63,8 +68,6 @@ export class ConstructionDebug {
         <span class="seg" data-g="speed">
           <button class="btn on" data-v="1">1×</button><button class="btn" data-v="5">5×</button><button class="btn" data-v="20">20×</button>
         </span></div>
-      <div class="dbg-row"><span>가상 인부</span>
-        <span class="seg"><button class="btn" data-crew="-1">−</button><b data-crewv>3</b><button class="btn" data-crew="1">+</button></span></div>
       <label class="dbg-row chk"><span>자재 자동 공급</span><input type="checkbox" id="dbg-supply" checked></label>
       <label class="dbg-row"><span>세력 (수정자)</span><select data-faction><option value="">없음</option>${FACTIONS.map((f) => `<option value="${f.id}">${f.name}</option>`).join('')}</select></label>
       <div class="dbg-sec">건물 짓기</div>
@@ -84,6 +87,10 @@ export class ConstructionDebug {
       <label class="dbg-slider"><span>방향</span><input type="range" min="0" max="360" value="0" data-cyaw><b data-cyawv>0°</b></label>
       <label class="dbg-row chk"><span>자동 회전</span><input type="checkbox" data-cspin></label>
       <div class="dbg-grid"><button class="btn" data-act="age">나이 +5년</button><button class="btn" data-act="crowd">주민 300명</button></div>
+      <div class="dbg-sec">건설 노동 <span class="muted">(인원은 선택한 공사 현장에 적용)</span></div>
+      <div class="dbg-grid"><button class="btn" data-act="buildtest">건설 테스트 장면</button></div>
+      <label class="dbg-slider"><span>현장 인원</span><input type="range" min="1" max="${LABOR.build.maxCrew}" value="${LABOR.build.defaultCrew}" data-crew><b data-crewv>-</b></label>
+      <label class="dbg-row chk"><span>작업 자리 점 (선택 현장)</span><input type="checkbox" data-spots></label>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
       <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>
@@ -127,12 +134,13 @@ export class ConstructionDebug {
         crew.speed = Number(b.dataset.v);
         this.el.querySelectorAll('[data-g="speed"] button').forEach((x) => x.classList.toggle('on', x === b));
       }));
-    this.el.querySelectorAll<HTMLButtonElement>('[data-crew]').forEach((b) =>
-      b.addEventListener('click', () => {
-        if (!this.sel) return;
-        this.sel.crew = Math.max(0, Math.min(12, this.sel.crew + Number(b.dataset.crew)));
-        this.refresh();
-      }));
+    const crewIn = this.el.querySelector<HTMLInputElement>('[data-crew]')!;
+    crewIn.addEventListener('input', () => {
+      this.crewEl.textContent = crewIn.value;
+      if (this.sel) this.onCrew(this.sel, Number(crewIn.value));
+    });
+    this.el.querySelector('[data-act="buildtest"]')!.addEventListener('click', () => this.onBuildTest(Number(crewIn.value)));
+    this.el.querySelector<HTMLInputElement>('[data-spots]')!.addEventListener('change', (e) => this.onSpots((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('#dbg-supply')!.addEventListener('change', (e) => {
       crew.autoSupply = (e.target as HTMLInputElement).checked;
     });
@@ -252,6 +260,7 @@ export class ConstructionDebug {
   private refresh() {
     const b = this.sel;
     this.crewEl.textContent = b ? String(b.crew) : '-';
+    if (b) this.el.querySelector<HTMLInputElement>('[data-crew]')!.value = String(b.crew);
     if (!b) {
       this.radiusRow.classList.add('hidden');
       this.selInfo.textContent = '— 건물을 클릭하세요';

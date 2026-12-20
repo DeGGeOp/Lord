@@ -5,6 +5,7 @@ import { Registry } from '../core/Registry';
 import { buildingStages, type BuildingDef, type StageDef } from '../data/buildings/types';
 import type { ResourceId } from '../data/resources';
 import { defaultWorkArea, type BuildingState } from '../entities/Building';
+import { LABOR } from '../data/labor';
 
 type Materials = Partial<Record<ResourceId, number>>;
 
@@ -184,7 +185,7 @@ export class ConstructionSystem implements System {
     const uid = this.state.newUid();
     const b: BuildingState = {
       uid, defId, owner: opts.owner ?? 'player', x, z, rot, baseY,
-      stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: 3,
+      stageIndex: 0, stageWork: 0, delivered: {}, workers: [], crew: LABOR.build.defaultCrew,
       status: 'building', stallTime: 0,
       variantId: opts.variantId, seed: opts.seed ?? uid,
       workArea: defaultWorkArea(defId, x, z),

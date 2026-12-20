@@ -3,6 +3,7 @@ import { mulberry32 } from '../../core/rng';
 import type { BayKind, BuildingDef, MatKey } from '../../data/buildings/types';
 import type { StageId } from '../../data/stages';
 import { getLayout, isConvex, offsetPolygon, type Facade, type P2 } from '../../entities/BuildingLayout';
+import { siteGeom } from '../../entities/SiteGeom';
 import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
 import { generateMaru } from './maru';
 import { generateProps } from './props';
@@ -899,7 +900,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       if (row.length < 2) return;
       scaff(seg(row[0].clone().setY(0.1), row[1].clone().setY(Math.min(top - 0.3, 2.8)), 0.05, 0.05));
     });
-    const yPlank = Math.floor((top - 0.2) / 1.4) * 1.4 + 0.05;
+    const geo = siteGeom(L, Ye);
+    const yPlank = geo.plankY;
     corners.forEach((a, i) => {
       const b = corners[(i + 1) % corners.length];
       const d = b.clone().sub(a).normalize();
@@ -910,6 +912,22 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         appear: 'drop', dropH: 0.5, timed: true, removeAt: 'complete',
       });
     });
+    // 사다리: 비계 모서리 바깥 땅에서 발판까지 기대 세운다 (일꾼이 오르내린다 — entities/SiteGeom)
+    {
+      const { foot, top: tp, dir } = geo.ladder;
+      const side = V(-dir[1], 0, dir[0]).multiplyScalar(0.22);
+      const f = V(foot[0], 0, foot[1]), t = V(tp[0], yPlank + 0.9, tp[1]);
+      const ladder = (m: THREE.Matrix4) => add({
+        stage: 'pillars', order: o++, geom: 'cyl6', mat: 'bamboo', matrix: m,
+        appear: 'rise', dropH: 0.6, timed: true, removeAt: 'complete',
+      });
+      for (const k of [1, -1]) ladder(seg(f.clone().addScaledVector(side, k), t.clone().addScaledVector(side, k), 0.07, 0.07));
+      const n = Math.max(3, Math.floor((yPlank + 0.6) / 0.32));
+      for (let i = 1; i <= n; i++) {
+        const c = f.clone().lerp(t, i / (n + 1));
+        ladder(seg(c.clone().add(side), c.clone().sub(side), 0.04, 0.04));
+      }
+    }
   }
 
   // 소품
@@ -928,6 +946,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     },
     site,
     layout: L,
+    eave: Ye,
     palette,
     pileOrigin: V(site.x0 + 0.45, 0, site.z1 - 0.7),
   };
