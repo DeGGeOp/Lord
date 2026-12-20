@@ -36,6 +36,8 @@ export class GameState {
   pits: PitState[] = [];
   /** 흐른 날 (정수부 = 날짜, 소수부 = 하루 시각 0~1, 0 = 자정) — data/daynight */
   time = DAY.start;
+  /** 이 시각(time)까지는 물 부족 벌점이 없다 (예전 세이브를 불러온 첫날) */
+  waterGrace = 0;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
   rules: GameRules = { buildLabor: LABOR.build.defaultRule };
 

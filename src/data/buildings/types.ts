@@ -32,6 +32,8 @@ export type BuildingRole =
     vehicles?: Record<string, number>;
   }
   | GatherRole
+  /** 우물: 사용 반경 안 가구가 물을 길어 간다 (data/water — 반경은 수정자 'well.radius') */
+  | { type: 'well'; radius: number }
   | { type: 'military'; trains: string };
 
 /**
@@ -77,7 +79,8 @@ export type MatKey =
   | 'paper' | 'lattice' | 'deck' | 'soil' | 'thatch' | 'tile' | 'tileDark'
   | 'ridgePlaster' | 'flag' | 'pole'
   | 'floor' | 'floorFrame' | 'iron' | 'rawWood' | 'split' | 'rock' | 'signboard'
-  | 'jangpan' | 'ondol' | 'hearth';
+  | 'jangpan' | 'ondol' | 'hearth'
+  | 'wellDark' | 'wet';
 
 /**
  * 마루.
@@ -228,6 +231,14 @@ export interface BuildingDef {
   allowedPlots?: PlotTypeId[];
   /** 완공 뒤 이 건물 일의 노동 종류 (data/labor — 자격 있는 사람만 배정된다) */
   labor?: LaborKind;
+  /** 모양 생성기: hanok(기본, 한옥 평면) / well(둥근 돌 우물 — entities/WellGeom, render/hanok/well) */
+  structure?: 'hanok' | 'well';
+  /** 부지 밖 마을 공용 공간에도 지을 수 있다 (자동 생산 부지를 만들지 않는다) */
+  publicSpace?: boolean;
+  /** 배치할 때 물이 나오는 자리여야 한다 (world/waterSource.hasWater — 지금은 늘 참, 나중에 수맥) */
+  needsWater?: boolean;
+  /** 이 건물이 돌아가는 데 드는 자원 (나중: 기와가마 물 등 — 지금은 구조만, 가구 물만 구현) */
+  inputs?: { water?: number };
 }
 
 export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase'>> & {

@@ -21,6 +21,11 @@ export class Ghost {
   private def: BuildingDef | null = null;
   /** 채집 건물: 기본 채집 반경 원 + 그 안의 노드 표식 */
   readonly area: AreaRing;
+  /** 우물: 사용 반경 (main이 수정자를 거쳐 채운다) */
+  wellRadius: (def: BuildingDef) => number = () => 40;
+  /** 우물: 반경 안에 드는 가구 부지 다각형 */
+  wellPlots: (x: number, z: number, r: number) => P2[][] = () => [];
+  private zone: PolyOverlay;
 
   constructor(terrain: Terrain, private occ: Occupancy) {
     this.group.add(this.model);
@@ -28,6 +33,8 @@ export class Ghost {
     this.group.add(this.polys.group);
     this.area = new AreaRing(terrain);
     this.group.add(this.area.group);
+    this.zone = new PolyOverlay(terrain, 0.16, 0.22);
+    this.group.add(this.zone.group);
     this.group.visible = false;
   }
 
@@ -42,7 +49,7 @@ export class Ghost {
     const prims = primitives();
     const list: THREE.BufferGeometry[] = [];
     for (const p of m.parts) {
-      if (p.removeAt || p.buried || p.stage === 'site' || p.stock) continue;
+      if (p.removeAt || p.buried || p.stage === 'site' || p.stage === 'well_mark' || p.stock) continue;
       const src = m.geoms.get(p.geom) ?? prims[p.geom];
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position.clone());
@@ -65,7 +72,13 @@ export class Ghost {
     if (g?.workArea) {
       const r = g.workArea.defaultRadius;
       this.area.show(fp.x, fp.z, r, this.occ.nodesIn(g.node, fp.x, fp.z, r));
+    } else if (this.def?.role.type === 'well') {
+      // 우물: 사용 반경 옅은 원 + 그 안에 드는 가구 부지 강조
+      const r = this.wellRadius(this.def);
+      this.area.show(fp.x, fp.z, r, []);
+      this.zone.set(this.wellPlots(fp.x, fp.z, r).map((pts) => ({ pts, color: 0x8fc8ee, fill: true })));
     } else this.area.hide();
+    if (this.def?.role.type !== 'well') this.zone.set([]);
     // 점유 다각형: 몸채 초록(겹침 불가), 처마 노랑 윤곽(겹침 허용), 출입로 파랑 — 막힌 부분은 빨강
     const C = GHOST_COLORS;
     const shapes: { pts: P2[]; color: number; fill: boolean }[] = [

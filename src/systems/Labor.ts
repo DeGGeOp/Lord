@@ -410,7 +410,7 @@ export class LaborSystem implements System {
         if (!u.carry && u.state !== 'toPile') { u.state = 'idle'; u.action = undefined; }
       }
       const st = u.state as string;
-      if (st === 'climb' || st === 'chore' || st === 'sit' || (st === 'work' && !u.action && u.role !== 'gather')) { u.state = 'idle'; u.timer = 0; }
+      if (st === 'climb' || st === 'chore' || st === 'sit' || (st === 'work' && !u.action && u.role !== 'gather' && u.role !== 'water')) { u.state = 'idle'; u.timer = 0; }
     }
     const r = this.reconcile();
     const out = { legacy, mismatch: r.released, filled: r.filled };

@@ -10,10 +10,13 @@ import type { PlotSystem } from '../systems/PlotSystem';
 import type { WallSystem } from '../systems/WallSystem';
 import type { LaborSystem } from '../systems/Labor';
 import { laborClick, laborHtml } from './LaborUI';
+import type { WaterSystem } from '../systems/WaterSystem';
+import type { Household } from '../entities/Household';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS = { building: '건설 중', stalled: '자재 부족', complete: '완공' } as const;
-const ROLE: Record<string, string> = { child: '아이', villager: '주민', gather: '채집', haul: '운반', build: '건설', farm: '농사', cart: '수레꾼' };
+const ROLE: Record<string, string> = { child: '아이', villager: '주민', gather: '채집', haul: '운반', build: '건설', farm: '농사', cart: '수레꾼', water: '물 긷기' };
+const JAR_TEXT = { ample: '넉넉함', low: '부족', empty: '없음' } as const;
 
 /** 부지를 클릭하면 뜨는 패널: 종류·넓이·담장·건물·가구 */
 export class PlotPanel {
@@ -30,6 +33,8 @@ export class PlotPanel {
   onGate: (id: number, on: boolean) => void = () => {};
   onDelete: (id: number) => void = () => {};
   onCouple: (id: number) => void = () => {};
+  /** 물 (main이 잇는다) */
+  water: WaterSystem | null = null;
 
   private pick = { picking: false };
 
@@ -52,6 +57,7 @@ export class PlotPanel {
         case 'gate': this.gateMode = !this.gateMode; this.onGate(id, this.gateMode); break;
         case 'del': this.onDelete(id); break;
         case 'couple': this.onCouple(id); break;
+        case 'emptyJar': { const h = this.homes.ofPlot(id); if (h) this.water?.empty(h); break; }
       }
       this.acc = 1;
     });
@@ -87,6 +93,22 @@ export class PlotPanel {
       else if (old.outerHTML !== el.outerHTML) old.replaceWith(el);
     });
     for (let i = next.length; i < cur.length; i++) cur[i].remove();
+  }
+
+  /** 물독 상태 · 쓰는 우물 · 물 긷는 사람 · 만족도 */
+  private waterHtml(h: Household): string {
+    const w = this.water;
+    if (!w) return '';
+    const st = w.status(h);
+    const lv = w.level(h), cap = w.capacity(h);
+    const well = w.wellFor(h);
+    const who = w.fetcherOf(h);
+    const sat = this.homes.satisfactionOf(h);
+    return `
+      <div class="bp-row"><span>물독</span><span class="${st === 'ample' ? '' : 'bp-full'}">${JAR_TEXT[st]} · ${Math.round(lv)} / ${cap}L</span></div>
+      <div class="bar"><i style="width:${(lv / cap) * 100}%"></i></div>
+      <div class="bp-row"><span>우물</span><span>${well ? (well.plot === h.plot ? '집안 우물' : `공용 우물 · ${Math.round(Math.hypot(well.x - (w.jar(h)?.x ?? well.x), well.z - (w.jar(h)?.z ?? well.z)))}m`) : '<i class="bp-full">근처에 우물이 없음</i>'}${who ? ` · ${who.sex === 'f' ? '여' : '남'}${isChild(who) ? '(아이)' : ''} 물 긷는 중` : ''}</span></div>
+      <div class="bp-row"><span>만족도</span><span>${Math.round(sat * 100)}%${w.factor(h) < 0.999 ? ' · 물 부족' : ''} <button class="btn small" data-act="emptyJar">디버그: 물독 비우기</button></span></div>`;
   }
 
   private html(p: PlotState): string {
@@ -131,6 +153,7 @@ export class PlotPanel {
           <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}</span></div>
           <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
+          ${this.waterHtml(h)}
           <ul class="pp-list">${rows}</ul>`;
       } else {
         home = `<div class="bp-row"><span>가구</span><span class="muted">${why ?? '빈 집 · 이주를 기다림'}</span></div>`;

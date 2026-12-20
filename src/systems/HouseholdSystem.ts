@@ -40,6 +40,10 @@ export class HouseholdSystem implements System {
   private moveT = 0;
   private immT = HOUSEHOLD.immigrationInterval - HOUSEHOLD.immigrationWait;
   private rand = Math.random;
+  /** 가구의 물 만족도 배율 (main이 WaterSystem.factor로 잇는다) */
+  waterFactor: (h: Household) => number = () => 1;
+  /** 가구 만족도 0~1 */
+  satisfactionOf(h: Household) { return satisfaction({ water: this.waterFactor(h) }); }
 
   constructor(
     private state: GameState,
@@ -271,7 +275,7 @@ export class HouseholdSystem implements System {
         if (h.members.length >= cap) continue;
         const f = this.unit(c.f);
         if (!f || (f.age ?? 0) > H.maxMotherAge) continue;
-        const chance = this.faction.apply('birth.chance', H.birthChance) * foodFactor() * satisfaction();
+        const chance = this.faction.apply('birth.chance', H.birthChance) * foodFactor() * this.satisfactionOf(h);
         if (this.rand() >= chance) continue;
         this.born(h, c, f);
       }
@@ -356,7 +360,9 @@ export class HouseholdSystem implements System {
   }
 
   private immigrate() {
-    if (satisfaction() < HOUSEHOLD.immigrationSatisfaction) return;
+    // 마을 만족도 = 가구 평균 (가구가 없으면 1)
+    const avg = this.list.length ? this.list.reduce((a, h) => a + this.satisfactionOf(h), 0) / this.list.length : 1;
+    if (avg < HOUSEHOLD.immigrationSatisfaction) return;
     const p = this.vacant(HOUSEHOLD.immigrationNeedsRoad)[0];
     if (!p) return;
     const h = this.settle(p);

@@ -10,6 +10,7 @@ import type { PlotFit } from '../systems/PlotSystem';
 import { settings } from '../core/Settings';
 import { ROTATION } from '../data/occupancy';
 import { pointInPoly, wrapAngle } from '../core/geom';
+import { hasWater } from '../world/waterSource';
 
 const DEG = Math.PI / 180;
 /** 화면에 보이는 각도 (북쪽 기준 시계 방향, 0~359°) */
@@ -61,6 +62,8 @@ export class PlacementTool {
   /** 입구 앞에서 본 길 연결 (RoadLink.probe) */
   linkProbe: ((x: number, z: number) => LinkInfo) | null = null;
   heightAt: (x: number, z: number) => number = () => 0;
+  /** 건물별 덧붙임 안내 줄 (우물: 반경 안 가구 수·길까지 거리) */
+  hint: ((fp: Footprint, fit?: PlotFit) => string) | null = null;
   private link: THREE.Line;
 
   constructor(private ghost: Ghost, private occ: Occupancy, private labels: WorldLabels) {
@@ -208,6 +211,8 @@ export class PlacementTool {
     let ev = this.occ.evaluate(fp);
     const fit = this.plotFit ? this.plotFit(fp) : undefined;
     if (ev.ok && fit && !fit.ok) ev = { ...ev, ok: false, reason: fit.reason };
+    // 우물: 물이 나오는 자리인가 (지금은 늘 참 — 나중에 수맥)
+    if (ev.ok && this.def.needsWater && !hasWater(fp.x, fp.z)) ev = { ...ev, ok: false, reason: '물이 나오지 않는 자리' };
     this.onFit(ev.ok && fit?.auto ? fit : null);
     this.last = { fp, ev, fit };
     this.ghost.update(fp, ev);
@@ -215,6 +220,7 @@ export class PlacementTool {
     const many = variantsOf(this.def).length > 1;
     const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
       + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
+      + (this.hint ? this.hint(fp, fit) : '')
       + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : ' · 길 정렬') : ''}</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);
     this.labels.set('ghost', html, ev.ok ? 'ghost' : 'ghost bad', () => pos);

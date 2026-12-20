@@ -36,6 +36,8 @@ export const BASE_COLORS: Record<MatKey, number> = {
   split: 0xc9a77a,       // 장작 쪼갠 면
   rock: 0x938d80,        // 다듬지 않은 돌
   signboard: 0x4a3426,   // 현판
+  wellDark: 0x1b1916,    // 우물 안 (어둠)
+  wet: 0x6a5c49,         // 물에 젖은 우물가 흙
 };
 
 const cache = new Map<string, THREE.Material>();

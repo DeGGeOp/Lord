@@ -533,7 +533,8 @@ export class PlotSystem {
       return { ok: true, reason: '', plot: p };
     }
     if (touch.length > 1) return { ok: false, reason: '부지 경계를 넘음' };
-    // 부지 밖
+    // 부지 밖: 공용 공간 건물(우물)은 그대로, 생산 건물은 자동 생산 부지
+    if (fp.def.publicSpace) return { ok: true, reason: '' };
     if (!allowed.includes('work')) return { ok: false, reason: `${names} 안에만 지을 수 있음` };
     const auto = this.autoShape(fp);
     const ev = this.evaluate(auto.poly, 'work', { allow: new Set([ignoreUid]) });

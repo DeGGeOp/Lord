@@ -25,7 +25,7 @@ export interface LinkInfo {
  * 연결되지 않은 건물의 일꾼은 길 효과를 못 받고(맨땅 속도), 생산 효율이 ROAD_RULES.unconnectedEfficiency배.
  */
 export class RoadLink {
-  private cache = new Map<number, { ver: number; info: LinkInfo }>();
+  private cache = new Map<number, { ver: number; info: LinkInfo; key: string }>();
 
   /** 건물이 선 부지가 길에 닿았는가 (main이 PlotSystem에 잇는다) */
   plotLinked: (b: BuildingState) => boolean = () => false;
@@ -56,7 +56,9 @@ export class RoadLink {
 
   info(b: BuildingState): LinkInfo {
     const c = this.cache.get(b.uid);
-    if (c && c.ver === this.net.version) return c.info;
+    // 장면을 다시 깔면 uid를 다시 쓴다 → 건물 종류·자리까지 맞아야 캐시를 쓴다
+    const key = `${b.defId}:${b.x}:${b.z}:${b.rot}`;
+    if (c && c.ver === this.net.version && c.key === key) return c.info;
     const door = RoadLink.front(doorPoint(b, 1), doorPoint(b, 2), (x, z) => this.occ.ownerOf(this.occ.cellOf(x, z)) === b.uid);
     let info: LinkInfo;
     if (Registry.building(b.defId).requiresRoad === false) info = { connected: true, door, dist: 0 };
@@ -65,7 +67,7 @@ export class RoadLink {
       // 부지가 길에 닿아 있으면 연결
       if (!info.connected && this.plotLinked(b)) info = { ...info, connected: true };
     }
-    this.cache.set(b.uid, { ver: this.net.version, info });
+    this.cache.set(b.uid, { ver: this.net.version, info, key });
     return info;
   }
 

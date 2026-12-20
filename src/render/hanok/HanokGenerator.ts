@@ -10,6 +10,7 @@ import { FLOORS } from '../../data/rooms';
 import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
 import { generateMaru } from './maru';
 import { generateProps } from './props';
+import { generateWell } from './well';
 import { Roof, RoofSet, type RoofFace } from './roof';
 import type { GenCtx, HanokModel, PartInput, PartSpec } from './types';
 
@@ -37,6 +38,7 @@ const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THR
  * 좌표: 건물 로컬, 원점 = 몸채 중심의 지면(터 닦은 높이), +Z = 정면.
  */
 export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string }): HanokModel {
+  if (def.structure === 'well') return generateWell(def, opts);
   const L = getLayout(def, opts.variantId, opts.seed);
   const s = L.spec;
   const rand = mulberry32(opts.seed * 7919 + 101);

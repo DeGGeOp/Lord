@@ -1,4 +1,5 @@
 import { mulberry32 } from '../core/rng';
+import { wellLayout } from './WellGeom';
 import { OCCUPY_RULES } from '../data/occupancy';
 import { ENTRY, PARTITION, defaultBayUses, type RoomUse } from '../data/rooms';
 import {
@@ -154,6 +155,8 @@ export interface Layout {
   rooms: Room[];
   /** 드나드는 곳 */
   entries: Entry[];
+  /** 우물 평면 (entities/WellGeom — 한옥 칸·벽·마루 없음) */
+  well?: boolean;
 }
 
 const EPS = 1e-6;
@@ -375,7 +378,7 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
   const key = `${def.id}|${variant.id}|${seed}`;
   let l = cache.get(key);
   if (!l) {
-    l = computeLayout(def, variant, seed);
+    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
     if (cache.size > 400) cache.clear();
     cache.set(key, l);
   }

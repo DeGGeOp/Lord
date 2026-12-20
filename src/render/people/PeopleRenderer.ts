@@ -7,6 +7,7 @@ import { addTool, dress } from './garments';
 import { peopleMaterials } from './fabric';
 import { Dust } from './Dust';
 import { Instancer } from './Instancer';
+import { drawWaterGear, type WaterView } from './waterGear';
 import type { Pose } from './Pose';
 import { FIXED_COLORS, Rig, type FixedSlot, type PartSlot } from './Rig';
 
@@ -22,6 +23,8 @@ export interface PersonView {
   tool?: ToolKind;
   /** 지게·짐 (없으면 맨몸) */
   carry?: CarryView;
+  /** 물 그릇 (물 긷는 사람) */
+  water?: WaterView;
 }
 
 export type PersonColors = Record<PartSlot, THREE.Color>;
@@ -64,6 +67,8 @@ export class PeopleRenderer {
   readonly dust = new Dust();
   /** 이번 프레임 dt (먼지 움직임) */
   dustDt = 0;
+  /** 같은 인스턴스 묶음에 더 그릴 것 (카메라 위치) */
+  extra: ((push: (geo: THREE.BufferGeometry, mat: THREE.Material, m: THREE.Matrix4, c: THREE.Color) => void, cam: THREE.Vector3) => void) | null = null;
   private templates = new Map<string, Template>();
   private frustum = new THREE.Frustum();
   private pv = new THREE.Matrix4();
@@ -115,7 +120,10 @@ export class PeopleRenderer {
         this.inst.push(p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
       }
       if (v.carry) this.carry.add(v.carry, r, far, this.pushFn);
+      if (v.water) drawWaterGear(v.water, r, far, this.pushFn);
     }
+    // 사람이 아닌 같은 묶음 물건 (우물 수면·두레박·물독 — render/WaterRenderer)
+    if (this.extra) this.extra(this.pushFn, this.cam);
     if (this.dust.count) this.dust.draw(this.dustDt, peopleMaterials().smooth, this.pushFn);
     this.inst.end();
   }

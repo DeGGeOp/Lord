@@ -1,5 +1,6 @@
 import { COLLIDE, PROP_COLLIDE } from '../data/colliders';
 import { FLOORS } from '../data/rooms';
+import { WELL } from '../data/water';
 import { DOOR_KINDS, propSize, type Facade, type Layout, type P2, type Rect } from './BuildingLayout';
 import { siteGeom } from './SiteGeom';
 
@@ -109,6 +110,17 @@ export function buildingColliders(L: Layout): ColliderSet {
   const floors: LFloor[] = [];
   const portals: LPortal[] = [];
   const rests: LRest[] = [];
+
+  // 우물: 둥근 돌 몸체(첫 켜 돌이 놓이면) + 기둥 — 물 긷는 자리는 몸체 바깥
+  if (L.well) {
+    shapes.push({ id: 'wbody', k: 'circle', x: 0, z: 0, r: WELL.outerR + 0.04 });
+    L.pillars.forEach(([x, z], i) => shapes.push({ id: `pil:${i}`, k: 'circle', x, z, r: pr + C.pillarPad }));
+    const [px, pz] = siteGeom(L).pile;
+    shapes.push({ id: 'pile', k: 'seg', a: [px, pz + 0.3], b: [px, pz - 4 * 1.15 - 0.3], hw: C.pileHalf });
+    const set = { shapes, floors, portals, rests };
+    cache.set(L, set);
+    return set;
+  }
 
   // 주춧돌·기둥
   L.pillars.forEach(([x, z], i) => {

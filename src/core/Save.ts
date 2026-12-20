@@ -8,6 +8,7 @@ import type { PitState } from '../entities/Pit';
 import type { GameRules, GameState } from './GameState';
 import { buildRuleOf } from '../data/labor';
 import { DAY } from '../data/daynight';
+import { WATER } from '../data/water';
 
 /**
  * 저장 파일 형식. version이 바뀌면 migrateSave에서 예전 형식을 끌어올린다.
@@ -18,8 +19,10 @@ import { DAY } from '../data/daynight';
  * 5: + time (흐른 날·하루 시각). 충돌체·쉬는 자리는 저장하지 않는다 (불러오면 부재에서 다시 만든다)
  * 6: + 나무 상태(노드 세 번째 칸: 상태·쓰러진 방향·자른 곳·남은 토막·자라기), 채석 구덩이(pits), 채석장 b.pit.
  *    예전 채석장은 구덩이 없이 불러온다 (패널: 구덩이 놓기) — 바위를 캐던 일꾼은 대기로.
+ * 7: + 물: 우물(건물, 진행 포함), 가구 물독(water·dry), 물 긷는 사람(role 'water' · u.water: 단계·든 물), waterGrace.
+ *    예전 세이브는 물독 가득(water 없음 = 가득) · 첫 하루 물 부족 벌칙 없음(waterGrace = 지금 + WATER.graceDays).
  */
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -44,6 +47,8 @@ export interface SaveData {
   rules: GameRules;
   /** 흐른 날 (없으면 아침 6시) */
   time?: number;
+  /** 이 시각 전엔 물 부족 벌칙 없음 (v7 전 세이브 = 불러온 뒤 하루) */
+  waterGrace?: number;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -73,6 +78,7 @@ export function serialize(state: GameState): SaveData {
     nextHouseholdId: state.nextHouseholdId,
     rules: copy(state.rules),
     time: state.time,
+    waterGrace: state.waterGrace,
   };
 }
 
@@ -108,6 +114,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     // 규칙이 없던 세이브 → 기본 (건설 노동 = 단계별 구분)
     rules: { buildLabor: buildRuleOf(r.rules?.buildLabor) },
     time: typeof r.time === 'number' ? r.time : DAY.start,
+    waterGrace: (r.version ?? 1) < 7 ? (typeof r.time === 'number' ? r.time : DAY.start) + WATER.graceDays : (typeof r.waterGrace === 'number' ? r.waterGrace : 0),
   };
 }
 

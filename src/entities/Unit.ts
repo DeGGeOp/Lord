@@ -10,8 +10,9 @@ import type { CarryStyle } from '../data/carry/types';
  *  haul: 창고(home)에 딸려 임시 저장 건물에서 창고로 나른다
  *  build: 건설 현장(home)에서 일하거나 자재를 나른다
  *  farm: 논·밭(home = 부지 id)에서 김을 맨다
+ *  water: 우물(home = 우물 uid)에서 물을 길어 집 물독에 붓는다 (systems/WaterSystem, 진행은 water)
  */
-export type UnitRole = 'gather' | 'haul' | 'build' | 'farm' | 'child' | 'villager' | 'cart' | 'test';
+export type UnitRole = 'gather' | 'haul' | 'build' | 'farm' | 'child' | 'villager' | 'cart' | 'test' | 'water';
 
 export type UnitState =
   | 'idle'      // 다음 일을 고른다
@@ -41,6 +42,33 @@ export interface CarryAct {
   items: number;
   /** 지게(그릇)를 내려 받치는 단계가 있는가 (이미 받쳐 두었으면 false) */
   set: boolean;
+}
+
+/** 물 긷기 단계 (systems/WaterSystem) */
+export type WaterPhase =
+  | 'toJar' | 'take' | 'toWell' | 'queue' | 'toSpot'
+  | 'set' | 'throw' | 'lower' | 'pull' | 'pour' | 'hang' | 'lift'
+  | 'toHome' | 'jar' | 'put';
+
+/** 물 긷는 중인 사람의 상태 — 저장 대상 */
+export interface WaterTrip {
+  /** 가는 우물 uid / 물을 붓는 가구 id */
+  well: number;
+  hh: number;
+  vessel: import('../data/water').Vessel;
+  phase: WaterPhase;
+  /** 이 단계 진행 시각·길이 */
+  t: number;
+  dur: number;
+  /** 예약한 물 긷는 자리 번호 (우물 WELL.spots) */
+  spot?: number;
+  /** 그릇에 담긴 물 (L) */
+  amt: number;
+  /** 남은 두레박 횟수 / 처음 횟수 */
+  draws: number;
+  total: number;
+  /** 지금 두레박에 든 물 (0~1, 렌더) */
+  bucket: number;
 }
 
 export interface UnitStateData {
@@ -118,4 +146,6 @@ export interface UnitStateData {
   rest?: 'edge' | 'cross' | 'wall' | 'lean';
   /** 지금 들어가 있는 건물 (실내) */
   inside?: number;
+  /** (물 긷기) 진행 */
+  water?: WaterTrip;
 }

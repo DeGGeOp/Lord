@@ -1,4 +1,11 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import { WATER, WELL, vesselOf } from '../../data/water';
+import { localToWorld } from '../../entities/BuildingLayout';
+import { wellSpots } from '../../entities/WellGeom';
+import type { WaterPhase, WaterTrip } from '../../entities/Unit';
+import { vesselRestOf, type JarSpot } from '../../systems/WaterSystem';
+import type { WaterView } from './waterGear';
+import { holdArms, pullProgress, queuePose, waterActPose, waterWalkPose, type Hold } from './waterAnim';
 import type { GameState } from '../../core/GameState';
 import { Registry } from '../../core/Registry';
 import type { AppearanceDef } from '../../data/appearance/types';
@@ -28,7 +35,13 @@ export const MOTIONS: [Motion, string][] = [
   ...BUILD_CLIP_LIST.map(([id, name]) => [id, `건설: ${name}`] as [Motion, string]),
   ['carry', '나르기 (남 지게 · 여 머리)'], ['carryJige', '나르기 (지게)'], ['carryHead', '나르기 (머리)'], ['carryArms', '나르기 (안기)'],
   ['loadCycle', '싣기 (반복)'], ['unloadCycle', '내리기 (반복)'],
+  ['waterEmpty', '물: 빈 그릇 들고 걷기'], ['waterFull', '물: 물동이 이고·물지게 지고 걷기'], ['waterQueue', '물: 줄 서서 기다리기'], ['waterDraw', '물: 긷기 한 바퀴 (반복)'],
 ];
+/** 갤러리 물 긷기 한 바퀴 (단계, 길이) */
+const GAL_WATER: [WaterPhase, number][] = [['take', 1], ['toWell', 2.5], ['set', 1.1], ['throw', 1], ['lower', 1.3], ['pull', 3], ['pour', 1.5], ['throw', 1], ['lower', 1.3], ['pull', 3], ['pour', 1.5], ['hang', 0.9], ['lift', 1.6], ['toHome', 3], ['jar', 2.2], ['put', 1]];
+const GAL_WATER_LEN = GAL_WATER.reduce((a, [, d]) => a + d, 0);
+/** 갤러리 가짜 우물 자리 */
+interface GalSite { well: { x: number; z: number; rot: number; baseY: number }; rest: Spot; jar: JarSpot }
 /** 갤러리 동작의 연장 */
 const MOTION_TOOL: Record<string, ToolKind | undefined> = { ...WORK_TOOL, ...Object.fromEntries(BUILD_CLIP_LIST.map(([id, , t]) => [id, t])) };
 
@@ -76,6 +89,9 @@ interface Vis extends PersonView {
   gx?: number; gz?: number; gy?: number;
   /** 손망치가 손에 있나 (꺼내기·꽂기 조각 가운데서 바뀜) */
   inHand?: boolean;
+  /** 물 긷기 단계와 그 진행 시각 (sim 10Hz를 부드럽게) */
+  wwAct?: string;
+  wwT?: number;
 }
 
 /** 수레 모는 사람 자리 (수레 기준: 왼쪽, 소 머리 옆) */
@@ -117,6 +133,8 @@ interface CarryCtx {
   pileFront: boolean;
   /** 받침 자리를 매 프레임 다시 계산 (갤러리 회전) */
   recompute: boolean;
+  /** 따로 계산한 자세 (물 긷기) — key가 바뀌면 크로스페이드 */
+  custom?: { key: string; pose: (p: Pose) => void };
 }
 
 /** 한 걸음 주기(두 걸음)에 나아가는 거리 (m, 키 1 기준) */
@@ -128,6 +146,7 @@ const REST_POSE = createPose();
 const PIECES = new Set(['settle', 'fiddle', 'tap', 'pause', 'tilt', 'look', 'step', 'turn', 'draw', 'holster']);
 
 const sm = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** 하나씩 싣기 주기 t → 조각 위치 (0 더미 ~ 1 슬롯): 집는 동안 더미에, 올리는 동안 이동 */
 const itemPath = (t: number) => (t < 0.35 ? 0 : t < 0.85 ? (t - 0.35) / 0.5 : 1);
 
@@ -153,6 +172,8 @@ export class PeopleView {
   private colorCache = new Map<string, PersonColors>();
   /** 건설 단계가 손망치 단계인가 (main이 construction으로 채운다) */
   malletStage: (u: UnitStateData) => boolean = () => false;
+  /** 가구 물독 자리 (main이 WaterSystem으로 잇는다) */
+  jarOf: (hh: number) => JarSpot | undefined = () => undefined;
   /** 선 바닥 높이 (망치질하러 기단 위에 올라선 현장 일꾼) — 기본은 땅 */
   /** 문 미는 팔 세기 (main: 문 여닫기) */
   pushOf: ((id: number) => number) | null = null;
@@ -215,7 +236,7 @@ export class PeopleView {
       let face: number | null = null;
       if (moving) face = Math.atan2(v.x - ox, v.z - oz);
       if (u.role === 'gather' && u.action === 'back' && u.fx !== undefined && u.fz !== undefined) face = Math.atan2(u.fx - v.x, u.fz - v.z);
-      else if (moving) { /* 걷는 쪽 */ } else if ((u.state === 'work' || u.state === 'sit') && u.fx !== undefined && u.fz !== undefined) {
+      else if (moving) { /* 걷는 쪽 */ } else if ((u.state === 'work' || u.state === 'sit' || (u.role === 'water' && u.state === 'wait')) && u.fx !== undefined && u.fz !== undefined) {
         face = Math.atan2(u.fx - v.x, u.fz - v.z);
       }
       if (face !== null) {
@@ -307,7 +328,11 @@ export class PeopleView {
       const stride = dist > 110 ? 4 : dist > 60 ? 2 : 1;
       const posing = this.frameNo - v.posedAt >= stride;
       if (posing) v.posedAt = this.frameNo;
+      const wat = u.role === 'water' && u.water ? this.waterVis(v, u.water, dist, moving, dt) : undefined;
+      v.water = wat?.view;
+      if (wat) { v.wAct = undefined; v.tool = undefined; }
       this.update(v, {
+        custom: wat?.custom,
         male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',
         res: u.carry?.res, amt: u.carry?.amt ?? 0, act: u.act,
         work, workT: u.state === 'work' ? u.timer : 0, clipT, bend, fid, sitY, rest: restK, push: this.pushOf?.(u.id) ?? 0, camDist: dist,
@@ -323,6 +348,115 @@ export class PeopleView {
     this.poseShowcase(dt);
     this.renderer.dustDt = dt;
     this.renderer.update(this.views(), camera);
+  }
+
+  /**
+   * 물 긷는 사람: 단계(sim WaterSystem)마다 자세와 그릇 자리. 단계 시각은 sim을 부드럽게 따라간다.
+   * 멀면(WATER.detailDist) 줄·물줄기를 생략하고, 우물 안 두레박은 그리지 않는다 (시간만 흐른다).
+   */
+  private waterVis(v: Vis, w: WaterTrip, dist: number, moving: boolean, dt: number, site?: GalSite): { custom: NonNullable<CarryCtx['custom']>; view: WaterView | undefined } {
+    if (v.wwAct !== w.phase || Math.abs((v.wwT ?? 0) - w.t) > 0.6) { v.wwAct = w.phase; v.wwT = w.t; }
+    else { v.wwT = (v.wwT ?? 0) + dt; v.wwT += (w.t - v.wwT) * Math.min(1, dt * 2); }
+    const t = Math.max(0, v.wwT ?? 0), dur = Math.max(0.05, w.dur), f = Math.min(1, t / dur);
+    const jige = w.vessel === 'jige';
+    const ph = w.phase;
+    const detail = dist < WATER.detailDist;
+    const cap = WATER.vessel[w.vessel].capacity;
+    const drawn = w.total - w.draws;
+    const well = site?.well ?? this.state.building(w.well);
+    const W = WELL;
+    const by = well?.baseY ?? v.y;
+    const L = (x: number, z: number) => (well ? localToWorld(x, z, well.x, well.z, well.rot) : [v.x, v.z]) as [number, number];
+    const spot = well && w.spot !== undefined && !site ? wellSpots()[w.spot] : undefined;
+    const rest = site ? site.rest : spot ? (() => { const [x, z] = L(spot.sx, spot.sz); return { x, y: by + W.restStone.h, z, heading: v.heading }; })() : undefined;
+    const pulley = well ? new THREE.Vector3(well.x, by + W.barY - 0.16, well.z) : undefined;
+    const jar = site ? site.jar : this.jarOf(w.hh);
+    const jarSide = jar ? (() => { const r = vesselRestOf(jar); return { ...r, y: this.terrain.heightAt(r.x, r.z) }; })() : undefined;
+    const full = w.amt > 0.01;
+    const carry: Hold = jige ? 'yoke' : full ? 'head' : 'side';
+    const view: WaterView = {
+      vessel: w.vessel, fill: Math.min(1, w.amt / cap), at: jige ? 'yoke' : full ? 'head' : 'side', blend: 1, tilt: 0,
+      ttari: !jige && full, slosh: 0, swing: 0, detail, time: this.t,
+    };
+    // 걸을 때 출렁임 (가까울 때만)
+    if (moving && dist < WATER.sloshDist) { view.slosh = Math.sin(v.phase * 2 + 0.6) * (full ? 0.05 : 0); view.swing = Math.sin(v.phase) * 1.2; }
+    let key: string = ph;
+    let pose: (p: Pose) => void;
+    const stride = strideOf(v.look);
+    const walking = (p: Pose, hold: Hold, fl: boolean) => { if (moving) waterWalkPose(p, v.phase, stride, hold, fl); else { idlePose(p, this.t + v.seed); holdArms(p, hold, 0); } };
+    switch (ph) {
+      case 'toJar':
+        // 빈 그릇은 아직 물독 옆에 있다 (WaterRenderer가 그린다)
+        return { custom: { key: moving ? 'walk' : 'idle', pose: (p) => walking(p, 'none', false) }, view: undefined };
+      case 'take': case 'put':
+        view.ground = jarSide;
+        view.blend = ph === 'take' ? sm((f - 0.4) / 0.5) : 1 - sm((f - 0.1) / 0.5);
+        view.at = jige ? 'yoke' : 'side';
+        view.fill = 0; view.ttari = false;
+        pose = (p) => waterActPose(p, ph, f, t, dur, v.seed, jige);
+        break;
+      case 'toWell': case 'toSpot': case 'toHome':
+        pose = (p) => walking(p, carry, full);
+        key = (moving ? 'walk' : 'idle') + carry;
+        break;
+      case 'queue':
+        pose = (p) => queuePose(p, this.t + v.seed * 0.01, v.seed, carry);
+        break;
+      case 'set':
+        view.ground = rest;
+        view.blend = 1 - sm((f - 0.2) / 0.6);
+        view.at = jige ? 'yoke' : 'side';
+        pose = (p) => waterActPose(p, ph, f, t, dur, v.seed, jige);
+        break;
+      case 'throw': case 'lower': case 'pull': case 'pour': case 'hang': {
+        view.ground = rest; view.blend = 0; view.at = jige ? 'yoke' : 'side'; view.ttari = false;
+        view.fill = Math.min(1, (drawn + (ph === 'pour' ? sm((f - 0.25) / 0.65) : 0)) / w.total);
+        view.pulley = pulley;
+        const rimY = by + W.height + W.rimThick;
+        if (ph === 'throw') {
+          if (f < 0.75) view.bucket = { tilt: 0, fill: 0 };
+          else if (detail && well) view.wellBucket = new THREE.Vector3(well.x, rimY - sm((f - 0.75) / 0.25) * 0.35, well.z);
+        } else if (ph === 'lower') {
+          if (detail && well) { view.wellBucket = new THREE.Vector3(well.x, mix(rimY - 0.35, by + W.waterY - 0.05, Math.min(1, f / 0.85)), well.z); if (f > 0.85) view.splash = (f - 0.85) / 0.15; }
+        } else if (ph === 'pull') {
+          if (detail && well) { view.wellBucket = new THREE.Vector3(well.x, mix(by + W.waterY - 0.08, rimY + 0.05, pullProgress(f, dur)), well.z); view.drip = true; }
+        } else if (ph === 'pour') {
+          const tl = f < 0.2 ? sm(f / 0.2) * 0.7 : f < 0.85 ? 0.7 + sm((f - 0.2) / 0.3) * 1.1 : (1 - sm((f - 0.85) / 0.15)) * 1.8;
+          view.bucket = { tilt: tl, fill: 1 - sm((f - 0.25) / 0.6) };
+          if (rest && detail) view.stream = new THREE.Vector3(rest.x, rest.y + (jige ? 0.28 : 0.3 * (w.vessel === 'small' ? WATER.vessel.small.scale : 1)), rest.z);
+        } else if (ph === 'hang' && f < 0.6) view.bucket = { tilt: 0, fill: 0 };
+        if (!view.bucket) view.pulley = view.wellBucket ? pulley : undefined;
+        pose = (p) => waterActPose(p, ph, f, t, dur, v.seed, jige);
+        // 멀리서는 두레박 연출 없이 우물가에 서 있기만 한다
+        if (!detail && ph !== 'pour') { pose = (p) => { idlePose(p, this.t + v.seed); p.torsoPitch = 0.25; p.shoulderL = p.shoulderR = 0.8; p.elbowL = p.elbowR = 0.9; }; key = 'farDraw'; view.wellBucket = undefined; }
+        break;
+      }
+      case 'lift':
+        view.ground = rest;
+        view.blend = sm((f - 0.3) / 0.6);
+        view.at = jige ? 'yoke' : 'head';
+        view.ttari = !jige && f > 0.12;
+        view.fill = 1;
+        pose = (p) => waterActPose(p, ph, f, t, dur, v.seed, jige);
+        break;
+      case 'jar': {
+        view.ground = jarSide;
+        view.ttari = !jige && f < 0.3;
+        const pourF = sm((f - 0.35) / 0.55);
+        view.fill = 1 - pourF;
+        if (jige) { view.at = 'yoke'; view.blend = 1 - sm(f / 0.3) * 0.65; view.tilt = sm((f - 0.3) / 0.2) * 0.9 * (1 - sm((f - 0.92) / 0.08)); }
+        else {
+          view.at = f < 0.3 ? 'head' : 'hands';
+          view.tilt = sm((f - 0.3) / 0.25) * 1.25 * (1 - sm((f - 0.92) / 0.08));
+        }
+        if (jar && detail && view.tilt > 0.5 && view.fill > 0.02) view.stream = new THREE.Vector3(jar.x, this.terrain.heightAt(jar.x, jar.z) + 0.72, jar.z);
+        pose = (p) => waterActPose(p, ph, f, t, dur, v.seed, jige);
+        break;
+      }
+      default:
+        pose = (p) => idlePose(p, this.t);
+    }
+    return { custom: { key, pose }, view };
   }
 
   /** 망치질 대상 월드 → 사람 로컬 (발 원점, 정면 +Z, 사람 크기 1 기준) */
@@ -414,14 +548,15 @@ export class PeopleView {
 
     // 기본 자세 — 출처가 바뀌면 직전 화면 자세를 잡아 두고 섞어 넘어간다
     if (posing) {
-      const src = c.act ? 'act' : c.fid ? `f:${c.fid.posture}:${c.fid.piece}` : c.sitY !== undefined ? 'sit' : c.rest ? 'r:' + c.rest : c.work ? 'w:' + c.work : c.running ? 'run' : c.moving ? 'walk' : 'idle';
+      const src = c.custom ? 'c:' + c.custom.key : c.act ? 'act' : c.fid ? `f:${c.fid.posture}:${c.fid.piece}` : c.sitY !== undefined ? 'sit' : c.rest ? 'r:' + c.rest : c.work ? 'w:' + c.work : c.running ? 'run' : c.moving ? 'walk' : 'idle';
       if (src !== v.src) {
         const postureChange = v.src.split(':')[1] !== src.split(':')[1] || src === 'sit' || v.src === 'sit' || src.startsWith('r:') || v.src.startsWith('r:');
         if (v.src) { copyPose(v.pose, v.from); v.fadeAt = this.t; v.fadeDur = postureChange ? BLEND.posture : BLEND.normal; }
         v.src = src;
       }
       v.inHand = undefined;
-      if (c.fid) {
+      if (c.custom) c.custom.pose(v.pose);
+      else if (c.fid) {
         const r = fidgetPose(v.pose, c.fid);
         v.inHand = r.inHand;
         if (c.fid.hit && c.fid.piece === 'tap') this.ikMiss = Math.max(this.ikMiss, r.miss * (v.look.scale ?? 1));
@@ -556,6 +691,49 @@ export class PeopleView {
     v.pile = pileFront ? at(0.5, 0.1) : style === 'jige' ? at(0.18, 0.45) : at(0.28, 0.42);
   }
 
+  /** 갤러리 물 긷기: 앞 1.5m에 우물이 있다고 치고 (받침돌 오른쪽 · 물독 왼쪽 앞) */
+  private showWater(v: Vis, s: Showcase, m: string, i: number, dt: number, oh: number) {
+    const child = /child/.test(v.look.id), male = v.look.sex !== 'f';
+    const vessel = vesselOf(child ? 'child' : 'adult', male ? 'm' : 'f');
+    const cap = WATER.vessel[vessel].capacity;
+    const fx = Math.sin(v.heading), fz = Math.cos(v.heading), rx = fz, rz = -fx;
+    const gy = this.terrain.heightAt(s.x, s.z);
+    const site: GalSite = {
+      well: { x: s.x + fx * 1.5, z: s.z + fz * 1.5, rot: 0, baseY: gy },
+      rest: { x: s.x - rx * 0.5 + fx * 0.15, y: gy, z: s.z - rz * 0.5 + fz * 0.15, heading: v.heading },
+      jar: { x: s.x + rx * 0.7 + fx * 0.75, z: s.z + rz * 0.7 + fz * 0.75, ax: s.x, az: s.z, house: -1 },
+    };
+    let phase: WaterPhase = 'toWell', t = 0, dur = 1, amt = 0, draws = 2;
+    const total = 2;
+    if (m === 'waterFull') { phase = 'toHome'; amt = cap; draws = 0; }
+    else if (m === 'waterQueue') { phase = 'queue'; amt = 0; }
+    else if (m === 'waterDraw') {
+      let k = (this.t + i * 0.9) % GAL_WATER_LEN, pulls = 0;
+      for (const [ph, d] of GAL_WATER) {
+        if (k < d) { phase = ph; t = k; dur = d; break; }
+        k -= d;
+        if (ph === 'pour') pulls++;
+      }
+      draws = total - pulls;
+      const before = ['take', 'toWell', 'set'].includes(phase) || (phase === 'throw' && pulls === 0);
+      amt = phase === 'jar' || phase === 'put' || phase === 'toHome' || phase === 'lift' || phase === 'hang' ? cap : before ? 0 : cap * (pulls / total);
+      if (phase === 'put' || phase === 'take') amt = 0;
+    }
+    const moving = phase === 'toWell' || phase === 'toHome';
+    const speed = 1.4 * (phase === 'toHome' ? WATER.vessel[vessel].speed : 1);
+    if (moving) v.phase += (dt * speed / (CYCLE_WALK * (v.look.scale ?? 1))) * Math.PI * 2;
+    const w: WaterTrip = { well: -1, hh: -1, vessel, phase, t, dur, spot: 0, amt, draws, total, bucket: 0 };
+    const wat = this.waterVis(v, w, 10, moving, dt, site);
+    v.water = wat.view;
+    v.tool = undefined;
+    // 갤러리는 물독이 없으니 물동이·물지게만 — 물독 자리는 빈 그릇 대신 그 자리에 둔다
+    this.update(v, {
+      custom: wat.custom, male, jigeOwner: false, camDist: 10, moving, running: false, time: this.t + i * 0.37,
+      far: false, pileFront: false, recompute: true,
+    } as CarryCtx, dt, true, oh);
+    v.carry = undefined;
+  }
+
   /** 갤러리 견본: 제자리에서 고른 동작을 한다 */
   private poseShowcase(dt: number) {
     if (this.shows.length !== this.showcase.length || this.shows.some((s, i) => s.look !== this.showcase[i].look)) {
@@ -583,6 +761,7 @@ export class PeopleView {
           ? { hx: -0.05, hy: 1.55, hz: 0.38, px: 0.12, py: 1.32, pz: 0.38, high: true }
           : { hx: -0.06, hy: 1.08, hz: 0.47, px: 0.13, py: 0.88, pz: 0.47, high: false }) : undefined,
       } : undefined;
+      if (m.startsWith('water')) { this.showWater(v, s, m, i, dt, oh); return; }
       const work = m in CLIPS ? m : fid ? 'fidget' : undefined;
       const walking = m === 'walk' || m === 'run' || m.startsWith('carry');
       const speed = m === 'run' ? 3.4 : 1.4;

@@ -39,6 +39,9 @@ import { localToWorld } from './entities/BuildingLayout';
 import { NatureMesh } from './render/NatureMesh';
 import { PitSystem } from './systems/PitSystem';
 import { PitRenderer } from './render/PitRenderer';
+import { WaterRenderer } from './render/people/WaterRenderer';
+import { WATER } from './data/water';
+import { WaterSystem } from './systems/WaterSystem';
 import { AreaTool } from './ui/AreaTool';
 import { PitTool, type PitDraft } from './ui/PitTool';
 import { doorPoint } from './systems/Stockpile';
@@ -86,7 +89,7 @@ import { SettingsPanel } from './ui/SettingsPanel';
 import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
 import { migrateHouseholds } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
-import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn } from './core/geom';
+import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
 import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
@@ -265,6 +268,17 @@ function syncWalls(id: number) {
 }
 const homes = new HouseholdSystem(state, plots, walls, faction, game.bus);
 game.addSystem(homes);
+// 물: 가구 물독 · 물 긷기 (집안 우물 먼저, 반경 안 공용 우물) · 물 부족 만족도
+const waterSys = new WaterSystem(state, labor, faction, colliders);
+waterSys.daySpeed = () => villagers.daySpeed;
+waterSys.plotPoly = (id) => plots.plot(id)?.poly;
+waterSys.houseOf = (h) => { const p = plots.plot(h.plot); return p ? homes.houses(p)[0] : undefined; };
+homes.waterFactor = (h) => waterSys.factor(h);
+game.addSystem(waterSys);
+// 물: 우물 수면·걸어 둔 두레박·물독·빈 그릇은 사람 그림과 같은 묶음으로
+const waterArt = new WaterRenderer(state, terrain, waterSys, construction);
+people.renderer.extra = (push, cam) => waterArt.draw(push, cam);
+people.jarOf = (hh) => { const h = state.households.find((x) => x.id === hh); return h ? waterSys.jar(h) : undefined; };
 // 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
 game.addSystem(colliders.post);
 // 하루: 밤에는 집으로 (가구 일꾼은 일을 놓는다), 담장 안쪽은 기대는 자리
@@ -521,6 +535,33 @@ pitTool.onConfirm = (d) => {
 
 /** 부지 고르기 → 부지 패널 */
 const plotPanel = new PlotPanel(ui, plots, walls, homes, labor);
+plotPanel.water = waterSys;
+// ── 우물: 고스트 사용 반경 · 반경 안 가구 부지 강조 · 길 안내 · 패널 ──
+/** 이 점에서 반경 안에 물독(없으면 부지 가운데)이 드는 가구 부지 */
+const wellReach = (x: number, z: number, r: number) => state.households.filter((h) => {
+  const j = waterSys.jar(h);
+  return !!j && Math.hypot(j.x - x, j.z - z) <= r;
+});
+ghost.wellRadius = (def) => waterSys.radius(def.id);
+ghost.wellPlots = (x, z, r) => wellReach(x, z, r).map((h) => plots.plot(h.plot)?.poly).filter((p): p is P2[] => !!p);
+placer.hint = (fp, fit) => {
+  if (fp.def.role.type !== 'well') return '';
+  const r = waterSys.radius(fp.def.id);
+  const n = wellReach(fp.x, fp.z, r).length;
+  if (fit?.plot) return `<span>집안 우물 · 이 집이 먼저 쓴다 · 반경 ${r}m 안 ${n}가구</span>`;
+  const road = roadNet.nearest(fp.x, fp.z, 200);
+  const d = road ? Math.hypot(road.x - fp.x, road.z - fp.z) : Infinity;
+  return `<span>공용 우물 · 반경 ${r}m 안 ${n}가구 · ${d < 8 ? '길가 — 좋음' : `<i class="nolink">길에서 ${Number.isFinite(d) ? Math.round(d) + 'm' : '멀리'} — 공용 우물은 길에서 가까울수록 좋다</i>`}</span>`;
+};
+panel.wellInfo = (b) => {
+  const us = waterSys.fetchers().filter((u) => u.water!.well === b.uid);
+  const road = roadNet.nearest(b.x, b.z, 200);
+  return {
+    radius: waterSys.radius(b.defId), users: waterSys.usersOf(b), spots: waterSys.spotsOf(b).length,
+    busy: us.filter((u) => u.water!.spot !== undefined).length, queue: us.filter((u) => u.water!.phase === 'queue').length,
+    road: road ? Math.hypot(road.x - b.x, road.z - b.z) : 999,
+  };
+};
 /** 문 옮기기 중인 부지 (패널 '문 옮기기'), 끌고 있는가 */
 let gatePlot: number | null = null;
 let gateDrag = false;
@@ -811,6 +852,70 @@ function colTest(done: boolean) {
   villagers.reset();
 }
 
+/**
+ * 우물 시험 장면: 초가 몇 채(가구·물독) + 공용 우물(완공) + 짓는 우물(일꾼 4). 물독을 반쯤 비워 바로 길러 가게.
+ * perf: 초가 50채 격자 + 공용 우물 5 (60fps 확인)
+ */
+function wellTest(perf: boolean) {
+  placer.cancel(); select(null);
+  removeAll();
+  crew.autoSupply = true;
+  const house = Registry.building('choga_house'), well = Registry.building('well');
+  const at = (def: typeof house, x: number, z: number, seed: number, variantId?: string) => {
+    const v = variantId ?? pickVariant(def, mulberry32(seed)()).id;
+    for (let r = 0; r <= 8; r += 2) for (let k = 0; k < (r ? 8 : 1); k++) {
+      const a = (k / 8) * Math.PI * 2, px = Math.round(x + Math.cos(a) * r), pz = Math.round(z + Math.sin(a) * r);
+      if (terrain.isWater(px, pz)) continue;
+      if (def.publicSpace && plots.plots.some((p) => pointInPoly(px, pz, p.poly))) continue;
+      const fp = occupancy.footprint(def, v, seed, px, pz, 0);
+      const ev = occupancy.evaluate(fp);
+      if (ev.ok) return build(def.id, v, seed, fp, ev.baseY);
+    }
+    return null;
+  };
+  const houses: BuildingState[] = [];
+  const settle = (b: BuildingState) => {
+    construction.skipTo(b, 99);
+    const p = plotAround(b, 'commoner');
+    game.bus.emit('plots:changed', { id: p.id });
+    homes.settle(p);
+    houses.push(b);
+  };
+  const wells: BuildingState[] = [];
+  if (perf) {
+    const n = 50, cols = 8, sp = 19;
+    for (let i = 0; i < n; i++) {
+      const b = at(house, (i % cols - (cols - 1) / 2) * sp, (Math.floor(i / cols) - 3) * sp, 500 + i);
+      if (b) settle(b);
+    }
+    for (const [x, z] of [[0, 0], [-57, -38], [57, -38], [-57, 38], [57, 38]] as P2[]) {
+      const w = at(well, x + sp / 2, z + sp / 2, 900 + wells.length);
+      if (w) { construction.skipTo(w, 99); wells.push(w); }
+    }
+  } else {
+    const spots: [number, number, string][] = [[-14, -10, 'ilja'], [14, -10, 'giyeok'], [-14, 14, 'ilja'], [14, 14, 'tong']];
+    spots.forEach(([x, z, v], i) => { const b = at(house, x, z, 400 + i, v); if (b) settle(b); });
+    const w = at(well, 0, 2, 901);
+    if (w) { construction.skipTo(w, 99); wells.push(w); }
+    // 짓는 우물: 단계 보기 (일꾼 4)
+    const w2 = at(well, 0, 30, 902);
+    if (w2) syncTestCrew(w2, 4);
+  }
+  walls.completeAll();
+  // 물독을 반쯤 비워 바로 길러 가게 (집마다 조금씩 다르게)
+  state.households.forEach((h, i) => { h.water = WATER.jar * (0.15 + 0.3 * ((i * 37) % 10) / 10); h.dry = 0; });
+  state.waterGrace = 0;
+  waterSys.reset();
+  if (!(state.clock > WATER.hours[0] && state.clock < WATER.hours[1] - 0.1)) dev.onTimeSkip('morning');
+  const pts = [...houses, ...wells];
+  if (pts.length) {
+    const cx = pts.reduce((a, b) => a + b.x, 0) / pts.length, cz = pts.reduce((a, b) => a + b.z, 0) / pts.length;
+    cam.lookAt(perf ? cx : wells[0]?.x ?? cx, perf ? cz : wells[0]?.z ?? cz);
+    cam.setView({ distance: perf ? 140 : 30, pitch: 0.75, yaw: 0.4 }, false);
+  }
+  villagers.reset();
+}
+
 /** 벌목·채석 시험 장면: 숲 옆 벌목장(일꾼 5) + 채석장과 구덩이(일꾼 5) + 창고·운반 일꾼. n = 3이면 각 3곳 (성능) */
 function forestTest(n: number) {
   placer.cancel(); pitTool.cancel(); select(null);
@@ -915,6 +1020,20 @@ dev.onTimeSkip = (to) => {
   state.time = day + at + (state.clock > at ? 1 : 0);
 };
 dev.onDaySpeed = (x) => { villagers.daySpeed = x; };
+dev.onWellTest = (perf) => wellTest(perf);
+dev.onWaterUse = (x) => { waterSys.useSpeed = x; };
+dev.onEmptyJars = () => { for (const h of state.households) waterSys.empty(h); };
+// 우물 반경 겹쳐 보기 (우물마다 원 하나, 1초마다 다시)
+const wellRings: AreaRing[] = [];
+let wellRingOn = false, wellRingT = 0;
+dev.onWellRadius = (on) => { wellRingOn = on; wellRingT = 0; if (!on) for (const r of wellRings) r.hide(); };
+function wellRingFrame(dt: number) {
+  if (!wellRingOn || (wellRingT -= dt) > 0) return;
+  wellRingT = 1;
+  const ws = state.buildings.filter((b) => waterSys.isWell(b));
+  while (wellRings.length < ws.length) { const r = new AreaRing(terrain, 0x8fc8ee); rig.scene.add(r.group); wellRings.push(r); }
+  wellRings.forEach((r, i) => { const b = ws[i]; if (b) r.show(b.x, b.z, waterSys.radius(b.defId), []); else r.hide(); });
+}
 dev.onColView = (on) => colView.set(on);
 dev.onCrew = (b, n) => {
   if (construction.isComplete(b)) return;
@@ -948,7 +1067,7 @@ function updateLinkIcons(dt: number) {
   linkAcc = 0;
   for (const b of state.buildings) {
     const key = `noroad${b.uid}`;
-    if (gallery.includes(b.uid) || link.info(b).connected) { labels.remove(key); continue; }
+    if (gallery.includes(b.uid) || Registry.building(b.defId).requiresRoad === false || link.info(b).connected) { labels.remove(key); continue; }
     const pos = new THREE.Vector3(b.x, b.baseY + 7.5, b.z);
     labels.set(key, '길과 연결되지 않음', 'noroad', () => pos);
   }
@@ -1090,7 +1209,9 @@ function loadGame(raw: unknown): string | null {
   for (const b of state.buildings) {
     if (b.plot != null && plots.plot(b.plot)) continue;
     b.plot = undefined;
-    const allowed = Registry.building(b.defId).allowedPlots;
+    const bd = Registry.building(b.defId);
+    if (bd.publicSpace) continue; // 공용 우물: 부지 밖 그대로
+    const allowed = bd.allowedPlots;
     if (allowed?.length) plotAround(b, allowed[0]);
   }
   state.units = d.units;
@@ -1099,12 +1220,14 @@ function loadGame(raw: unknown): string | null {
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
+  state.waterGrace = d.waterGrace ?? 0;
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
   buildCrew.reset();
   labor.cleanLoaded();
   warnOverlaps();
   homes.reset();
   villagers.reset();
+  waterSys.reset();
   pathfinder.invalidate();
   link.invalidate();
   // 충돌체는 저장하지 않는다 — 부재에서 다시 만든 뒤 건물과 겹친 사람은 가장 가까운 빈 자리로 (불러오기 보정)
@@ -1379,6 +1502,7 @@ game.addFrameUpdater({
     natureMesh.update(dt * game.speed);
     pitView.frame(dt * game.speed);
     people.frame(dt, cam.camera);
+    wellRingFrame(dt);
     vehicles.frame(dt, cam.camera);
     roadView.frame(dt);
     wallView.frame(dt);
@@ -1414,7 +1538,7 @@ game.start();
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildTest,
-  labor, buildCrew, farms, colTest, doors, colView,
+  labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
   game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {

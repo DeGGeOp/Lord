@@ -37,6 +37,8 @@ export class BuildingPanel {
   /** 배정할 사람 목록을 연 상태 */
   private pick = { picking: false };
   private lastHtml = '';
+  /** 우물 정보 (main이 WaterSystem으로 잇는다) */
+  wellInfo: ((b: BuildingState) => { radius: number; users: number; spots: number; busy: number; queue: number; road: number }) | null = null;
 
   constructor(root: HTMLElement, private construction: ConstructionSystem, private gather: GatherSystem, private stock: Stockpile, private labor: LaborSystem) {
     this.el = document.createElement('div');
@@ -153,6 +155,13 @@ export class BuildingPanel {
       bufHtml += `
         <div class="bp-row"><span>운반</span><span class="${haulers ? '' : 'muted'}">${haulers ? `창고 운반 일꾼 ${haulers}명이 창고로 나름` : '창고가 없어 나를 수 없음'}</span></div>
         <div class="bp-sub">창고와 달리 이 건물 일꾼이 캔 ${resName[buf.resource]}만 잠깐 쌓아 둔다. 가득 차면 일꾼이 멈추고, 창고로 나르면 다시 나간다.</div>`;
+    }
+    if (def.role.type === 'well' && b.status === 'complete' && this.wellInfo) {
+      const w = this.wellInfo(b);
+      bufHtml = `
+        <div class="bp-row"><span>${b.plot != null ? '집안 우물' : '공용 우물'}</span><span>반경 ${Math.round(w.radius)}m · 쓰는 집 ${w.users}가구</span></div>
+        <div class="bp-row"><span>물 긷는 자리</span><span>${w.busy} / ${w.spots}${w.queue ? ` · 차례 기다림 ${w.queue}명` : ''}</span></div>
+        ${b.plot == null && w.road > 8 ? `<div class="bp-sub">공용 우물은 길에서 가까울수록 좋다 (가장 가까운 길 ${Math.round(w.road)}m)</div>` : ''}`;
     }
     if (def.role.type === 'storage' && b.status === 'complete') {
       const items = Object.entries(b.store ?? {}).filter(([, v]) => (v ?? 0) >= 1);
