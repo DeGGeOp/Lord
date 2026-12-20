@@ -48,7 +48,31 @@ export interface PlotState {
   wall: WallState;
   /** 길 없이 자동으로 만든 부지 (건물을 놓을 때·예전 세이브) */
   auto?: boolean;
+  /**
+   * (확장 지점 — 아직 쓰지 않음) 이웃 부지 합치기: 변을 맞댄 부지들을 한 가구 부지로 묶을 때 묶인 부지 id.
+   * ㄴ·ㄷ자 집터는 사각 부지 여럿을 합쳐서 만든다.
+   */
+  linkedPlots?: number[];
 }
+
+/** 변을 곧게 본 사각형(꼭짓점 4개)이 볼록한가 — 아니면 오목한 꼭짓점 번호, 꼬였으면 -2 */
+export function quadConcave(v: readonly P2[]): number {
+  const n = v.length;
+  if (n !== 4) return -2;
+  const cr = v.map((b, i) => {
+    const a = v[(i + n - 1) % n], c = v[(i + 1) % n];
+    return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+  });
+  const sum = cr.reduce((s, x) => s + x, 0);
+  const sg = Math.sign(sum) || 1;
+  // 볼록 = 모든 꺾임이 같은 쪽. 하나만 반대면 그 꼭짓점이 오목, 둘이면 꼬임
+  const bad = cr.map((x, i) => (x * sg <= 1e-6 ? i : -1)).filter((i) => i >= 0);
+  if (!bad.length) return -1;
+  return bad.length === 1 ? bad[0] : -2;
+}
+
+/** 구형 부지 (예전 자유 다각형): 꼭짓점이 4개가 아니거나 오목·꼬인 사각형 → 모양 고치기 핸들 없음 */
+export const isLegacyShape = (p: { verts: readonly P2[] }) => quadConcave(p.verts) !== -1;
 
 export const emptyWall = (): WallState => ({ type: 'none', gate: 0, segs: [] });
 

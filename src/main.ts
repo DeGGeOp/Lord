@@ -66,7 +66,7 @@ import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
 import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn } from './core/geom';
 import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
-import { subPerimeter } from './entities/Plot';
+import { isLegacyShape, subPerimeter } from './entities/Plot';
 import { RESOURCES } from './data/resources';
 
 const SEED = Number(new URLSearchParams(location.search).get('seed')) || 20261219;
@@ -718,6 +718,8 @@ function warnOverlaps() {
   const ps = plots.plots;
   for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++)
     if (polysOverlap(offsetPoly(ps[i].poly, -PLOT_RULES.touchTol), ps[j].poly)) console.warn(`[불러오기] 부지 #${ps[i].id}와 #${ps[j].id}가 겹침`);
+  // 예전 자유 다각형 부지(꼭짓점 4개가 아니거나 오목): 그대로 두되 모양 고치기는 막는다
+  for (const p of ps) if (!p.auto && isLegacyShape(p)) console.warn(`[불러오기] 부지 #${p.id}는 구형 부지 (꼭짓점 ${p.verts.length}개${p.verts.length === 4 ? ', 오목' : ''}) — 그대로 두고 모양 고치기 핸들은 띄우지 않음`);
 }
 dev.onSave = () => { saveGame(); labels.flash('<b>저장했다</b>', 'info', cam.target.clone(), 1.6); };
 dev.onLoad = () => {
@@ -847,7 +849,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   // 부지 고치기: 고른 부지의 핸들
   else if (gatePlot == null && !placer.active && !roadTool.active && !plotTool.active && plotPanel.shown != null) {
     const g = cam.pickGround(e.clientX, e.clientY);
-    if (g && plotEdit.press(plotPanel.shown, g.x, g.z, e.ctrlKey || e.metaKey)) down = null;
+    if (g && plotEdit.press(plotPanel.shown, g.x, g.z)) down = null;
   }
 });
 function dragGate(cx: number, cy: number, start: boolean): boolean {
@@ -865,13 +867,8 @@ let rdown: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) rdown = { x: e.clientX, y: e.clientY }; });
 renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 2 && rdown) {
-    // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 고른 부지의 꼭짓점이면 지우기, 아니면 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5) {
-      const g = cam.pickGround(e.clientX, e.clientY);
-      if (plotTool.undo()) { /* 한 점 취소 */ }
-      else if (!plotTool.active && !placer.active && !roadTool.active && plotPanel.shown != null && g && plotEdit.remove(plotPanel.shown, g.x, g.z)) { /* 꼭짓점 지움 */ }
-      else { placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
-    }
+    // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !plotTool.undo()) { placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
     rdown = null;
     return;
   }
@@ -888,7 +885,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   selectPlot(uid == null && p ? plots.plotAt(p.x, p.z)?.id ?? null : null);
 });
 
-renderer.domElement.addEventListener('dblclick', () => { roadTool.dblclick(); plotTool.dblclick(); });
+renderer.domElement.addEventListener('dblclick', () => { roadTool.dblclick(); });
 
 const resize = () => {
   renderer.setSize(window.innerWidth, window.innerHeight);

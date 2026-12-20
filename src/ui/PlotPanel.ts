@@ -3,7 +3,7 @@ import { resolveVariant } from '../data/buildings/types';
 import { HOUSEHOLD } from '../data/households';
 import { PLOT_TYPES, WALL_ORDER, plotType, wallDef, wallRank, type PlotTypeId, type WallId } from '../data/plots';
 import { RESOURCES, type ResourceId } from '../data/resources';
-import type { PlotState } from '../entities/Plot';
+import { isLegacyShape, type PlotState } from '../entities/Plot';
 import type { HouseholdSystem } from '../systems/HouseholdSystem';
 import { isChild } from '../systems/People';
 import type { PlotSystem } from '../systems/PlotSystem';
@@ -132,7 +132,7 @@ export class PlotPanel {
     }
     return `
       <div class="bp-head">
-        <span class="bp-name">${t.name}</span><span class="bp-var">#${p.id}${p.auto ? ' · 자동' : ''}</span>
+        <span class="bp-name">${t.name}</span><span class="bp-var">#${p.id}${p.auto ? ' · 자동' : ''}${!p.auto && isLegacyShape(p) ? ' · 구형 부지 (모양 고치기 불가)' : ''}</span>
         <span class="bp-status ${this.plots.connected(p) ? 's-complete' : 's-stalled'}">${this.plots.connected(p) ? '길에 닿음' : '길 없음'}</span>
       </div>
       <div class="bp-row"><span>넓이</span><span>${Math.round(p.area)}㎡${t.minArea ? ` (최소 ${t.minArea}㎡)` : ''}</span></div>

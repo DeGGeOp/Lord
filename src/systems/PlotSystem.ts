@@ -5,7 +5,7 @@ import { roadGrade } from '../data/roads';
 import type { BuildingState } from '../entities/Building';
 import { localToWorld } from '../entities/BuildingLayout';
 import { bboxOf, centroid, closestOnSeg, narrowestAt, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, segPoint, segsCross, selfCrossAt, type Box } from '../core/geom';
-import { buildPoly, emptyWall, migratePlots, polyArea, type P2, type PlotEdge, type PlotState } from '../entities/Plot';
+import { buildPoly, emptyWall, isLegacyShape, migratePlots, polyArea, quadConcave, type P2, type PlotEdge, type PlotState } from '../entities/Plot';
 import { nearestOnPoly, pointAt } from '../entities/Road';
 import type { Footprint, Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
@@ -31,7 +31,7 @@ export interface PlotFit {
   auto?: PlotShape;
 }
 
-/** 편집 핸들: 꼭짓점(v) / 변 가운데(m, 누르면 꼭짓점 추가 · Ctrl+끌기는 곡선) */
+/** 편집 핸들: 꼭짓점(v). (m = 변 가운데 — 지금은 쓰지 않음, dragged는 받아 준다) */
 export interface PlotHandle { kind: 'v' | 'm'; i: number; x: number; z: number }
 
 export const shapeOf = (verts: P2[], edges: PlotEdge[]): PlotShape => ({ verts, edges, ...buildPoly(verts, edges) });
@@ -256,18 +256,10 @@ export class PlotSystem {
 
   // ── 고치기 ──────────────────────────
 
-  /** 편집 핸들: 모든 꼭짓점 + 길 변이 아닌 변의 가운데 */
+  /** 편집 핸들: 꼭짓점 4개 (구형 부지 — 꼭짓점 4개가 아니거나 오목 — 는 없음) */
   handles(p: { verts: P2[]; edges: PlotEdge[] }): PlotHandle[] {
-    const out: PlotHandle[] = p.verts.map(([x, z], i) => ({ kind: 'v' as const, i, x, z }));
-    p.edges.forEach((e, i) => {
-      if (e.k === 'road') return;
-      const a = p.verts[i], b = p.verts[(i + 1) % p.verts.length];
-      const m: P2 = e.k === 'curve'
-        ? [0.25 * a[0] + 0.5 * e.c[0] + 0.25 * b[0], 0.25 * a[1] + 0.5 * e.c[1] + 0.25 * b[1]]
-        : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      out.push({ kind: 'm', i, x: m[0], z: m[1] });
-    });
-    return out;
+    if (isLegacyShape(p)) return [];
+    return p.verts.map(([x, z], i) => ({ kind: 'v' as const, i, x, z }));
   }
 
   /** (x, z)에서 가장 가까운 핸들 (handlePick 안) */
@@ -324,6 +316,11 @@ export class PlotSystem {
     const ev = this.evaluate(sh.poly, p.type, { ignore: p.id, allow: new Set(bs.map((b) => b.uid)) });
     if (!ev.ok) return ev;
     if (!p.auto && !this.touchesRoad(sh.poly)) return { ...ev, ok: false, reason: '길에 닿아야 함' };
+    // 사각 부지는 볼록해야 (변을 곧게 본 기준)
+    if (sh.verts.length === 4) {
+      const k = quadConcave(sh.verts);
+      if (k !== -1) return { ...ev, ok: false, reason: k >= 0 ? '오목한 사각형은 안 됨' : '변이 서로 꼬임', at: k >= 0 ? sh.verts[k] : centroid(sh.verts) };
+    }
     for (const b of bs) {
       const fp = this.occ.footprintOf(b.uid);
       if (fp && !(fp.core.every((c) => polyInside(c, sh.poly, PLOT_RULES.buildMargin)) && polyInside(fp.eave, sh.poly))) return { ...ev, ok: false, reason: '안의 건물이 경계 밖으로 나감', at: centroid(fp.core[0]) };
@@ -417,8 +414,22 @@ export class PlotSystem {
     return sh ? { shape: sh, reason: '' } : { shape: null, reason: '한 변은 길에 닿아야 함' };
   }
 
-  /** 예전 이름 (자유 그리기) */
-  freeShape(pts: P2[]) { return this.drawShape(pts); }
+  /**
+   * 꼭짓점 4개 → 사각 부지. 찍은 순서가 꼬였으면(X자) 꼬이지 않는 순서로 다시 정렬한다 (찍은 순서가 괜찮으면 그대로).
+   * 정렬한 뒤 이웃한 두 점이 같은 길 가장자리면 곡선 길 맞춤 변. 오목하면(변을 곧게 본 기준) shape는 있되 까닭·자리.
+   */
+  quadShape(pts: P2[], marks: (RoadMark | null)[] = [], follow = false): { shape: PlotShape | null; reason: string; at?: P2 } {
+    if (pts.length !== PLOT_RULES.draw.quadVerts) return { shape: null, reason: `점을 ${PLOT_RULES.draw.quadVerts}개 찍으세요` };
+    const orders = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3]];
+    const crossed = (o: number[]) => segsCross(pts[o[0]], pts[o[1]], pts[o[2]], pts[o[3]]) || segsCross(pts[o[1]], pts[o[2]], pts[o[3]], pts[o[0]]);
+    const o = orders.find((x) => !crossed(x)) ?? orders[0];
+    const r = this.drawShape(o.map((i) => pts[i]), o.map((i) => marks[i] ?? null), follow);
+    if (!r.shape) return r;
+    const k = quadConcave(r.shape.verts);
+    if (k >= 0) return { shape: r.shape, reason: '오목한 사각형은 안 됨', at: r.shape.verts[k] };
+    if (k === -2) return { shape: r.shape, reason: '변이 서로 꼬임', at: centroid(r.shape.verts) };
+    return r;
+  }
 
   /** 정면 고르기: 가장 긴 길 변, 없으면 길에 닿은 변 중 길에 가장 가까운 변을 0번째로 */
   private orient(verts: P2[], edges: PlotEdge[]): PlotShape | null {
@@ -440,33 +451,6 @@ export class PlotSystem {
     }
     if (best < 0) return null;
     return shapeOf([...verts.slice(best), ...verts.slice(0, best)], [...edges.slice(best), ...edges.slice(0, best)]);
-  }
-
-  /** 변 i 위 (x, z)에 꼭짓점 넣기 — 곡선 변은 둘로 나눈 곡선, 길 변은 곧은 변 둘 */
-  insertVertex(p: { verts: P2[]; edges: PlotEdge[] }, i: number, x: number, z: number): PlotShape {
-    const verts = p.verts.map((v) => [v[0], v[1]] as P2);
-    const edges = p.edges.map((e) => ({ ...e })) as PlotEdge[];
-    const n = verts.length, e = edges[i], a = verts[i], b = verts[(i + 1) % n];
-    let e1: PlotEdge = { k: 'line' }, e2: PlotEdge = { k: 'line' };
-    if (e.k === 'curve') {
-      // t = 0.5에서 나눈 두 곡선 (조절점 = 반씩)
-      e1 = { k: 'curve', c: [(a[0] + e.c[0]) / 2, (a[1] + e.c[1]) / 2] };
-      e2 = { k: 'curve', c: [(e.c[0] + b[0]) / 2, (e.c[1] + b[1]) / 2] };
-    }
-    verts.splice(i + 1, 0, [x, z]);
-    edges.splice(i, 1, e1, e2);
-    return shapeOf(verts, edges);
-  }
-
-  /** 꼭짓점 i 지우기 (3개 미만이면 null) — 이웃 두 변은 곧은 변 하나로 */
-  deleteVertex(p: { verts: P2[]; edges: PlotEdge[] }, i: number): PlotShape | null {
-    const n = p.verts.length;
-    if (n <= 3) return null;
-    const verts = p.verts.filter((_, k) => k !== i).map((v) => [v[0], v[1]] as P2);
-    const edges = p.edges.map((e) => ({ ...e })) as PlotEdge[];
-    edges[(i + n - 1) % n] = { k: 'line' };
-    edges.splice(i, 1);
-    return this.orient(verts, edges) ?? shapeOf(verts, edges);
   }
 
   /**
