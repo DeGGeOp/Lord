@@ -162,6 +162,8 @@ export const WALL_LOOK = {
   ribbonStep: 1,
   /** 이 각도(도) 넘게 꺾인 꼭짓점은 모서리 — 말뚝·돌 조각을 모서리에서 끊어 놓는다 (겹치거나 비지 않게) */
   cornerDeg: 20,
+  /** 담 지붕을 담 몸 위로, 용마루를 담 지붕 위로 띄우는 높이 (m) — 같은 높이 면끼리 겹쳐 깜빡이지 않게 */
+  capLift: 0.003,
   colors: { post: 0x6e5236, rail: 0x7d6040, wattle: 0x8f7a52, stone: 0x9a948a, stoneDark: 0x7f7a72, base: 0x8a7556, thatch: 0xc2a462, tile: 0x4d4f55, gate: 0x6a4a2e },
   /** 공정 중 구간 표시 (아직 안 지은 구간의 바닥 줄) */
   planned: 0xf0e0b0,

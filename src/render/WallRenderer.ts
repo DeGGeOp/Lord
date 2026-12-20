@@ -153,7 +153,8 @@ export class WallRenderer {
       const y = this.h(pts[i][0], pts[i][1]) + y0 + (top ? hgt : 0);
       return [x, y, z];
     };
-    const quad = (a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...b, ...c, ...a, ...c, ...d);
+    // 감는 순서: 바깥에서 보아 반시계 → 면·법선이 바깥을 향한다 (재질은 앞면만 그림)
+    const quad = (a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...c, ...b, ...a, ...d, ...c);
     for (let i = 0; i < pts.length - 1; i++) {
       const L0t = v(i, 1, true), L1t = v(i + 1, 1, true), R0t = v(i, -1, true), R1t = v(i + 1, -1, true);
       const L0b = v(i, 1, false), L1b = v(i + 1, 1, false), R0b = v(i, -1, false), R1b = v(i + 1, -1, false);
@@ -291,9 +292,10 @@ export class WallRenderer {
     // 담 지붕
     const fCap = this.shown(p, g, 4);
     if (fCap > 0) {
-      const y = 0.08 + 3 * courseH;
+      // 담 지붕은 담 몸 윗면에서, 용마루는 담 지붕 윗면에서 capLift만큼 띄운다 (같은 높이 면끼리 맞닿지 않게)
+      const y = 0.08 + 3 * courseH + L.capLift;
       this.ribbon(cap, p, g.s0, g.s0 + len * fCap, y, capH, T + 0.32);
-      if (cap === 'tile') this.ribbon('tile', p, g.s0, g.s0 + len * fCap, y + capH, 0.08, 0.14);
+      if (cap === 'tile') this.ribbon('tile', p, g.s0, g.s0 + len * fCap, y + capH + L.capLift, 0.08, 0.14);
     }
   }
 }
