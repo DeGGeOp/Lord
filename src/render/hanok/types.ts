@@ -47,6 +47,10 @@ export interface PartSpec {
   stock?: ResourceId;
   /** 재고가 찰 때 나타나는 순서 */
   stockRank?: number;
+  /** 충돌체 id (entities/BuildingColliders) — 이 부재가 나타나면 그 충돌체가 켜진다 */
+  collide?: string;
+  /** 여닫이 문짝: 문 번호(L.entries), 경첩 자리(로컬 x·z), 여는 방향 부호 — 병합하지 않고 따로 움직인다 */
+  door?: { id: number; hx: number; hz: number; sign: number };
 }
 
 /** 생성 중 부재 추가 (matrix 생략 시 단위 행렬) */

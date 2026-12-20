@@ -8,13 +8,14 @@ import type { CarryAct } from '../../entities/Unit';
 import { actDuration, actPhase } from '../../systems/Carry';
 import { lookOf, personDefaults } from '../../systems/People';
 import type { Terrain } from '../../world/Terrain';
-import { applyCarry, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind, type WorkAction } from './anim';
+import { applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind, type WorkAction } from './anim';
 import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, type Posture } from '../../data/fidget';
 import type { UnitStateData } from '../../entities/Unit';
 import { BODY } from './Rig';
 import type { CarryView } from './CarryRenderer';
 import { PeopleRenderer, pickColors, type PersonColors, type PersonView } from './PeopleRenderer';
 import { copyPose, createPose, lerpPose, type Pose } from './Pose';
+import { REST } from '../../data/restSpots';
 
 /** 갤러리에서 고를 수 있는 동작 */
 export type Motion = string;
@@ -93,6 +94,10 @@ interface CarryCtx {
   fid?: FidgetIn;
   /** 마루에 걸터앉음: 골반 오프셋 */
   sitY?: number;
+  /** 방바닥·기대기 쉬는 자세 */
+  rest?: 'cross' | 'wall' | 'lean';
+  /** 문 미는 팔 (0~1) */
+  push?: number;
   /** 카메라 거리 (먼지 생략) */
   camDist?: number;
   moving: boolean;
@@ -141,6 +146,8 @@ export class PeopleView {
   /** 건설 단계가 손망치 단계인가 (main이 construction으로 채운다) */
   malletStage: (u: UnitStateData) => boolean = () => false;
   /** 선 바닥 높이 (망치질하러 기단 위에 올라선 현장 일꾼) — 기본은 땅 */
+  /** 문 미는 팔 세기 (main: 문 여닫기) */
+  pushOf: ((id: number) => number) | null = null;
   standY: (u: UnitStateData, x: number, z: number, ground: number) => number = (_u, _x, _z, g) => g;
   /** 디버그: 망치질 IK가 못 닿은 최대 거리 (m) */
   ikMiss = 0;
@@ -248,7 +255,8 @@ export class PeopleView {
       // 건설 일꾼의 손망치: 손에 들었거나(꺼내기·꽂기 중엔 조각 가운데서 바뀜) 망치 단계면 허리춤에
       const malletOn = u.role === 'build' && (!!u.hold || u.action === 'draw' || u.action === 'holster' || (u.task === 'work' && this.malletStage(u)));
       v.tool = malletOn ? 'handMalletBelt' : tool;
-      const sitY = u.state === 'sit' && u.seatH !== undefined ? u.seatH / scale + 0.08 - BODY.PELVIS_H : undefined;
+      const restK = u.state === 'sit' && (u.rest === 'cross' || u.rest === 'wall' || u.rest === 'lean') ? u.rest : undefined;
+      const sitY = u.state === 'sit' && !restK && u.seatH !== undefined ? u.seatH / scale + 0.08 - BODY.PELVIS_H : undefined;
       // 싣기·내리기 시각: 시뮬레이션 timer를 따라가되 거꾸로 가지 않게
       if (u.act) v.actT = u.timer < v.actT - 0.5 ? u.timer : Math.max(v.actT, v.actT + (u.timer - v.actT) * Math.min(1, dt * 12));
       else v.actT = 0;
@@ -259,7 +267,7 @@ export class PeopleView {
       this.update(v, {
         male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',
         res: u.carry?.res, amt: u.carry?.amt ?? 0, act: u.act,
-        work, workT: u.state === 'work' ? u.timer : 0, clipT, fid, sitY, camDist: dist,
+        work, workT: u.state === 'work' ? u.timer : 0, clipT, fid, sitY, rest: restK, push: this.pushOf?.(u.id) ?? 0, camDist: dist,
         moving, running, time: this.t + u.id * 0.37,
         far, pileFront: u.role === 'gather' && u.state === 'load', recompute: false,
       }, dt, posing, oh);
@@ -291,7 +299,7 @@ export class PeopleView {
     if (v.gy !== undefined && Math.abs(v.x - v.gx!) < 0.02 && Math.abs(v.z - v.gz!) < 0.02) g = v.gy;
     else {
       g = this.terrain.heightAt(v.x, v.z);
-      if (u && u.role === 'build') g = this.standY(u, v.x, v.z, g);
+      if (u) g = this.standY(u, v.x, v.z, g);
       v.gx = v.x; v.gz = v.z; v.gy = g;
     }
     if (!v.yInit || Math.abs(g - v.y) > 2) { v.y = g; v.yInit = true; return; }
@@ -362,9 +370,9 @@ export class PeopleView {
 
     // 기본 자세 — 출처가 바뀌면 직전 화면 자세를 잡아 두고 섞어 넘어간다
     if (posing) {
-      const src = c.act ? 'act' : c.fid ? `f:${c.fid.posture}:${c.fid.piece}` : c.sitY !== undefined ? 'sit' : c.work ? 'w:' + c.work : c.running ? 'run' : c.moving ? 'walk' : 'idle';
+      const src = c.act ? 'act' : c.fid ? `f:${c.fid.posture}:${c.fid.piece}` : c.sitY !== undefined ? 'sit' : c.rest ? 'r:' + c.rest : c.work ? 'w:' + c.work : c.running ? 'run' : c.moving ? 'walk' : 'idle';
       if (src !== v.src) {
-        const postureChange = v.src.split(':')[1] !== src.split(':')[1] || src === 'sit' || v.src === 'sit';
+        const postureChange = v.src.split(':')[1] !== src.split(':')[1] || src === 'sit' || v.src === 'sit' || src.startsWith('r:') || v.src.startsWith('r:');
         if (v.src) { copyPose(v.pose, v.from); v.fadeAt = this.t; v.fadeDur = postureChange ? BLEND.posture : BLEND.normal; }
         v.src = src;
       }
@@ -387,10 +395,13 @@ export class PeopleView {
           }
         }
       } else if (c.sitY !== undefined) sitPose(v.pose, c.time, v.seed, c.sitY);
+      else if (c.rest === 'lean') leanPose(v.pose, c.time * REST.idleNoise, v.seed);
+      else if (c.rest) floorSitPose(v.pose, c.time * REST.idleNoise, v.seed, c.rest);
       else if (c.work) { Object.assign(v.pose, REST_POSE); sampleLoop(CLIPS[c.work] ?? WORK_CLIPS.hammer, c.clipT ?? c.time, v.pose); }
       else if (c.running) runPose(v.pose, v.phase);
       else if (c.moving) walkPose(v.pose, v.phase, strideOf(v.look));
       else idlePose(v.pose, c.time);
+      if (c.push) applyPush(v.pose, c.push);
     }
     if (!style || v.look.ageGroup === 'child') { v.carry = undefined; this.fade(v, posing); return; }
 
@@ -547,7 +558,7 @@ export class PeopleView {
         male, jigeOwner: carrying && style === 'jige', style: carrying ? style : undefined,
         res: carrying && this.showAmt > 0 ? res : undefined,
         amt: m === 'unloadCycle' && !act ? 0 : m === 'loadCycle' && !act ? Math.max(1, this.showAmt) : this.showAmt,
-        act, work, workT: 1, fid, sitY: m === 'sit' ? 0.45 / scale + 0.08 - BODY.PELVIS_H : undefined, camDist: 10, moving: walking, running: m === 'run', time: this.t + i * 0.37,
+        act, work, workT: 1, fid, sitY: m === 'sit' ? 0.45 / scale + 0.08 - BODY.PELVIS_H : undefined, rest: m.startsWith('rest:') ? m.slice(5) as 'cross' | 'wall' | 'lean' : undefined, camDist: 10, moving: walking, running: m === 'run', time: this.t + i * 0.37,
         far: false, pileFront: false, recompute: true,
       }, dt, true, oh);
       if (!carrying && !work) v.carry = undefined;

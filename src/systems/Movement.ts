@@ -7,6 +7,7 @@ import { vehicle } from '../data/vehicles';
 import type { UnitStateData } from '../entities/Unit';
 import { speedMult, type Pathfinder, type Pt } from './Pathfinder';
 import type { RoadNetwork } from './RoadNetwork';
+import type { ColliderSystem } from './ColliderSystem';
 
 interface PathState { gx: number; gz: number; pts: Pt[]; i: number; ver: number; stale: boolean }
 
@@ -18,6 +19,11 @@ let mover: Mover | null = null;
  */
 export function walk(u: UnitStateData, tx: number, tz: number, dt: number): boolean {
   return mover ? mover.walk(u, tx, tz, dt) : straight(u, tx, tz, ECONOMY.walkSpeed * dt);
+}
+
+/** 목표가 충돌체 안이면 가장 가까운 빈 자리 (BuildCrew 곧장 걷기 다리도 쓴다) */
+export function freeTarget(u: UnitStateData, tx: number, tz: number): [number, number] {
+  return mover ? mover.freeTarget(u, tx, tz) : [tx, tz];
 }
 
 function straight(u: UnitStateData, tx: number, tz: number, step: number): boolean {
@@ -42,6 +48,34 @@ export class Mover implements System {
   private sweep = 0;
   /** 이 일꾼이 길을 쓸 수 있는가 (소속 건물이 길과 연결됐는가) */
   useRoads: (u: UnitStateData) => boolean = () => true;
+  /** 건물 충돌체 (있으면 곧장 걷기 전에 막힘을 보고, 충돌체 안 목표는 옆 빈 자리로) */
+  colliders: ColliderSystem | null = null;
+  private targets = new Map<number, { tx: number; tz: number; fx: number; fz: number; ver: number }>();
+
+  freeTarget(u: UnitStateData, tx: number, tz: number): [number, number] {
+    const col = this.colliders;
+    if (!col) return [tx, tz];
+    const t = this.targets.get(u.id);
+    if (t && t.tx === tx && t.tz === tz && t.ver === col.version) return [t.fx, t.fz];
+    const [fx, fz] = col.freePoint(tx, tz, undefined, u);
+    this.targets.set(u.id, { tx, tz, fx, fz, ver: col.version });
+    return [fx, fz];
+  }
+
+  /** 곧장 가도 충돌체 칸을 지나지 않는가 */
+  private lineClear(x0: number, z0: number, x1: number, z1: number): boolean {
+    const col = this.colliders;
+    if (!col) return true;
+    const L = Math.hypot(x1 - x0, z1 - z0);
+    const n = Math.ceil(L / 0.25);
+    const cs = this.pf.cellOf(x0, z0), ce = this.pf.cellOf(x1, z1);
+    for (let i = 1; i < n; i++) {
+      const c = this.pf.cellOf(x0 + ((x1 - x0) * i) / n, z0 + ((z1 - z0) * i) / n);
+      if (c < 0 || c === cs || c === ce) continue;
+      if (col.block[c] && !col.portal[c]) return false;
+    }
+    return true;
+  }
 
   constructor(private state: GameState, private roads: RoadNetwork, private pf: Pathfinder) {
     mover = this;
@@ -80,11 +114,12 @@ export class Mover implements System {
     return p ? p.pts.slice(p.i) : null;
   }
 
-  walk(u: UnitStateData, tx: number, tz: number, dt: number): boolean {
+  walk(u: UnitStateData, tx0: number, tz0: number, dt: number): boolean {
     let step = this.baseSpeed(u) * this.multAt(u) * dt;
+    const [tx, tz] = u.direct || u.vehicle ? [tx0, tz0] : this.freeTarget(u, tx0, tz0);
     const d = Math.hypot(tx - u.x, tz - u.z);
-    if (d < 1e-4) { this.paths.delete(u.id); return true; }
-    if (u.direct || d < MOVEMENT.path.direct) { this.paths.delete(u.id); return straight(u, tx, tz, step); }
+    if (d < 1e-4 || (d < 0.12 && (tx !== tx0 || tz !== tz0))) { this.paths.delete(u.id); return true; }
+    if (u.direct || (d < MOVEMENT.path.direct && this.lineClear(u.x, u.z, tx, tz))) { this.paths.delete(u.id); return straight(u, tx, tz, step); }
 
     let p = this.paths.get(u.id);
     const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > 0.6;
@@ -96,8 +131,8 @@ export class Mover implements System {
         p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false };
         this.paths.set(u.id, p);
       } else if (!p || moved) {
-        // 예산이 없으면 이번 틱은 곧장 (다음 틱에 경로를 찾는다)
-        return straight(u, tx, tz, step);
+        // 예산이 없으면 이번 틱은 곧장 — 막혔으면 제자리 (다음 틱에 경로를 찾는다)
+        return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) : false;
       }
     }
     // 경로 따라가기 (한 틱에 여러 꼭짓점을 넘을 수 있다)

@@ -5,6 +5,7 @@ import { emptyRoads, type RoadState } from '../entities/Road';
 import type { PlotState } from '../entities/Plot';
 import type { Household } from '../entities/Household';
 import { LABOR, type BuildLaborRule } from '../data/labor';
+import { DAY } from '../data/daynight';
 
 export interface GameRules {
   /** 건설 노동: 단계별 구분 / 성인 남자만 / 성인 남녀 모두 */
@@ -30,6 +31,8 @@ export class GameState {
   /** 가구 */
   households: Household[] = [];
   nextHouseholdId = 1;
+  /** 흐른 날 (정수부 = 날짜, 소수부 = 하루 시각 0~1, 0 = 자정) — data/daynight */
+  time = DAY.start;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
   rules: GameRules = { buildLabor: LABOR.build.defaultRule };
 
@@ -52,6 +55,9 @@ export class GameState {
     this.nodeById.clear();
     for (const n of this.nodes) this.nodeById.set(n.id, n);
   }
+
+  /** 하루 시각 0~1 */
+  get clock(): number { return this.time - Math.floor(this.time); }
 
   newUid(): number {
     return this.nextUid++;

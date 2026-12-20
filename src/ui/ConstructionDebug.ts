@@ -52,6 +52,13 @@ export class ConstructionDebug {
   onSpots: (on: boolean) => void = () => {};
   /** 일꾼 점프 검사 (한 프레임 5cm 넘게 높이가 바뀌면 콘솔 경고) */
   onJumpCheck: (on: boolean) => void = () => {};
+  /** 충돌체 겹쳐 보기 (막힘 빨강 / 디딤 노랑 / 문 초록 / 쉬는 자리 파랑) */
+  onColView: (on: boolean) => void = () => {};
+  /** 충돌 테스트 장면 (초가 3 + 관아, 일꾼 10씩) · 주민 장면 · 시각 넘기기 · 하루 배속 */
+  onColTest: () => void = () => {};
+  onResTest: () => void = () => {};
+  onTimeSkip: (to: 'night' | 'morning' | 'noon') => void = () => {};
+  onDaySpeed: (x: number) => void = () => {};
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   private radiusRow: HTMLElement;
   /** 판정 시간 표시 */
@@ -94,6 +101,10 @@ export class ConstructionDebug {
       <label class="dbg-slider"><span>현장 인원</span><input type="range" min="1" max="${LABOR.build.maxCrew}" value="${LABOR.build.defaultCrew}" data-crew><b data-crewv>-</b></label>
       <label class="dbg-row chk"><span>작업 지점 점 (선택 현장)</span><input type="checkbox" data-spots></label>
       <label class="dbg-row chk"><span>점프 검사 (콘솔 경고)</span><input type="checkbox" data-jump></label>
+      <label class="dbg-row chk"><span>충돌체 보기 (막힘·디딤·문·쉬는 자리)</span><input type="checkbox" data-colview></label>
+      <div class="dbg-grid"><button class="btn" data-act="coltest">충돌 테스트 장면</button><button class="btn" data-act="restest">주민 장면 (완공)</button></div>
+      <div class="dbg-row"><span>시각</span><span class="seg"><button class="btn" data-skip="morning">아침</button><button class="btn" data-skip="noon">한낮</button><button class="btn" data-skip="night">밤</button></span></div>
+      <div class="dbg-row"><span>하루 배속</span><span class="seg" data-g="day"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="40">×40</button></span></div>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
       <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>
@@ -145,6 +156,15 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="buildtest"]')!.addEventListener('click', () => this.onBuildTest(Number(crewIn.value)));
     this.el.querySelector<HTMLInputElement>('[data-spots]')!.addEventListener('change', (e) => this.onSpots((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-jump]')!.addEventListener('change', (e) => this.onJumpCheck((e.target as HTMLInputElement).checked));
+    this.el.querySelector<HTMLInputElement>('[data-colview]')!.addEventListener('change', (e) => this.onColView((e.target as HTMLInputElement).checked));
+    this.el.querySelector('[data-act="coltest"]')!.addEventListener('click', () => this.onColTest());
+    this.el.querySelector('[data-act="restest"]')!.addEventListener('click', () => this.onResTest());
+    this.el.querySelectorAll<HTMLButtonElement>('[data-skip]').forEach((b) => b.addEventListener('click', () => this.onTimeSkip(b.dataset.skip as 'night' | 'morning' | 'noon')));
+    this.el.querySelectorAll<HTMLButtonElement>('[data-g="day"] button').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.onDaySpeed(Number(b.dataset.v));
+        this.el.querySelectorAll('[data-g="day"] button').forEach((x) => x.classList.toggle('on', x === b));
+      }));
     this.el.querySelector<HTMLInputElement>('#dbg-supply')!.addEventListener('change', (e) => {
       crew.autoSupply = (e.target as HTMLInputElement).checked;
     });

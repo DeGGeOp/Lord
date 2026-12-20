@@ -27,6 +27,9 @@ export const BASE_COLORS: Record<MatKey, number> = {
   flag: 0x9c2f26,
   pole: 0x6a4e38,
   floor: 0xa98259,       // 마루널 (청판)
+  jangpan: 0xd8b25e,     // 장판 (콩기름 먹인 누런 종이)
+  ondol: 0x8d8478,       // 구들장
+  hearth: 0x2a221c,      // 아궁이 속 (그을음)
   floorFrame: 0x7a5a3d,  // 귀틀·동바리
   iron: 0x3c3a38,        // 도끼날, 정, 장석
   rawWood: 0x8a6f52,     // 껍질 붙은 통나무

@@ -1,5 +1,6 @@
 import { mulberry32 } from '../core/rng';
 import { OCCUPY_RULES } from '../data/occupancy';
+import { ENTRY, PARTITION, defaultBayUses, type RoomUse } from '../data/rooms';
 import {
   resolveMaru, resolveSpec, resolveVariant, variantsOf,
   type BayKind, type BuildingDef, type MaruSpec, type PropDef, type PropKind, type ResolvedSpec, type VariantDef,
@@ -78,6 +79,40 @@ export interface PlacedProp {
   rect: Rect;
 }
 
+/** 칸 용도별 방 (같은 용도 칸 묶음 — 정면 한 칸 = 한 방, ㄱ자 날개채도 칸마다) */
+export interface Room {
+  use: RoomUse;
+  /** 기둥 중심선 사각형 */
+  rect: Rect;
+  /** 이 방의 칸들 */
+  cells: Rect[];
+}
+
+/** 드나드는 곳 (바깥 문·트인 면·방문) */
+export interface Entry {
+  facade: string;
+  bay: number;
+  /** 문 가운데 (기둥 중심선 위) */
+  p: P2;
+  /** 문이 여는 쪽 (바깥 / 칸막이는 n 쪽 방) */
+  n: P2;
+  /** 열린 폭 (m) */
+  width: number;
+  /** 문 앞 바깥 점 (마루가 있으면 마루 위) */
+  out: P2;
+  /** 문 안 실내 점 */
+  inn: P2;
+  /** 거쳐 오르는 댓돌 (있으면) */
+  step?: P2;
+  /** 실내 쪽 방 번호 (rooms) */
+  room: number;
+  /** n 쪽 방 번호 (칸막이 문만) */
+  room2?: number;
+  /** 여닫이 문 (열고 닫는 연출) — 아니면 트인 면·들어열개·분합문 */
+  hinged: boolean;
+  interior: boolean;
+}
+
 export interface Layout {
   variant: VariantDef;
   /** 처마 깊이 등 마루에 맞춰 보정된 외형 값 */
@@ -115,6 +150,10 @@ export interface Layout {
   center: P2;
   /** 시드에 따른 작은 차이 */
   vary: { straw: number; rope: number; clay: number; tint: number };
+  /** 방 (칸 용도) */
+  rooms: Room[];
+  /** 드나드는 곳 */
+  entries: Entry[];
 }
 
 const EPS = 1e-6;
@@ -739,6 +778,9 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     if (p.def.kind !== 'paving' && rectsOverlap(p.rect, lane)) console.warn(`[layout] ${def.id}: 소품 ${p.def.kind}이(가) 출입구를 막습니다`);
   }
 
+  /* 11. 방·칸막이·드나드는 곳 */
+  const { rooms, entries } = planRooms(def, variant, cells, masses, facades, maru, plan.shape === 'L' ? sx : 1, pr);
+
   const vary = {
     straw: 0.88 + rand() * 0.27,
     rope: 0.82 + rand() * 0.33,
@@ -749,7 +791,154 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
   return {
     variant, spec, maruSpec, masses, outline, pillars, facades, cells, foundation, foundationRects,
     maru, doors: resolveDoors(facades), maruHeight, props, occupancy, core, eave, clearPoly: rectP(clearance[0].x0, clearance[0].z0, clearance[0].x1, clearance[0].z1), clearance, site, entrance, chimney, center, vary,
+    rooms, entries,
   };
+}
+
+/**
+ * 칸 용도 → 방, 방 사이 칸막이(벽면 interior로 더한다 — 생성기가 벽·방문을 그린다), 드나드는 곳.
+ * 칸막이 종류는 data/rooms PARTITION (두 용도 쌍). 바깥 문에서 닿지 않는 방은 이웃 칸막이에 문을 낸다.
+ */
+function planRooms(def: BuildingDef, variant: VariantDef, cells: (Rect & { open: boolean })[], masses: Mass[], facades: Facade[], maru: MaruZone[], sx: number, pr: number) {
+  const main = masses[0];
+  const nMain = main.lines.length - 1;
+  const wing = masses[1];
+  const nWing = wing ? wing.lines.length - 1 - (main.spanLines.length - 1) : 0;
+  // 칸 → 묶음 번호 (몸채 정면 칸 / 날개채 칸)
+  const groupOf = (c: Rect): number => {
+    const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+    if (wing && cz > main.rect.z1 - 1e-4) {
+      const ls = wing.lines.slice(main.spanLines.length - 1);
+      for (let k = 0; k + 1 < ls.length; k++) if (cz > ls[k] && cz < ls[k + 1]) return nMain + k;
+    }
+    for (let k = 0; k < nMain; k++) if (cx > main.lines[k] && cx < main.lines[k + 1]) return k;
+    return 0;
+  };
+  let uses: RoomUse[] = variant.bayUses && variant.bayUses.length >= nMain + nWing
+    ? [...variant.bayUses] : defaultBayUses(def, variant, nMain, nWing);
+  if (sx < 0) uses = [...uses.slice(0, nMain).reverse(), ...uses.slice(nMain)];
+  const rooms: Room[] = [];
+  for (let g = 0; g < nMain + nWing; g++) {
+    const cs = cells.filter((c) => groupOf(c) === g);
+    if (!cs.length) continue;
+    let use = uses[g] ?? 'room';
+    // 트인 칸·대청 칸은 대청·마루
+    const inHall = cs.some((c) => c.open || maru.some((z) => z.kind === 'daecheong' && (c.x0 + c.x1) / 2 > z.rect.x0 && (c.x0 + c.x1) / 2 < z.rect.x1 && (c.z0 + c.z1) / 2 > z.rect.z0 && (c.z0 + c.z1) / 2 < z.rect.z1));
+    if (inHall) use = 'hall';
+    const r = bbox(cs);
+    rooms[g] = { use, rect: { x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 }, cells: cs };
+  }
+  const roomAt = (x: number, z: number) => rooms.findIndex((r) => r && x > r.rect.x0 - 1e-4 && x < r.rect.x1 + 1e-4 && z > r.rect.z0 - 1e-4 && z < r.rect.z1 + 1e-4);
+
+  // 칸막이: 묶음이 다른 이웃 칸 사이 변
+  type Seg = { g1: number; g2: number; a: P2; b: P2; n: P2 };
+  const segs: Seg[] = [];
+  for (const c1 of cells) for (const c2 of cells) {
+    const g1 = groupOf(c1), g2 = groupOf(c2);
+    if (g1 >= g2 || !rooms[g1] || !rooms[g2]) continue;
+    if (near(c1.x1, c2.x0) || near(c2.x1, c1.x0)) {
+      const x = near(c1.x1, c2.x0) ? c1.x1 : c1.x0;
+      const z0 = Math.max(c1.z0, c2.z0), z1 = Math.min(c1.z1, c2.z1);
+      if (z1 - z0 > 0.1) segs.push({ g1, g2, a: [x, z1], b: [x, z0], n: [(c2.x0 + c2.x1) / 2 > x ? 1 : -1, 0] });
+    } else if (near(c1.z1, c2.z0) || near(c2.z1, c1.z0)) {
+      const z = near(c1.z1, c2.z0) ? c1.z1 : c1.z0;
+      const x0 = Math.max(c1.x0, c2.x0), x1 = Math.min(c1.x1, c2.x1);
+      if (x1 - x0 > 0.1) segs.push({ g1, g2, a: [x0, z], b: [x1, z], n: [0, (c2.z0 + c2.z1) / 2 > z ? 1 : -1] });
+    }
+  }
+  const onLine = (f: Facade, a: P2, b: P2) => {
+    const vert = near(a[0], b[0]);
+    if (vert ? !(near(f.a[0], f.b[0]) && near(f.a[0], a[0])) : !(near(f.a[1], f.b[1]) && near(f.a[1], a[1]))) return false;
+    const [p0, p1] = vert ? [Math.min(a[1], b[1]), Math.max(a[1], b[1])] : [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+    const [q0, q1] = vert ? [Math.min(f.a[1], f.b[1]), Math.max(f.a[1], f.b[1])] : [Math.min(f.a[0], f.b[0]), Math.max(f.a[0], f.b[0])];
+    return Math.min(p1, q1) - Math.max(p0, q0) > 0.05;
+  };
+  // 같은 두 방 사이 같은 선의 변을 하나로
+  const parts: { g1: number; g2: number; a: P2; b: P2; n: P2; cuts: number[] }[] = [];
+  for (const sg of segs) {
+    if (facades.some((f) => f.interior && onLine(f, sg.a, sg.b))) continue;
+    const vert = near(sg.a[0], sg.b[0]);
+    const same = parts.find((p) => p.g1 === sg.g1 && p.g2 === sg.g2 && (vert ? near(p.a[0], sg.a[0]) && near(p.a[0], p.b[0]) : near(p.a[1], sg.a[1]) && near(p.a[1], p.b[1])));
+    if (same) {
+      if (vert) { same.a = [same.a[0], Math.max(same.a[1], sg.a[1])]; same.b = [same.b[0], Math.min(same.b[1], sg.b[1])]; }
+      else { same.a = [Math.min(same.a[0], sg.a[0]), same.a[1]]; same.b = [Math.max(same.b[0], sg.b[0]), same.b[1]]; }
+      same.cuts.push(vert ? sg.b[1] : sg.b[0], vert ? sg.a[1] : sg.a[0]);
+    } else parts.push({ ...sg, cuts: vert ? [sg.a[1], sg.b[1]] : [sg.a[0], sg.b[0]] });
+  }
+  const pFacades: Facade[] = [];
+  for (const p of parts) {
+    const u1 = rooms[p.g1].use, u2 = rooms[p.g2].use;
+    const kind = PARTITION[[u1, u2].sort().join('|')] ?? 'wall';
+    if (kind === 'none') continue;
+    // 칸막이는 한 칸 (안쪽에는 기둥이 없다) — 방문은 가운데
+    const cuts = [0, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1])];
+    const kinds: BayKind[] = [kind];
+    // 부엌·대청 쪽을 n으로 (아궁이·문짝이 그쪽)
+    const toward2 = u2 === 'kitchen' || u2 === 'hall' || !(u1 === 'kitchen' || u1 === 'hall');
+    const n: P2 = toward2 ? p.n : [-p.n[0], -p.n[1]];
+    const f: Facade = { name: `part${p.g1}_${p.g2}`, a: p.a, b: p.b, n, cuts, kinds, interior: true };
+    pFacades.push(f);
+  }
+  // 바깥에서 닿지 않는 방은 이웃 칸막이 첫 칸에 문
+  const passable = (k: BayKind) => k !== 'wall' && k !== 'window';
+  const linkOf = (f: Facade): [number, number] | null => {
+    const m = f.cuts[1] / 2, t = dir(f.a, f.b);
+    const p: P2 = [f.a[0] + t[0] * m, f.a[1] + t[1] * m];
+    const r1 = roomAt(p[0] - f.n[0] * 0.3, p[1] - f.n[1] * 0.3), r2 = roomAt(p[0] + f.n[0] * 0.3, p[1] + f.n[1] * 0.3);
+    return r1 >= 0 && r2 >= 0 ? [r1, r2] : null;
+  };
+  for (let guard = 0; guard < 8; guard++) {
+    const reach = new Set<number>();
+    for (const f of facades) if (!f.interior) f.kinds.forEach((k, i) => {
+      if (!passable(k)) return;
+      const m = (f.cuts[i] + f.cuts[i + 1]) / 2, t = dir(f.a, f.b);
+      const r = roomAt(f.a[0] + t[0] * m - f.n[0] * 0.3, f.a[1] + t[1] * m - f.n[1] * 0.3);
+      if (r >= 0) reach.add(r);
+    });
+    const inner = [...facades.filter((f) => f.interior), ...pFacades];
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const f of inner) {
+        if (!f.kinds.some(passable)) continue;
+        const l = linkOf(f);
+        if (!l) continue;
+        if (reach.has(l[0]) !== reach.has(l[1])) { reach.add(l[0]); reach.add(l[1]); grew = true; }
+      }
+    }
+    const lost = rooms.findIndex((r, i) => r && !reach.has(i));
+    if (lost < 0 || !reach.size) break;
+    const f = pFacades.find((q) => { const l = linkOf(q); return l && (l[0] === lost || l[1] === lost) && (reach.has(l[0]) || reach.has(l[1])); });
+    if (!f) break;
+    f.kinds[0] = 'door';
+  }
+  facades.push(...pFacades);
+
+  // 드나드는 곳: 바깥 면의 문·트인 칸 + 칸막이 문
+  const entries: Entry[] = [];
+  const zoneAt = (q: P2) => maru.find((z) => z.kind !== 'daecheong' && q[0] > z.rect.x0 - 0.02 && q[0] < z.rect.x1 + 0.02 && q[1] > z.rect.z0 - 0.02 && q[1] < z.rect.z1 + 0.02);
+  for (const f of facades) {
+    const t = dir(f.a, f.b);
+    f.kinds.forEach((k, i) => {
+      if (!passable(k)) return;
+      const m = (f.cuts[i] + f.cuts[i + 1]) / 2;
+      const p: P2 = [f.a[0] + t[0] * m, f.a[1] + t[1] * m];
+      const bw = f.cuts[i + 1] - f.cuts[i];
+      const width = k === 'door' ? Math.min(0.95, bw - 0.4) : bw - pr * 2;
+      const at = (d: number): P2 => [p[0] + f.n[0] * d, p[1] + f.n[1] * d];
+      const room = roomAt(...at(-0.3));
+      if (room < 0) return;
+      if (f.interior) {
+        const room2 = roomAt(...at(0.3));
+        entries.push({ facade: f.name, bay: i, p, n: f.n, width, out: at(ENTRY.inDist * 0.7), inn: at(-ENTRY.inDist * 0.7), room, room2: room2 >= 0 ? room2 : undefined, hinged: k === 'door', interior: true });
+        return;
+      }
+      const z = zoneAt(at(0.4));
+      const outD = z ? Math.min(ENTRY.outDist, (z.n && Math.abs(z.n[0]) > 0.5 ? z.rect.x1 - z.rect.x0 : z.rect.z1 - z.rect.z0) * 0.5 + pr + 0.06) : ENTRY.outDist + 0.4;
+      entries.push({ facade: f.name, bay: i, p, n: f.n, width, out: at(outD), inn: at(-ENTRY.inDist), step: z?.step, room, hinged: k === 'door', interior: false });
+    });
+  }
+  return { rooms, entries };
 }
 
 function defaultKind(name: string, k: number, bays: number): BayKind {
@@ -813,6 +1002,7 @@ export function validateDoorMaru(defs: BuildingDef[], seeds = [1, 2, 3, 4, 5, 6,
         const L = getLayout(def, v.id, seed);
         if (L.maruSpec.type === 'none') continue;
         for (const d of L.doors) {
+          if (d.interior) continue;
           if (!doorCovered(d, L.maru)) issues.push(`${def.id}/${v.id} (seed ${seed}): ${d.facade} ${d.bay}번 칸 문 앞에 마루 없음`);
         }
       }

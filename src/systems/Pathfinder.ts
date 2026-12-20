@@ -1,4 +1,5 @@
 import { MOVEMENT } from '../data/movement';
+import { COLLIDE } from '../data/colliders';
 import { ROAD_RULES, roadGrade, type Surface, type TravelMode } from '../data/roads';
 import type { Terrain } from '../world/Terrain';
 import type { Occupancy } from './Occupancy';
@@ -100,8 +101,14 @@ export class Pathfinder {
     this.sync();
     if (this.terrainBlock[c]) return 1;
     const o = this.occ.ownerOf(c);
-    return o > 0 ? 2 : o < 0 ? 3 : 0;
+    if (o < 0) return 3;
+    const col = this.colliders;
+    if (col && !col.portal[c] && col.block[c]) return 2;
+    return col ? 0 : o > 0 ? 2 : 0;
   }
+
+  /** 건물 충돌체 래스터 (있으면 건물 칸은 충돌체만 막는다 — 문·마루·방으로 드나든다) */
+  colliders: { block: Uint16Array; portal: Uint16Array } | null = null;
 
   center(c: number): Pt {
     const i = c % this.n, j = (c / this.n) | 0;
@@ -124,11 +131,16 @@ export class Pathfinder {
     const c = e?.c ?? new Float32Array(N);
     const ground = speedMult(mode, 'ground');
     const paint = (k: number) => {
-      if (this.terrainBlock[k] || this.occ.ownerOf(k)) { c[k] = Infinity; return; }
+      const o = this.occ.ownerOf(k);
+      const col = this.colliders;
+      if (this.terrainBlock[k] || o < 0 || (o > 0 && !col)) { c[k] = Infinity; return; }
+      if (col && col.block[k] && !col.portal[k]) { c[k] = Infinity; return; }
       let m = useRoads ? speedMult(mode, this.roads.surfaceOfCell(k)) : ground;
       // 수레가 못 다니는 소로 칸: 맨땅처럼 (길을 가로지를 수는 있다)
       if (m <= 0) m = ground;
       c[k] = m > 0 ? this.slopeCost[k] / m : Infinity;
+      // 건물 안(몸채) 칸: 지나갈 일이 없으면 둘러 간다 (수레는 못 들어간다)
+      if (o > 0) c[k] = mode === 'cart' ? Infinity : c[k] * COLLIDE.interiorCost;
     };
     if (e && e.ver >= this.fullVer) {
       // 바뀐 범위만
@@ -190,7 +202,7 @@ export class Pathfinder {
     const owner = this.occ.ownerOf(c);
     const n = this.n;
     // 건물 안: 출입구 앞(출입로 가운데)으로 나간다 — 집 뒤 담장 사이 같은 막힌 틈으로 나오지 않게
-    const fp = owner > 0 ? this.occ.footprintOf(owner) : undefined;
+    const fp = owner > 0 && !this.colliders ? this.occ.footprintOf(owner) : undefined;
     if (fp && fp.clear.length) {
       let x = 0, z = 0;
       for (const q of fp.clear) { x += q[0]; z += q[1]; }

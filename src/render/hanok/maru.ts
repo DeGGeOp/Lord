@@ -20,7 +20,10 @@ export function generateMaru(ctx: GenCtx, zones: MaruZone[], yBase: number, h: n
   const fw = 0.13, fh = 0.13, bt = 0.05;
   let oPost = 1000, oFrame = 30000, oBoard = 32000, oStep = 39000;
 
+  let zi = -1;
   for (const zone of zones) {
+    zi++;
+    let tagged = false;
     const r = zone.rect;
     const ax = zone.along === 'x';
     const L = ax ? r.x1 - r.x0 : r.z1 - r.z0;
@@ -54,8 +57,11 @@ export function generateMaru(ctx: GenCtx, zones: MaruZone[], yBase: number, h: n
     // 장귀틀 (긴 방향)
     const yF = yTop - fh / 2;
     for (const v of longV) {
+      // 첫 장귀틀이 놓이면 마루 충돌체(윗면·가장자리)가 켜진다
+      const collide = tagged ? undefined : `maru:${zi}`;
+      tagged = true;
       add({
-        stage: 'walls', order: oFrame++, geom: 'box', mat: 'floorFrame',
+        stage: 'walls', order: oFrame++, geom: 'box', mat: 'floorFrame', collide,
         matrix: seg(P(0, yF, cv(v)), P(L, yF, cv(v)), fw, fh),
         appear: 'drop', dropH: 0.5,
       });
@@ -97,7 +103,7 @@ export function generateMaru(ctx: GenCtx, zones: MaruZone[], yBase: number, h: n
       const [sx, sz] = zone.step;
       const yaw = ax ? 0 : Math.PI / 2;
       add({
-        stage: 'walls', order: oStep++, geom: 'box', mat: 'fieldstone',
+        stage: 'walls', order: oStep++, geom: 'box', mat: 'fieldstone', collide: `step:${zi}`,
         matrix: boxAt(sx, yBase + 0.11, sz, 0.95 + jitter(0.08), 0.22, 0.46, yaw + jitter(0.06)),
         tint: 0.92 + jitter(0.06), appear: 'drop', dropH: 0.5,
       });

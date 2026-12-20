@@ -4,6 +4,9 @@ import type { BayKind, BuildingDef, MatKey } from '../../data/buildings/types';
 import type { StageId } from '../../data/stages';
 import { getLayout, isConvex, offsetPolygon, type Facade, type P2 } from '../../entities/BuildingLayout';
 import { siteGeom } from '../../entities/SiteGeom';
+import { budumakOf } from '../../entities/BuildingColliders';
+import { COLLIDE } from '../../data/colliders';
+import { FLOORS } from '../../data/rooms';
 import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
 import { generateMaru } from './maru';
 import { generateProps } from './props';
@@ -46,7 +49,18 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     geoms.set(key, g.index ? g.toNonIndexed() : g);
     return key;
   };
-  const add = (p: PartInput) => parts.push({ ...p, matrix: p.matrix ?? new THREE.Matrix4() });
+  /** 지금 그리는 여닫이 문짝 (addOpening이 켠다) */
+  let doorTag: PartSpec['door'] | undefined;
+  const add = (p: PartInput) => parts.push({ ...p, matrix: p.matrix ?? new THREE.Matrix4(), ...(doorTag && !p.door ? { door: doorTag } : {}) });
+  /** 이 단계에서 마지막에 나타나는 부재에 충돌체 id (기단 윗면 등) */
+  const tagLast = (stage: StageId, id: string, from = 0) => {
+    let best: PartSpec | undefined;
+    for (let i = from; i < parts.length; i++) {
+      const q = parts[i];
+      if (q.stage === stage && !q.timed && (!best || q.order >= best.order)) best = q;
+    }
+    if (best) best.collide = id;
+  };
   const ctx: GenCtx = { add, custom, rand, jitter };
 
   const straw = s.roof === 'choga';
@@ -231,10 +245,12 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     }
   }
 
+  tagLast('foundation', 'fnd');
+
   // ─────────────────────── 3·4. 주춧돌과 기둥 ───────────────────────
   L.pillars.forEach(([px, pz], i) => {
     add({
-      stage: 'plinth', order: i, geom: 'plinth', mat: 'fieldstone',
+      stage: 'plinth', order: i, geom: 'plinth', mat: 'fieldstone', collide: `pli:${i}`,
       matrix: boxAt(px, fH + plinthH / 2, pz, pr * 4 + jitter(0.04), plinthH, pr * 4 + jitter(0.04), rand() * 3),
       tint: 0.9 + jitter(0.08), appear: 'drop', dropH: 0.9,
     });
@@ -244,7 +260,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     out.normalize();
     const axis = new THREE.Vector3().crossVectors(UP, out).normalize();
     add({
-      stage: 'pillars', order: i, geom: 'cyl8', mat: 'wood',
+      stage: 'pillars', order: i, geom: 'cyl8', mat: 'wood', collide: `pil:${i}`,
       matrix: seg(V(px, yBase, pz), V(px, Yt, pz), pr * 2, pr * 2),
       tint: 0.94 + jitter(0.06), appear: 'tilt',
       pivot: V(px, yBase, pz), axis, angle: 1.25,
@@ -466,7 +482,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         const a0 = f.cuts[i] + pr * 0.9, a1 = f.cuts[i + 1] - pr * 0.9;
         // 하방(문지방)
         add({
-          stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark',
+          stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark', collide: `w:${f.name}:${i}`,
           matrix: boxBasis(at(sd, (a0 + a1) / 2, ySill + sillH / 2), sd.t, sd.n, a1 - a0, sillH, 0.17),
           appear: 'drop', dropH: 0.6,
         });
@@ -580,6 +596,13 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       frame(p0, p1, q1 - fw, q1);
       if (kind !== 'door' && kind !== 'tallDoor') frame(p0, p1, q0, q0 + fw);
       const i0 = p0 + fw, i1 = p1 - fw, j0 = q0 + (kind === 'window' ? fw : 0), j1 = q1 - fw;
+      // 여닫이 문: 문짝(창호지·살)은 경첩(i0 쪽)을 축으로 바깥(n)으로 열린다
+      if (kind === 'door') {
+        const id = L.entries.findIndex((en) => en.facade === sd.f.name && Math.hypot(en.p[0] - at(sd, (p0 + p1) / 2, 0).x, en.p[1] - at(sd, (p0 + p1) / 2, 0).z) < 0.8);
+        const h = at(sd, i0, 0);
+        const cross = sd.t.x * sd.n.z - sd.t.z * sd.n.x;
+        if (id >= 0) doorTag = { id, hx: h.x, hz: h.z, sign: -Math.sign(cross || 1) };
+      }
       let pj0 = j0;
       if (kind === 'tallDoor') {
         pj0 = j0 + 0.45;
@@ -595,6 +618,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         appear: 'fade',
       });
       latticeLeaves(sd, i0, i1, pj0, j1, kind === 'tallDoor' ? Math.max(2, Math.round((i1 - i0) / 0.6)) : 1, frame);
+      doorTag = undefined;
     }
 
     /** 띠살: 세로살 촘촘히 + 가로살 세 무리 */
@@ -676,6 +700,88 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         });
       }
     }
+  }
+
+  // ─────────────── 실내 바닥 (벽 단계: 흙벽 다음, 창호 전) ───────────────
+  // 방: 구들장 → 흙 → 장판 / 부엌: 낮은 흙바닥 + 부뚜막·아궁이 / 헛간: 다진 흙. 대청·트인 칸은 마루
+  {
+    const e = COLLIDE.wallHalf + 0.02;
+    const R = FLOORS.room;
+    let oStone = 25000, oEarth = 26000, oPaper = 27000, oKitchen = 28000;
+    L.rooms.forEach((rm, g) => {
+      if (!rm || rm.use === 'hall') return;
+      const r = rm.rect;
+      const x0 = r.x0 + e, x1 = r.x1 - e, z0 = r.z0 + e, z1 = r.z1 - e;
+      const W = x1 - x0, D = z1 - z0;
+      if (W < 0.3 || D < 0.3) return;
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      if (rm.use === 'room') {
+        // 구들장: 넓적한 돌을 깔고
+        const nx = Math.max(1, Math.round(W / FLOORS.slab)), nz = Math.max(1, Math.round(D / FLOORS.slab));
+        for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+          const sw = W / nx, sdp = D / nz;
+          add({
+            stage: 'walls', order: oStone++, geom: 'box', mat: 'ondol',
+            matrix: boxAt(x0 + sw * (i + 0.5) + jitter(0.02), fH + R.stone / 2, z0 + sdp * (j + 0.5) + jitter(0.02), sw - 0.04, R.stone, sdp - 0.04, jitter(0.06)),
+            tint: 0.85 + jitter(0.12), appear: 'drop', dropH: 0.35,
+          });
+        }
+        // 흙: 두 번에 나눠 바른다
+        const hE = R.rise - R.stone - R.paper;
+        for (let k = 0; k < 2; k++) {
+          add({
+            stage: 'walls', order: oEarth++, geom: 'box', mat: 'clay',
+            matrix: boxAt(cx, fH + R.stone + (hE * (k + 0.5)) / 2, cz, W, hE * (k + 1) / 2, D),
+            tint: 0.88 + k * 0.05, appear: 'rise', dropH: 0.1,
+          });
+        }
+        // 장판: 한 장씩
+        const nS = Math.max(1, Math.round(W / 0.9));
+        for (let k = 0; k < nS; k++) {
+          const sw = W / nS;
+          add({
+            stage: 'walls', order: oPaper++, geom: 'box', mat: 'jangpan', collide: k === nS - 1 ? `flr:${g}` : undefined,
+            matrix: boxAt(x0 + sw * (k + 0.5), fH + R.rise - R.paper / 2, cz, sw - 0.008, R.paper, D - 0.01),
+            tint: 0.94 + jitter(0.05), appear: 'fade',
+          });
+        }
+        return;
+      }
+      // 부엌·헛간: 흙바닥
+      const rise = rm.use === 'kitchen' ? FLOORS.kitchen.rise : FLOORS.barn.rise;
+      add({
+        stage: 'walls', order: oKitchen++, geom: 'box', mat: 'earth', collide: `flr:${g}`,
+        matrix: boxAt(cx, fH + rise / 2 + 0.002, cz, W, rise, D),
+        tint: rm.use === 'kitchen' ? 0.72 : 0.86, appear: 'fade',
+      });
+      if (rm.use !== 'kitchen') return;
+      const b = budumakOf(L, g);
+      if (!b) return;
+      const B = FLOORS.kitchen.budumak, A = FLOORS.kitchen.agungi;
+      const t = V(b.t[0], 0, b.t[1]), n = V(b.n[0], 0, b.n[1]);
+      const c = V(b.c[0], fH + rise, b.c[1]);
+      const yaw = Math.atan2(-t.z, t.x);
+      // 부뚜막 (흙으로 쌓은 단) + 솥
+      add({
+        stage: 'walls', order: oKitchen++, geom: 'box', mat: 'clay', collide: `agu:${g}`,
+        matrix: boxAt(c.x, c.y + B.h / 2, c.z, B.w, B.h, B.d, yaw), tint: 0.82, appear: 'rise', dropH: 0.3,
+      });
+      add({
+        stage: 'walls', order: oKitchen++, geom: 'cyl8', mat: 'iron',
+        matrix: seg(c.clone().setY(c.y + B.h - 0.05), c.clone().setY(c.y + B.h + 0.16), 0.5, 0.5), tint: 0.55, appear: 'drop', dropH: 0.3,
+      });
+      // 아궁이: 부뚜막 앞면 아래, 돌 테두리와 그을린 구멍 (방 쪽 벽 밑으로 불길이 든다)
+      const f = c.clone().addScaledVector(n, B.d / 2 + 0.01);
+      add({
+        stage: 'walls', order: oKitchen++, geom: 'box', mat: 'fieldstone',
+        matrix: boxAt(f.x, c.y + A.h / 2, f.z, A.w, A.h, 0.08, yaw), tint: 0.8, appear: 'fade',
+      });
+      const hole = f.clone().addScaledVector(n, 0.02);
+      add({
+        stage: 'walls', order: oKitchen++, geom: 'box', mat: 'hearth',
+        matrix: boxAt(hole.x, c.y + A.h * 0.38, hole.z, A.w * 0.55, A.h * 0.6, 0.06, yaw), appear: 'fade',
+      });
+    });
   }
 
   // 마루: 동바리(기둥 다음) → 귀틀(흙벽 다음) → 마루널(창호 전) → 댓돌
@@ -890,7 +996,11 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       stage: 'pillars', order: o++, geom: 'cyl6', mat: 'bamboo', matrix: m,
       tint: 0.9 + jitter(0.1), appear: 'rise', dropH: 0.6, timed: true, removeAt: 'complete',
     });
-    poles.forEach((row) => row.slice(0, -1).forEach((p) => scaff(seg(V(p.x + jitter(0.03), 0, p.z), V(p.x, top + jitter(0.1), p.z), 0.09, 0.09))));
+    let pk = 0;
+    poles.forEach((row) => row.slice(0, -1).forEach((p) => {
+      scaff(seg(V(p.x + jitter(0.03), 0, p.z), V(p.x, top + jitter(0.1), p.z), 0.09, 0.09));
+      parts[parts.length - 1].collide = `scf:${pk++}`;
+    }));
     for (let y = 1.4; y < top - 0.2; y += 1.4) {
       poles.forEach((row) => {
         for (let k = 0; k < row.length - 1; k++) scaff(seg(row[k].clone().setY(y), row[k + 1].clone().setY(y), 0.06, 0.06));

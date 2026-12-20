@@ -55,6 +55,8 @@ export class LaborSystem implements System {
   enabled: (job: Job) => boolean = () => true;
   /** 마지막 확인에서 자격이 맞지 않아 푼 사람 수 (디버그) */
   lastReleased = 0;
+  /** 쉬는 때인가 (밤 — data/daynight workersRest): 가구 일꾼을 모두 풀고 채우지 않는다. 아침에 다시 채운다 */
+  rest: () => boolean = () => false;
 
   constructor(private state: GameState, private faction: FactionController, private construction: ConstructionSystem) {}
 
@@ -283,6 +285,12 @@ export class LaborSystem implements System {
 
   /** 자격·인원 맞추기 → 모자란 자리 채우기 */
   reconcile(): { released: number; filled: number } {
+    if (this.rest()) {
+      // 밤: 일꾼은 일을 놓고 집으로 (원하는 인원은 그대로 — 아침에 다시 채운다)
+      let n = 0;
+      for (const u of this.state.units) if (isWorker(u) && !u.debug && u.household != null) { this.release(u); n++; }
+      return { released: n, filled: 0 };
+    }
     const jobs = this.jobs();
     const byKey = new Map(jobs.map((j) => [j.key, j]));
     const drop = new Set<number>();

@@ -75,7 +75,8 @@ export type MatKey =
   | 'wood' | 'woodDark' | 'beam' | 'bamboo' | 'lath' | 'clay' | 'plaster'
   | 'paper' | 'lattice' | 'deck' | 'soil' | 'thatch' | 'tile' | 'tileDark'
   | 'ridgePlaster' | 'flag' | 'pole'
-  | 'floor' | 'floorFrame' | 'iron' | 'rawWood' | 'split' | 'rock' | 'signboard';
+  | 'floor' | 'floorFrame' | 'iron' | 'rawWood' | 'split' | 'rock' | 'signboard'
+  | 'jangpan' | 'ondol' | 'hearth';
 
 /**
  * 마루.
@@ -124,6 +125,8 @@ export interface VariantDef {
   props?: PropDef[];
   /** 거주 건물: 이 변형의 수용 인원 (없으면 role.capacity) */
   capacity?: number;
+  /** 칸 용도 (정면 칸 왼쪽부터, ㄱ자는 몸채 칸 뒤에 날개채 칸 — 없으면 data/rooms 기본 용도표) */
+  bayUses?: import('../rooms').RoomUse[];
 }
 
 /** 소품. 위치는 from으로 정한 기단 가장자리 기준 (z+ = 정면, x+ = 오른쪽) */

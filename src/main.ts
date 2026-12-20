@@ -1,5 +1,4 @@
 import { TOOL_RULE } from './data/fidget';
-import { standLocalY } from './entities/SiteGeom';
 import './ui/hanji.css';
 
 import { Game } from './core/Game';
@@ -16,6 +15,7 @@ import { buildTerrainMesh, buildWater, updateTerrainMesh } from './render/Terrai
 import * as THREE from 'three';
 import { RoadNetwork } from './systems/RoadNetwork';
 import { Pathfinder } from './systems/Pathfinder';
+import { ColliderSystem } from './systems/ColliderSystem';
 import { Mover } from './systems/Movement';
 import { RoadLink } from './systems/RoadLink';
 import { CartSystem } from './systems/CartSystem';
@@ -42,6 +42,10 @@ import { BuildingRenderer } from './render/BuildingRenderer';
 import { ConstructionSystem } from './systems/ConstructionSystem';
 import { DebugCrewSystem } from './systems/DebugCrewSystem';
 import { LABOR } from './data/labor';
+import { DAY, clockText, isNight } from './data/daynight';
+import { COLLIDE } from './data/colliders';
+import { DoorAnimator } from './render/DoorAnimator';
+import { ColliderDebugView } from './render/ColliderDebugView';
 import type { UnitStateData } from './entities/Unit';
 import { LaborSystem } from './systems/Labor';
 import { BuildCrewSystem } from './systems/BuildCrewSystem';
@@ -106,6 +110,11 @@ const roadNet = new RoadNetwork(state, terrain, occupancy, game.bus);
 const pathfinder = new Pathfinder(terrain, occupancy, roadNet);
 const mover = new Mover(state, roadNet, pathfinder);
 occupancy.onDirty = (b) => pathfinder.invalidateRect(b);
+// 건물 충돌체: 부재가 나타나면 켜진다 → 길찾기 래스터(막힘·문 통로), 이동 끝 밀어내기, 바닥 높이
+const colliders = new ColliderSystem(state, occupancy);
+colliders.onDirty = (b) => pathfinder.invalidateRect(b);
+pathfinder.colliders = colliders;
+mover.colliders = colliders;
 const link = new RoadLink(state, roadNet, occupancy);
 const carts = new CartSystem(state, stock);
 const speedTest = new SpeedTest(state, terrain, roadNet);
@@ -123,6 +132,7 @@ roadNet.refund = (m) => {
     for (const b of stock.stores()) { if (left <= 0) break; left -= stock.deposit(b, k as ResourceId, left); }
   }
 };
+game.addSystem(colliders.sync);
 game.addSystem(mover);
 game.addSystem(construction);
 game.addSystem(crew);
@@ -171,16 +181,16 @@ people.malletStage = (u) => {
   const kind = b && b.status !== 'complete' ? labor.stageKind(b) : null;
   return !!kind && Object.values(TOOL_RULE[kind] ?? {}).includes('mallet');
 };
-// 망치질하러 기단 위에 올라선 현장 일꾼의 발 높이
-people.standY = (u, x, z, ground) => {
-  const b = u.role === 'build' ? state.building(u.home) : undefined;
-  if (!b || b.status === 'complete') return ground;
-  const st = construction.stage(b);
-  if (!st) return ground;
-  const L = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
-  const c = Math.cos(b.rot), sn = Math.sin(b.rot), dx = x - b.x, dz = z - b.z;
-  return standLocalY(L, st.id, dx * c - dz * sn, dx * sn + dz * c, ground - b.baseY) + b.baseY;
+// 발 높이: 올라선 단(기단·마루·댓돌·방바닥·계단) — 충돌체 바닥 (부재가 나타나야 오른다)
+people.standY = (_u, x, z, ground) => colliders.floorAt(x, z, ground);
+// 문짝 여닫기 · 지붕 감추기 (그리기만)
+const doors = new DoorAnimator(state, colliders, buildings);
+people.pushOf = doors.pushOf;
+colliders.idsOf = (b) => {
+  const v = buildings.visual(b.uid);
+  return v ? { ver: v.colVer, ids: () => v.colliderIds() } : null;
 };
+colliders.focus = () => [cam.target.x, cam.target.z];
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
@@ -226,6 +236,37 @@ function syncWalls(id: number) {
 }
 const homes = new HouseholdSystem(state, plots, walls, faction, game.bus);
 game.addSystem(homes);
+// 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
+game.addSystem(colliders.post);
+// 하루: 밤에는 집으로 (가구 일꾼은 일을 놓는다), 담장 안쪽은 기대는 자리
+villagers.colliders = colliders;
+labor.rest = () => DAY.workersRest && isNight(state.clock);
+villagers.fenceRests = (u) => {
+  const h = u.household != null ? state.households.find((q) => q.id === u.household) : undefined;
+  const p = h ? plots.plot(h.plot) : undefined;
+  if (!p || p.wall.type === 'none') return [];
+  const w = walls.path(p);
+  const out: import('./systems/ColliderSystem').WRest[] = [];
+  const off = COLLIDE.bodyR + wallDef(p.wall.type).thickness / 2 + 0.06;
+  // 둘레의 안쪽: 다각형 무게중심 쪽
+  let cx = 0, cz = 0; for (const q of p.poly) { cx += q[0]; cz += q[1]; } cx /= p.poly.length; cz /= p.poly.length;
+  for (const g of p.wall.segs) {
+    if (g.gate || g.stage < wallDef(p.wall.type).stages.length) continue;
+    const line = subPerimeter(w.pts, w.acc, g.s0, g.s1);
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [ax, az] = line[i], [bx, bz] = line[i + 1];
+      const L = Math.hypot(bx - ax, bz - az); if (L < 1.6) continue;
+      let nx = -(bz - az) / L, nz = (bx - ax) / L;
+      const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      if ((cx - mx) * nx + (cz - mz) * nz < 0) { nx = -nx; nz = -nz; }
+      for (let t = 1.5; t < L - 0.7; t += 3) {
+        const px = ax + ((bx - ax) * t) / L + nx * off, pz = az + ((bz - az) * t) / L + nz * off;
+        out.push({ kind: 'lean', id: '', uid: -p.id, key: `f${p.id}:${g.s0.toFixed(1)}:${i}:${t}`, x: px, z: pz, bx: -nx, bz: -nz, ax: px + nx * 0.5, az: pz + nz * 0.5, y: terrain.heightAt(px, pz) });
+      }
+    }
+  }
+  return out;
+};
 /** 담장 종류 정하기 (패널) — 담장 자리의 나무·바위를 치운다 */
 function setWall(p: PlotState, type: import('./data/plots').WallId): string | null {
   const why = walls.setWall(p, type);
@@ -631,6 +672,44 @@ function buildTest(sites: number, n: number) {
   if (sites === 1) select(placed[0].uid);
 }
 dev.onBuildTest = (n) => buildTest(1, n);
+/** 충돌 테스트: 초가 3채(일자·ㄱ자·통) + 관아, 공사 중, 현장마다 일꾼 10명 */
+function colTest(done: boolean) {
+  placer.cancel(); select(null);
+  removeAll();
+  crew.autoSupply = true;
+  const list: [string, string | undefined][] = [['choga_house', 'ilja'], ['choga_house', 'giyeok'], ['choga_house', 'tong'], ['gwana', undefined]];
+  const placed: BuildingState[] = [];
+  list.forEach(([id, v], i) => {
+    const b = autoPlace(id, { variantId: v, seed: 300 + i });
+    if (!b) return;
+    placed.push(b);
+    if (done) {
+      construction.skipTo(b, 99);
+      if (id === 'choga_house') {
+        const p = plotAround(b, 'commoner');
+        game.bus.emit('plots:changed', { id: p.id });
+        setWall(p, 'fence');
+        homes.settle(p);
+      }
+    } else syncTestCrew(b, 10);
+  });
+  if (done) walls.completeAll();
+  if (!placed.length) return;
+  const cx = placed.reduce((a, b) => a + b.x, 0) / placed.length, cz = placed.reduce((a, b) => a + b.z, 0) / placed.length;
+  cam.lookAt(cx, cz);
+  cam.setView({ distance: 48, pitch: 0.7, yaw: 0.4 }, false);
+  colliders.insideWarnings = 0;
+  villagers.reset();
+}
+dev.onColTest = () => colTest(false);
+dev.onResTest = () => colTest(true);
+dev.onTimeSkip = (to) => {
+  const day = Math.floor(state.time);
+  const at = to === 'night' ? DAY.nightFrom + 0.01 : to === 'morning' ? DAY.nightTo + 0.005 : 0.5;
+  state.time = day + at + (state.clock > at ? 1 : 0);
+};
+dev.onDaySpeed = (x) => { villagers.daySpeed = x; };
+dev.onColView = (on) => colView.set(on);
 dev.onCrew = (b, n) => {
   if (construction.isComplete(b)) return;
   if (state.units.some((u) => u.debug && u.home === b.uid)) syncTestCrew(b, n);
@@ -805,13 +884,17 @@ function loadGame(raw: unknown): string | null {
   state.households = migrateHouseholds(d.households);
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
+  state.time = d.time ?? state.time;
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
   buildCrew.reset();
   labor.cleanLoaded();
   warnOverlaps();
   homes.reset();
+  villagers.reset();
   pathfinder.invalidate();
   link.invalidate();
+  // 충돌체는 저장하지 않는다 — 부재에서 다시 만든 뒤 건물과 겹친 사람은 가장 가까운 빈 자리로 (불러오기 보정)
+  colliders.snapTicks = 30;
   game.bus.emit('plots:changed', { id: 0 });
   wallView.changed();
   return null;
@@ -843,6 +926,8 @@ dev.onLoad = () => {
 dev.onBirthSpeed = (x) => { homes.speed = x; };
 // ── 디버그: 점유·길찾기 ──
 const occView = new OccDebugView(terrain, occupancy, pathfinder);
+const colView = new ColliderDebugView(terrain, colliders);
+rig.scene.add(colView.group);
 rig.scene.add(occView.group);
 dev.onOccView = (on) => occView.setOcc(on);
 dev.onGridView = (on) => occView.setGrid(on);
@@ -1045,13 +1130,24 @@ function updateBufferHud(dt: number) {
   }
 }
 
+/** 날짜·시각 (하루 = data/daynight DAY.length 초, 30일 = 한 철) */
+const SEASONS = ['봄', '여름', '가을', '겨울'];
+let clockShown = '';
+function updateClock() {
+  const d = Math.floor(state.time);
+  const txt = `${Math.floor(d / 120) + 1}년 ${SEASONS[Math.floor(d / 30) % 4]} ${(d % 30) + 1}일 ${clockText(state.clock)}${isNight(state.clock) ? ' 밤' : ''}`;
+  if (txt !== clockShown) { clockShown = txt; hud.setDate(txt); }
+}
 // ── 프레임 ───────────────────────────
 game.addFrameUpdater({
   frame(dt) {
     cam.update(dt);
     updateBufferHud(dt);
+    updateClock();
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
+    doors.frame(dt, cam.target.x, cam.target.z, cam.distance);
+    colView.frame(dt, cam.target.x, cam.target.z);
     people.frame(dt, cam.camera);
     vehicles.frame(dt, cam.camera);
     roadView.frame(dt);
@@ -1088,8 +1184,8 @@ game.start();
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildTest,
-  labor, buildCrew, farms,
-  game, state, Registry, build, terrain, renderer, rig, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer,
+  labor, buildCrew, farms, colTest, doors, colView,
+  game, state, Registry, build, terrain, renderer, rig, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

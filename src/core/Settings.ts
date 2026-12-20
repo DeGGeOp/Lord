@@ -6,10 +6,12 @@ export interface UserSettings {
   rotStep: number;
   /** 길 근처에서 건물을 길 방향으로 스냅 */
   roadSnap: boolean;
+  /** 가까이 보거나 고른 건물의 지붕을 감춘다 (그리기만) */
+  roofHide: boolean;
 }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, roofHide: true };
 
 function load(): UserSettings {
   try {
@@ -17,6 +19,7 @@ function load(): UserSettings {
     return {
       rotStep: ROTATION.steps.includes(raw.rotStep as number) ? raw.rotStep! : DEFAULTS.rotStep,
       roadSnap: typeof raw.roadSnap === 'boolean' ? raw.roadSnap : DEFAULTS.roadSnap,
+      roofHide: typeof raw.roofHide === 'boolean' ? raw.roofHide : DEFAULTS.roofHide,
     };
   } catch { return { ...DEFAULTS }; }
 }

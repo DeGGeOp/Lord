@@ -14,7 +14,7 @@ import { startAct, stepAct } from './Carry';
 import type { ConstructionSystem } from './ConstructionSystem';
 import type { DebugCrewSystem } from './DebugCrewSystem';
 import type { LaborSystem } from './Labor';
-import { walk } from './Movement';
+import { freeTarget, walk } from './Movement';
 import { doorPoint, type Stockpile } from './Stockpile';
 
 /** 작업 지점 (월드 좌표, 건물 몸체 바깥 둘레 땅) */
@@ -484,7 +484,13 @@ export class BuildCrewSystem implements System {
     if (!legs || !legs.length) return true;
     const L = legs[0];
     const v = ECONOMY.walkSpeed * WORK_SPOTS.walkMul * (L.slow ? 0.45 : 1);
-    const arrived = L.k === 'path' ? walk(u, L.x, L.z, dt) : line(u, L.x, L.z, v * dt);
+    let arrived: boolean;
+    if (L.k === 'path') arrived = walk(u, L.x, L.z, dt);
+    else {
+      // 충돌체(기둥·벽·자재 더미) 안 목표는 옆 빈 자리로
+      const [fx, fz] = freeTarget(u, L.x, L.z);
+      arrived = line(u, fx, fz, v * dt);
+    }
     if (arrived) legs.shift();
     return !legs.length;
   }

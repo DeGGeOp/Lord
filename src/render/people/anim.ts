@@ -432,6 +432,55 @@ export function sitPose(out: Pose, time: number, seed: number, seatLocal: number
   return out;
 }
 
+/** 방바닥에 앉기: cross = 책상다리, wall = 벽에 등 대고 무릎 세우기. 발 높이 = 바닥(루트), 골반은 바닥 바로 위 */
+export function floorSitPose(out: Pose, time: number, seed: number, mode: 'cross' | 'wall'): Pose {
+  Object.assign(out, createPose());
+  const breath = Math.sin(time * 1.4);
+  out.squash = breath * 0.012;
+  if (mode === 'cross') {
+    out.pelvisY = 0.12 - 0.685;
+    out.hipL = out.hipR = 1.35;
+    out.hipAbdL = out.hipAbdR = 0.95;
+    out.kneeL = out.kneeR = 2.35;
+    out.torsoPitch = 0.12 + noise1(time * 0.22, seed + 50) * 0.04;
+    out.shoulderL = out.shoulderR = 0.5; out.elbowL = out.elbowR = 0.9; out.shoulderAbdL = out.shoulderAbdR = 0.22;
+  } else {
+    out.pelvisY = 0.1 - 0.685;
+    out.hipL = 1.75; out.hipR = 1.55 + noise1(time * 0.15, seed + 51) * 0.08;
+    out.kneeL = 1.9; out.kneeR = 1.3;
+    out.hipAbdL = out.hipAbdR = 0.18;
+    out.torsoPitch = -0.18;
+    out.shoulderL = 0.75; out.shoulderR = 0.4; out.elbowL = 0.7; out.elbowR = 0.5; out.shoulderAbdL = out.shoulderAbdR = 0.2;
+  }
+  out.headYaw = noise1(time * 0.18, seed + 52) * 0.45;
+  out.headPitch = 0.05 + noise1(time * 0.16, seed + 53) * 0.12;
+  return out;
+}
+
+/** 벽·담장에 기대 서기: 등을 조금 젖히고 한쪽 무릎을 굽히고 손은 뒤로 */
+export function leanPose(out: Pose, time: number, seed: number): Pose {
+  Object.assign(out, createPose());
+  const side = (seed & 1) ? 1 : -1;
+  out.pelvisY = -0.025;
+  out.torsoPitch = -0.13 + noise1(time * 0.2, seed + 60) * 0.02;
+  out.torsoRoll = 0.04 * side;
+  if (side > 0) { out.hipR = 0.35; out.kneeR = 0.7; out.hipL = -0.08; out.kneeL = 0.06; }
+  else { out.hipL = 0.35; out.kneeL = 0.7; out.hipR = -0.08; out.kneeR = 0.06; }
+  out.shoulderL = out.shoulderR = -0.35; out.elbowL = out.elbowR = 0.45; out.shoulderAbdL = out.shoulderAbdR = 0.12;
+  out.squash = Math.sin(time * 1.5) * 0.01;
+  out.headYaw = noise1(time * 0.2, seed + 61) * 0.55;
+  out.headPitch = noise1(time * 0.17, seed + 62) * 0.1;
+  return out;
+}
+
+/** 문 밀기: 오른팔을 앞으로 뻗어 문짝을 민다 (k 0~1) */
+export function applyPush(p: Pose, k: number) {
+  p.shoulderR += (1.45 - p.shoulderR) * k;
+  p.elbowR += (0.25 - p.elbowR) * k;
+  p.shoulderTwistR *= 1 - k;
+  p.torsoPitch += 0.08 * k;
+}
+
 export type WorkAction = 'hammer' | 'pick' | 'hoe' | 'axe';
 export const WORK_CLIPS: Record<WorkAction, Clip> = { hammer: HAMMER, pick: PICK, hoe: HOE, axe: AXE };
 /** 동작별로 손에 드는 연장 */
@@ -445,7 +494,7 @@ export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
   ['fidget:squat', '주섬주섬 (쪼그려, 낮음)', undefined], ['fidget:kneel', '주섬주섬 (한쪽 무릎, 낮음)', undefined],
   ['fidget:stand', '주섬주섬 (서서, 중간)', undefined], ['fidget:reach', '주섬주섬 (올려다보며, 높음)', undefined],
   ['tap:stand', '탕탕 (서서, 가슴 높이 면)', 'handMallet'], ['tap:reach', '탕탕 (위쪽 면, 치켜 치기)', 'handMallet'],
-  ['sit', '마루에 걸터앉기', undefined],
+  ['sit', '마루에 걸터앉기', undefined], ['rest:cross', '방바닥 책상다리', undefined], ['rest:wall', '벽에 기대앉기', undefined], ['rest:lean', '벽·담장에 기대 서기', undefined],
 ];
 
 /** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */

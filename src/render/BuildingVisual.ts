@@ -6,6 +6,9 @@ import { STAGES, type StageId } from '../data/stages';
 import { primitives } from './hanok/geometry';
 import { BASE_COLORS, bakedMaterial, partMaterial } from './hanok/materials';
 import type { Appear, HanokModel, PartSpec } from './hanok/types';
+
+/** 지붕 감추기에서 함께 감추는 단계 (서까래 + 지붕) */
+const ROOF_STAGES = new Set<string>(['rafters', 'roof']);
 import { ease } from './Tween';
 
 /** 부재 상자 (건물 로컬 축 정렬) */
@@ -18,6 +21,8 @@ interface Batch {
   geomKey: string;
   /** 재고 연동 부재 묶음 (병합하지 않고 남긴다) */
   stock: boolean;
+  /** 여닫이 문짝 묶음 (병합하지 않고 남겨 여닫는다) */
+  door: boolean;
 }
 
 interface PartRT {
@@ -69,6 +74,12 @@ export class BuildingVisual {
   private byStage: PartRT[][] = [];
   private curStage = 0;
   private curReveal = 0;
+  /** 충돌체 부재가 바뀐 횟수 (ColliderSystem이 보고 다시 만든다) */
+  colVer = 0;
+  /** 문짝 열린 각 (문 번호 → 라디안) */
+  private doorAng = new Map<number, number>();
+  private roofHidden = false;
+  private bakedRoof: THREE.Mesh | null = null;
 
   constructor(readonly def: BuildingDef, readonly model: HanokModel) {
     this.stageIds = [...def.stages.map((s) => s.id as StageId), 'complete'];
@@ -90,14 +101,14 @@ export class BuildingVisual {
     const groups = new Map<string, PartSpec[]>();
     for (const p of model.parts) {
       const color = palette[p.mat] ?? BASE_COLORS[p.mat];
-      const key = `${p.geom}|${color}|${p.stock ? 's' : ''}`;
+      const key = `${p.geom}|${color}|${p.stock ? 's' : ''}|${p.door ? 'd' : ''}`;
       if (p.stock) this.stockCount.set(p.stock, Math.max(this.stockCount.get(p.stock) ?? 0, (p.stockRank ?? 0) + 1));
       let g = groups.get(key);
       if (!g) groups.set(key, (g = []));
       g.push(p);
     }
     for (const [key, list] of groups) {
-      const [geomKey, colorStr, stockFlag] = key.split('|');
+      const [geomKey, colorStr, stockFlag, doorFlag] = key.split('|');
       const src = model.geoms.get(geomKey) ?? prims[geomKey];
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', src.attributes.position);
@@ -110,7 +121,7 @@ export class BuildingVisual {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      const batch: Batch = { mesh, fade, color, geomKey, stock: stockFlag === 's' };
+      const batch: Batch = { mesh, fade, color, geomKey, stock: stockFlag === 's', door: doorFlag === 'd' };
       this.batches.push(batch);
       this.group.add(mesh);
       list.forEach((spec, index) => {
@@ -171,7 +182,11 @@ export class BuildingVisual {
         vis = (p.spec.stockRank ?? 0) < Math.round((this.stockFrac.get(p.spec.stock) ?? 1) * n);
       }
       const t: 0 | 1 = vis ? 1 : 0;
-      if (t !== p.target) changes.push(p), (p.target = t);
+      if (t !== p.target) {
+        changes.push(p);
+        p.target = t;
+        if (p.spec.collide) this.colVer++;
+      }
     }
     if (!changes.length) return;
 
@@ -219,6 +234,28 @@ export class BuildingVisual {
       out.push(g.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(list[i].spec.matrix));
     }
     return out;
+  }
+
+  /** 지금 켜진 충돌체 id (보일 부재 = target 1) */
+  colliderIds(): Set<string> {
+    const out = new Set<string>();
+    for (const p of this.parts) if (p.target === 1 && p.spec.collide) out.add(p.spec.collide);
+    return out;
+  }
+
+  /** 문짝 각 (렌더만) */
+  setDoor(id: number, ang: number) {
+    if (Math.abs((this.doorAng.get(id) ?? 0) - ang) < 1e-3) return;
+    this.doorAng.set(id, ang);
+    for (const p of this.parts) if (p.spec.door?.id === id && p.a > 0) this.write(p);
+  }
+
+  /** 지붕 숨기기 (렌더만 — 실내를 본다) */
+  setRoofHidden(on: boolean) {
+    if (on === this.roofHidden) return;
+    this.roofHidden = on;
+    if (this.bakedRoof) this.bakedRoof.visible = !on;
+    for (const p of this.parts) if (ROOF_STAGES.has(p.spec.stage)) this.write(p);
   }
 
   /**
@@ -271,8 +308,22 @@ export class BuildingVisual {
     if (p.a <= 0) {
       mesh.setMatrixAt(p.index, ZERO);
       fade.setX(p.index, 0);
+    } else if (this.roofHidden && ROOF_STAGES.has(p.spec.stage)) {
+      mesh.setMatrixAt(p.index, ZERO);
     } else {
-      mesh.setMatrixAt(p.index, animMatrix(p.spec, p.a, _m));
+      const m = animMatrix(p.spec, p.a, _m);
+      const d = p.spec.door;
+      const ang = d ? this.doorAng.get(d.id) ?? 0 : 0;
+      if (d && ang) {
+        // 경첩 축(세로)으로 돌린다
+        _t.makeTranslation(-d.hx, 0, -d.hz);
+        m.premultiply(_t);
+        _t.makeRotationY(ang * d.sign);
+        m.premultiply(_t);
+        _t.makeTranslation(d.hx, 0, d.hz);
+        m.premultiply(_t);
+      }
+      mesh.setMatrixAt(p.index, m);
       fade.setX(p.index, Math.min(1, p.a * 1.6));
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -283,9 +334,10 @@ export class BuildingVisual {
   private bake() {
     const prims = primitives();
     const list: THREE.BufferGeometry[] = [];
+    const roofList: THREE.BufferGeometry[] = [];
     const col = new THREE.Color();
     for (const p of this.parts) {
-      if (p.target !== 1 || p.spec.buried || p.spec.stock) continue;
+      if (p.target !== 1 || p.spec.buried || p.spec.stock || p.spec.door) continue;
       const src = this.model.geoms.get(p.spec.geom) ?? prims[p.spec.geom];
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position.clone());
@@ -296,20 +348,23 @@ export class BuildingVisual {
       const arr = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
       g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      list.push(g);
+      (ROOF_STAGES.has(p.spec.stage) ? roofList : list).push(g);
     }
     const grp = new THREE.Group();
-    const merged = list.length ? mergeGeometries(list, false) : null;
-    list.forEach((g) => g.dispose());
-    if (merged) {
+    this.bakedRoof = null;
+    for (const [L, roof] of [[list, false], [roofList, true]] as const) {
+      const merged = L.length ? mergeGeometries(L as THREE.BufferGeometry[], false) : null;
+      L.forEach((g) => g.dispose());
+      if (!merged) continue;
       const mesh = new THREE.Mesh(merged, bakedMaterial());
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      if (roof) { this.bakedRoof = mesh; mesh.visible = !this.roofHidden; }
       grp.add(mesh);
     }
     this.baked = grp;
     this.group.add(grp);
-    for (const b of this.batches) b.mesh.visible = b.stock;
+    for (const b of this.batches) b.mesh.visible = b.stock || b.door;
     this.piles.group.visible = false;
   }
 
@@ -318,6 +373,7 @@ export class BuildingVisual {
     this.group.remove(this.baked);
     this.baked.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
     this.baked = null;
+    this.bakedRoof = null;
     for (const b of this.batches) b.mesh.visible = true;
     this.piles.group.visible = true;
   }

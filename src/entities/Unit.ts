@@ -112,4 +112,10 @@ export interface UnitStateData {
   /** 바라보는 점 */
   fx?: number;
   fz?: number;
+  /** 쉬는 자리에 몸을 맞추는 마지막 걸음 (충돌 판정 건너뜀) */
+  align?: boolean;
+  /** 쉬는 자세: edge 마루 끝 걸터앉기 / cross 책상다리 / wall 벽 기대 앉기 / lean 벽 기대 서기 */
+  rest?: 'edge' | 'cross' | 'wall' | 'lean';
+  /** 지금 들어가 있는 건물 (실내) */
+  inside?: number;
 }

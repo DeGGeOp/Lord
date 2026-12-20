@@ -372,6 +372,7 @@ export function generateProps(ctx: GenCtx, props: PlacedProp[], seed: number) {
         const m = (q.matrix ?? new THREE.Matrix4()).clone().premultiply(xf);
         ctx.add({
           ...q,
+          collide: `prop:${pi}`,
           stage,
           order: (p.order ?? 5000 + pi * 200) + (q.order ? q.order - 2000 : 0) + order++ * 0.001,
           matrix: m,
