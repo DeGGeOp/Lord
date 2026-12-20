@@ -257,6 +257,7 @@ export class LaborSystem implements System {
     u.hold = undefined;
     u.stayT = u.stayMax = undefined;
     u.seatH = undefined;
+    u.hit = undefined;
     u.fx = u.fz = undefined;
   }
 
@@ -397,6 +398,7 @@ export class LaborSystem implements System {
         u.spot = undefined;
         u.hold = false;
         u.posture = undefined;
+        u.hit = undefined;
         if (!u.carry && u.state !== 'toPile') { u.state = 'idle'; u.action = undefined; }
       }
       const st = u.state as string;

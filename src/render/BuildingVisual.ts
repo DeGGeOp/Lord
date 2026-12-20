@@ -8,6 +8,9 @@ import { BASE_COLORS, bakedMaterial, partMaterial } from './hanok/materials';
 import type { Appear, HanokModel, PartSpec } from './hanok/types';
 import { ease } from './Tween';
 
+/** 부재 상자 (건물 로컬 축 정렬) */
+export interface PartBox { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; aux?: boolean }
+
 interface Batch {
   mesh: THREE.InstancedMesh;
   fade: THREE.InstancedBufferAttribute;
@@ -28,6 +31,8 @@ interface PartRT {
   removeIdx: number;
   a: number;
   target: 0 | 1;
+  /** 로컬 상자 (shownBoxes가 채운다) */
+  box?: PartBox;
   delay: number;
   dur: number;
 }
@@ -212,6 +217,26 @@ export class BuildingVisual {
       const g = list[i].batch.mesh.geometry;
       if (!g.boundingBox) g.computeBoundingBox();
       out.push(g.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(list[i].spec.matrix));
+    }
+    return out;
+  }
+
+  /**
+   * 지금 보이는 부재의 상자 (건물 로컬, y는 기단 바닥 기준) — 망치질 일꾼이 칠 면을 찾는다.
+   * 자재 더미(재고 부재)는 뺀다. 상자는 처음 물을 때 한 번 계산해 둔다.
+   */
+  shownBoxes(): PartBox[] {
+    const out: PartBox[] = [];
+    for (const p of this.parts) {
+      if (p.target !== 1 || p.a < 0.6 || p.batch.stock) continue;
+      if (!p.box) {
+        const g = p.batch.mesh.geometry;
+        if (!g.boundingBox) g.computeBoundingBox();
+        const bb = g.boundingBox!.clone().applyMatrix4(p.spec.matrix);
+        // aux = 비계·깃발처럼 시간으로 나타나는 보조 부재 (칠 곳으로는 실제 부재 다음)
+        p.box = { x0: bb.min.x, y0: bb.min.y, z0: bb.min.z, x1: bb.max.x, y1: bb.max.y, z1: bb.max.z, aux: !!p.spec.timed };
+      }
+      out.push(p.box);
     }
     return out;
   }

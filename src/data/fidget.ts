@@ -6,8 +6,81 @@
  * - 일은 '작은 동작 조각'의 연속이다. 다음 조각은 자세·연장별 가중치로, 길이는 범위 안에서 무작위.
  * - 손·상체·고개는 부드러운 노이즈로 움직여 같은 주기로 반복되지 않는다.
  * - 사람마다 성향(seed)이 있어 손 빠르기·두리번거림·쉬는 정도가 다르다.
- * - 망치를 쓰는 단계(data/stages tool 'mallet')는 허리에 꽂힌 작은 손망치를 꺼내 톡톡 두드린다.
+ * - 망치는 '서서 하는 큰 공사'만: TOOL_RULE (노동 종류 × 작업 높이). 바닥 작업은 단계와 상관없이 앉아서 맨손.
+ * - 망치질은 앞에 이미 선 부재(기둥·보·비계 기둥…)의 면을 친다: 왼손은 면에 손바닥을 대고(IK),
+ *   오른손 망치 머리가 타격 지점에 닿는 순간이 타격 (HIT·SWING). 칠 부재가 없으면 서서 맨손.
  */
+
+/** 작업 높이 구간 */
+export type WorkLevel = 'low' | 'mid' | 'high';
+/** 망치 결정 표: 노동 종류 × 작업 높이 → 손에 드는 것 (없는 노동 종류는 맨손) */
+export const TOOL_RULE: Record<string, Record<WorkLevel, 'mallet' | 'none'>> = {
+  build_heavy: { low: 'none', mid: 'mallet', high: 'mallet' },
+  build_light: { low: 'none', mid: 'none', high: 'none' },
+};
+
+/** 망치질 타격 지점·선 자리 (m, 사람 크기 1 기준 — 사람 scale을 곱한다) */
+export const HIT = {
+  /** 타격 높이 범위 (선 바닥에서): 중간 = 가슴~어깨, 높음 = 머리 위 (치켜 치기) */
+  mid: [0.95, 1.2] as [number, number],
+  high: [1.45, 1.62] as [number, number],
+  /** 부재 면에서 선 자리(발)까지 거리: 중간 / 높음 */
+  standDist: 0.42,
+  standDistHigh: 0.33,
+  /** 비계 기둥 같은 보조 부재를 칠 곳으로 고를 때 점수 불이익 (m 거리만큼) — 기둥·보를 먼저, 없으면 비계 */
+  auxPenalty: 1.6,
+  /** 칠 부재를 찾는 거리 (둘레 지점에서, m) */
+  searchDist: 2.4,
+  /** 몸 반지름 (선 자리가 다른 부재 안에 들지 않게) */
+  bodyR: 0.24,
+  /** 왼손 손바닥: 타격 지점에서 면을 따라 왼쪽으로(면 폭 안으로 줄임)·아래로 (m) */
+  palmSide: 0.22,
+  palmDrop: 0.2,
+  /** 손바닥이 면에서 떨어진 거리 (손 반지름 쯤) */
+  palmGap: 0.05,
+  /** 망치 머리가 면에서 떨어진 거리 (머리 반지름) */
+  headGap: 0.05,
+};
+
+/** 망치 휘두르기 (각도 라디안) */
+export const SWING = {
+  /** 한 번 칠 때 당기는 구간 비율 (나머지가 치는 구간 — 빠르게) */
+  windupFrac: 0.6,
+  /** 뒤로 당기기: 어깨 들기(−면 뒤로)·팔꿈치 더 굽히기·벌리기 */
+  shoulder: -0.75,
+  elbow: 0.85,
+  abd: 0.3,
+  /** 위로 치켜 칠 때 (높음): 어깨를 내렸다가 올려 친다 */
+  shoulderHigh: -0.8,
+  elbowHigh: 0.55,
+  /** 몸통 비틀기 (당길 때 오른쪽으로)·앞으로 실리기 (칠 때) */
+  twist: 0.32,
+  lean: 0.12,
+  /** 타격 순간 고개 까딱·상체 들썩 (빠르게 사그라든다) */
+  nod: 0.16,
+  bob: 0.035,
+  decay: 11,
+};
+
+/** 맨손 주섬주섬 크기 (예전 대비 배율·각도) */
+export const AMP = {
+  /** 손·팔 움직임 배율 */
+  hand: 1.8,
+  /** 좌우로 뻗었다 모으기 (어깨 벌리기 폭) */
+  spread: 0.55,
+  /** 앉아서: 상체 숙였다 펴기·좌우로 돌기 */
+  seatLean: 0.28,
+  seatTurn: 0.45,
+  /** 서서: 체중 옮기기 (몸통 기울기·무릎)·앞으로 기울이기 */
+  shift: 0.09,
+  shiftKnee: 0.18,
+  standLean: 0.22,
+  /** 손 움직임 빠르기 */
+  speed: 1.25,
+};
+
+/** 손망치 크기 배율 (자루·머리) */
+export const MALLET = { scale: 1.4 };
 
 export type Posture = 'squat' | 'kneel' | 'stand' | 'reach';
 export type PieceId = 'settle' | 'fiddle' | 'tap' | 'pause' | 'tilt' | 'look' | 'step' | 'turn' | 'draw' | 'holster';
@@ -32,24 +105,22 @@ export const WORK_HEIGHT = {
   kneelChance: 0.4,
 };
 
-/** 맨손 조각 (터 닦기·벽·지붕) */
+/** 맨손 조각 (바닥 작업·가벼운 공사·칠 부재가 없을 때) */
 export const HAND_PIECES: Partial<Record<PieceId, PieceDef>> = {
-  fiddle: { name: '손 꼼지락',        time: [2.5, 6],   weight: { squat: 5, kneel: 5, stand: 5, reach: 5 } },
-  pause:  { name: '멈춰 바라보기',     time: [1, 2.5],   weight: { squat: 2, kneel: 2, stand: 2, reach: 2 }, trait: 'rest' },
-  tilt:   { name: '고개 갸웃',        time: [0.9, 1.6], weight: { squat: 1, kneel: 1, stand: 1, reach: 1 }, trait: 'look' },
-  look:   { name: '옆 돌아보기',      time: [1.2, 2.2], weight: { squat: 1, kneel: 1, stand: 1.2, reach: 1 }, trait: 'look' },
+  fiddle: { name: '손 꼼지락',        time: [3, 7],     weight: { squat: 7, kneel: 7, stand: 7, reach: 7 } },
+  pause:  { name: '멈춰 바라보기',     time: [0.6, 1.4], weight: { squat: 1.2, kneel: 1.2, stand: 1.2, reach: 1.2 }, trait: 'rest' },
+  tilt:   { name: '고개 갸웃',        time: [0.8, 1.3], weight: { squat: 0.8, kneel: 0.8, stand: 0.8, reach: 0.8 }, trait: 'look' },
+  look:   { name: '옆 돌아보기',      time: [1, 1.8],   weight: { squat: 0.8, kneel: 0.8, stand: 1, reach: 0.8 }, trait: 'look' },
   step:   { name: '반 발짝 옆으로',    time: [0.8, 1.2], weight: { stand: 1, reach: 1 } },
   turn:   { name: '앉은 채 몸 돌리기', time: [0.9, 1.5], weight: { squat: 1, kneel: 1 } },
 };
 
-/** 망치 조각 (기단·주춧돌·기둥·뼈대·서까래·완공) — 망치를 든 채로 */
+/** 망치 조각 (서서 하는 큰 공사: 부재 면 치기) — 망치를 든 채로. 왼손은 늘 면에 (선 자리는 타격 거리에 맞춰 두므로 옆걸음 없음) */
 export const MALLET_PIECES: Partial<Record<PieceId, PieceDef>> = {
-  tap:    { name: '뚝딱',            time: [1.4, 3.2], weight: { squat: 6, kneel: 6, stand: 6, reach: 6 } },
-  pause:  { name: '두드린 곳 바라보기', time: [0.8, 2],   weight: { squat: 2, kneel: 2, stand: 2, reach: 2 }, trait: 'rest' },
-  tilt:   { name: '고개 갸웃',        time: [0.9, 1.5], weight: { squat: 0.8, kneel: 0.8, stand: 0.8, reach: 0.8 }, trait: 'look' },
-  look:   { name: '둘러보기',         time: [1.2, 2],   weight: { squat: 0.8, kneel: 0.8, stand: 1, reach: 0.8 }, trait: 'look' },
-  step:   { name: '반 발짝 옆으로',    time: [0.8, 1.2], weight: { stand: 0.8, reach: 0.8 } },
-  turn:   { name: '앉은 채 몸 돌리기', time: [0.9, 1.5], weight: { squat: 0.8, kneel: 0.8 } },
+  tap:    { name: '탕탕',            time: [2.2, 4.5], weight: { stand: 8, reach: 8 } },
+  pause:  { name: '친 곳 확인하기',    time: [0.6, 1.3], weight: { stand: 1.5, reach: 1.5 }, trait: 'rest' },
+  tilt:   { name: '고개 갸웃',        time: [0.7, 1.2], weight: { stand: 0.6, reach: 0.6 }, trait: 'look' },
+  look:   { name: '둘러보기',         time: [1, 1.6],   weight: { stand: 0.6, reach: 0.6 }, trait: 'look' },
 };
 
 /** 고정 조각 */
@@ -84,13 +155,13 @@ export const MOVE = {
 /** 손망치 뚝딱 리듬: 몇 번 두드리고 잠깐 멈춤을 되풀이 (조각 안에서, 사람·조각마다 다르게) */
 export const TAP = {
   /** 한 묶음에 두드리는 횟수 */
-  count: [2, 4] as [number, number],
+  count: [3, 5] as [number, number],
   /** 두드리는 간격 (초) */
-  interval: [0.26, 0.42] as [number, number],
-  /** 묶음 사이 멈춤 (초) */
-  gap: [0.45, 1.0] as [number, number],
-  /** 세기 (팔을 드는 정도 배율) */
-  strength: [0.6, 1.0] as [number, number],
+  interval: [0.22, 0.32] as [number, number],
+  /** 묶음 사이 멈춤 — 친 곳 확인 (초) */
+  gap: [0.35, 0.75] as [number, number],
+  /** 세기 (팔을 당기는 정도 배율) */
+  strength: [0.75, 1.0] as [number, number],
 };
 
 /** 망치가 닿을 때 튀는 먼지·나뭇조각 */
@@ -135,6 +206,8 @@ export const BLEND = {
   /** 발 높이 따라가기: 최대 속도 (m/s)와 보간 빠르기 */
   maxRise: 1.5,
   follow: 14,
+  /** 발 높이 오르내림 상한 (m/s) — 빨리 감기로 빨리 걸어도 기단 턱에서 한 프레임에 떨어지지 않게 */
+  maxVert: 2.4,
 };
 
 /** 디버그 점프 검사: 몸 높이(발 + 골반)가 60fps 한 프레임 기준 이보다 많이 바뀌면 경고 (m) */

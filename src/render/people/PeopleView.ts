@@ -8,7 +8,7 @@ import type { CarryAct } from '../../entities/Unit';
 import { actDuration, actPhase } from '../../systems/Carry';
 import { lookOf, personDefaults } from '../../systems/People';
 import type { Terrain } from '../../world/Terrain';
-import { applyCarry, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type ToolKind, type WorkAction } from './anim';
+import { applyCarry, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind, type WorkAction } from './anim';
 import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, type Posture } from '../../data/fidget';
 import type { UnitStateData } from '../../entities/Unit';
 import { BODY } from './Rig';
@@ -65,6 +65,8 @@ interface Vis extends PersonView {
   /** 점프 검사: 직전 몸 높이·시각 */
   jRoot?: number;
   jT: number;
+  /** 바닥 높이 캐시 (마지막으로 잰 자리) */
+  gx?: number; gz?: number; gy?: number;
   /** 손망치가 손에 있나 (꺼내기·꽂기 조각 가운데서 바뀜) */
   inHand?: boolean;
 }
@@ -109,8 +111,6 @@ const CYCLE_WALK = 1.25, CYCLE_RUN = 1.9;
 /** 이보다 멀면 싣기·내리기를 하나씩 보여 주지 않는다 */
 const ACT_DETAIL_DIST = 60;
 const REST_POSE = createPose();
-/** 망치가 닿는 곳 (사람 기준 앞으로 m, 땅에서 높이 m) — 자세별 */
-const HIT_AT: Record<Posture, [number, number]> = { squat: [0.5, 0.06], kneel: [0.5, 0.06], stand: [0.5, 0.95], reach: [0.42, 1.75] };
 /** 건설 동작 조각 (sim BuildCrewSystem) */
 const PIECES = new Set(['settle', 'fiddle', 'tap', 'pause', 'tilt', 'look', 'step', 'turn', 'draw', 'holster']);
 
@@ -140,6 +140,10 @@ export class PeopleView {
   private colorCache = new Map<string, PersonColors>();
   /** 건설 단계가 손망치 단계인가 (main이 construction으로 채운다) */
   malletStage: (u: UnitStateData) => boolean = () => false;
+  /** 선 바닥 높이 (망치질하러 기단 위에 올라선 현장 일꾼) — 기본은 땅 */
+  standY: (u: UnitStateData, x: number, z: number, ground: number) => number = (_u, _x, _z, g) => g;
+  /** 디버그: 망치질 IK가 못 닿은 최대 거리 (m) */
+  ikMiss = 0;
   /** 디버그: 일꾼 몸 높이가 한 프레임에 너무 많이 바뀌면 경고 */
   jumpCheck = false;
   jumps = 0;
@@ -208,7 +212,7 @@ export class PeopleView {
       }
       const running = moving && !!u.run;
       if (moving) v.phase += (moved / ((running ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
-      this.followY(v, dt, moved);
+      this.followY(v, dt, moved, u);
 
       const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
       const far = dist > ACT_DETAIL_DIST;
@@ -229,6 +233,7 @@ export class PeopleView {
           posture: u.posture ?? 'stand', piece: u.action!, pt: Math.max(0, v.wT), pdur: u.dur ?? 1,
           time: this.t + v.seed * 0.001, seed: v.seed, pseed: (v.seed * 31 + Math.floor((u.dur ?? 1) * 1000)) | 0,
           far: dist > WORK_LOD.farDist, mallet: !!u.hold,
+          hit: u.hit ? this.hitLocal(v, u.hit, scale) : undefined,
         };
       } else if (u.state === 'work' && u.action && ACTIONS[u.action]?.clip) {
         // 농사 동작
@@ -268,11 +273,29 @@ export class PeopleView {
     this.renderer.update(this.views(), camera);
   }
 
+  /** 망치질 대상 월드 → 사람 로컬 (발 원점, 정면 +Z, 사람 크기 1 기준) */
+  private hitLocal(v: Vis, h: NonNullable<UnitStateData['hit']>, scale: number): HitLocal {
+    const c = Math.cos(v.heading), s = Math.sin(v.heading);
+    const L = (x: number, y: number, z: number): [number, number, number] => {
+      const dx = x - v.x, dz = z - v.z;
+      return [(dx * c - dz * s) / scale, (y - v.y) / scale, (dx * s + dz * c) / scale];
+    };
+    const [hx, hy, hz] = L(h.x, h.y, h.z), [px, py, pz] = L(h.px, h.py, h.pz);
+    return { hx, hy, hz, px, py, pz, high: h.high };
+  }
+
   /** 발 높이: 땅을 매 프레임 부드럽게 따라간다 (멀리 순간이동했거나 처음이면 바로) */
-  private followY(v: Vis, dt: number, moved: number) {
-    const g = this.terrain.heightAt(v.x, v.z);
+  private followY(v: Vis, dt: number, moved: number, u?: UnitStateData) {
+    // 바닥 높이: 2cm 넘게 움직였을 때만 다시 (서 있는 사람은 그대로)
+    let g: number;
+    if (v.gy !== undefined && Math.abs(v.x - v.gx!) < 0.02 && Math.abs(v.z - v.gz!) < 0.02) g = v.gy;
+    else {
+      g = this.terrain.heightAt(v.x, v.z);
+      if (u && u.role === 'build') g = this.standY(u, v.x, v.z, g);
+      v.gx = v.x; v.gz = v.z; v.gy = g;
+    }
     if (!v.yInit || Math.abs(g - v.y) > 2) { v.y = g; v.yInit = true; return; }
-    const lim = Math.max(BLEND.maxRise, dt > 0 ? moved / dt : 0) * dt;
+    const lim = Math.min(BLEND.maxVert, Math.max(BLEND.maxRise, dt > 0 ? moved / dt : 0)) * dt;
     const d = (g - v.y) * Math.min(1, dt * BLEND.follow);
     v.y += Math.max(-lim, Math.min(lim, d));
   }
@@ -349,15 +372,18 @@ export class PeopleView {
       if (c.fid) {
         const r = fidgetPose(v.pose, c.fid);
         v.inHand = r.inHand;
+        if (c.fid.hit && c.fid.piece === 'tap') this.ikMiss = Math.max(this.ikMiss, r.miss * (v.look.scale ?? 1));
         // 두드릴 때마다 먼지 (가까울 때만)
         const hk = c.fid.piece + c.fid.pdur;
         if (hk !== v.hitKey) { v.hitKey = hk; v.hits = 0; }
         if (r.hits > v.hits) {
           v.hits = r.hits;
           if (c.fid.piece === 'tap' && c.camDist !== undefined && c.camDist < DUST.farDist) {
-            const [f, h] = HIT_AT[c.fid.posture];
-            const sc = v.look.scale ?? 1;
-            this.renderer.dust.burst(v.x + Math.sin(v.heading) * f * sc, v.y + h * sc, v.z + Math.cos(v.heading) * f * sc);
+            // 타격 지점에서 (사람 로컬 → 월드)
+            const sc = v.look.scale ?? 1, h = c.fid.hit;
+            const [lx, ly, lz] = h ? [h.hx, h.hy, h.hz] : [0, 1, 0.5];
+            const cs = Math.cos(v.heading), sn = Math.sin(v.heading);
+            this.renderer.dust.burst(v.x + (lx * cs + lz * sn) * sc, v.y + ly * sc, v.z + (-lx * sn + lz * cs) * sc);
           }
         }
       } else if (c.sitY !== undefined) sitPose(v.pose, c.time, v.seed, c.sitY);
@@ -493,6 +519,10 @@ export class PeopleView {
       const fid: FidgetIn | undefined = mk === 'fidget' || mk === 'tap' ? {
         posture: mp as Posture, piece: fpieces[Math.floor(cyc) % fpieces.length], pt: (cyc % 1) * 4, pdur: 4,
         time: this.t + v.seed * 0.001, seed: v.seed, pseed: v.seed * 31 + Math.floor(cyc), far: false, mallet: mk === 'tap',
+        // 갤러리: 앞 0.42m에 면이 있다고 치고 (가슴 높이 / 머리 위)
+        hit: mk === 'tap' ? (mp === 'reach'
+          ? { hx: -0.05, hy: 1.55, hz: 0.38, px: 0.12, py: 1.32, pz: 0.38, high: true }
+          : { hx: -0.06, hy: 1.08, hz: 0.47, px: 0.13, py: 0.88, pz: 0.47, high: false }) : undefined,
       } : undefined;
       const work = m in CLIPS ? m : fid ? 'fidget' : undefined;
       const walking = m === 'walk' || m === 'run' || m.startsWith('carry');

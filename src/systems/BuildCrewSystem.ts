@@ -1,14 +1,14 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { FIXED_PIECES, HAND_PIECES, MALLET_PIECES, MOVE, TRAITS, WORK_HEIGHT, WORK_SPOTS, hash01, pickWeighted, span, type PieceDef, type PieceId, type Posture } from '../data/fidget';
+import { FIXED_PIECES, HAND_PIECES, HIT, MALLET_PIECES, MOVE, TOOL_RULE, TRAITS, WORK_HEIGHT, WORK_SPOTS, hash01, pickWeighted, span, type PieceDef, type PieceId, type Posture, type WorkLevel } from '../data/fidget';
 import { ECONOMY } from '../data/economy';
 import { LABOR } from '../data/labor';
 import type { ResourceId } from '../data/resources';
 import { STAGE_INFO, type StageId } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
-import { getLayout, localToWorld, polyToWorld, type P2 } from '../entities/BuildingLayout';
-import { ringPath, ringProject, ringSamples, siteGeom } from '../entities/SiteGeom';
+import { getLayout, localToWorld, polyToWorld, type Layout, type P2 } from '../entities/BuildingLayout';
+import { ringPath, ringProject, ringSamples, siteGeom, standLocalY } from '../entities/SiteGeom';
 import type { UnitStateData } from '../entities/Unit';
 import { startAct, stepAct } from './Carry';
 import type { ConstructionSystem } from './ConstructionSystem';
@@ -25,6 +25,9 @@ export interface BuildSpot {
   fx: number;
   fz: number;
 }
+
+/** 부재 상자 (건물 로컬 축 정렬) */
+export interface Box { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; aux?: boolean }
 
 /** 걷는 다리: path = 길찾기 걷기, line = 곧장 (slow = 반 발짝 옆걸음) */
 interface Leg { k: 'path' | 'line'; x: number; z: number; slow?: boolean }
@@ -62,10 +65,14 @@ export class BuildCrewSystem implements System {
   /** 나르러 가는 중인 자재 (사람 → 자원·양) */
   private claims = new Map<number, { res: ResourceId; amt: number; from?: number }>();
   private rand = Math.random;
+  /** 망치질할 지점인데 칠 부재를 아직 못 찾은 사람 (조각마다 다시 찾는다 — 단계 초반엔 부재가 막 나타나는 중) */
+  private wantHit = new Set<number>();
   /** 지금 단계의 다음 부재 위치 (월드 x, y, z) */
   upcoming: (b: BuildingState, n: number) => [number, number, number][] = () => [];
   /** 땅 높이 */
   heightAt: (x: number, z: number) => number = () => 0;
+  /** 지금 보이는 부재 상자 (건물 로컬, y는 기단 바닥 기준) — 망치로 칠 면 */
+  partBoxes: (b: BuildingState) => Box[] = () => [];
 
   constructor(
     private state: GameState,
@@ -76,7 +83,7 @@ export class BuildCrewSystem implements System {
   ) {}
 
   /** 불러오기·초기화: 현장 기억을 모두 버린다 */
-  reset() { this.sites.clear(); this.legs.clear(); this.claims.clear(); }
+  reset() { this.sites.clear(); this.legs.clear(); this.claims.clear(); this.wantHit.clear(); }
 
   // ── 지점 ─────────────────────────────
 
@@ -170,6 +177,7 @@ export class BuildCrewSystem implements System {
     for (const uid of this.sites.keys()) if (!this.state.building(uid)) this.sites.delete(uid);
     if (this.claims.size) for (const id of this.claims.keys()) if (!this.state.units.some((u) => u.id === id && u.role === 'build')) this.claims.delete(id);
     for (const id of this.legs.keys()) if (!this.state.units.some((u) => u.id === id)) this.legs.delete(id);
+    for (const id of this.wantHit) if (!this.state.units.some((u) => u.id === id && u.role === 'build')) this.wantHit.delete(id);
   }
 
   private toIdle(u: UnitStateData) {
@@ -180,6 +188,7 @@ export class BuildCrewSystem implements System {
   }
 
   private freeSpot(u: UnitStateData, site: Site) {
+    u.hit = undefined;
     if (u.spot !== undefined && site.taken.get(u.spot) === u.id) site.taken.delete(u.spot);
     u.spot = undefined;
   }
@@ -235,7 +244,18 @@ export class BuildCrewSystem implements System {
       if (u.task === 'work') this.choose(u, b, site);
       return;
     }
-    const mallet = STAGE_INFO[site.stage].tool === 'mallet';
+    // 칠 부재를 못 찾았던 망치 지점이면 다시 찾아 본다 (찾으면 그 자리로 걸어가 자세를 다시 잡는다)
+    if (!u.hit && this.wantHit.has(u.id) && u.spot !== undefined && !u.hold) {
+      const s0 = site.spots[u.spot];
+      if (s0 && this.tryHit(u, b, site, s0, u.posture === 'reach')) {
+        this.wantHit.delete(u.id);
+        u.action = undefined;
+        u.state = 'toSpot';
+        return;
+      }
+    }
+    // 망치질: 칠 곳(hit)이 잡힌 지점에서만 (서서 하는 큰 공사 — data/fidget TOOL_RULE)
+    const mallet = !!u.hit;
     // 머물 시간이 지나면 다른 지점으로 (망치를 들었으면 먼저 꽂는다)
     if ((u.stayT ?? 0) >= (u.stayMax ?? 10) || u.spot === undefined) {
       if (u.hold) { this.start(u, 'holster'); return; }
@@ -282,24 +302,108 @@ export class BuildCrewSystem implements System {
     u.fz = u.z + oz + dx * sn + dz * c;
   }
 
-  /** 작업 높이로 자세 고르기 (가장 가까운 다음 부재, 없으면 단계 기본값) */
-  private postureAt(u: UnitStateData, b: BuildingState, site: Site, s: BuildSpot, idx: number): Posture {
+  /** 작업 높이 (가장 가까운 다음 부재 높이로, 단계 height에서 한 칸 아래 ~ 그 높이 안에서) */
+  private levelAt(b: BuildingState, site: Site, s: BuildSpot): WorkLevel {
     const next = this.upcoming(b, 6);
-    let h: 'low' | 'mid' | 'high' = STAGE_INFO[site.stage].height;
+    let h: WorkLevel = STAGE_INFO[site.stage].height;
     let bd = 4.5, by: number | undefined;
     for (const [x, y, z] of next) { const d = Math.hypot(x - s.x, z - s.z); if (d < bd) { bd = d; by = y; } }
     if (by !== undefined) {
       const dh = by - this.heightAt(s.x, s.z);
-      // 부재 높이로 고르되, 단계의 작업 높이에서 한 칸 아래 ~ 그 높이 안에서 (기둥은 서서, 지붕은 올려다보며)
       const L = ['low', 'mid', 'high'] as const;
       const want = dh < WORK_HEIGHT.lowMax ? 0 : dh > WORK_HEIGHT.highMin ? 2 : 1;
       const top = L.indexOf(h);
       h = L[Math.max(top - 1, Math.min(top, want))];
     }
+    return h;
+  }
+
+  /** 작업 높이 → 자세 (낮음: 사람·지점마다 쪼그리기 / 한쪽 무릎) */
+  private postureOf(u: UnitStateData, h: WorkLevel, idx: number): Posture {
     if (h === 'mid') return 'stand';
     if (h === 'high') return 'reach';
-    // 낮음: 사람·지점마다 쪼그리기 / 한쪽 무릎
     return hash01((u.seed ?? u.id) + idx * 7.3, 23) < WORK_HEIGHT.kneelChance * span([0.6, 1.4], hash01(u.seed ?? u.id, 24)) ? 'kneel' : 'squat';
+  }
+
+  /** 칠 곳을 잡아 그 자리로 가는 다리를 붙인다 (성공하면 true) */
+  private tryHit(u: UnitStateData, b: BuildingState, site: Site, s: BuildSpot, high: boolean): boolean {
+    const L = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
+    const h = this.planHit(u, b, L, site.stage, s, high, 1); // 성인 외형 크기 1
+    if (!h) return false;
+    u.hit = h.plan;
+    u.fx = h.plan.x; u.fz = h.plan.z;
+    const legs = this.legs.get(u.id) ?? [];
+    legs.push({ k: 'line', x: h.px, z: h.pz });
+    this.legs.set(u.id, legs);
+    return true;
+  }
+
+  /**
+   * 망치로 칠 곳 잡기: 둘레 지점 s 가까이 지금 보이는 부재의 면에서 가장 가까운 점 →
+   * 그 면 바깥으로 팔 거리만큼 떨어진 자리(기단 위일 수 있다)에 서서 정면으로 친다.
+   * 타격 높이는 선 바닥에서 가슴~어깨(높음이면 머리 위)이고 부재가 그 높이를 덮어야 한다. 못 찾으면 null.
+   */
+  private planHit(u: UnitStateData, b: BuildingState, L: Layout, stage: StageId, s: BuildSpot, high: boolean, scale: number) {
+    const c = Math.cos(b.rot), sn = Math.sin(b.rot);
+    // 월드 → 로컬 (localToWorld의 거꾸로)
+    const dx = s.x - b.x, dz = s.z - b.z;
+    const sx = dx * c - dz * sn, sz = dx * sn + dz * c;
+    const boxes = this.partBoxes(b);
+    const D = (high ? HIT.standDistHigh : HIT.standDist) * scale;
+    const range = (high ? HIT.high : HIT.mid).map((v) => v * scale);
+    const others = this.state.units.filter((o) => o.id !== u.id && o.home === b.uid && o.hit);
+    let best: { score: number; plan: NonNullable<UnitStateData['hit']>; px: number; pz: number } | null = null;
+    for (const bx of boxes) {
+      const w = bx.x1 - bx.x0, d = bx.z1 - bx.z0;
+      if (w > 2.6 && d > 2.6) continue; // 바닥·지붕판 같은 넓은 판
+      const mx = (bx.x0 + bx.x1) / 2, mz = (bx.z0 + bx.z1) / 2;
+      if (Math.hypot(mx - sx, mz - sz) > HIT.searchDist + Math.max(w, d) / 2) continue;
+      // 면 고르기: 지점이 어느 쪽에 있는가 (축 정렬 면)
+      const ox = sx < bx.x0 ? sx - bx.x0 : sx > bx.x1 ? sx - bx.x1 : 0;
+      const oz = sz < bx.z0 ? sz - bx.z0 : sz > bx.z1 ? sz - bx.z1 : 0;
+      if (!ox && !oz) continue;
+      const alongX = Math.abs(oz) >= Math.abs(ox); // 면이 x 방향으로 뻗음 (법선 ±z)
+      const nx = alongX ? 0 : Math.sign(ox), nz = alongX ? Math.sign(oz) : 0;
+      const fx = alongX ? 0 : nx > 0 ? bx.x1 : bx.x0, fz = alongX ? (nz > 0 ? bx.z1 : bx.z0) : 0;
+      const lo = alongX ? bx.x0 : bx.z0, hi = alongX ? bx.x1 : bx.z1;
+      const inset = Math.min(0.06, (hi - lo) / 2);
+      const lat = Math.max(lo + inset, Math.min(hi - inset, alongX ? sx : sz));
+      const hx = alongX ? lat : fx, hz = alongX ? fz : lat;
+      // 선 자리와 그 바닥 높이
+      const px = hx + nx * D, pz = hz + nz * D;
+      const [wx, wz] = localToWorld(px, pz, b.x, b.z, b.rot);
+      const floor = standLocalY(L, stage, px, pz, this.heightAt(wx, wz) - b.baseY);
+      const y0 = Math.max(floor + range[0], bx.y0 + 0.1), y1 = Math.min(floor + range[1], bx.y1 - 0.08);
+      if (y1 < y0) continue;
+      // 선 자리가 다른 부재(몸 높이) 안이면 안 된다
+      const R = HIT.bodyR * scale;
+      let blocked = false;
+      for (const o of boxes) {
+        if (o.y1 < floor + 0.3 || o.y0 > floor + 1.6) continue;
+        if (px > o.x0 - R && px < o.x1 + R && pz > o.z0 - R && pz < o.z1 + R) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      // 다른 일꾼의 자리와 너무 가까우면 안 된다
+      if (others.some((o) => Math.hypot(o.x - wx, o.z - wz) < WORK_SPOTS.minApart || Math.hypot(o.hit!.x - wx, o.hit!.z - wz) < WORK_SPOTS.minApart)) continue;
+      const hy = y0 + (y1 - y0) * this.rand();
+      // 왼손 손바닥: 사람 왼쪽 = (-nz, nx) (면을 바라볼 때), 면 폭 안으로
+      const lx = -nz, lz = nx;
+      const plat = Math.max(lo + inset, Math.min(hi - inset, lat + (alongX ? lx : lz) * HIT.palmSide * scale));
+      const ppx = alongX ? plat : fx, ppz = alongX ? fz : plat;
+      const ppy = Math.max(bx.y0 + 0.05, hy - HIT.palmDrop * scale);
+      const score = Math.hypot(px - sx, pz - sz) + this.rand() * 0.6 + (bx.aux ? HIT.auxPenalty : 0);
+      if (best && score >= best.score) continue;
+      const W = (x: number, z: number) => localToWorld(x, z, b.x, b.z, b.rot);
+      const [Hx, Hz] = W(hx + nx * HIT.headGap * scale, hz + nz * HIT.headGap * scale);
+      const [Px, Pz] = W(ppx + nx * HIT.palmGap * scale, ppz + nz * HIT.palmGap * scale);
+      // 법선은 방향만 돌린다
+      const [Nx, Nz] = [nx * c + nz * sn, -nx * sn + nz * c];
+      best = {
+        score, px: wx, pz: wz,
+        plan: { x: Hx, y: hy + b.baseY, z: Hz, nx: Nx, nz: Nz, px: Px, py: ppy + b.baseY, pz: Pz, high, aux: !!bx.aux },
+      };
+    }
+    return best;
   }
 
   /** 새 지점 고르기 */
@@ -313,10 +417,18 @@ export class BuildCrewSystem implements System {
     site.taken.set(idx, u.id);
     u.spot = idx;
     const s = site.spots[idx];
-    u.posture = this.postureAt(u, b, site, s, idx);
+    const level = this.levelAt(b, site, s);
+    u.posture = this.postureOf(u, level, idx);
     u.action = undefined;
+    u.hit = undefined;
     u.fx = s.fx; u.fz = s.fz;
     this.route(u, site, s);
+    // 서서 하는 큰 공사면 부재 면을 칠 자리로 (없으면 서서 맨손)
+    const kind = this.labor.stageKind(b);
+    this.wantHit.delete(u.id);
+    if (kind && TOOL_RULE[kind]?.[level] === 'mallet') {
+      if (!this.tryHit(u, b, site, s, level === 'high')) this.wantHit.add(u.id);
+    }
     u.state = 'toSpot';
   }
 

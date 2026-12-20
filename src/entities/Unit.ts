@@ -105,6 +105,8 @@ export interface UnitStateData {
   /** (건설) 이 지점에 머문 시간·머물 시간 */
   stayT?: number;
   stayMax?: number;
+  /** (건설 망치질) 칠 곳: 망치 머리가 닿는 점(월드)·부재 면 바깥 방향·왼손 손바닥 자리 (없으면 맨손) */
+  hit?: { x: number; y: number; z: number; nx: number; nz: number; px: number; py: number; pz: number; high: boolean; aux?: boolean };
   /** (쉬는 주민) 걸터앉은 자리 높이 (땅 기준, m) */
   seatH?: number;
   /** 바라보는 점 */

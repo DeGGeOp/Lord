@@ -1,11 +1,12 @@
 import { WORK_SPOTS } from '../data/fidget';
+import { pointInPoly } from '../core/geom';
 import { offsetPolygon, type Layout, type P2 } from './BuildingLayout';
 
 /**
  * 건설 현장의 자리 기하 (건물 로컬 좌표). 렌더(비계 발판 높이)와 시뮬레이션(일꾼 자리·동선)이 함께 쓴다.
  * - scaffold: 비계 기둥 둘레 (외곽선 + 처마 + 0.38), plankY = 비계 발판 높이 (기단 바닥 기준, 그림만)
  * - walk: 땅에서 건물 둘레를 도는 길 — 기단 가장자리와 비계 기둥 사이 (비계가 없을 때는 기단 + bodyGap)
- * 일꾼은 언제나 땅에 있다 (비계·지붕에 오르지 않는다).
+ * - foundation: 기단 윗면 (망치질하는 일꾼은 기둥 앞 기단 위에 올라선다 — 비계·지붕에는 오르지 않는다)
  */
 export interface SiteGeom {
   scaffold: P2[];
@@ -15,6 +16,20 @@ export interface SiteGeom {
   walkScaffold: P2[];
   /** 현장 자재더미 (BuildingVisual 자재 더미와 같은 자리) */
   pile: P2;
+  /** 기단 윗면 테두리 (외곽선 + 기단 여유) */
+  foundation: P2[];
+}
+
+/** 기단이 다 쌓인 단계 (이때부터 기단 위에 설 수 있다) */
+const FOUNDATION_DONE = new Set(['plinth', 'pillars', 'frame', 'rafters', 'walls', 'roof', 'complete']);
+
+/**
+ * 선 바닥 높이 (건물 로컬 x·z, 기단 바닥 기준 y): 기단이 다 쌓였고 그 위면 기단 윗면, 아니면 땅(groundLocal).
+ */
+export function standLocalY(L: Layout, stage: string, x: number, z: number, groundLocal: number): number {
+  if (!FOUNDATION_DONE.has(stage)) return groundLocal;
+  const g = siteGeom(L);
+  return pointInPoly(x, z, g.foundation) ? Math.max(groundLocal, L.spec.foundation.height) : groundLocal;
 }
 
 /** 비계 발판 높이: 처마 높이 Ye (기단 바닥 기준) → 1.4m 간격 가로대 중 가장 위 */
@@ -48,6 +63,7 @@ export function siteGeom(L: Layout, Ye = approxEave(L)): SiteGeom {
   const g: SiteGeom = {
     scaffold, plankY, walk, walkScaffold,
     pile: [L.site.x0 + 0.45, L.site.z1 - 0.7],
+    foundation: offsetPolygon(L.outline, () => fEdge),
   };
   m.set(key, g);
   return g;

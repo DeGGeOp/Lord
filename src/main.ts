@@ -1,4 +1,5 @@
-import { STAGE_INFO, type StageId } from './data/stages';
+import { TOOL_RULE } from './data/fidget';
+import { standLocalY } from './entities/SiteGeom';
 import './ui/hanji.css';
 
 import { Game } from './core/Game';
@@ -163,10 +164,22 @@ buildCrew.upcoming = (b, n) => {
   return v ? v.upcoming(n).map((p) => { v.group.localToWorld(p); return [p.x, p.y, p.z] as [number, number, number]; }) : [];
 };
 buildCrew.heightAt = (x, z) => terrain.heightAt(x, z);
+buildCrew.partBoxes = (b) => buildings.visual(b.uid)?.shownBoxes() ?? [];
+// 손망치를 허리에 차는 사람: 망치를 쓸 수 있는 노동(data/fidget TOOL_RULE)의 현장 일꾼
 people.malletStage = (u) => {
   const b = state.building(u.home);
-  const st = b && b.status !== 'complete' ? construction.stage(b) : null;
-  return !!st && STAGE_INFO[st.id as StageId]?.tool === 'mallet';
+  const kind = b && b.status !== 'complete' ? labor.stageKind(b) : null;
+  return !!kind && Object.values(TOOL_RULE[kind] ?? {}).includes('mallet');
+};
+// 망치질하러 기단 위에 올라선 현장 일꾼의 발 높이
+people.standY = (u, x, z, ground) => {
+  const b = u.role === 'build' ? state.building(u.home) : undefined;
+  if (!b || b.status === 'complete') return ground;
+  const st = construction.stage(b);
+  if (!st) return ground;
+  const L = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
+  const c = Math.cos(b.rot), sn = Math.sin(b.rot), dx = x - b.x, dz = z - b.z;
+  return standLocalY(L, st.id, dx * c - dz * sn, dx * sn + dz * c, ground - b.baseY) + b.baseY;
 };
 const ghost = new Ghost(terrain, occupancy);
 rig.scene.add(ghost.group);
