@@ -17,6 +17,8 @@ export interface GameRules {
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
   seed: number;
+  /** 맵 한 변 (m) */
+  mapSize = 960;
   buildings: BuildingState[] = [];
   nextUid = 1;
   /** 자원 노드 (나무·바위) — 남은 양(amount)까지 저장된다 */

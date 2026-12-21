@@ -28,12 +28,14 @@ import { WATER, WELL } from '../data/water';
  * 9: + 자원 정비: 건물 운반 우선순위(b.priority), 현장 남은 자재(b.surplus), 짐 도착지(u.dest·u.haulKind), 시작 자원 받음(startGiven),
  *    흙채취장(b.dig: 칸별 남은 흙·파인 깊이). 자원 예약은 저장하지 않는다 — 불러오면 짐 진 사람의 도착지로 다시 만들고,
  *    가지러 가던 사람은 다시 고른다. 장부는 불러온 총량을 새 기준으로. 예전 세이브: 창고가 있으면 시작 자원을 받은 것으로.
+ * 12: + 맵 크기(mapSize, 예전 = 480m). 자원 노드는 손댄 것(남은 양이 줄었거나 나무 상태가 바뀜)만 저장 —
+ *    나머지는 시드로 다시 만든 처음 상태. 지형은 저장하지 않는다(시드 + 길 평탄화·구덩이·흙 판 자리로 다시).
  * 11: + 식량: 가구 배고픔(hunger)·최근 먹은 종류(ate), foodGrace, 낚시터 구간(b.fishZone), 낚시꾼 다래끼(u.creel), 사냥꾼 가죽(u.hide).
  *    예전 세이브: 첫 FOOD.graceDays 동안 배고픔 벌칙 없음.
  * 10: + 서식 구역(habitats: 다각형·종별 개체 수·수용력·멸종 시각·재등장 시계·휴식 경과·최근 잡힌 수).
  *    보이는 동물은 저장하지 않는다 (불러오면 개체 수에 맞춰 다시). 예전 세이브: 맵에서 구역을 새로 만들고 개체 수를 가득 채운다.
  */
-export const SAVE_VERSION = 11;
+export const SAVE_VERSION = 12;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -41,6 +43,8 @@ export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; 
 export interface SaveData {
   version: number;
   seed: number;
+  /** 맵 한 변 (m). 없으면 예전 480m */
+  mapSize?: number;
   nextUid: number;
   nextUnitId: number;
   faction?: string;
@@ -72,12 +76,13 @@ export function serialize(state: GameState): SaveData {
   return {
     version: SAVE_VERSION,
     seed: state.seed,
+    mapSize: state.mapSize,
     nextUid: state.nextUid,
     nextUnitId: state.nextUnitId,
     faction: state.faction,
     buildings: copy(state.buildings),
     units: copy(state.units),
-    nodes: state.nodes.map((n) => {
+    nodes: state.nodes.filter((n) => n.amount !== (n.max ?? n.amount) || (n.state ?? 'stand') !== 'stand' || n.grow).map((n) => {
       if (n.kind !== 'tree' || (n.state ?? 'stand') === 'stand') return [n.id, n.amount] as [number, number];
       const x: NodeExtra = { s: n.state };
       if (n.fall !== undefined) x.f = Math.round(n.fall * 1000) / 1000;
@@ -128,6 +133,7 @@ export function migrateSave(raw: unknown): SaveData | null {
   return {
     version: SAVE_VERSION,
     seed: r.seed ?? 0,
+    mapSize: typeof r.mapSize === 'number' ? r.mapSize : undefined,
     nextUid: r.nextUid ?? Math.max(0, ...r.buildings.map((b) => b.uid)) + 1,
     nextUnitId: r.nextUnitId ?? Math.max(0, ...units.map((u) => u.id)) + 1,
     faction: r.faction,

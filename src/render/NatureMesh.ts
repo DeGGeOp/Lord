@@ -6,6 +6,7 @@ import { PALETTE } from './palette';
 import { ECONOMY } from '../data/economy';
 import { FOREST } from '../data/forestry';
 import { cutsOf, trunkLen } from '../systems/Forest';
+import { MAP } from '../data/map';
 
 /** 지오메트리에 단색 정점색을 입힌다 (병합 후에도 부위별 색 유지). */
 function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
@@ -43,6 +44,25 @@ function broadleafGeometry(): THREE.BufferGeometry {
   const a = paint(new THREE.IcosahedronGeometry(1.35, 0).translate(0, 2.9, 0), PALETTE.leaf);
   const b = paint(new THREE.IcosahedronGeometry(0.9, 0).translate(0.6, 3.5, 0.3), PALETTE.leaf.clone().offsetHSL(0, 0, 0.04));
   return mergeGeometries([trunk, a, b])!;
+}
+
+/** 먼 곳 소나무: 원뿔 하나 */
+function pineFarGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    paint(new THREE.CylinderGeometry(0.18, 0.2, 1.6, 3).translate(0, 0.8, 0), PALETTE.trunk),
+    paint(new THREE.ConeGeometry(1.45, 3.4, 5).translate(0, 3.05, 0), PALETTE.pine),
+  ])!;
+}
+/** 먼 곳 활엽수: 팔면체 수관 하나 */
+function broadleafFarGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    paint(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 3).translate(0, 0.9, 0), PALETTE.trunk),
+    paint(new THREE.OctahedronGeometry(1.55, 0).scale(1, 0.9, 1).translate(0.15, 3.0, 0.1), PALETTE.leaf),
+  ])!;
+}
+/** 먼 곳 바위: 납작한 팔면체 */
+function rockFarGeometry(): THREE.BufferGeometry {
+  return paint(new THREE.OctahedronGeometry(0.85, 0).scale(1.2, 0.6, 1).translate(0, 0.25, 0), PALETTE.stone);
 }
 
 function rockGeometry(): THREE.BufferGeometry {
@@ -217,68 +237,125 @@ class Felled {
 }
 
 /**
- * 자원 노드를 InstancedMesh로 그린다 (종류별 드로우콜 1개 + 그루터기 1개).
- * 노드 id → 인스턴스 인덱스 매핑을 유지해 벌목 시 개별 제거가 가능하다.
+ * 자원 노드를 InstancedMesh로 그린다.
+ * - 큰 맵: 청크(MAP.natureChunk m)마다 종류별 InstancedMesh 두 벌 — 가까운 곳은 원래 모양(그림자),
+ *   MAP.natureFar보다 먼 청크는 단순한 모양(그림자 없음). 화면 밖 청크는 그리지 않는다.
+ * - 노드 id → (청크 메시, 인스턴스 번호) 매핑을 유지해 벌목 시 개별 제거가 가능하다.
+ * - 그루터기는 보이는 것만 차곡차곡 (빈 자리를 그리지 않는다).
  * 쓰러진 나무(쓰러짐·가지치기·토막)만 잠깐 개별 메시로 그리고, 다 가져가면 지운다.
  */
+interface NatureChunk { near: THREE.InstancedMesh[]; entries: NodeEntry[]; cx: number; cz: number; r: number; isNear: boolean }
+interface NodeEntry { near: THREE.InstancedMesh; i: number; far: THREE.InstancedMesh; fi: number; chunk: NatureChunk; cur: THREE.Matrix4; base: THREE.Matrix4; max: number; step: number }
 export class NatureMesh {
   readonly group = new THREE.Group();
-  private meshes: THREE.InstancedMesh[] = [];
-  private index = new Map<number, { mesh: THREE.InstancedMesh; i: number; base: THREE.Matrix4; max: number; step: number }>();
+  private chunks: NatureChunk[] = [];
+  private index = new Map<number, NodeEntry>();
   private stumps: THREE.InstancedMesh;
+  /** 그루터기: 보이는 나무 id → 인스턴스 번호 (빈틈 없이) */
   private stumpIdx = new Map<number, number>();
+  private stumpIds: number[] = [];
   private felled = new Map<number, Felled>();
   private moving = new Set<Felled>();
   private mat: THREE.MeshLambertMaterial;
   private hl: THREE.InstancedMesh;
+  private byId = new Map<number, ResourceNode>();
   /** 나무가 땅에 닿음 (먼지) */
   onLand: (x: number, y: number, z: number) => void = () => {};
 
-  constructor(private terrain: Terrain, private nodes: ResourceNode[]) {
+  constructor(private terrain: Terrain, readonly nodes: ResourceNode[]) {
     const mat = (this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-    const kinds: { geo: THREE.BufferGeometry; filter: (n: ResourceNode) => boolean }[] = [
-      { geo: pineGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 0 },
-      { geo: broadleafGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 1 },
-      { geo: rockGeometry(), filter: (n) => n.kind === 'rock' },
+    const kinds: { geo: THREE.BufferGeometry; far: THREE.BufferGeometry; filter: (n: ResourceNode) => boolean }[] = [
+      { geo: pineGeometry(), far: pineFarGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 0 },
+      { geo: broadleafGeometry(), far: broadleafFarGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 1 },
+      { geo: rockGeometry(), far: rockFarGeometry(), filter: (n) => n.kind === 'rock' },
     ];
-    const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const s = new THREE.Vector3();
     const p = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     const tint = new THREE.Color();
+    for (const n of nodes) this.byId.set(n.id, n);
 
-    for (const k of kinds) {
-      const list = nodes.filter(k.filter);
-      const mesh = new THREE.InstancedMesh(k.geo, mat, Math.max(1, list.length));
-      mesh.count = list.length;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      list.forEach((n, i) => {
-        p.set(n.x, terrain.heightAt(n.x, n.z) - 0.1, n.z);
-        q.setFromAxisAngle(up, n.rot);
-        const sy = n.kind === 'tree' ? n.scale * (0.9 + ((n.id * 37) % 10) / 40) : n.scale;
-        s.set(n.scale, sy, n.scale);
-        m.compose(p, q, s);
-        mesh.setMatrixAt(i, m);
-        const e = { mesh, i, base: m.clone(), max: n.max ?? n.amount, step: -1 };
-        this.index.set(n.id, e);
-        const v = 0.88 + ((n.id * 53) % 25) / 100;
-        mesh.setColorAt(i, tint.setRGB(v, v, v * 0.97));
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
-      this.meshes.push(mesh);
-      this.group.add(mesh);
+    // 청크로 나누기: 가까운 모양은 MAP.natureChunk 청크마다, 먼 모양은 3×3 청크를 묶은 큰 청크마다 (드로우콜 줄이기)
+    const C = MAP.natureChunk, half = terrain.half, nc = Math.ceil(terrain.size / C);
+    const cOf = (n: ResourceNode) => {
+      const ci = Math.min(nc - 1, Math.max(0, Math.floor((n.x + half) / C))), cj = Math.min(nc - 1, Math.max(0, Math.floor((n.z + half) / C)));
+      return [ci, cj];
+    };
+    const small = new Map<number, NatureChunk>();
+    const chunkOf = (n: ResourceNode) => {
+      const [ci, cj] = cOf(n), k = cj * nc + ci;
+      let ch = small.get(k);
+      if (!ch) {
+        ch = { near: [], entries: [], cx: (ci + 0.5) * C - half, cz: (cj + 0.5) * C - half, r: C / 2, isNear: false };
+        small.set(k, ch);
+        this.chunks.push(ch);
+      }
+      return ch;
+    };
+    const place = (n: ResourceNode) => {
+      p.set(n.x, terrain.heightAt(n.x, n.z) - 0.1, n.z);
+      q.setFromAxisAngle(up, n.rot);
+      const sy = n.kind === 'tree' ? n.scale * (0.9 + ((n.id * 37) % 10) / 40) : n.scale;
+      s.set(n.scale, sy, n.scale);
+      return new THREE.Matrix4().compose(p, q, s);
+    };
+    const tintOf = (n: ResourceNode) => { const v = 0.88 + ((n.id * 53) % 25) / 100; return tint.setRGB(v, v, v * 0.97); };
+    const finish = (mm: THREE.InstancedMesh) => {
+      mm.instanceMatrix.needsUpdate = true;
+      if (mm.instanceColor) mm.instanceColor.needsUpdate = true;
+      mm.computeBoundingSphere();
+      this.group.add(mm);
+    };
+    // 먼 모양 (큰 청크)
+    const far = new Map<string, { mesh: THREE.InstancedMesh; idx: Map<number, number> }>();
+    const bigOf = new Map<number, ResourceNode[]>();
+    for (const n of nodes) {
+      const [ci, cj] = cOf(n), k = Math.floor(cj / 3) * nc + Math.floor(ci / 3);
+      (bigOf.get(k) ?? bigOf.set(k, []).get(k)!).push(n);
     }
-    // 그루터기 (나무마다 자리 하나 — 보이지 않을 땐 크기 0)
+    kinds.forEach((kd, ki) => {
+      for (const [k, list0] of bigOf) {
+        const list = list0.filter(kd.filter);
+        if (!list.length) continue;
+        const mesh = new THREE.InstancedMesh(kd.far, mat, list.length);
+        mesh.receiveShadow = true;
+        const idx = new Map<number, number>();
+        list.forEach((n, i) => { idx.set(n.id, i); mesh.setMatrixAt(i, place(n)); mesh.setColorAt(i, tintOf(n)); });
+        finish(mesh);
+        far.set(`${ki}:${k}`, { mesh, idx });
+      }
+    });
+    // 가까운 모양 (작은 청크) — 처음엔 숨김, 첫 프레임 lod()가 카메라 가까운 청크를 켠다
+    const byChunk = new Map<NatureChunk, ResourceNode[]>();
+    for (const n of nodes) { const ch = chunkOf(n); (byChunk.get(ch) ?? byChunk.set(ch, []).get(ch)!).push(n); }
+    for (const [ch, list0] of byChunk) {
+      kinds.forEach((kd, ki) => {
+        const list = list0.filter(kd.filter);
+        if (!list.length) return;
+        const near = new THREE.InstancedMesh(kd.geo, mat, list.length);
+        near.castShadow = true;
+        near.receiveShadow = true;
+        near.visible = false;
+        list.forEach((n, i) => {
+          const m = place(n);
+          near.setMatrixAt(i, m);
+          near.setColorAt(i, tintOf(n));
+          const [ci, cj] = cOf(n), F = far.get(`${ki}:${Math.floor(cj / 3) * nc + Math.floor(ci / 3)}`)!;
+          const e: NodeEntry = { near, i, far: F.mesh, fi: F.idx.get(n.id)!, chunk: ch, cur: m.clone(), base: m, max: n.max ?? n.amount, step: -1 };
+          this.index.set(n.id, e);
+          ch.entries.push(e);
+        });
+        finish(near);
+        ch.near.push(near);
+      });
+    }
+    // 그루터기 (보이는 것만 앞에서부터 채운다)
     const trees = nodes.filter((n) => n.kind === 'tree');
     this.stumps = new THREE.InstancedMesh(stumpGeometry(), mat, Math.max(1, trees.length));
+    this.stumps.count = 0;
     this.stumps.castShadow = true;
     this.stumps.receiveShadow = true;
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    trees.forEach((n, i) => { this.stumpIdx.set(n.id, i); this.stumps.setMatrixAt(i, zero); });
     this.stumps.frustumCulled = false;
     this.group.add(this.stumps);
     // 벌목 구역 편집 중 벨 수 있는 나무 강조 (밝은 고리)
@@ -291,6 +368,59 @@ export class NatureMesh {
     for (const n of nodes) this.refresh(n, false);
   }
 
+  /** 청크 수 · 가까운 청크 수 (디버그) */
+  get stats() { return { chunks: this.chunks.length, near: this.chunks.filter((c) => c.isNear).length, stumps: this.stumps.count }; }
+
+  /** 카메라 거리로 가까운/먼 모양을 고른다 */
+  lod(cam: THREE.Vector3) {
+    for (const ch of this.chunks) {
+      const dx = Math.max(0, Math.abs(cam.x - ch.cx) - ch.r), dz = Math.max(0, Math.abs(cam.z - ch.cz) - ch.r);
+      const near = Math.hypot(dx, dz, Math.max(0, cam.y - 20) * 0.6) < MAP.natureFar;
+      if (near === ch.isNear) continue;
+      ch.isNear = near;
+      for (const m of ch.near) m.visible = near;
+      // 가까워진 청크의 먼 모양은 접고, 멀어진 청크는 지금 모양으로 편다
+      for (const e of ch.entries) { e.far.setMatrixAt(e.fi, near ? NatureMesh.ZERO : e.cur); e.far.instanceMatrix.needsUpdate = true; }
+    }
+  }
+
+  private setMatrix(e: NodeEntry, m: THREE.Matrix4) {
+    e.cur.copy(m);
+    e.near.setMatrixAt(e.i, m);
+    e.near.instanceMatrix.needsUpdate = true;
+    if (!e.chunk.isNear) { e.far.setMatrixAt(e.fi, m); e.far.instanceMatrix.needsUpdate = true; }
+  }
+
+  private static ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  /** 그루터기 보이기·숨기기 */
+  private setStump(n: ResourceNode, show: boolean) {
+    const si = this.stumpIdx.get(n.id);
+    if (show) {
+      const y = this.terrain.heightAt(n.x, n.z);
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(n.x, y, n.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), n.rot), new THREE.Vector3(n.scale, n.scale, n.scale));
+      let i = si;
+      if (i === undefined) { i = this.stumpIds.length; this.stumpIds.push(n.id); this.stumpIdx.set(n.id, i); this.stumps.count = this.stumpIds.length; }
+      this.stumps.setMatrixAt(i, m);
+    } else {
+      if (si === undefined) return;
+      // 맨 끝 그루터기를 빈자리로 옮긴다
+      const last = this.stumpIds.length - 1;
+      if (si !== last) {
+        const lid = this.stumpIds[last];
+        const lm = new THREE.Matrix4();
+        this.stumps.getMatrixAt(last, lm);
+        this.stumps.setMatrixAt(si, lm);
+        this.stumpIds[si] = lid;
+        this.stumpIdx.set(lid, si);
+      }
+      this.stumpIds.pop();
+      this.stumpIdx.delete(n.id);
+      this.stumps.count = this.stumpIds.length;
+    }
+    this.stumps.instanceMatrix.needsUpdate = true;
+  }
+
   /** 노드 상태(나무 상태·남은 양)에 맞춰 다시 그린다 */
   refresh(n: ResourceNode, animate = true) {
     if (n.kind !== 'tree') { this.setAmount(n.id, n.amount); return; }
@@ -301,20 +431,12 @@ export class NatureMesh {
       if (st === 'stand' || st === 'sapling') {
         const f = st === 'sapling' ? FOREST.regrow.saplingScale : 1;
         const mm = f === 1 ? e.base : e.base.clone().multiply(new THREE.Matrix4().makeScale(f, f, f));
-        e.mesh.setMatrixAt(e.i, mm);
+        this.setMatrix(e, mm);
         e.step = -1;
-      } else e.mesh.setMatrixAt(e.i, new THREE.Matrix4().makeScale(0, 0, 0));
-      e.mesh.instanceMatrix.needsUpdate = true;
+      } else this.setMatrix(e, NatureMesh.ZERO);
     }
     // 그루터기 (쓰러진 뒤부터)
-    const si = this.stumpIdx.get(n.id);
-    if (si !== undefined) {
-      const show = st === 'felled' || st === 'stump';
-      const y = this.terrain.heightAt(n.x, n.z);
-      const m = show ? new THREE.Matrix4().compose(new THREE.Vector3(n.x, y, n.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), n.rot), new THREE.Vector3(n.scale, n.scale, n.scale)) : new THREE.Matrix4().makeScale(0, 0, 0);
-      this.stumps.setMatrixAt(si, m);
-      this.stumps.instanceMatrix.needsUpdate = true;
-    }
+    this.setStump(n, st === 'felled' || st === 'stump');
     // 쓰러진 나무 (개별 메시)
     let f = this.felled.get(n.id);
     if (st === 'felled') {
@@ -368,18 +490,16 @@ export class NatureMesh {
     if (step === 0) { this.hide(nodeId); return; }
     const f = 0.4 + 0.6 * (step / N);
     const m = e.base.clone().multiply(new THREE.Matrix4().makeScale(f, f * (0.75 + 0.25 * f), f));
-    e.mesh.setMatrixAt(e.i, m);
-    e.mesh.instanceMatrix.needsUpdate = true;
+    this.setMatrix(e, m);
   }
 
   /** 노드를 화면에서 숨긴다 (치움). 나무는 refresh로 상태에 맞춘다. */
   hide(nodeId: number) {
-    const n = this.nodes.find((x) => x.id === nodeId);
+    const n = this.byId.get(nodeId);
     if (n && n.kind === 'tree') { this.refresh(n); return; }
     const e = this.index.get(nodeId);
     if (!e) return;
     e.step = 0;
-    e.mesh.setMatrixAt(e.i, new THREE.Matrix4().makeScale(0, 0, 0));
-    e.mesh.instanceMatrix.needsUpdate = true;
+    this.setMatrix(e, NatureMesh.ZERO);
   }
 }

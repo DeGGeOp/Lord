@@ -60,10 +60,10 @@ export const SPECIES_BY_ID: Record<string, SpeciesDef> = Object.fromEntries(SPEC
 
 export const ECOLOGY = {
   // ── 서식 구역 만들기 ──
-  /** 땅 구역 수: 맵 넓이 1만㎡당 (지금 맵 480m → 약 12곳), 최소·최대 */
+  /** 땅 구역 수: 맵 넓이 1만㎡당 (480m 맵 → 약 13곳, 960m 맵 → 약 51곳), 최소·최대 */
   landPer10k: 0.55,
   landMin: 6,
-  landMax: 24,
+  landMax: 64,
   /** 점수 격자 (m) · 나무를 세는 반경 (m) */
   grid: 12,
   treeRadius: 20,

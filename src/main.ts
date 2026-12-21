@@ -1,3 +1,5 @@
+import { LEGACY_MAP_SIZE, MAP, mapSize } from './data/map';
+import { bootParams, reboot } from './core/Boot';
 import { TOOL_RULE } from './data/fidget';
 import './ui/hanji.css';
 
@@ -19,7 +21,7 @@ import { FishingView } from './render/FishingView';
 import { EcoOverlay } from './ui/EcoOverlay';
 import { createRenderer } from './render/Renderer';
 import { setupScene } from './render/SceneSetup';
-import { buildTerrainMesh, buildWater, updateTerrainMesh } from './render/TerrainMesh';
+import { TerrainChunks, buildWater } from './render/TerrainMesh';
 import * as THREE from 'three';
 import { RoadNetwork } from './systems/RoadNetwork';
 import { Pathfinder } from './systems/Pathfinder';
@@ -109,7 +111,7 @@ import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
 import { RESOURCES, RES_BY_ID } from './data/resources';
 
-const SEED = Number(new URLSearchParams(location.search).get('seed')) || 20261219;
+const SEED = bootParams().seed || 20261219;
 
 const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
@@ -119,7 +121,10 @@ const game = new Game();
 const state = new GameState(SEED);
 // 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
 state.foodGrace = state.time + FOOD.graceDays;
-const terrain = new Terrain({ seed: SEED, size: 480, cell: 2 });
+const terrain = new Terrain({ seed: SEED, size: mapSize(), cell: MAP.cell });
+state.mapSize = terrain.size;
+/** 다시 세운 뒤 불러올 세이브 (sessionStorage) */
+const PENDING_LOAD = 'sangryang.pendingLoad';
 const nature = generateNature(terrain);
 state.nodes = nature;
 
@@ -204,8 +209,8 @@ game.addSystem(villagers);
 // ── 렌더 ─────────────────────────────
 const renderer = createRenderer(app);
 const rig = setupScene(SEED, terrain.half);
-const terrainMesh = buildTerrainMesh(terrain);
-rig.scene.add(terrainMesh);
+const terrainMesh = new TerrainChunks(terrain);
+rig.scene.add(terrainMesh.group);
 const water = buildWater(terrain);
 rig.scene.add(water);
 const natureMesh = new NatureMesh(terrain, nature);
@@ -215,11 +220,13 @@ game.bus.on('tree:changed', ({ id }) => { const n = state.node(id); if (n) natur
 // 채석 구덩이: 지형·물에 구멍 + 벽·바닥·계단·말뚝
 const pitView = new PitRenderer(state, pits, terrain, game.bus);
 rig.scene.add(pitView.group);
-pitView.holes.patch(terrainMesh.material as THREE.Material);
+pitView.holes.patch(terrainMesh.material);
 pitView.holes.patch(water.material as THREE.Material);
 const people = new PeopleView(terrain, state);
 rig.scene.add(people.group);
 const cam = new CameraController(terrain, renderer.domElement);
+cam.setMaxDistance(terrain.size * MAP.camera.maxDistanceK);
+cam.panSpeed = MAP.camera.panSpeed;
 const roadView = new RoadRenderer(terrain, roadNet);
 rig.scene.add(roadView.group);
 const vehicles = new VehicleRenderer(terrain, state, people);
@@ -501,7 +508,7 @@ function plotAround(b: BuildingState, type: PlotTypeId): PlotState {
 
 // 지형이 바뀌면 (길 아래 평탄화) 메시·길찾기·길 띠를 다시
 game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
-  updateTerrainMesh(terrainMesh, terrain, x0, z0, x1, z1);
+  terrainMesh.changed(x0, z0, x1, z1);
   pathfinder.refreshTerrain(x0, z0, x1, z1);
   roadView.terrainChanged(x0, z0, x1, z1);
 });
@@ -1555,10 +1562,22 @@ function saveGame(): SaveData {
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
   if (!d) return '저장 데이터가 없음';
-  if (d.seed && d.seed !== state.seed) return `다른 지형 (?seed=${d.seed} 으로 열어야 함)`;
+  // 다른 시드·맵 크기: 그 값으로 세상을 다시 세운 뒤 불러온다 (페이지 다시 읽기)
+  if ((d.seed && d.seed !== state.seed) || (d.mapSize ?? LEGACY_MAP_SIZE) !== terrain.size) {
+    try { sessionStorage.setItem(PENDING_LOAD, JSON.stringify(raw)); } catch { return '저장 데이터가 너무 큼'; }
+    reboot({ seed: d.seed || state.seed, map: d.mapSize ?? LEGACY_MAP_SIZE, action: 'load' });
+    return '세상을 다시 세우는 중…';
+  }
   placer.cancel(); roadTool.cancel(); plotTool.cancel();
   removeAll();
   state.faction = d.faction;
+  // v12부터는 손댄 노드만 저장 → 나머지는 처음 상태로
+  if (d.version >= 12) for (const n of state.nodes) {
+    if (n.amount === (n.max ?? n.amount) && (n.state ?? 'stand') === 'stand' && !n.grow) continue;
+    n.amount = n.max ?? n.amount;
+    n.state = undefined; n.fall = undefined; n.cuts = undefined; n.logs = undefined; n.grow = undefined;
+    if (n.kind === 'tree') natureMesh.refresh(n, false); else natureMesh.setAmount(n.id, n.amount);
+  }
   for (const [id, amt, x] of d.nodes) {
     const n = state.node(id);
     if (!n) continue;
@@ -1937,6 +1956,8 @@ function updateClock() {
 game.addFrameUpdater({
   frame(dt) {
     cam.update(dt);
+    terrainMesh.update(cam.camera.position);
+    natureMesh.lod(cam.camera.position);
     updateBufferHud(dt);
     updateClock();
     rig.follow(cam.target, cam.distance);
@@ -1983,6 +2004,15 @@ game.addFrameUpdater({
 
 showTitleCard();
 game.bus.emit('world:ready', { seed: SEED });
+// 다른 시드·맵 크기의 세이브를 고르면 그 값으로 다시 세운 뒤 여기서 불러온다
+if (bootParams().action === 'load') {
+  let raw: unknown = null;
+  try { raw = JSON.parse(sessionStorage.getItem(PENDING_LOAD) ?? 'null'); sessionStorage.removeItem(PENDING_LOAD); } catch { raw = null; }
+  if (raw) {
+    const why = loadGame(raw);
+    labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);
+  }
+}
 game.start();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게

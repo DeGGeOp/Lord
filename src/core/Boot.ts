@@ -1,0 +1,43 @@
+/**
+ * 세상을 세울 때 쓰는 값 (시드·맵 크기·지역). main이 시작할 때 한 번 읽는다.
+ * 다른 값으로 세상을 다시 세워야 하면(다른 시드·맵 크기의 세이브 불러오기, 새 게임) 값과 할 일을
+ * sessionStorage에 적고 페이지를 다시 읽는다 — 지형·자연물·격자를 모두 새로 만드는 가장 단순하고 확실한 길.
+ * 개발용 주소 값(?seed= · ?map=)이 있으면 그것이 먼저.
+ */
+export interface BootParams {
+  seed?: number;
+  map?: number;
+  region?: string;
+  /** 다시 읽은 뒤 할 일: 'load' = 저장 슬롯 불러오기, 'new' = 새 게임 */
+  action?: 'load' | 'new';
+  slot?: string;
+}
+
+const KEY = 'sangryang.boot';
+
+let cached: BootParams | null = null;
+
+/** 이번 시작의 값 (sessionStorage 값은 읽으면 지운다 — 새로고침하면 기본으로) */
+export function bootParams(): BootParams {
+  if (cached) return cached;
+  let p: BootParams = {};
+  try {
+    p = JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as BootParams;
+    sessionStorage.removeItem(KEY);
+  } catch { p = {}; }
+  const q = new URLSearchParams(location.search);
+  const seed = Number(q.get('seed')), map = Number(q.get('map'));
+  if (seed) p.seed = seed;
+  if (Number.isFinite(map) && map >= 240 && map <= 4096) p.map = map;
+  cached = p;
+  return p;
+}
+
+/** 이 값으로 세상을 다시 세운다 (페이지 다시 읽기). 주소의 개발용 값은 지운다 */
+export function reboot(p: BootParams) {
+  try { sessionStorage.setItem(KEY, JSON.stringify(p)); } catch { /* 없음 */ }
+  const u = new URL(location.href);
+  u.searchParams.delete('seed');
+  u.searchParams.delete('map');
+  location.replace(u.toString());
+}

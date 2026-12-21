@@ -26,6 +26,8 @@ export class CameraController {
   yaw = Math.PI * 0.25;
   pitch = 0.85;
   edgeScroll = true;
+  /** 이동 속도 배율 (data/map MAP.camera.panSpeed) */
+  panSpeed = 1;
 
   private goal = { x: 0, z: 0, distance: 120, yaw: Math.PI * 0.25, pitch: 0.85 };
   private keys = new Set<string>();
@@ -93,6 +95,9 @@ export class CameraController {
     this.goal.z = clamp(this.goal.z, -h, h);
   }
 
+  /** 가장 멀리 볼 수 있는 거리 (맵 크기에 맞춰 — data/map MAP.camera) */
+  setMaxDistance(d: number) { this.limits.maxDistance = d; }
+
   lookAt(x: number, z: number) {
     this.goal.x = x; this.goal.z = z;
   }
@@ -115,7 +120,7 @@ export class CameraController {
 
   update(dt: number) {
     const k = this.keys;
-    const speed = this.goal.distance * 1.1 * dt;
+    const speed = this.goal.distance * 1.1 * this.panSpeed * dt;
     let right = 0, fwd = 0;
     if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1;

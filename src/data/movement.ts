@@ -9,7 +9,7 @@ export const MOVEMENT: {
   speed: Record<TravelMode, Record<Surface, number>>;
   slopeBlock: number;
   slopePenalty: number;
-  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number };
+  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number; coarseDist: number; coarse: number; coarseBlock: number; leg: number };
 } = {
   speed: {
     foot: { ground: 1.0, small: 1.2, medium: 1.3, large: 1.4 },
@@ -40,6 +40,14 @@ export const MOVEMENT: {
     maxPerTick: 24,
     /** 경로 캐시 크기 */
     cacheSize: 600,
+    /**
+     * 계층형 길찾기 (큰 맵): 이보다 먼 길(m)은 굵은 격자(coarse 칸 = 0.5m × coarse)에서 큰 경로를 먼저 잡고,
+     * 그 위를 leg(m)마다 끊어 0.5m 격자로 잇는다. 굵은 칸은 지형만 본다 (물·급경사 비율이 coarseBlock 넘으면 막힘).
+     */
+    coarseDist: 90,
+    coarse: 8,
+    coarseBlock: 0.55,
+    leg: 40,
   },
 };
 

@@ -1,6 +1,7 @@
 import { mulberry32, Noise2D } from '../core/rng';
 import type { ResourceNode } from '../entities/ResourceNode';
 import { Terrain } from './Terrain';
+import { MAP } from '../data/map';
 
 /** 지형 위에 나무와 바위를 배치한다 (시드 결정론적). */
 export function generateNature(terrain: Terrain): ResourceNode[] {
@@ -11,8 +12,11 @@ export function generateNature(terrain: Terrain): ResourceNode[] {
   const half = terrain.half - 4;
   const spawnClear = 38; // 시작 지점(맵 중앙) 주변은 비워 둔다
 
+  // 수: 맵 넓이에 비례 (data/map MAP.treesPer10k · rocksPer10k)
+  const area = (terrain.size * terrain.size) / 1e4;
+  const maxTrees = Math.round(area * MAP.treesPer10k), maxRocks = Math.round(area * MAP.rocksPer10k);
   // 나무: 숲 노이즈가 높은 곳에 군락
-  for (let k = 0; k < 26000 && nodes.length < 3200; k++) {
+  for (let k = 0; k < maxTrees * 8.2 && nodes.length < maxTrees; k++) {
     const x = (rand() * 2 - 1) * half;
     const z = (rand() * 2 - 1) * half;
     if (Math.hypot(x, z) < spawnClear) continue;
@@ -33,7 +37,8 @@ export function generateNature(terrain: Terrain): ResourceNode[] {
   }
 
   // 바위: 산자락(경사 중간)과 강가
-  for (let k = 0; k < 8000 && nodes.filter((n) => n.kind === 'rock').length < 420; k++) {
+  let rocks = 0;
+  for (let k = 0; k < maxRocks * 19 && rocks < maxRocks; k++) {
     const x = (rand() * 2 - 1) * half;
     const z = (rand() * 2 - 1) * half;
     if (Math.hypot(x, z) < spawnClear) continue;
@@ -50,6 +55,7 @@ export function generateNature(terrain: Terrain): ResourceNode[] {
       scale: 0.6 + rand() * 1.6,
       amount: 40, max: 40,
     });
+    rocks++;
   }
   return nodes;
 }
