@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { clamp } from '../core/rng';
 import { Terrain } from '../world/Terrain';
 
+const NO_KEYS = new Set<string>();
+
 export interface CameraLimits {
   minDistance: number;
   maxDistance: number;
@@ -28,6 +30,8 @@ export class CameraController {
   edgeScroll = true;
   /** 이동 속도 배율 (data/map MAP.camera.panSpeed) */
   panSpeed = 1;
+  /** false면 키·마우스·휠을 받지 않는다 (로비·멈춤 메뉴) */
+  input = true;
 
   private goal = { x: 0, z: 0, distance: 120, yaw: Math.PI * 0.25, pitch: 0.85 };
   private keys = new Set<string>();
@@ -55,6 +59,7 @@ export class CameraController {
     const el = this.dom;
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('mousedown', (e) => {
+      if (!this.input) return;
       if (e.button === 1 || e.button === 2) {
         e.preventDefault();
         this.drag = { button: e.button, x: e.clientX, y: e.clientY };
@@ -78,6 +83,7 @@ export class CameraController {
     document.addEventListener('mouseleave', () => { this.mouse.inside = false; });
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (!this.input) return;
       if (this.wheelHook?.(e.deltaY)) return;
       const f = Math.exp(e.deltaY * 0.0012);
       this.goal.distance = clamp(this.goal.distance * f, this.limits.minDistance, this.limits.maxDistance);
@@ -119,14 +125,14 @@ export class CameraController {
   }
 
   update(dt: number) {
-    const k = this.keys;
+    const k = this.input ? this.keys : NO_KEYS;
     const speed = this.goal.distance * 1.1 * this.panSpeed * dt;
     let right = 0, fwd = 0;
     if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1;
     if (k.has('KeyD') || k.has('ArrowRight')) right += 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) right -= 1;
-    if (this.edgeScroll && this.mouse.inside && !this.drag && document.hasFocus()) {
+    if (this.input && this.edgeScroll && this.mouse.inside && !this.drag && document.hasFocus()) {
       const m = 10, w = window.innerWidth, h = window.innerHeight;
       if (this.mouse.x <= m) right -= 1;
       if (this.mouse.x >= w - m) right += 1;

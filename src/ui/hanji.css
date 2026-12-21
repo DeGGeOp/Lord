@@ -7,7 +7,7 @@
   --border: #9c8a6c;
   --accent: #8e2f25;      /* 인주 빛 */
   --accent-soft: #b9574a;
-  --font: "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif;
+  --font: var(--font-menu, "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif);
 }
 
 * { box-sizing: border-box; }

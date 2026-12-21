@@ -1,7 +1,15 @@
 import { LEGACY_MAP_SIZE, MAP, mapSize } from './data/map';
-import { bootParams, reboot } from './core/Boot';
+import { bootParams, isLobby, reboot } from './core/Boot';
 import { TOOL_RULE } from './data/fidget';
+import './ui/fonts.css';
 import './ui/hanji.css';
+import './ui/lobby.css';
+import { LOBBY } from './data/lobby';
+import { Lobby } from './ui/Lobby';
+import { applyFontParam } from './ui/fonts';
+import { PauseMenu } from './ui/PauseMenu';
+import { dialogOpen } from './ui/Dialog';
+import { readSlot, writeSlot } from './core/SaveSlots';
 
 import { Game } from './core/Game';
 import { GameState } from './core/GameState';
@@ -111,7 +119,11 @@ import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
 import { RESOURCES, RES_BY_ID } from './data/resources';
 
-const SEED = bootParams().seed || 20261219;
+/** 로비: 고정 시드·작은 맵의 배경 마을 (data/lobby) — 메뉴에서 새 게임·불러오기를 고르면 다시 세운다 */
+const IN_LOBBY = isLobby();
+applyFontParam();
+if (IN_LOBBY) document.body.classList.add('in-lobby');
+const SEED = IN_LOBBY ? LOBBY.seed : (bootParams().seed || 20261219);
 
 const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
@@ -121,7 +133,7 @@ const game = new Game();
 const state = new GameState(SEED);
 // 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
 state.foodGrace = state.time + FOOD.graceDays;
-const terrain = new Terrain({ seed: SEED, size: mapSize(), cell: MAP.cell });
+const terrain = new Terrain({ seed: SEED, size: IN_LOBBY ? LOBBY.map : mapSize(), cell: MAP.cell });
 state.mapSize = terrain.size;
 /** 다시 세운 뒤 불러올 세이브 (sessionStorage) */
 const PENDING_LOAD = 'sangryang.pendingLoad';
@@ -209,6 +221,7 @@ game.addSystem(villagers);
 // ── 렌더 ─────────────────────────────
 const renderer = createRenderer(app);
 const rig = setupScene(SEED, terrain.half);
+if (IN_LOBBY) rig.sun.shadow.mapSize.set(LOBBY.shadowMap, LOBBY.shadowMap);
 const terrainMesh = new TerrainChunks(terrain);
 rig.scene.add(terrainMesh.group);
 const water = buildWater(terrain);
@@ -1526,7 +1539,7 @@ dev.onStock = (f) => {
 };
 
 // 시작: 초가집 한 채를 바로 짓기 시작
-const first = autoPlace('choga_house', { variantId: 'ilja', seed: 7 });
+const first = IN_LOBBY ? null : autoPlace('choga_house', { variantId: 'ilja', seed: 7 });
 /** 처음 집 입구 앞에 소로 한 줄 (완공 상태로) */
 function startRoad(b: BuildingState) {
   const l = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
@@ -1556,8 +1569,25 @@ if (first) select(first.uid);
 function saveGame(): SaveData {
   const d = serialize(state);
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } catch { /* 저장 공간 없음 */ }
+  savedAt = state.time;
   return d;
 }
+/** 마지막으로 저장·불러온 때 (게임 시간) — 그 뒤 진행이 있으면 나갈 때 묻는다 */
+let savedAt = state.time;
+/** 저장 칸에 쓴다 (멈춤 메뉴). 실패면 이유 */
+function saveToSlot(slot: string): string | null {
+  const d = serialize(state);
+  if (!writeSlot(slot, d)) return '저장 공간이 모자랍니다';
+  savedAt = state.time;
+  return null;
+}
+/** 저장 칸을 불러온다: 시드·맵 크기를 미리 읽어 그 값으로 바로 다시 세운다 (한 번만 다시 읽기) */
+function bootSlot(slot: string) {
+  const raw = readSlot(slot) as { seed?: number; mapSize?: number } | null;
+  if (!raw) return;
+  reboot({ action: 'load', slot, seed: raw.seed, map: raw.mapSize ?? LEGACY_MAP_SIZE });
+}
+const regionName = (id?: string) => id ?? '경기';
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
@@ -1616,6 +1646,7 @@ function loadGame(raw: unknown): string | null {
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
+  savedAt = state.time;
   state.waterGrace = d.waterGrace ?? 0;
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
@@ -1726,6 +1757,105 @@ function occTest(cx = cam.target.x, cz = cam.target.z) {
   cam.lookAt(cx, cz);
   return { plots: made.length, placed, x: cx, z: cz };
 }
+// ── 로비 배경 마을 ─────────────────────
+/** 모양을 둘레로 옮겨 가며 지형·점유가 받아 주는 첫 자리에 완공 상태로 세운다 */
+function placeDone(defId: string, x: number, z: number, rot: number, seed: number): BuildingState | null {
+  const def = Registry.building(defId);
+  const variantId = pickVariant(def, mulberry32(seed)()).id;
+  for (let r = 0; r <= 40; r += 2) for (let k = 0, n = Math.max(1, r * 3); k < n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    const fp = occupancy.footprint(def, variantId, seed, x + Math.cos(a) * r, z + Math.sin(a) * r, rot);
+    const ev = occupancy.evaluate(fp);
+    if (!ev.ok) continue;
+    const b = build(defId, variantId, seed, fp, ev.baseY);
+    construction.skipTo(b, 99);
+    return b;
+  }
+  return null;
+}
+/**
+ * 로비 배경: 강가 평지에 굽은 흙길 + 길 따라 초가집 부지·밭 (data/lobby 순서) + 길 끝에 기와 건물 + 우물 + 담장.
+ * 집마다 한 가구씩 들어와 마을 안을 오간다. 화면 입력은 받지 않는다.
+ */
+let lobbyCenter: [number, number] = [0, 0];
+function lobbyScene() {
+  const V = LOBBY.village;
+  cam.input = false;
+  renderer.domElement.style.pointerEvents = 'none';
+  state.time = Math.floor(state.time) + 0.36;
+  const z0 = 0;
+  let cx = terrain.riverX(z0) + LOBBY.riverOffset, cz = z0;
+  const curve = (x: number, z: number): [number, number][] => [[x - 50, z - 6], [x - 24, z + 14], [x, z + 6], [x + 26, z - 12], [x + 52, z - 2]];
+  let ctrl: [number, number][] | null = null;
+  for (let r = 0; r <= 10 && !ctrl; r++) for (let k = 0; k < Math.max(1, r * 8) && !ctrl; k++) {
+    const a = (k / Math.max(1, r * 8)) * Math.PI * 2, x = cx + Math.cos(a) * r * 12, z = cz + Math.sin(a) * r * 12;
+    if (roadNet.plan(curve(x, z), 'medium').ok) { ctrl = curve(x, z); cx = x; cz = z; }
+  }
+  lobbyCenter = [cx, cz];
+  if (ctrl) {
+    const ids = roadNet.commit(ctrl, 'medium');
+    const houses: { pid: number; k: number }[] = [];
+    let k = 0;
+    for (const id of ids) {
+      const e = roadNet.edge(id);
+      if (!e) continue;
+      const L = roadNet.length(e);
+      for (const side of [1, -1]) for (const d of plots.drafts(id, 2, L - 2, side, V.plotDepth, 'commoner', V.plotWidth)) {
+        if (!d.ok) continue;
+        const type = V.plotPattern[k % V.plotPattern.length];
+        const p = plots.create(type, d);
+        if (type === 'commoner') houses.push({ pid: p.id, k });
+        k++;
+      }
+    }
+    const def = Registry.building('choga_house');
+    const variants = def.variants?.map((v) => v.id) ?? ['ilja'];
+    for (const { pid, k } of houses) {
+      const p = plots.plot(pid)!;
+      const variantId = variants[k % variants.length];
+      const fp0 = occupancy.footprint(def, variantId, 300 + k, 0, 0, 0);
+      const [fx, fz] = plots.frontDir(p);
+      const n = fp0.layout.entrance.n;
+      const rot = Math.atan2(fx, fz) - Math.atan2(n[0], n[1]);
+      const [ox, oz] = PlotRenderer.center(p);
+      for (const [x, z] of samplesIn(p.poly, 1).sort((a, b) => Math.hypot(a[0] - ox, a[1] - oz) - Math.hypot(b[0] - ox, b[1] - oz))) {
+        const fp = occupancy.footprint(def, variantId, 300 + k, x, z, rot);
+        const ev = occupancy.evaluate(fp);
+        if (!ev.ok || plots.fit(fp).plot?.id !== pid) continue;
+        const b = build('choga_house', variantId, 300 + k, fp, ev.baseY);
+        b.plot = pid;
+        construction.skipTo(b, 99);
+        break;
+      }
+      setWall(p, k % V.stonewallEvery === V.stonewallEvery - 1 ? 'stonewall' : 'fence');
+    }
+    // 마을 북쪽(산 쪽)에 기와 건물 (남쪽 = 마을을 보게), 길 가운데 옆에 우물
+    V.tiled.forEach((id, i) => {
+      const [ox, oz] = V.tiledAt[i % V.tiledAt.length];
+      placeDone(id, cx + ox, cz + oz, 0, 500 + i);
+    });
+    placeDone('well', ctrl[2][0] + 6, ctrl[2][1] - 9, 0, 600);
+    walls.completeAll();
+    for (const { pid } of houses) { const p = plots.plot(pid); if (p && homes.houses(p).length) homes.settle(p); }
+    game.bus.emit('plots:changed', { id: 0 });
+  }
+  cam.lookAt(cx, cz - LOBBY.camera.lookAhead);
+  cam.setView({ distance: LOBBY.camera.distance, pitch: LOBBY.camera.pitch, yaw: 0 }, true);
+  new Lobby({
+    onNew: () => reboot({ action: 'new' }),
+    onLoad: bootSlot,
+    regionName,
+  });
+}
+let lobbyT = 0;
+/** 로비 카메라: 마을을 천천히 돌며 다가갔다 물러난다. 낮이 이어지게 시각을 되돌린다 */
+function lobbyFrame(dt: number) {
+  lobbyT += dt;
+  const C = LOBBY.camera;
+  cam.lookAt(lobbyCenter[0], lobbyCenter[1] - C.lookAhead);
+  cam.setView({ yaw: Math.sin((lobbyT / C.yawPeriod) * Math.PI * 2) * C.yawSwing, distance: C.distance + Math.sin((lobbyT / C.breathePeriod) * Math.PI * 2) * C.breathe });
+  if (state.clock > 0.7) state.time -= 0.34;
+}
 dev.onOccTest = () => {
   const r = occTest();
   dev.setPerf(`부지 ${r.plots} · 집 ${r.placed}`);
@@ -1763,6 +1893,9 @@ let lastSpeed = 1;
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); plotTool.modKey(e); placer.keyup(e); });
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (IN_LOBBY) return;
+  // 멈춤 메뉴·대화 상자가 떠 있으면 Esc만 (맨 위 상자부터 닫는다)
+  if (pause.isOpen || dialogOpen()) { if (e.code === 'Escape') pause.toggle(); return; }
   if (pitTool.key(e)) return;
   if (areaTool.key(e)) return;
   if (roadTool.key(e)) return;
@@ -1776,7 +1909,22 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') help.classList.toggle('hidden');
   if (e.code === 'F3') { e.preventDefault(); debug.el.classList.toggle('hidden'); }
   if (e.code === 'F4') { e.preventDefault(); dev.el.classList.toggle('hidden'); }
-  if (e.code === 'Escape') { if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; } else { select(null); selectPlot(null); } }
+  if (e.code === 'Escape') {
+    if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
+    else if (buildings.selected != null || plotPanel.shown != null) { select(null); selectPlot(null); }
+    else pause.toggle();
+  }
+});
+/** Esc 메뉴: 열려 있는 동안 게임을 멈추고 카메라 입력을 막는다 */
+let pausedSpeed = 1;
+const pause = new PauseMenu({
+  onOpen() { pausedSpeed = game.speed; setSpeed(0); cam.input = false; },
+  onClose() { setSpeed(pausedSpeed); cam.input = true; },
+  onSave: saveToSlot,
+  onLoad: bootSlot,
+  onLobby: () => reboot({}),
+  dirty: () => state.time - savedAt > 0.01,
+  regionName,
 });
 
 let down: { x: number; y: number } | null = null;
@@ -1955,6 +2103,7 @@ function updateClock() {
 // ── 프레임 ───────────────────────────
 game.addFrameUpdater({
   frame(dt) {
+    if (IN_LOBBY) lobbyFrame(dt);
     cam.update(dt);
     terrainMesh.update(cam.camera.position);
     natureMesh.lod(cam.camera.position);
@@ -2002,12 +2151,15 @@ game.addFrameUpdater({
   },
 });
 
-showTitleCard();
+if (!IN_LOBBY) showTitleCard();
 game.bus.emit('world:ready', { seed: SEED });
-// 다른 시드·맵 크기의 세이브를 고르면 그 값으로 다시 세운 뒤 여기서 불러온다
+if (IN_LOBBY) lobbyScene();
+// 다른 시드·맵 크기의 세이브를 고르면 그 값으로 다시 세운 뒤 여기서 불러온다 (저장 칸이면 그 칸)
 if (bootParams().action === 'load') {
   let raw: unknown = null;
   try { raw = JSON.parse(sessionStorage.getItem(PENDING_LOAD) ?? 'null'); sessionStorage.removeItem(PENDING_LOAD); } catch { raw = null; }
+  const slot = bootParams().slot;
+  if (!raw && slot) raw = readSlot(slot);
   if (raw) {
     const why = loadGame(raw);
     labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);

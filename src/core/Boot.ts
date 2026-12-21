@@ -39,5 +39,17 @@ export function reboot(p: BootParams) {
   const u = new URL(location.href);
   u.searchParams.delete('seed');
   u.searchParams.delete('map');
+  u.searchParams.delete('play');
   location.replace(u.toString());
+}
+
+/**
+ * 로비로 시작하는가: 할 일(새 게임·불러오기)이 없고 개발용 주소 값(?play · ?seed · ?map)도 없으면 로비.
+ * 게임 안에서 새로고침하면 로비로 돌아간다 (이어 하려면 불러오기).
+ */
+export function isLobby(): boolean {
+  const p = bootParams();
+  if (p.action) return false;
+  const q = new URLSearchParams(location.search);
+  return !q.has('play') && !q.has('seed') && !q.has('map');
 }
