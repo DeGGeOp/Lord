@@ -27,6 +27,8 @@ export class GameState {
   nextUnitId = 1;
   /** 플레이어 세력 (없으면 수정자 없음) */
   faction?: string;
+  /** 새 게임에서 고른 지역 (data/regions) — 예전 세이브는 경기 */
+  region?: string;
   /** 길 그래프 + 구간 공정 */
   roads: RoadState = emptyRoads();
   /** 건축 부지 */

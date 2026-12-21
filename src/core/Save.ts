@@ -48,6 +48,8 @@ export interface SaveData {
   nextUid: number;
   nextUnitId: number;
   faction?: string;
+  /** 지역 id (없으면 예전 세이브 → 경기) */
+  region?: string;
   buildings: BuildingState[];
   units: UnitStateData[];
   /** 자원 노드: [id, 남은 양, 나무 상태?] (지형·노드 배치는 seed로 다시 만든다) */
@@ -80,6 +82,7 @@ export function serialize(state: GameState): SaveData {
     nextUid: state.nextUid,
     nextUnitId: state.nextUnitId,
     faction: state.faction,
+    region: state.region,
     buildings: copy(state.buildings),
     units: copy(state.units),
     nodes: state.nodes.filter((n) => n.amount !== (n.max ?? n.amount) || (n.state ?? 'stand') !== 'stand' || n.grow).map((n) => {
@@ -137,6 +140,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextUid: r.nextUid ?? Math.max(0, ...r.buildings.map((b) => b.uid)) + 1,
     nextUnitId: r.nextUnitId ?? Math.max(0, ...units.map((u) => u.id)) + 1,
     faction: r.faction,
+    region: typeof r.region === 'string' ? r.region : undefined,
     // v3 전: rot 0~3 (90° 단위) → 라디안
     buildings: (r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings,
     units,

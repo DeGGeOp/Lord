@@ -5,8 +5,9 @@ import type { FactionDef } from '../data/factions/types';
 import haeseo from '../data/factions/haeseo';
 import honam from '../data/factions/honam';
 import laborTest from '../data/factions/labor_test';
+import { PLACEHOLDER_FACTIONS } from '../data/factions/placeholders';
 
-export const FACTIONS: FactionDef[] = [haeseo, honam, laborTest];
+export const FACTIONS: FactionDef[] = [haeseo, honam, ...PLACEHOLDER_FACTIONS, laborTest];
 
 /**
  * 세력 수정자와 플레이어 지시를 한곳에서 다룬다.

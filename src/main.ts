@@ -6,6 +6,8 @@ import './ui/hanji.css';
 import './ui/lobby.css';
 import { LOBBY } from './data/lobby';
 import { Lobby } from './ui/Lobby';
+import { RegionSelect } from './ui/RegionSelect';
+import { DEFAULT_REGION, region } from './data/regions';
 import { applyFontParam } from './ui/fonts';
 import { PauseMenu } from './ui/PauseMenu';
 import { dialogOpen } from './ui/Dialog';
@@ -1539,6 +1541,11 @@ dev.onStock = (f) => {
 };
 
 // 시작: 초가집 한 채를 바로 짓기 시작
+// 새 게임: 고른 지역 (주소로 바로 들어오면 경기) — 그 지역 세력이 플레이어 세력
+if (!IN_LOBBY) {
+  state.region = region(bootParams().region).id;
+  faction.setFaction(region(state.region).faction);
+}
 const first = IN_LOBBY ? null : autoPlace('choga_house', { variantId: 'ilja', seed: 7 });
 /** 처음 집 입구 앞에 소로 한 줄 (완공 상태로) */
 function startRoad(b: BuildingState) {
@@ -1577,7 +1584,7 @@ let savedAt = state.time;
 /** 저장 칸에 쓴다 (멈춤 메뉴). 실패면 이유 */
 function saveToSlot(slot: string): string | null {
   const d = serialize(state);
-  if (!writeSlot(slot, d)) return '저장 공간이 모자랍니다';
+  if (!writeSlot(slot, d, state.region)) return '저장 공간이 모자랍니다';
   savedAt = state.time;
   return null;
 }
@@ -1587,7 +1594,7 @@ function bootSlot(slot: string) {
   if (!raw) return;
   reboot({ action: 'load', slot, seed: raw.seed, map: raw.mapSize ?? LEGACY_MAP_SIZE });
 }
-const regionName = (id?: string) => id ?? '경기';
+const regionName = (id?: string) => region(id).name;
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
@@ -1601,6 +1608,7 @@ function loadGame(raw: unknown): string | null {
   placer.cancel(); roadTool.cancel(); plotTool.cancel();
   removeAll();
   state.faction = d.faction;
+  state.region = d.region ?? DEFAULT_REGION;
   // v12부터는 손댄 노드만 저장 → 나머지는 처음 상태로
   if (d.version >= 12) for (const n of state.nodes) {
     if (n.amount === (n.max ?? n.amount) && (n.state ?? 'stand') === 'stand' && !n.grow) continue;
@@ -1841,11 +1849,19 @@ function lobbyScene() {
   }
   cam.lookAt(cx, cz - LOBBY.camera.lookAhead);
   cam.setView({ distance: LOBBY.camera.distance, pitch: LOBBY.camera.pitch, yaw: 0 }, true);
-  new Lobby({
-    onNew: () => reboot({ action: 'new' }),
+  const lobby = new Lobby({
+    onNew: () => {
+      lobby.hide();
+      if (!regionSel) regionSel = new RegionSelect({
+        onBack: () => { regionSel?.hide(); lobby.show(); },
+        onStart: (id) => reboot({ action: 'new', region: id }),
+      });
+      regionSel.show();
+    },
     onLoad: bootSlot,
     regionName,
   });
+  let regionSel: RegionSelect | null = null;
 }
 let lobbyT = 0;
 /** 로비 카메라: 마을을 천천히 돌며 다가갔다 물러난다. 낮이 이어지게 시각을 되돌린다 */

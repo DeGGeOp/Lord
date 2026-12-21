@@ -1,0 +1,125 @@
+import { KOREA_SHAPES, KOREA_VIEW } from '../data/koreaMap';
+import { REGIONS, type RegionDef } from '../data/regions';
+
+export interface RegionSelectHooks {
+  onBack(): void;
+  onStart(region: string): void;
+}
+
+/** 이름표를 섬 옆으로 비킨다 (섬이 작아 가리지 않게) */
+const LABEL_SHIFT: Record<string, [number, number]> = { jeju: [58, -6] };
+const SVG = 'http://www.w3.org/2000/svg';
+
+/**
+ * 새 게임 — 지역 선택: 왼쪽 절반 옛 지도(아홉 지역), 오른쪽 절반 설명 패널, 아래 [돌아가기] [시작].
+ * 마우스를 올리면 밝아지고 테두리가 굵어지며, 고르면 진한 색으로 강조된다. 고르기 전에는 [시작]이 막혀 있다.
+ */
+export class RegionSelect {
+  readonly el: HTMLElement;
+  private chosen: string | null = null;
+  private paths = new Map<string, SVGPathElement>();
+  private tags = new Map<string, SVGGElement>();
+  private startBtn: HTMLButtonElement;
+  private info: HTMLElement;
+
+  constructor(private hooks: RegionSelectHooks) {
+    const el = document.createElement('div');
+    el.className = 'region-screen';
+    el.innerHTML = `
+      <div class="region-sheet hanji">
+        <div class="region-map"></div>
+        <div class="region-info"></div>
+        <div class="region-bar">
+          <button class="dlg-btn region-back">돌아가기</button>
+          <button class="dlg-btn primary region-start" disabled>시작</button>
+        </div>
+      </div>`;
+    this.info = el.querySelector('.region-info') as HTMLElement;
+    this.startBtn = el.querySelector('.region-start') as HTMLButtonElement;
+    (el.querySelector('.region-back') as HTMLElement).addEventListener('click', () => this.hooks.onBack());
+    this.startBtn.addEventListener('click', () => { if (this.chosen) this.hooks.onStart(this.chosen); });
+    (el.querySelector('.region-map') as HTMLElement).appendChild(this.buildMap());
+    this.showInfo(null);
+    document.body.appendChild(el);
+    this.el = el;
+  }
+
+  private buildMap(): SVGSVGElement {
+    const pad = 24;
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', `${-pad} ${-pad} ${KOREA_VIEW.w + pad * 2} ${KOREA_VIEW.h + pad * 2}`);
+    svg.classList.add('korea');
+    const land = document.createElementNS(SVG, 'g');
+    const labels = document.createElementNS(SVG, 'g');
+    labels.setAttribute('class', 'korea-labels');
+    for (const r of REGIONS) {
+      const sh = KOREA_SHAPES[r.id];
+      if (!sh) continue;
+      const p = document.createElementNS(SVG, 'path');
+      p.setAttribute('d', sh.d);
+      p.setAttribute('class', 'korea-region');
+      p.style.setProperty('--fill', r.mapColor);
+      p.addEventListener('mouseenter', () => this.hover(r.id, true));
+      p.addEventListener('mouseleave', () => this.hover(r.id, false));
+      p.addEventListener('click', () => this.pick(r.id));
+      land.appendChild(p);
+      this.paths.set(r.id, p);
+      labels.appendChild(this.tag(r, sh.label));
+    }
+    svg.append(land, labels);
+    return svg;
+  }
+
+  /** 세로쓰기 이름표: 테두리 있는 작은 한지 쪽지 안에 글자를 위에서 아래로 */
+  private tag(r: RegionDef, at: [number, number]): SVGGElement {
+    const [sx, sy] = LABEL_SHIFT[r.id] ?? [0, 0];
+    const chars = [...r.name];
+    const fs = 30, w = 42, h = chars.length * (fs + 4) + 14;
+    const g = document.createElementNS(SVG, 'g');
+    g.setAttribute('class', 'korea-tag');
+    g.setAttribute('transform', `translate(${at[0] + sx - w / 2} ${at[1] + sy - h / 2})`);
+    const rect = document.createElementNS(SVG, 'rect');
+    rect.setAttribute('width', String(w)); rect.setAttribute('height', String(h)); rect.setAttribute('rx', '4');
+    g.appendChild(rect);
+    chars.forEach((c, i) => {
+      const t = document.createElementNS(SVG, 'text');
+      t.setAttribute('x', String(w / 2));
+      t.setAttribute('y', String(9 + (i + 1) * (fs + 4) - 7));
+      t.textContent = c;
+      g.appendChild(t);
+    });
+    g.addEventListener('mouseenter', () => this.hover(r.id, true));
+    g.addEventListener('mouseleave', () => this.hover(r.id, false));
+    g.addEventListener('click', () => this.pick(r.id));
+    this.tags.set(r.id, g);
+    return g;
+  }
+
+  private hover(id: string, on: boolean) {
+    this.paths.get(id)?.classList.toggle('hover', on);
+    // 굵어진 테두리가 이웃에 가리지 않게 맨 위로
+    const p = this.paths.get(id);
+    if (on && p?.parentNode) p.parentNode.appendChild(p);
+    if (!on && this.chosen && this.paths.get(this.chosen)?.parentNode) this.paths.get(this.chosen)!.parentNode!.appendChild(this.paths.get(this.chosen)!);
+  }
+
+  pick(id: string) {
+    this.chosen = id;
+    for (const [k, p] of this.paths) p.classList.toggle('chosen', k === id);
+    for (const [k, g] of this.tags) g.classList.toggle('chosen', k === id);
+    const p = this.paths.get(id);
+    if (p?.parentNode) p.parentNode.appendChild(p);
+    this.startBtn.disabled = false;
+    this.showInfo(REGIONS.find((r) => r.id === id) ?? null);
+  }
+
+  private showInfo(r: RegionDef | null) {
+    if (!r) { this.info.innerHTML = '<p class="region-hint">지도에서 지역을 고르세요</p>'; return; }
+    const list = (title: string, xs: string[]) => (xs.length ? `<h3>${title}</h3><ul>${xs.map((x) => `<li>${x}</li>`).join('')}</ul>` : '');
+    this.info.innerHTML = `<h2 class="region-name">${r.name}</h2><p class="region-desc">${r.description}</p>${list('장점', r.pros)}${list('단점', r.cons)}`;
+  }
+
+  get selected() { return this.chosen; }
+  hide() { this.el.classList.add('gone'); }
+  show() { this.el.classList.remove('gone'); }
+}
