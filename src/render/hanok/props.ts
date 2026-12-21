@@ -56,7 +56,7 @@ const block = (c: PropCtx, x: number, y0: number, z: number, w: number, h: numbe
   c.part({ geom: 'box', mat: 'rock', matrix: boxAt(x, y0 + h / 2, z, w, h, d, ry), tint: 0.84 + c.jitter(0.08), appear: 'rise', dropH: 0.5, ...extra });
 
 const GENS: Record<PropKind, PropGen> = {
-  /** 덕: 네 귀 말뚝 안에 통나무를 정(井)자로 엇갈려 쌓아 말린다 */
+  /** 덕: 네 귀 말뚝 안에 통나무를 우물 정 자 모양으로 엇갈려 쌓아 말린다 */
   logCrib(c) {
     const len = c.params.len ?? 2.2, layers = c.params.layers ?? 6, per = 4, d = 0.24;
     const h = 0.12 + layers * d;
@@ -471,6 +471,63 @@ const GENS: Record<PropKind, PropGen> = {
     };
     one(-0.25, 0.05, 0.3, true);
     one(0.3, -0.1, -0.4, false);
+  },
+
+  /** 고기 말리는 덕: 기둥 둘에 가로대, 짚끈에 매단 고기 덩이 (재고에 따라 늘고 준다) */
+  meatRack(c) {
+    const len = c.params.len ?? 2, h = 1.55;
+    for (const x of [-len / 2, len / 2]) log(c, V(x, G, 0), V(x, G + h + 0.1, 0), 0.07, 'rawWood');
+    log(c, V(-len / 2 - 0.1, G + h, 0), V(len / 2 + 0.1, G + h, 0), 0.06, 'rawWood');
+    const n = c.params.n ?? 6;
+    for (let i = 0; i < n; i++) {
+      const x = -len / 2 + 0.22 + (i * (len - 0.44)) / Math.max(1, n - 1);
+      const drop = 0.28 + c.jitter(0.08);
+      c.part({ geom: 'box', mat: 'rope', matrix: seg(V(x, G + h, 0), V(x, G + h - drop, 0), 0.015, 0.015), appear: 'fade', stockRank: i });
+      const m = new THREE.Matrix4().makeRotationY(c.rand() * 3);
+      m.scale(V(0.17, 0.24 + c.jitter(0.04), 0.12));
+      m.setPosition(x, G + h - drop - 0.2, 0);
+      c.part({ geom: 'dome', mat: 'meat', matrix: m.multiply(new THREE.Matrix4().makeRotationX(Math.PI)), tint: 0.85 + c.jitter(0.12), appear: 'fade', stockRank: i });
+    }
+  },
+
+  /** 가죽 틀: 나무틀에 가죽을 펴서 끈으로 당겨 말린다 (비스듬히 세움) */
+  hideFrame(c) {
+    const w = c.params.w ?? 1.1, h = c.params.h ?? 1.2, tilt = 0.35;
+    const m0 = new THREE.Matrix4().makeRotationX(-tilt).setPosition(0, G + 0.05, 0);
+    const P = (x: number, y: number, z = 0) => V(x, y, z).applyMatrix4(m0);
+    for (const [a, b] of [[[-w / 2, 0], [w / 2, 0]], [[-w / 2, h], [w / 2, h]], [[-w / 2, -0.05], [-w / 2, h + 0.1]], [[w / 2, -0.05], [w / 2, h + 0.1]]] as [number, number][][]) {
+      log(c, P(a[0], a[1]), P(b[0], b[1]), 0.05, 'rawWood');
+    }
+    // 가죽 (둥글게 오린 판) + 당기는 끈
+    const k = new THREE.Matrix4().makeScale(w * 0.78, h * 0.8, 0.02);
+    k.premultiply(m0).setPosition(P(0, h / 2, -0.01));
+    c.part({ geom: 'cyl8', mat: 'hide', matrix: new THREE.Matrix4().makeRotationX(Math.PI / 2).premultiply(k), tint: 0.95 + c.jitter(0.05), appear: 'fade' });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const ix = Math.cos(a) * w * 0.36, iy = h / 2 + Math.sin(a) * h * 0.37;
+      const ox = Math.sign(ix || 1) * w * 0.5 * (Math.abs(Math.cos(a)) > 0.4 ? 1 : 0.6), oy = Math.abs(Math.cos(a)) > 0.4 ? iy : iy > h / 2 ? h : 0;
+      c.part({ geom: 'box', mat: 'rope', matrix: seg(P(ix, iy, -0.01), P(ox, oy, 0), 0.012, 0.012), appear: 'fade' });
+    }
+    // 뒤 버팀대
+    log(c, P(0, h * 0.9), V(0, G, -0.75), 0.045, 'rawWood');
+  },
+
+  /** 활 걸이: 벽에 기댄 시렁에 활 두 자루와 화살통 */
+  bowRack(c) {
+    log(c, V(-0.5, G, 0.15), V(-0.5, G + 1.4, -0.05), 0.05, 'wood');
+    log(c, V(0.5, G, 0.15), V(0.5, G + 1.4, -0.05), 0.05, 'wood');
+    log(c, V(-0.6, G + 1.2, -0.02), V(0.6, G + 1.2, -0.02), 0.045, 'wood');
+    // 활: 걸이에 매단 휜 막대 (위·아래 두 토막) + 시위
+    for (const x of [-0.22, 0.2]) {
+      const top = V(x, G + 1.25, 0.02), mid = V(x + 0.02, G + 0.85, 0.12), bot = V(x, G + 0.45, 0.02);
+      log(c, top, mid, 0.025, 'woodDark');
+      log(c, mid, bot, 0.025, 'woodDark');
+      c.part({ geom: 'box', mat: 'rope', matrix: seg(top, bot, 0.008, 0.008), appear: 'fade' });
+    }
+    // 화살통: 원통에 화살 깃
+    const q = V(0.45, G, 0.25);
+    c.part({ geom: 'cyl8', mat: 'hide', matrix: seg(q, q.clone().add(V(-0.06, 0.7, -0.08)), 0.13, 0.13), appear: 'drop', dropH: 0.4 });
+    for (let i = 0; i < 4; i++) c.part({ geom: 'box', mat: 'paper', matrix: seg(q.clone().add(V(-0.06 + (i % 2) * 0.04, 0.68, -0.08 + (i > 1 ? 0.03 : -0.02))), q.clone().add(V(-0.07 + (i % 2) * 0.04, 0.86, -0.1 + (i > 1 ? 0.03 : -0.02))), 0.02, 0.04), appear: 'fade' });
   },
 
 };

@@ -3,7 +3,6 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'gwana',
   name: '관아',
-  hanja: '官衙',
   description: '고을을 다스리는 본부. 게임 시작 시 하나가 주어진다.',
   footprint: [5, 3],
   stages: [

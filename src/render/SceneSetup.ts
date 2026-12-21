@@ -36,7 +36,7 @@ function buildSky(): THREE.Mesh {
 
 /**
  * 원경 산: 맵 바깥을 둘러싼 먹빛 능선 여러 겹.
- * 멀수록 옅어져 산수화의 삼원법(三遠法) 같은 깊이감을 준다.
+ * 멀수록 옅어져 산수화의 삼원법 같은 깊이감을 준다.
  */
 function buildDistantRidges(seed: number, mapHalf: number): THREE.Group {
   const g = new THREE.Group();

@@ -41,6 +41,8 @@ export const BASE_COLORS: Record<MatKey, number> = {
   signboard: 0x4a3426,   // 현판
   wellDark: 0x1b1916,    // 우물 안 (어둠)
   wet: 0x6a5c49,         // 물에 젖은 우물가 흙
+  meat: 0x8e4436,        // 말리는 고기
+  hide: 0xa27c55,        // 무두질한 가죽
 };
 
 const cache = new Map<string, THREE.Material>();

@@ -29,7 +29,6 @@ export interface RoadLook {
 export interface RoadGrade {
   id: RoadGradeId;
   name: string;
-  hanja: string;
   /** 폭 (m) */
   width: number;
   /** 다닐 수 있는 이동 방식 */
@@ -41,15 +40,15 @@ export interface RoadGrade {
 
 export const ROAD_GRADES: RoadGrade[] = [
   {
-    id: 'small', name: '소로', hanja: '小路', width: 1.5, allows: ['foot'], cost: {},
+    id: 'small', name: '소로', width: 1.5, allows: ['foot'], cost: {},
     look: { color: 0x9c8460, rough: 1, ruts: 0, rutSpread: 0, crown: 0, grass: 0.25, ragged: 0.12, ditch: false },
   },
   {
-    id: 'medium', name: '중로', hanja: '中路', width: 3, allows: ['foot', 'cart'], cost: {},
+    id: 'medium', name: '중로', width: 3, allows: ['foot', 'cart'], cost: {},
     look: { color: 0xa98e66, rough: 0.6, ruts: 0.8, rutSpread: 0.3, crown: 0.03, grass: 0.35, ragged: 0.05, ditch: false },
   },
   {
-    id: 'large', name: '대로', hanja: '大路', width: 5, allows: ['foot', 'cart'], cost: {},
+    id: 'large', name: '대로', width: 5, allows: ['foot', 'cart'], cost: {},
     look: { color: 0xc1a97f, rough: 0.2, ruts: 0.35, rutSpread: 0.22, crown: 0.07, grass: 0.45, ragged: 0, ditch: true },
   },
 ];

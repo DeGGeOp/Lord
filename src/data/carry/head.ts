@@ -36,6 +36,16 @@ export const HEAD_LAYOUTS: CarryLayout[] = [
     jitter: { scale: 0.05, rot: 0.08 },
   },
   {
+    resource: 'meat', container: 'gwangju', pattern: 'pile', capacity: 6,
+    slots: [
+      { piece: 'meat', pos: [-0.07, 0.12, 0], scale: 0.8 },
+      { piece: 'meat', pos: [0.08, 0.12, 0.03], scale: 0.8 },
+      { piece: 'meat', pos: [0, 0.2, -0.02], scale: 0.75 },
+    ],
+    bounds: HEAD_BOUNDS,
+    jitter: { scale: 0.08, rot: 0.6 },
+  },
+  {
     resource: 'rice', container: 'gwangju', pattern: 'pile', capacity: 2,
     slots: [{ piece: 'sack', pos: [0, 0.13, 0], scale: 0.75 }],
     bounds: { min: [-0.36, 0, -0.3], max: [0.36, 0.42, 0.3] },

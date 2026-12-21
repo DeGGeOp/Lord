@@ -108,8 +108,7 @@ export function generateHabitats(terrain: Terrain, nodes: ResourceNode[], capMul
     const meanS = list.reduce((a, c) => a + c.slope, 0) / list.length;
     const type = meanH > E.hill * 1.6 || meanS > 0.45 ? 'mountain' : meanT > 9 ? 'deep' : 'edge';
     const mix = E.landMix[type];
-    const k = rand() < 0.5 ? 2 : 3;
-    const ids = mix.slice(0, k);
+    const ids = rand() < 0.5 ? [mix.big[0], mix.big[1], mix.small[0]] : [mix.big[0], mix.small[0], mix.small[1]];
     const base = `${dirName(cx, cz)}${type === 'mountain' ? ' 산' : type === 'deep' ? ' 숲' : ' 숲가'}`;
     const nth = (names.get(base) ?? 0) + 1;
     names.set(base, nth);
@@ -137,6 +136,13 @@ export function generateHabitats(terrain: Terrain, nodes: ResourceNode[], capMul
     const ids = E.waterMix[wSum / n > E.wideRiver ? 'wide' : 'narrow'];
     zones.push({ id: id++, kind: 'water', name: `강 ${seg}구간`, poly, cx: Math.round(terrain.riverX(zc) * 10) / 10, cz: Math.round(zc * 10) / 10, area: Math.round(ar), pop: popOf(ids, ar, capMul), lastTaken: -999, rest: 999, taken: [], seg });
     seg++;
+  }
+  // 땅 짐승 하한: 모자라면 넓은 구역부터 수용력을 한 마리씩 늘린다
+  const land = zones.filter((z) => z.kind === 'land').sort((a, b) => b.area - a.area);
+  const total = () => land.reduce((a, z) => a + Object.values(z.pop).reduce((b, p) => b + p.cap, 0), 0);
+  for (let guard = 0; land.length && total() < E.minLandTotal && guard < 10000; guard++) {
+    const z = land[guard % Math.min(land.length, Math.max(1, Math.ceil(land.length / 2)))];
+    for (const p of Object.values(z.pop)) { p.cap++; p.n = p.cap; }
   }
   return zones;
 }

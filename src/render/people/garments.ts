@@ -139,12 +139,32 @@ function build() {
     ])!.rotateX(0.25).translate(0, -0.97, 0),
     axeHandle: new THREE.CylinderGeometry(0.022, 0.026, 0.8, 6).translate(0, -0.33, 0),
     axeHead: new THREE.BoxGeometry(0.04, 0.2, 0.27).translate(0, 0, 0.1).translate(0, -0.66, 0),
+    // 활 (각궁): 손 좌표에서 줌통이 손, 두 끝(고자)이 ±Z로 뻗고 사람 쪽(+Y)으로 휜다 + 시위
+    bow: bowGeo(),
+    bowString: (() => { const R = 0.5, A = 2.0; const tipY = R - R * Math.cos(A / 2) - 0.06; return new THREE.CylinderGeometry(0.005, 0.005, 2 * R * Math.sin(A / 2), 3).rotateX(Math.PI / 2).translate(0, tipY, 0); })(),
+    // 화살통: 가죽 통 + 깃 몇 개 (등 오른쪽에 비스듬히)
+    quiver: new THREE.CylinderGeometry(0.055, 0.045, 0.5, 8).translate(0, -0.1, 0),
+    fletch: mergeGeometries([0, 1, 2].map((i) => new THREE.BoxGeometry(0.03, 0.11, 0.008).translate((i - 1) * 0.025, 0.2, (i % 2) * 0.02 - 0.01)))!,
     // 작은 손망치: 짧은 자루 + 동글동글한 나무 머리 (둥근 통을 양끝 둥글게)
     // 크기는 data/fidget MALLET.scale (머리 가운데 = 손에서 0.2 × scale — anim MALLET_REACH와 같게)
     handMalletHandle: new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6).translate(0, -0.09, 0).scale(MALLET.scale, MALLET.scale, MALLET.scale),
     handMalletHead: new THREE.CapsuleGeometry(0.036, 0.07, 3, 8).rotateX(Math.PI / 2).translate(0, -0.2, 0).scale(MALLET.scale, MALLET.scale, MALLET.scale),
     // 톱: 손잡이 + 얇은 날 / 자귀: 짧은 자루 + 몸 쪽으로 꺾인 날 / 빗자루: 긴 자루 + 싸리 다발
   };
+}
+
+/** 활대: 원호를 줌통이 원점에 오게 옮기고, 끝이 +Y(사람 쪽)로 휘게 돌린다 */
+function bowGeo() {
+  const R = 0.5, A = 2.0;
+  const g = new THREE.TorusGeometry(R, 0.014, 4, 14, A).rotateZ(-A / 2).translate(-R, 0, 0);
+  // 고자(끝) 쪽으로 가늘게
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    const k = 1 - Math.min(1, Math.abs(y) / (R * Math.sin(A / 2))) * 0.5;
+    p.setX(i, x * (0.5 + 0.5 * k) + (1 - (0.5 + 0.5 * k)) * x);
+  }
+  return g.rotateX(Math.PI / 2).rotateZ(-Math.PI / 2).translate(0, -0.06, 0);
 }
 
 /** 치마폭 (허리 아래, 골반에 붙는다). 위의 말기(chimaBand)와 이어져 가슴부터 종 모양으로 퍼진다 */
@@ -288,6 +308,21 @@ export function addTool(r: Rig, tool: ToolKind) {
     const o = { pos: [-0.18, -0.35, -0.16] as [number, number, number], rot: [0.15, 0.2, Math.PI * 0.12] as [number, number, number] };
     r.add(g.shovelHandle, smooth, r.pelvis, 'wood', o);
     r.add(g.shovelBlade, smooth, r.pelvis, 'iron', o);
+    return;
+  }
+  if (tool === 'bow' || tool === 'bowBack') {
+    // 화살통은 늘 등 오른쪽에. 활은 왼손에 들거나 등에 비스듬히 멘다
+    const q = { pos: [-0.13, 0.32, -0.17] as [number, number, number], rot: [-0.25, 0, 0.35] as [number, number, number] };
+    r.add(g.quiver, smooth, r.torsoBody, 'hide', q);
+    r.add(g.fletch, smooth, r.torsoBody, 'feather', { ...q, lod: true });
+    if (tool === 'bow') {
+      r.add(g.bow, smooth, r.handL, 'woodDark');
+      r.add(g.bowString, smooth, r.handL, 'string', { lod: true });
+    } else {
+      const o = { pos: [0.02, 0.26, -0.2] as [number, number, number], rot: [Math.PI / 2, 0.75, Math.PI / 2] as [number, number, number] };
+      r.add(g.bow, smooth, r.torsoBody, 'woodDark', o);
+      r.add(g.bowString, smooth, r.torsoBody, 'string', { ...o, lod: true });
+    }
     return;
   }
   if (tool === 'axeBack' || tool === 'pickBack') {

@@ -1,30 +1,40 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { GameState } from '../core/GameState';
 import { pointInPoly } from '../core/geom';
 import { ECOLOGY, SPECIES, speciesOf, type AnimalModel } from '../data/species';
 import type { HabitatZone } from '../entities/Habitat';
-import type { EcologySystem } from '../systems/EcologySystem';
+import type { ResourceNode } from '../entities/ResourceNode';
 import type { Terrain } from '../world/Terrain';
 
-/** 보이는 동물 하나 (저장 안 함) */
-export interface AnimalVis {
+/**
+ * 사냥감 한 마리 (사냥꾼마다 최대 하나, 저장 안 함).
+ * enter 나무 뒤에서 걸어 나옴 → idle/graze 그 자리에서 두리번·풀 뜯기 → (alert 고개 듦)
+ *  → fall 쓰러짐 → down 누워 있음 → gone 손질이 끝나 가라앉으며 사라짐
+ *  → flee 놀라 숲 쪽으로 달아나다 멀어지면 사라짐
+ */
+export interface HuntTarget {
+  hunter: number;
   zone: number;
   sp: string;
   x: number;
   z: number;
   heading: number;
-  mode: 'walk' | 'rest' | 'graze' | 'flee';
+  mode: 'enter' | 'idle' | 'graze' | 'fall' | 'down' | 'gone' | 'flee';
   t: number;
   dur: number;
   tx: number;
   tz: number;
-  /** 나타나기·사라지기 (0~1) */
+  /** 크기 (나타나기·사라지기 0~1) */
   life: number;
-  leaving: boolean;
+  /** 쓰러짐 0~1 */
+  fall: number;
   phase: number;
   seed: number;
+  /** 사냥꾼이 쫓고 있다 (고개를 들고 귀를 세운다) */
+  alert: boolean;
 }
+
+interface Arrow { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; t: number; dur: number; stuck: number }
 
 // ── 모델: 둥근 장난감 동물 (원점 = 몸 아래 땅, +z = 앞) ──
 type Part = { geo: THREE.BufferGeometry; color: number };
@@ -151,22 +161,27 @@ function buildModel(m: AnimalModel): ModelSet {
   }
 }
 
-const MAX = 160;
+const MAX = 64;
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 
 /**
- * 보이는 동물: 서식 구역마다 개체 수 비율만큼 (최대 ECOLOGY.showMax) 몇 마리를 띄워 돌아다니게 한다.
- * 종별 InstancedMesh (몸·머리·다리). 사람이 경계 거리 안에 오면 반대쪽으로 달아나되 구역 밖으로는 나가지 않는다.
- * 카메라에서 먼 구역(ECOLOGY.activeDist)은 움직임을 멈춘다.
+ * 사냥감 그리기: 평소 숲에는 짐승이 보이지 않는다 (개체 수는 생태 오버레이로).
+ * 사냥꾼이 짐승을 찾기 시작하면 그 앞에 한 마리를 만들어(spawn) 나무 뒤에서 걸어 나오게 하고,
+ * 맞으면 쓰러지고(hit) 손질이 끝나면 사라지며(remove), 빗나가면 달아나 사라진다(miss).
+ * 종마다 InstancedMesh (몸·머리·다리) + 화살.
  */
 export class AnimalRenderer {
   readonly group = new THREE.Group();
-  readonly list: AnimalVis[] = [];
+  readonly targets = new Map<number, HuntTarget>();
   private meshes = new Map<string, { set: ModelSet; body: THREE.InstancedMesh; head: THREE.InstancedMesh; leg?: THREE.InstancedMesh }>();
-  private syncT = 0;
+  private arrows: Arrow[] = [];
+  private arrowMesh: THREE.InstancedMesh;
   private seedN = 1;
+  /** 이 점이 건물·충돌체에 막혔는가 (main이 잇는다) */
+  blocked: (x: number, z: number) => boolean = () => false;
 
-  constructor(private terrain: Terrain, private state: GameState, private eco: EcologySystem) {
+  constructor(private terrain: Terrain, private nodes: () => ResourceNode[], private zoneOf: (id: number) => HabitatZone | undefined) {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     for (const s of SPECIES) {
       if (!s.model) continue;
@@ -179,130 +194,221 @@ export class AnimalRenderer {
       };
       this.meshes.set(s.id, { set, body: mk(set.body, MAX), head: mk(set.head, MAX), leg: set.leg ? mk(set.leg, MAX * 4) : undefined });
     }
+    // 화살: 대 + 촉 + 깃 (+z 쪽이 촉)
+    const arrow = colored([
+      { geo: new THREE.CylinderGeometry(0.008, 0.008, 0.8, 4).rotateX(Math.PI / 2), color: 0xb08a5a },
+      { geo: new THREE.ConeGeometry(0.018, 0.07, 5).rotateX(Math.PI / 2).translate(0, 0, 0.43), color: 0x3c3a38 },
+      { geo: new THREE.BoxGeometry(0.05, 0.005, 0.12).translate(0, 0, -0.34), color: 0xeee6d4 },
+      { geo: new THREE.BoxGeometry(0.005, 0.05, 0.12).translate(0, 0, -0.34), color: 0xeee6d4 },
+    ]);
+    this.arrowMesh = new THREE.InstancedMesh(arrow, mat, 32);
+    this.arrowMesh.count = 0; this.arrowMesh.frustumCulled = false;
+    this.group.add(this.arrowMesh);
   }
 
-  /** 구역 안 임의의 점 (물·급경사 제외) */
-  private pointIn(z: HabitatZone, near?: [number, number], r = 18): [number, number] | null {
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const [x, zz] of z.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, zz); z1 = Math.max(z1, zz); }
-    for (let k = 0; k < 24; k++) {
-      const x = near ? near[0] + (Math.random() * 2 - 1) * r : x0 + Math.random() * (x1 - x0);
-      const zz = near ? near[1] + (Math.random() * 2 - 1) * r : z0 + Math.random() * (z1 - z0);
-      if (!pointInPoly(x, zz, z.poly) || this.terrain.isWater(x, zz) || this.terrain.slopeAt(x, zz) > 1.1) continue;
-      return [x, zz];
+  /** 짐승이 설 수 있는 자리 (구역 안, 물·급경사·건물 아님) */
+  private standable(z: HabitatZone, x: number, zz: number) {
+    return pointInPoly(x, zz, z.poly) && !this.terrain.isWater(x, zz) && this.terrain.slopeAt(x, zz) < 1.0 && !this.blocked(x, zz);
+  }
+
+  /**
+   * 사냥꾼(hx, hz) 앞에 짐승 한 마리를 만든다: 구역 안쪽을 향해 targetDist 거리의 빈 자리.
+   * 가까운 나무 뒤(사냥꾼 반대쪽)에서 walkOut만큼 걸어 나온다. 자리를 못 찾으면 null.
+   */
+  spawn(hunter: number, zoneId: number, sp: string, hx: number, hz: number): HuntTarget | null {
+    const z = this.zoneOf(zoneId);
+    if (!z) return null;
+    this.targets.delete(hunter);
+    const E = ECOLOGY;
+    const toward = Math.atan2(z.cz - hz, z.cx - hx);
+    for (let k = 0; k < 40; k++) {
+      const a = toward + (Math.random() * 2 - 1) * (0.5 + k * 0.04);
+      const d = E.targetDist[0] + Math.random() * (E.targetDist[1] - E.targetDist[0]);
+      const x = hx + Math.cos(a) * d, zz = hz + Math.sin(a) * d;
+      if (!this.standable(z, x, zz)) continue;
+      // 나무 뒤에서: 짐승 자리 가까운 나무 중 사냥꾼보다 먼 쪽 → 그 나무 뒤 1m에서 출발
+      let sx = x + Math.cos(a) * E.walkOut, sz = zz + Math.sin(a) * E.walkOut;
+      let best = 9;
+      for (const n of this.nodes()) {
+        if (n.kind !== 'tree' || n.state === 'stump' || n.state === 'felled') continue;
+        const dd = Math.hypot(n.x - x, n.z - zz);
+        if (dd < 2 || dd > best) continue;
+        if (Math.hypot(n.x - hx, n.z - hz) < d) continue;
+        const bx = n.x + (n.x - hx) / Math.hypot(n.x - hx, n.z - hz), bz = n.z + (n.z - hz) / Math.hypot(n.x - hx, n.z - hz);
+        if (!this.standable(z, bx, bz)) continue;
+        best = dd; sx = bx; sz = bz;
+      }
+      if (!this.standable(z, sx, sz)) { sx = x; sz = zz; }
+      const t: HuntTarget = {
+        hunter, zone: zoneId, sp, x: sx, z: sz, heading: Math.atan2(x - sx, zz - sz), mode: 'enter', t: 0, dur: 0,
+        tx: x, tz: zz, life: 0, fall: 0, phase: 0, seed: this.seedN++, alert: false,
+      };
+      this.targets.set(hunter, t);
+      return t;
     }
     return null;
   }
 
-  /** 개체 수에 맞춰 보이는 수를 맞춘다 (늘면 나타나고, 줄면 하나씩 사라진다) */
-  private sync() {
-    const E = ECOLOGY;
-    for (const z of this.eco.zones) {
-      if (z.kind !== 'land') continue;
-      const living = Object.entries(z.pop).filter(([, p]) => p.extinctAt === undefined && p.n >= 1);
-      const capSum = Object.values(z.pop).reduce((a, p) => a + p.cap, 0) || 1;
-      // 종별 목표: showMax × (종 개체 수 / 구역 수용력 합), 살아 있으면 최소 1
-      const want: Record<string, number> = {};
-      for (const [sp, p] of living) want[sp] = Math.max(1, Math.round((E.showMax * p.n) / capSum));
-      for (const sp of Object.keys(z.pop)) {
-        const mine = this.list.filter((a) => a.zone === z.id && a.sp === sp && !a.leaving);
-        const w = want[sp] ?? 0;
-        for (let i = mine.length; i < w; i++) {
-          const pt = this.pointIn(z);
-          if (!pt) break;
-          this.list.push({ zone: z.id, sp, x: pt[0], z: pt[1], heading: Math.random() * Math.PI * 2, mode: 'rest', t: 0, dur: 1 + Math.random() * 3, tx: pt[0], tz: pt[1], life: 0, leaving: false, phase: 0, seed: this.seedN++ });
-        }
-        for (let i = w; i < mine.length; i++) mine[i].leaving = true;
-      }
-    }
-    // 없어진 구역
-    for (const a of this.list) if (!this.eco.zone(a.zone)) a.leaving = true;
+  target(hunter: number) { return this.targets.get(hunter); }
+
+  /** 맞았다: 쓰러진다 */
+  hit(hunter: number) {
+    const t = this.targets.get(hunter);
+    if (t) { t.mode = 'fall'; t.t = 0; }
   }
 
-  /** 다 지우고 다시 (불러오기·새 장면) */
-  reset() { this.list.length = 0; this.syncT = 0; }
+  /** 빗나갔다: 사냥꾼 반대쪽(숲 안쪽)으로 달아나다 사라진다 */
+  miss(hunter: number, hx: number, hz: number) {
+    const t = this.targets.get(hunter);
+    if (!t) return;
+    const z = this.zoneOf(t.zone);
+    let a = Math.atan2(t.z - hz, t.x - hx);
+    if (z) a = Math.atan2((t.z - hz) * 0.6 + (z.cz - t.z) * 0.4, (t.x - hx) * 0.6 + (z.cx - t.x) * 0.4);
+    t.mode = 'flee'; t.t = 0;
+    t.tx = t.x + Math.cos(a) * ECOLOGY.fleeDist; t.tz = t.z + Math.sin(a) * ECOLOGY.fleeDist;
+  }
 
-  update(dt: number, cam: THREE.Vector3) {
+  /** 손질이 끝나 사라진다 (쓰러진 자리에서 가라앉으며) / 그냥 치운다 */
+  remove(hunter: number, now = false) {
+    const t = this.targets.get(hunter);
+    if (!t) return;
+    if (now || t.mode !== 'down') { this.targets.delete(hunter); return; }
+    t.mode = 'gone'; t.t = 0;
+  }
+
+  /** 화살을 쏜다: from → to, 맞으면 그 자리에 꽂힌다 (빗나가면 지나쳐 땅에) */
+  shoot(from: THREE.Vector3, to: THREE.Vector3, speed: number, hit: boolean) {
+    let x1 = to.x, y1 = to.y, z1 = to.z;
+    if (!hit) {
+      // 옆으로 비껴 지나가 땅에 꽂힌다
+      const dx = to.x - from.x, dz = to.z - from.z, d = Math.hypot(dx, dz) || 1;
+      const side = (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.6);
+      x1 = to.x + (dx / d) * 4 - (dz / d) * side; z1 = to.z + (dz / d) * 4 + (dx / d) * side;
+      y1 = this.terrain.heightAt(x1, z1) + 0.05;
+    }
+    const dist = Math.hypot(x1 - from.x, y1 - from.y, z1 - from.z);
+    this.arrows.push({ x0: from.x, y0: from.y, z0: from.z, x1, y1, z1, t: 0, dur: Math.max(0.15, dist / speed), stuck: 0 });
+    if (this.arrows.length > 32) this.arrows.shift();
+  }
+
+  /** 누운 짐승 가운데 (손질 자리) */
+  bodyAt(hunter: number): [number, number] | undefined {
+    const t = this.targets.get(hunter);
+    return t ? [t.x, t.z] : undefined;
+  }
+
+  /** 다 지운다 (불러오기·새 장면) */
+  reset() { this.targets.clear(); this.arrows.length = 0; }
+
+  /** hunters: 사냥꾼 위치 (alert 짐승이 그쪽을 본다) */
+  update(dt: number, hunterPos: (id: number) => [number, number] | undefined) {
     const E = ECOLOGY;
-    this.syncT -= dt;
-    if (this.syncT <= 0) { this.sync(); this.syncT = 1; }
-    const units = this.state.units;
-    for (let i = this.list.length - 1; i >= 0; i--) {
-      const a = this.list[i];
-      a.life = Math.max(0, Math.min(1, a.life + (a.leaving ? -dt : dt) / E.fade));
-      if (a.leaving && a.life <= 0) { this.list.splice(i, 1); continue; }
-      const z = this.eco.zone(a.zone);
-      if (!z) continue;
-      if (Math.hypot(a.x - cam.x, a.z - cam.z) > E.activeDist) continue;
+    for (const [id, a] of [...this.targets]) {
       const s = speciesOf(a.sp);
-      // 사람이 가까우면 달아난다
-      let px = 0, pz = 0, near = Infinity;
-      for (const u of units) {
-        const d = Math.hypot(u.x - a.x, u.z - a.z);
-        if (d < near) { near = d; px = u.x; pz = u.z; }
-      }
-      if (near < (s.alertDist ?? 10) && a.mode !== 'flee') {
-        const away = Math.atan2(a.z - pz, a.x - px);
-        let ok: [number, number] | null = null;
-        for (const da of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
-          const tx = a.x + Math.cos(away + da) * E.wander.fleeAhead, tz = a.z + Math.sin(away + da) * E.wander.fleeAhead;
-          if (pointInPoly(tx, tz, z.poly) && !this.terrain.isWater(tx, tz)) { ok = [tx, tz]; break; }
-        }
-        ok ??= this.pointIn(z);
-        if (ok) { a.mode = 'flee'; a.tx = ok[0]; a.tz = ok[1]; a.t = 0; }
-      }
       a.t += dt;
-      if (a.mode === 'walk' || a.mode === 'flee') {
-        const sp = a.mode === 'flee' ? s.fleeSpeed ?? 5 : s.walkSpeed ?? 0.8;
-        const dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
-        const want = Math.atan2(dx, dz);
-        let dh = want - a.heading;
-        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-        a.heading += dh * Math.min(1, dt * (a.mode === 'flee' ? 8 : 3));
-        const step = Math.min(d, sp * dt * (Math.abs(dh) > 1.2 ? 0.3 : 1));
-        const nx = a.x + Math.sin(a.heading) * step, nz = a.z + Math.cos(a.heading) * step;
-        if (pointInPoly(nx, nz, z.poly) && !this.terrain.isWater(nx, nz)) { a.x = nx; a.z = nz; } else a.tx = a.x, a.tz = a.z;
-        a.phase += step * (s.model === 'hare' ? 4.5 : s.model === 'pheasant' ? 9 : 5.5);
-        if (d < 0.3 || a.t > 25) { a.mode = Math.random() < E.wander.graze ? 'graze' : 'rest'; a.t = 0; a.dur = E.wander.rest[0] + Math.random() * (E.wander.rest[1] - E.wander.rest[0]); }
-      } else if (a.t > a.dur) {
-        const pt = this.pointIn(z, [a.x, a.z]);
-        if (pt) { a.mode = 'walk'; a.tx = pt[0]; a.tz = pt[1]; a.t = 0; a.dur = E.wander.walk[1]; } else a.t = 0;
+      const z = this.zoneOf(a.zone);
+      switch (a.mode) {
+        case 'enter': {
+          a.life = Math.min(1, a.life + dt / E.fade);
+          const done = this.stepTo(a, a.tx, a.tz, (s.walkSpeed ?? 0.8) * 1.2, dt, 3);
+          if (done) { a.mode = 'graze'; a.t = 0; a.dur = 2 + Math.random() * 3; }
+          break;
+        }
+        case 'idle': case 'graze': {
+          a.life = Math.min(1, a.life + dt / E.fade);
+          // 쫓기면 사냥꾼 쪽을 흘끔
+          const h = hunterPos(id);
+          if (a.alert && h && a.mode === 'idle') {
+            const want = Math.atan2(h[0] - a.x, h[1] - a.z);
+            let d = want - a.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
+            a.heading += d * Math.min(1, dt * 1.5) * 0.4;
+          }
+          if (a.t > a.dur) {
+            // 제자리 근처에서 한두 걸음
+            a.mode = a.mode === 'graze' ? 'idle' : 'graze';
+            a.t = 0; a.dur = 1.5 + Math.random() * 3.5;
+            if (z && Math.random() < 0.35) {
+              const nx = a.x + (Math.random() * 2 - 1) * 1.2, nz = a.z + (Math.random() * 2 - 1) * 1.2;
+              if (this.standable(z, nx, nz)) { a.tx = nx; a.tz = nz; }
+            }
+          }
+          if (Math.hypot(a.tx - a.x, a.tz - a.z) > 0.05) this.stepTo(a, a.tx, a.tz, (s.walkSpeed ?? 0.8) * 0.6, dt, 2);
+          break;
+        }
+        case 'fall':
+          a.fall = Math.min(1, a.t / 0.6);
+          if (a.fall >= 1) { a.mode = 'down'; a.t = 0; }
+          break;
+        case 'down':
+          break;
+        case 'gone':
+          a.life = Math.max(0, 1 - a.t / E.sink);
+          if (a.life <= 0) this.targets.delete(id);
+          break;
+        case 'flee': {
+          const done = this.stepTo(a, a.tx, a.tz, s.fleeSpeed ?? 5, dt, 10);
+          // 멀어지면 흐려지며 사라진다
+          if (done || a.t > 6) a.life = Math.max(0, a.life - dt / E.fade);
+          if (a.life <= 0) this.targets.delete(id);
+          break;
+        }
       }
     }
+    for (const r of this.arrows) {
+      if (r.t < r.dur) r.t += dt; else r.stuck += dt;
+    }
+    this.arrows = this.arrows.filter((r) => r.stuck < 6);
     this.draw();
+  }
+
+  /** 직선 걸음 (방향을 틀며). 닿으면 true */
+  private stepTo(a: HuntTarget, tx: number, tz: number, speed: number, dt: number, turn: number) {
+    const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
+    if (d < 0.05) return true;
+    const want = Math.atan2(dx, dz);
+    let dh = want - a.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    a.heading += dh * Math.min(1, dt * turn);
+    const step = Math.min(d, speed * dt * (Math.abs(dh) > 1.2 ? 0.4 : 1));
+    a.x += Math.sin(a.heading) * step; a.z += Math.cos(a.heading) * step;
+    const s = speciesOf(a.sp);
+    a.phase += step * (s.model === 'hare' ? 4.5 : s.model === 'pheasant' ? 9 : 5.5);
+    return d - step < 0.05;
   }
 
   private draw() {
     const counts = new Map<string, number>();
-    for (const a of this.list) {
+    for (const a of this.targets.values()) {
       const M = this.meshes.get(a.sp);
       if (!M) continue;
       const k = counts.get(a.sp) ?? 0;
       if (k >= MAX) continue;
       counts.set(a.sp, k + 1);
       const s = speciesOf(a.sp), set = M.set;
-      const sc = ECOLOGY.modelScale * (s.scale ?? 1) * (0.3 + 0.7 * a.life) * (0.92 + (a.seed % 7) * 0.025);
-      const moving = a.mode === 'walk' || a.mode === 'flee';
+      const sc = ECOLOGY.modelScale * (s.scale ?? 1) * (0.15 + 0.85 * a.life) * (0.92 + (a.seed % 7) * 0.025);
+      const moving = a.mode === 'enter' || a.mode === 'flee' || ((a.mode === 'idle' || a.mode === 'graze') && Math.hypot(a.tx - a.x, a.tz - a.z) > 0.05);
       const run = a.mode === 'flee';
-      // 몸: 걸을 때 살짝 들썩, 토끼는 깡충
       let bob = 0, pitch = 0;
       if (set.hop && moving) { const h = Math.abs(Math.sin(a.phase * 0.5)); bob = h * (run ? 0.22 : 0.1); pitch = Math.cos(a.phase * 0.5) * 0.2; }
       else if (moving) bob = Math.abs(Math.sin(a.phase)) * (run ? 0.06 : 0.02);
-      const y = this.terrain.heightAt(a.x, a.z);
-      _q.setFromEuler(_e.set(pitch, a.heading, 0, 'YXZ'));
+      // 쓰러짐: 옆으로 눕는다 (몸통 축으로 굴림) · 가라앉기
+      const roll = (a.mode === 'fall' || a.mode === 'down' || a.mode === 'gone' ? Math.sin((a.mode === 'fall' ? a.fall : 1) * Math.PI / 2) : 0) * 1.45;
+      const sink = a.mode === 'gone' ? (1 - a.life) * 0.25 : 0;
+      const y = this.terrain.heightAt(a.x, a.z) - sink;
+      _q.setFromEuler(_e.set(pitch, a.heading, roll, 'YXZ'));
       _s.set(sc, sc, sc);
-      _m.compose(_p.set(a.x, y + bob * sc, a.z), _q, _s);
+      _m.compose(_p.set(a.x, y + bob * sc + (roll > 0 ? 0.12 * sc * (roll / 1.45) : 0), a.z), _q, _s);
       M.body.setMatrixAt(k, _m);
-      // 머리: 풀 뜯을 때 숙였다 들었다, 쉴 때 두리번
       const t = a.t + a.seed;
-      const graze = a.mode === 'graze' ? 0.9 + Math.sin(t * 1.6) * 0.15 * (Math.sin(t * 0.37) > 0 ? 1 : 0.2) : 0;
-      const look = a.mode === 'rest' ? Math.sin(t * 0.7) * 0.5 : 0;
-      _m2.makeRotationFromEuler(_e.set(graze, look, 0, 'YXZ'));
+      const down = a.mode === 'fall' || a.mode === 'down' || a.mode === 'gone';
+      const graze = a.mode === 'graze' && !moving ? 0.9 + Math.sin(t * 1.6) * 0.15 * (Math.sin(t * 0.37) > 0 ? 1 : 0.2) : down ? 0.5 : 0;
+      const look = a.mode === 'idle' ? Math.sin(t * 0.7) * (a.alert ? 0.25 : 0.5) : 0;
+      const up = a.alert && a.mode === 'idle' ? -0.2 : 0;
+      _m2.makeRotationFromEuler(_e.set(graze + up, look, 0, 'YXZ'));
       _m2.setPosition(set.headAt);
       M.head.setMatrixAt(k, _m2.premultiply(_m));
       if (M.leg) {
         set.legs.forEach((lp, li) => {
-          const sw = moving ? Math.sin(a.phase + (li === 0 || li === 3 ? 0 : Math.PI)) * (run ? 0.7 : 0.35) : 0;
+          const sw = moving ? Math.sin(a.phase + (li === 0 || li === 3 ? 0 : Math.PI)) * (run ? 0.7 : 0.35) : down ? (li < 2 ? 0.5 : -0.4) : 0;
           _m2.makeRotationX(sw);
           _m2.setPosition(lp);
           M.leg!.setMatrixAt(k * 4 + li, _m2.premultiply(_m));
@@ -315,5 +421,20 @@ export class AnimalRenderer {
       M.body.instanceMatrix.needsUpdate = true; M.head.instanceMatrix.needsUpdate = true;
       if (M.leg) { M.leg.count = n * 4; M.leg.instanceMatrix.needsUpdate = true; }
     }
+    // 화살: 포물선 (조금 솟았다 내려온다)
+    let n = 0;
+    for (const r of this.arrows) {
+      const f = Math.min(1, r.t / r.dur);
+      const arc = Math.sin(f * Math.PI) * Math.min(0.6, r.dur * 0.6);
+      _a.set(r.x0 + (r.x1 - r.x0) * f, r.y0 + (r.y1 - r.y0) * f + arc, r.z0 + (r.z1 - r.z0) * f);
+      const f2 = Math.min(1, f + 0.02);
+      _b.set(r.x0 + (r.x1 - r.x0) * f2, r.y0 + (r.y1 - r.y0) * f2 + Math.sin(f2 * Math.PI) * Math.min(0.6, r.dur * 0.6), r.z0 + (r.z1 - r.z0) * f2);
+      if (f >= 1) _b.set(r.x1 + (r.x1 - r.x0) * 0.01, r.y1 + (r.y1 - r.y0) * 0.01 - 0.004, r.z1 + (r.z1 - r.z0) * 0.01);
+      _m.lookAt(_b, _a, _up);
+      _m.setPosition(f >= 1 ? _a.set(r.x1, r.y1, r.z1) : _a);
+      this.arrowMesh.setMatrixAt(n++, _m);
+    }
+    this.arrowMesh.count = n;
+    this.arrowMesh.instanceMatrix.needsUpdate = true;
   }
 }

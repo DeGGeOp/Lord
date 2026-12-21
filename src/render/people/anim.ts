@@ -508,7 +508,7 @@ export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
 ];
 
 /** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */
-export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack' | 'shovel' | 'shovelBack';
+export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack' | 'shovel' | 'shovelBack' | 'bow' | 'bowBack';
 
 /** 도끼질·곡괭이질 리듬: 몇 번 휘두르고(swings) 잠깐 쉬고(pause) — 횟수·쉬는 길이는 사람·묶음마다 다르다 */
 export interface SwingCfg { swings: readonly number[]; pause: readonly number[]; swingTime: number; hitAt: number }
@@ -624,5 +624,48 @@ export function crouchPose(out: Pose, k: number, style: CarryStyle, lift: number
     out.shoulderAbdL = out.shoulderAbdR = mix(0.15, -0.1, lift);
     out.headPitch = 0;
   }
+  return out;
+}
+
+// ── 사냥 ─────────────────────────────
+
+/** 살금살금: 몸을 낮추고 작은 걸음, 활은 왼손에 앞으로 낮게 */
+export function stalkPose(out: Pose, phase: number, moving: boolean): Pose {
+  Object.assign(out, createPose());
+  const s = moving ? Math.sin(phase) : 0, c = moving ? Math.cos(phase) : 1;
+  out.pelvisY = -0.14 + (moving ? Math.abs(c) * 0.012 : 0);
+  out.torsoPitch = 0.48;
+  out.headPitch = -0.38;
+  out.hipL = 0.55 + s * 0.28; out.hipR = 0.55 - s * 0.28;
+  out.kneeL = 0.85 + Math.max(0, c) * 0.35; out.kneeR = 0.85 + Math.max(0, -c) * 0.35;
+  out.shoulderL = 0.75; out.elbowL = 0.35; out.shoulderAbdL = 0.15;
+  out.shoulderR = 0.35 - s * 0.1; out.elbowR = 0.6;
+  return out;
+}
+
+/**
+ * 무릎 꿇고 활쏘기: 오른 무릎을 땅에, 왼손은 활을 앞으로 뻗고 오른손이 시위를 볼까지 당긴다.
+ * draw 0→1 당기기, release > 0 이면 놓은 뒤 오른손이 뒤로 튕긴다 (0→1).
+ */
+export function aimPose(out: Pose, draw: number, release: number): Pose {
+  Object.assign(out, createPose());
+  const d = draw * draw * (3 - 2 * draw);
+  out.pelvisY = -0.33;
+  out.torsoPitch = 0.08;
+  out.torsoYaw = 0.35;
+  out.headYaw = -0.32;
+  out.headPitch = 0.02;
+  // 다리: 왼발 세우고 오른 무릎 꿇기
+  out.hipL = 1.45; out.kneeL = 1.5;
+  out.hipR = -0.05; out.kneeR = 1.65;
+  out.hipAbdL = 0.12; out.hipAbdR = 0.08;
+  // 왼팔: 활을 앞으로
+  out.shoulderL = 0.6 + d * 0.95; out.elbowL = 0.4 - d * 0.35; out.shoulderAbdL = -0.05 + d * 0.15;
+  // 오른팔: 시위를 잡고 당긴다
+  const back = release > 0 ? Math.min(1, release * 3) : 0;
+  out.shoulderR = 0.8 + d * 0.7 - back * 0.25;
+  out.shoulderAbdR = 0.1 + d * 0.45 + back * 0.25;
+  out.elbowR = 0.9 + d * 1.55 - back * 0.9;
+  out.shoulderTwistR = -0.3 * d;
   return out;
 }

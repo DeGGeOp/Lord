@@ -8,7 +8,6 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'quarry',
   name: '채석장',
-  hanja: '採石場',
   description: '채석 구덩이와 한 쌍. 일꾼이 계단으로 구덩이에 내려가 곡괭이로 벽을 깨고, 돌을 바지게에 담아 져 온다. 캔 돌은 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
   footprint: [3, 1],
   stages: [

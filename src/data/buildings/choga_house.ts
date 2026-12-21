@@ -3,7 +3,6 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'choga_house',
   name: '초가집',
-  hanja: '草家',
   description: '볏짚으로 지붕을 인 백성의 집. 주민이 산다.',
   footprint: [3, 2],
   stages: [

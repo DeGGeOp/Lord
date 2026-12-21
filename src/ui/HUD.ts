@@ -28,7 +28,7 @@ export class HUD {
       .map((r) => `<span class="r" data-rr="${r.id}"><span class="ic" title="${r.name}">${r.icon}</span><span class="k">${r.name}</span><span class="v" data-r="${r.id}">0</span><span class="x" data-x="${r.id}"></span><span class="d" data-d="${r.id}"></span></span>`)
       .join('');
     this.el.innerHTML = `
-      <span class="hud-title">上樑 · 상량</span>
+      <span class="hud-title">상량</span>
       <span class="hud-res">${res}</span>
       <span class="hud-sep"></span>
       <span class="r">인구 <b data-pop>0</b></span>

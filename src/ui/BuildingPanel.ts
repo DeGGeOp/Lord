@@ -14,7 +14,7 @@ import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS: Record<BuildingState['status'], string> = { building: '건설 중', stalled: '자재 부족', complete: '완공' };
-const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기' };
+const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기', meat: '사냥' };
 const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   none: '<span class="muted">일꾼을 배정하세요</span>',
   working: `${work} 중`,
@@ -27,6 +27,7 @@ const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   pitWood: '<b class="bp-full">대기: 계단 목재 부족</b>',
   depleted: '<b class="bp-full">대기: 구덩이 고갈</b>',
   noSoil: '<b class="bp-full">대기: 채취 구역의 흙이 다했음</b>',
+  noGame: '<b class="bp-full">대기: 사냥할 짐승이 없음</b>',
 }[s]);
 
 /** 건물을 클릭하면 뜨는 정보 패널 */
@@ -97,6 +98,22 @@ export class BuildingPanel {
         <div class="bp-row"><span></span><span><button class="btn" data-act="area">채취 구역 설정</button></span></div>`;
   }
 
+  private huntRows(b: BuildingState, g: NonNullable<ReturnType<typeof gatherOf>>, st: GatherStatus) {
+    const wa = b.workArea ?? { center: [b.x, b.z], radius: g.workArea?.defaultRadius ?? 45 };
+    const zs = this.gather.huntZones(b, g);
+    const rows = zs.map((z) => {
+      const n = Object.values(z.pop).reduce((a, p) => a + (p.extinctAt !== undefined ? 0 : Math.floor(p.n)), 0);
+      const c = Object.values(z.pop).reduce((a, p) => a + p.cap, 0);
+      return `<div class="bp-row"><span>· ${z.name}</span><span>짐승 ${n}/${c}</span></div>`;
+    }).join('');
+    return `
+        <div class="bp-row"><span>사냥 구역</span><span>반경 ${Math.round(wa.radius)}m · 짐승 구역 ${zs.length}곳</span></div>
+        ${rows}
+        ${st === 'noGame' || !zs.length ? '<div class="bp-sub bp-full">가까운 짐승 구역에 잡을 짐승이 없음 — 구역을 옮기거나 시간이 지나 다시 늘기를 기다리세요.</div>' : ''}
+        <div class="bp-sub">짐승 수는 '동물' 오버레이로 본다. 맞힐 때만 그 구역 짐승이 한 마리 준다.</div>
+        <div class="bp-row"><span></span><span><button class="btn" data-act="area">사냥 구역 설정</button></span></div>`;
+  }
+
   private pitRows(b: BuildingState, st: GatherStatus) {
     const p = this.pits?.of(b);
     if (!p) return `
@@ -149,7 +166,7 @@ export class BuildingPanel {
       const done = i < b.stageIndex || b.status === 'complete';
       const cur = i === b.stageIndex && b.status !== 'complete';
       const pct = cur ? `<span class="pct">${Math.floor(frac * 100)}%</span>` : '';
-      return `<li class="${done ? 'done' : cur ? 'cur' : ''}"><span class="no">${i + 1}</span>${info.name}<span class="hj">${info.hanja}</span>${pct}</li>`;
+      return `<li class="${done ? 'done' : cur ? 'cur' : ''}"><span class="no">${i + 1}</span>${info.name}${pct}</li>`;
     }).join('');
     const mats = Object.entries(req).map(([k, need]) => {
       const have = Math.min(need!, b.delivered[k as ResourceId] ?? 0);
@@ -174,7 +191,7 @@ export class BuildingPanel {
         const job = this.labor.jobForBuilding(b);
         bufHtml += `
         ${job ? laborHtml(this.labor, job, this.pick.picking, `${WORK_NAME[g.output] ?? '채집'} 인원`) : ''}
-        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : this.pitRows(b, st)}
+        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : g.node === 'game' ? this.huntRows(b, g, st) : this.pitRows(b, st)}
         <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, WORK_NAME[g.output] ?? '채집')}</span></div>`;
       }
       bufHtml += `
@@ -200,7 +217,7 @@ export class BuildingPanel {
     }
     const html = `
       <div class="bp-head">
-        <span class="bp-name">${def.name}</span><span class="bp-hanja">${def.hanja ?? ''}</span>${def.variants ? `<span class="bp-var">${resolveVariant(def, b.variantId).name}</span>` : ''}
+        <span class="bp-name">${def.name}</span>${def.variants ? `<span class="bp-var">${resolveVariant(def, b.variantId).name}</span>` : ''}
         <span class="bp-status s-${b.status}">${STATUS[b.status]}</span>
       </div>
       <div class="bp-desc">${def.description}</div>

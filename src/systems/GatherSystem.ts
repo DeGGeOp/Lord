@@ -6,6 +6,11 @@ import { gatherOf, type GatherRole } from '../data/buildings/types';
 import { FOREST } from '../data/forestry';
 import { PIT } from '../data/quarryPit';
 import { CLAY } from '../data/clayPit';
+import { HUNT } from '../data/hunting';
+import { speciesOf } from '../data/species';
+import { pointInPoly } from '../core/geom';
+import type { HabitatZone } from '../entities/Habitat';
+import type { EcologySystem } from './EcologySystem';
 import type { Terrain } from '../world/Terrain';
 import type { BuildingState } from '../entities/Building';
 import { pitDepleted, PIT_DONE, type PitState } from '../entities/Pit';
@@ -19,7 +24,7 @@ import type { Occupancy } from './Occupancy';
 import type { PitSpot, PitSystem } from './PitSystem';
 
 /** 채집 거점 상태 (패널 표시용) */
-export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil';
+export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil' | 'noGame';
 
 export { walk } from './Movement';
 import { walk } from './Movement';
@@ -29,7 +34,8 @@ type Act =
   | 'fell' | 'cut' | 'logs'          // (벌목) 가는 목적 / 하는 일
   | 'draw' | 'holster' | 'back'      // 도구 꺼내기·넣기, 쓰러질 때 물러서기
   | 'mine' | 'pick' | 'dig'          // (채석) 벽 깨기 / 돌 챙기기 / 구덩이 공사
-  | 'shovel';                        // (흙채취) 삽질
+  | 'shovel'                         // (흙채취) 삽질
+  | 'search' | 'spot' | 'stalk' | 'aim' | 'shoot' | 'regroup' | 'dress'; // (사냥)
 
 /**
  * 채집: 벌목장·채석장에 배정된 일꾼(성인 남자, LaborSystem)의 행동.
@@ -64,6 +70,10 @@ export class GatherSystem implements System {
   /** 구역 칸 캐시: 건물 uid → { key, ok, bad, t } */
   private cellCache = new Map<number, { key: string; ok: number[]; bad: number[]; t: number }>();
 
+  /** 사냥: 생태 (개체 수) · 사냥감 그리기 (main이 넣는다) */
+  eco: EcologySystem | null = null;
+  game: HuntView | null = null;
+
   constructor(private state: GameState, private bus: EventBus, private faction: FactionController) {}
 
   statusOf(uid: number): GatherStatus {
@@ -80,6 +90,7 @@ export class GatherSystem implements System {
 
   carry(g: GatherRole, u?: UnitStateData) {
     if (g.node === 'soil') return Math.max(1, Math.round(this.faction.apply('carry.clay', CLAY.carry[u?.sex === 'f' ? 'f' : 'm'])));
+    if (g.node === 'game') return Math.max(1, Math.round(this.faction.apply('carry.meat', HUNT.carryMax)));
     return Math.max(1, Math.round(this.faction.apply(`carry.${g.output}`, g.node === 'tree' ? FOREST.carryLogs : PIT.carry)));
   }
 
@@ -98,6 +109,7 @@ export class GatherSystem implements System {
       if (!h) continue;
       if (h.g.node === 'tree') this.lumber(u, h.b, h.g, dt, claims);
       else if (h.g.node === 'soil') this.soil(u, h.b, h.g, dt);
+      else if (h.g.node === 'game') this.hunt(u, h.b, h.g, dt);
       else this.quarry(u, h.b, h.g, dt);
     }
     this.soilTick(dt);
@@ -116,7 +128,7 @@ export class GatherSystem implements System {
     }
     if (mine.every((u) => u.state === 'wait')) {
       if (mine.some((u) => u.waitReason === 'full')) return this.storeSpace(g.buffer.resource) ? 'full' : 'storeFull';
-      return g.node === 'tree' ? 'noNode' : g.node === 'soil' ? 'noSoil' : 'depleted';
+      return g.node === 'tree' ? 'noNode' : g.node === 'soil' ? 'noSoil' : g.node === 'game' ? 'noGame' : 'depleted';
     }
     if (mine.some((u) => u.state === 'work')) return 'working';
     return 'hauling';
@@ -697,6 +709,235 @@ export class GatherSystem implements System {
     }
   }
 
+  // ── 사냥 ───────────────────────────
+
+  /** 사냥 구역(원)과 겹치는 짐승 서식 구역 (없으면 maxTravel 안 가장 가까운 구역) — 잡을 짐승이 있는 것만 */
+  huntZones(b: BuildingState, g: GatherRole): HabitatZone[] {
+    const eco = this.eco;
+    if (!eco) return [];
+    const { cx, cz, r } = this.area(b, g);
+    const live = eco.zones.filter((z) => z.kind === 'land' && Object.keys(z.pop).some((sp) => this.huntable(z, sp)));
+    const inArea = live.filter((z) => pointInPoly(cx, cz, z.poly) || Math.hypot(z.cx - cx, z.cz - cz) < r + Math.sqrt(z.area / Math.PI) * 0.8);
+    if (inArea.length) return inArea;
+    const near = live.filter((z) => Math.hypot(z.cx - b.x, z.cz - b.z) < HUNT.maxTravel).sort((p, q) => Math.hypot(p.cx - cx, p.cz - cz) - Math.hypot(q.cx - cx, q.cz - cz));
+    return near.slice(0, 1);
+  }
+
+  private huntable(z: HabitatZone, sp: string) {
+    return !!this.eco?.canTake(z, sp) && z.pop[sp].n >= 1 + HUNT.spare;
+  }
+
+  /** 다음에 갈 구역: 사냥꾼이 덜 몰린 가까운 구역 */
+  private pickZone(u: UnitStateData, b: BuildingState, g: GatherRole): HabitatZone | undefined {
+    const zs = this.huntZones(b, g);
+    let best: HabitatZone | undefined, bs = Infinity;
+    for (const z of zs) {
+      const crowd = this.state.units.filter((o) => o !== u && o.role === 'gather' && o.home === b.uid && o.target === z.id).length;
+      const s = Math.hypot(z.cx - b.x, z.cz - b.z) + crowd * 40 + Math.random() * 10;
+      if (s < bs) { bs = s; best = z; }
+    }
+    return best;
+  }
+
+  /** 구역 가장자리 안쪽, 사냥꾼에게 가까운 들어갈 자리 */
+  private zoneEntry(z: HabitatZone, x: number, zz: number): [number, number] | null {
+    const t = this.terrain;
+    const vs = [...z.poly].sort((p, q) => Math.hypot(p[0] - x, p[1] - zz) - Math.hypot(q[0] - x, q[1] - zz)).slice(0, 4);
+    const pick = vs[Math.floor(Math.random() * vs.length)];
+    for (const f of [0.15, 0.25, 0.35, 0.5, 0.7]) {
+      const px = pick[0] + (z.cx - pick[0]) * f, pz = pick[1] + (z.cz - pick[1]) * f;
+      if (pointInPoly(px, pz, z.poly) && !(t?.isWater(px, pz))) return [px, pz];
+    }
+    return [z.cx, z.cz];
+  }
+
+  /** 종 고르기: 잡을 수 있는 종 중 개체 수에 비례 */
+  private pickSpecies(z: HabitatZone): string | undefined {
+    const list = Object.keys(z.pop).filter((sp) => this.huntable(z, sp));
+    const sum = list.reduce((a, sp) => a + z.pop[sp].n, 0);
+    let r = Math.random() * sum;
+    for (const sp of list) { r -= z.pop[sp].n; if (r <= 0) return sp; }
+    return list[0];
+  }
+
+  /** 맞힐 확률 */
+  hitChance(u: UnitStateData, b: BuildingState, sp: string) {
+    const H = HUNT.hit;
+    const p = H.base * (1 - speciesOf(sp).difficulty * H.diffWeight) * this.effOf(u, b) * this.faction.apply('hunt.hit', 1);
+    return Math.max(H.min, Math.min(H.max, p));
+  }
+
+  private hunt(u: UnitStateData, b: BuildingState, g: GatherRole, dt: number) {
+    const home = doorPoint(b);
+    const eco = this.eco, view = this.game;
+    if (!eco || !view) { this.waitAt(u, home, dt, 'noNode'); return; }
+    const eff = this.effOf(u, b);
+    const z = u.target !== undefined ? eco.zone(u.target) : undefined;
+    const tg = view.target(u.id);
+    // 사냥감을 잃었으면 (불러오기·구역 없어짐) 다시 찾는다
+    const lost = () => { view.remove(u.id, true); u.state = 'toNode'; u.action = 'search'; u.timer = 0; };
+    switch (u.state) {
+      case 'idle':
+      case 'wait': {
+        view.remove(u.id, true);
+        if (u.carry) { if (!this.tryUnload(u, b, g)) this.waitAt(u, home, dt, 'full'); return; }
+        if (!this.room(b, g, 2)) { if (u.hold) { this.toolAct(u, 'holster'); return; } this.waitAt(u, home, dt, 'full'); return; }
+        const nz = this.pickZone(u, b, g);
+        if (!nz) { if (u.hold) { this.toolAct(u, 'holster'); return; } this.waitAt(u, home, dt, 'noNode'); return; }
+        const e = this.zoneEntry(nz, u.x, u.z);
+        if (!e) { this.waitAt(u, home, dt, 'noNode'); return; }
+        u.target = nz.id; u.tx = e[0]; u.tz = e[1];
+        u.state = 'toNode'; u.action = 'search'; u.waitReason = undefined; u.timer = 0;
+        return;
+      }
+      case 'toNode': {
+        if (!z) { this.drop(u); return; }
+        if (u.tx === undefined || u.tz === undefined) { const e = this.zoneEntry(z, u.x, u.z); if (!e) { this.drop(u); return; } u.tx = e[0]; u.tz = e[1]; }
+        u.fx = z.cx; u.fz = z.cz;
+        if (!walk(u, u.tx, u.tz, dt)) return;
+        u.tx = u.tz = undefined;
+        // 멈춰 둘러본다
+        u.state = 'work'; u.action = 'search'; u.timer = 0;
+        u.dur = HUNT.search[0] + Math.random() * (HUNT.search[1] - HUNT.search[0]);
+        return;
+      }
+      case 'work': {
+        if (!z && u.action !== 'dress') { view.remove(u.id, true); this.drop(u); return; }
+        switch (u.action as Act) {
+          case 'draw': case 'holster': {
+            u.timer += dt;
+            if (u.timer < FOREST.draw) return;
+            u.hold = u.action === 'draw';
+            const next = (u.task ?? '') as Act | '';
+            u.task = undefined;
+            if (next === 'stalk') { if (!tg) { lost(); return; } u.action = 'stalk'; u.timer = 0; return; }
+            if (next === 'dress') { u.action = 'dress'; u.timer = 0; return; }
+            u.state = 'idle';
+            return;
+          }
+          case 'search': {
+            u.timer += dt;
+            if (u.timer < (u.dur ?? 4)) return;
+            const sp = z ? this.pickSpecies(z) : undefined;
+            if (!z || !sp) { this.drop(u); return; }
+            const t = view.spawn(u.id, z.id, sp, u.x, u.z);
+            if (!t) {
+              // 자리가 없다: 구역 안쪽으로 몇 걸음 더
+              const e = this.zoneEntry(z, z.cx, z.cz);
+              if (e) { u.state = 'toNode'; u.tx = (u.x + e[0]) / 2; u.tz = (u.z + e[1]) / 2; }
+              else this.drop(u);
+              return;
+            }
+            u.action = 'spot'; u.timer = 0;
+            return;
+          }
+          case 'spot': {
+            if (!tg) { lost(); return; }
+            u.fx = tg.x; u.fz = tg.z;
+            u.timer += dt;
+            if (u.timer < HUNT.spot) return;
+            tg.alert = true;
+            u.dur = HUNT.shootDist[0] + Math.random() * (HUNT.shootDist[1] - HUNT.shootDist[0]);
+            if (!u.hold) { this.toolAct(u, 'draw', 'stalk'); return; }
+            u.action = 'stalk'; u.timer = 0;
+            return;
+          }
+          case 'stalk': {
+            if (!tg || tg.mode === 'flee') { lost(); return; }
+            u.fx = tg.x; u.fz = tg.z;
+            const d = Math.hypot(tg.x - u.x, tg.z - u.z);
+            u.timer += dt;
+            if (d > (u.dur ?? 9) && u.timer < 25) { stepTo(u, tg.x, tg.z, HUNT.stalkSpeed * dt); return; }
+            u.action = 'aim'; u.timer = 0;
+            return;
+          }
+          case 'aim': {
+            if (!tg || tg.mode === 'flee') { lost(); return; }
+            u.fx = tg.x; u.fz = tg.z;
+            u.timer += dt;
+            if (u.timer < HUNT.aim) return;
+            // 쏜다: 맞을지 미리 정하고 화살이 닿을 때 결과
+            const hit = Math.random() < this.hitChance(u, b, tg.sp);
+            const dist = Math.hypot(tg.x - u.x, tg.z - u.z);
+            view.shoot(u, tg, hit);
+            u.action = 'shoot'; u.timer = 0; u.spot = hit ? 1 : 0; u.dur = dist / HUNT.arrowSpeed;
+            return;
+          }
+          case 'shoot': {
+            u.timer += dt;
+            const arrived = u.timer >= (u.dur ?? 0.4);
+            if (arrived && (u.spot === 0 || u.spot === 1)) {
+              if (!tg) { u.spot = -1; }
+              else if (u.spot === 1 && eco.take(tg.zone, tg.sp, 1) > 0) { view.hit(u.id); u.spot = 2; }
+              else { view.miss(u.id, u.x, u.z); u.spot = -1; }
+            }
+            if (u.timer < (u.dur ?? 0.4) + HUNT.release) return;
+            if (u.spot === 2) {
+              // 쓰러진 짐승에게 다가가 손질 (활은 등에)
+              u.spot = undefined;
+              u.state = 'toNode';
+              const at = view.bodyAt(u.id);
+              if (!at) { lost(); return; }
+              u.action = 'dress';
+              this.toolAct(u, 'holster', 'dress');
+              return;
+            }
+            u.spot = undefined;
+            u.action = 'regroup'; u.timer = 0; u.dur = HUNT.regroup[0] + Math.random() * (HUNT.regroup[1] - HUNT.regroup[0]);
+            return;
+          }
+          case 'regroup': {
+            u.timer += dt;
+            if (u.timer < (u.dur ?? 4)) return;
+            // 같은 구역에서 다시 찾는다 (잡을 짐승이 없으면 다른 구역)
+            if (!z || !Object.keys(z.pop).some((sp) => this.huntable(z, sp))) { this.drop(u); return; }
+            u.action = 'search'; u.timer = 0; u.dur = HUNT.search[0] + Math.random() * (HUNT.search[1] - HUNT.search[0]);
+            return;
+          }
+          case 'dress': {
+            const at = view.bodyAt(u.id);
+            if (at) {
+              u.fx = at[0]; u.fz = at[1];
+              // 누운 짐승 옆으로 다가가 쪼그려 앉는다
+              const d = Math.hypot(at[0] - u.x, at[1] - u.z);
+              if (d > 1.1 && u.timer === 0) { stepTo(u, at[0], at[1], 1.2 * dt); if (d > 1.1) return; }
+            }
+            u.timer += dt * eff;
+            if (u.timer < HUNT.dress) return;
+            const sp = tg?.sp ?? 'roe';
+            const amt = Math.min(this.carry(g, u), speciesOf(sp).yield * eco.yieldMul() * this.faction.apply('yield.meat', 1));
+            view.remove(u.id);
+            u.carry = { res: 'meat', amt: Math.max(0.5, Math.round(amt * 10) / 10) };
+            startAct(u, 'load', 'meat', u.carry.amt, true, 'jige');
+            return;
+          }
+          default:
+            this.drop(u);
+        }
+        return;
+      }
+      case 'load': {
+        if (!stepAct(u, dt)) return;
+        u.target = undefined; u.action = undefined;
+        u.state = 'toHome';
+        return;
+      }
+      case 'toHome': {
+        if (walk(u, home[0], home[1], dt) && !this.tryUnload(u, b, g)) this.waitAt(u, home, dt, 'full');
+        return;
+      }
+      case 'unload': {
+        if (!stepAct(u, dt)) return;
+        this.deposit(u, b, g);
+        u.state = u.carry ? 'wait' : 'idle';
+        if (u.carry) u.waitReason = 'full';
+        return;
+      }
+      default:
+        u.state = 'idle';
+    }
+  }
+
   // ── 공통 ───────────────────────────
 
   /** 헛간에 자리가 있으면 내리기 시작 (들어갈 만큼만) */
@@ -705,6 +946,7 @@ export class GatherSystem implements System {
     const put = Math.min(u.carry.amt, g.buffer.capacity - this.bufferAmt(b, g));
     if (put <= 1e-6) return false;
     if (g.node === 'soil') startAct(u, 'unload', u.carry.res, put, true);
+    else if (g.node === 'game') startAct(u, 'unload', u.carry.res, put, true, 'jige');
     else startAct(u, 'unload', u.carry.res, put, true, 'jige');
     u.waitReason = undefined;
     return true;
@@ -732,6 +974,17 @@ export class GatherSystem implements System {
     const k = (u.id % 5) - 2;
     walk(u, home[0] + k * 0.7, home[1] + 0.4 * (u.id % 2), dt);
   }
+}
+
+/** 사냥감 그리기 (render/AnimalRenderer — main이 잇는다) */
+export interface HuntView {
+  target(hunter: number): { zone: number; sp: string; x: number; z: number; mode: string; alert: boolean } | undefined;
+  spawn(hunter: number, zone: number, sp: string, hx: number, hz: number): { x: number; z: number } | null;
+  hit(hunter: number): void;
+  miss(hunter: number, hx: number, hz: number): void;
+  remove(hunter: number, now?: boolean): void;
+  bodyAt(hunter: number): [number, number] | undefined;
+  shoot(u: UnitStateData, target: { x: number; z: number; sp: string }, hit: boolean): void;
 }
 
 function n0Fall(n: ResourceNode, u: UnitStateData, g: GatherSystem) { g.planFall(n, u); }

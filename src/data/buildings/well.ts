@@ -10,7 +10,6 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'well',
   name: '우물',
-  hanja: '井',
   description: '둥근 돌 우물. 사용 반경 안 집들이 나무 양동이·물지게로 물을 길어 간다. 공용 우물은 길에서 가까울수록 좋다.',
   footprint: [1, 1],
   structure: 'well',

@@ -202,7 +202,7 @@ export class RoadTool {
     const g = roadGrade(m);
     if (pts.length < 2) {
       this.view.hidePreview();
-      this.labels.set('road', `<b>${g.name} ${g.hanja}</b><span>폭 ${g.width}m · ${g.allows.includes('cart') ? '사람·수레' : '사람만'} · 클릭해서 시작</span>`, 'ghost', () => pos);
+      this.labels.set('road', `<b>${g.name}</b><span>폭 ${g.width}m · ${g.allows.includes('cart') ? '사람·수레' : '사람만'} · 클릭해서 시작</span>`, 'ghost', () => pos);
       return;
     }
     const plan = this.net.plan(pts, m);

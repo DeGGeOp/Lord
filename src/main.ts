@@ -78,8 +78,8 @@ import { PeopleView, galleryLooks, showMaxAmt, type Motion } from './render/peop
 import type { ResourceId } from './data/resources';
 import { VillagerSystem } from './systems/VillagerSystem';
 import { newPerson } from './systems/People';
-import { walk } from './systems/Movement';
 import { speciesOf } from './data/species';
+import { HUNT } from './data/hunting';
 import { AreaRing } from './render/AreaRing';
 import { Occupancy, type Footprint } from './systems/Occupancy';
 import { Ghost } from './render/Ghost';
@@ -532,13 +532,31 @@ game.bus.on('tree:changed', () => { nodeDirty = true; });
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
 // 생태 그림: 보이는 동물 · 물결 · 오버레이 (동물 · 물고기 단추)
-const animals = new AnimalRenderer(terrain, state, eco);
+const animals = new AnimalRenderer(terrain, () => state.nodes, (id) => eco.zone(id));
+animals.blocked = (x, z) => occupancy.blockedNear(x, z, 1.2, ['core', 'eave', 'clear', 'wall']) || colliders.blockedAt(x, z, 0.5);
 rig.scene.add(animals.group);
+// 사냥: 사냥꾼이 쫓는 한 마리만 보인다 (GatherSystem ↔ AnimalRenderer)
+gather.eco = eco;
+gather.game = {
+  target: (h) => animals.target(h),
+  spawn: (h, zone, sp, x, z) => animals.spawn(h, zone, sp, x, z),
+  hit: (h) => animals.hit(h),
+  miss: (h, x, z) => animals.miss(h, x, z),
+  remove: (h, now) => animals.remove(h, now),
+  bodyAt: (h) => animals.bodyAt(h),
+  shoot: (u, t, hit) => {
+    // 활 높이 (무릎 꿇은 사냥꾼 가슴 앞) → 짐승 몸통
+    const a = Math.atan2(t.x - u.x, t.z - u.z);
+    const from = new THREE.Vector3(u.x + Math.sin(a) * 0.5, terrain.heightAt(u.x, u.z) + 1.0, u.z + Math.cos(a) * 0.5);
+    const to = new THREE.Vector3(t.x, terrain.heightAt(t.x, t.z) + 0.45 * (speciesOf(t.sp).scale ?? 1), t.z);
+    animals.shoot(from, to, HUNT.arrowSpeed, hit);
+  },
+};
 const ripples = new FishRipples(terrain, eco);
 rig.scene.add(ripples.group);
 const ecoView = new EcoOverlay(terrain, eco, labels, ui);
 rig.scene.add(ecoView.group);
-hud.onEco = (k, on) => ecoView.set(k, on);
+let ecoAuto = false;
 const setEcoOverlay = (k: 'land' | 'water', on: boolean) => { hud.setEco(k, on); ecoView.set(k, on); };
 new SettingsPanel(ui, hud.settingsButton, state);
 const help = createHelp(ui);
@@ -673,7 +691,12 @@ const select = (uid: number | null) => {
   panel.show(b);
   dev.setSelected(b);
   showSelArea();
+  // 사냥막을 고르면 동물 오버레이를 켠다 (스스로 켠 것만 고를 때 다시 끈다)
+  const huntSel = !!b && gatherOf(Registry.building(b.defId))?.node === 'game';
+  if (huntSel && !ecoView.on.land) { setEcoOverlay('land', true); ecoAuto = true; }
+  else if (!huntSel && ecoAuto) { setEcoOverlay('land', false); ecoAuto = false; }
 };
+hud.onEco = (k, on) => { ecoView.set(k, on); if (k === 'land') ecoAuto = false; };
 panel.onClose = () => select(null);
 // 건물 위 일꾼 머리 아이콘 줄 (모자란 생산 건물 — 누르면 패널)
 const badges = new WorkerBadges(labels, labor, state, (uid) => { const v = buildings.visual(uid); return v ? v.group.localToWorld(v.model.top.clone().add(new THREE.Vector3(0, 1.1, 0))) : null; });
@@ -778,7 +801,6 @@ const removeAll = () => {
   stock.resv.clear();
   stock.rebase();
   state.startGiven = false;
-  ecoWalker = null;
   // 생태: 구역을 처음 상태(가득)로
   state.habitats = generateHabitats(terrain, nature, ecoCap);
   eco.reset();
@@ -1153,44 +1175,65 @@ function clayTest(econ: boolean) {
   if (pit) select(pit.uid);
 }
 /**
- * 생태 장면: 카메라 가까운 숲 구역 + 가장 가까운 강 구간을 보여 주고 동물·물고기 오버레이를 켠다.
- * 시험 일꾼 1명이 구역을 가로질러 오가며 동물이 달아나는지 본다.
+ * 사냥 장면: 강 가까운 짐승 서식 구역 가장자리에 사냥막(사냥꾼 5명) + 창고(운반 2명), 동물 오버레이를 켠다.
+ * 사냥꾼이 구역으로 가서 짐승을 찾으면 그 앞에 한 마리만 나타난다.
  */
-let ecoWalker: { uid: number; a: [number, number]; b: [number, number]; to: 0 | 1; rest: number } | null = null;
-function ecoTest() {
+function huntTest(n = 5) {
   placer.cancel(); pitTool.cancel(); select(null);
   removeAll();
+  crew.autoSupply = false;
   const land = eco.zones.filter((z) => z.kind === 'land');
   const water = eco.zones.filter((z) => z.kind === 'water');
   const d2 = (a: { cx: number; cz: number }, x: number, z: number) => (a.cx - x) ** 2 + (a.cz - z) ** 2;
-  // 강에 가까운 숲 구역
   const near = (z: { cx: number; cz: number }) => Math.min(...water.map((w) => d2(w, z.cx, z.cz)));
-  const zone = land.sort((p, q) => near(p) - near(q))[0];
+  const zone = [...land].sort((p, q) => near(p) - near(q))[0];
   if (!zone) return;
-  const riv = water.sort((p, q) => d2(p, zone.cx, zone.cz) - d2(q, zone.cx, zone.cz))[0];
-  // 걷는 사람: 구역 가운데를 지나는 선
-  const a: [number, number] = [zone.cx - 25, zone.cz], b: [number, number] = [zone.cx + 25, zone.cz];
-  const u = { id: state.nextUnitId++, role: 'test' as const, home: -2, x: a[0], z: a[1], state: 'idle' as const, timer: 0, direct: true, ...newPerson('migrant'), sex: 'm' as const };
-  state.units.push(u);
-  ecoWalker = { uid: u.id, a, b, to: 1, rest: 4 };
-  setEcoOverlay('land', true); setEcoOverlay('water', true);
-  const cx = riv ? (zone.cx * 2 + riv.cx) / 3 : zone.cx, cz = riv ? (zone.cz * 2 + riv.cz) / 3 : zone.cz;
-  cam.lookAt(cx, cz);
-  cam.setView({ distance: 120, pitch: 0.85, yaw: 0.3 }, false);
+  // 구역 바깥, 강 쪽 트인 땅
+  const riv = [...water].sort((p, q) => d2(p, zone.cx, zone.cz) - d2(q, zone.cx, zone.cz))[0];
+  const ax = riv ? riv.cx : 0, az = riv ? riv.cz : 0;
+  const place = (id: string, fx: number, fz: number) => {
+    const def = Registry.building(id), v = pickVariant(def, 0.3).id;
+    for (let r = 0; r <= 90; r += 3) {
+      const k = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 3);
+      for (let i = 0; i < k; i++) {
+        const a = (i / k) * Math.PI * 2;
+        const x = Math.round(fx + Math.cos(a) * r), z = Math.round(fz + Math.sin(a) * r);
+        if (terrain.isWater(x, z) || pointInPoly(x, z, zone.poly)) continue;
+        const fp = occupancy.footprint(def, v, 7, x, z, 0);
+        const ev = occupancy.evaluate(fp);
+        if (ev.ok) return build(id, v, 7, fp, ev.baseY);
+      }
+    }
+    return null;
+  };
+  // 구역 가장자리에서 강 쪽으로 12m
+  const edge = [...zone.poly].sort((p, q) => Math.hypot(p[0] - ax, p[1] - az) - Math.hypot(q[0] - ax, q[1] - az))[0];
+  const dl = Math.hypot(ax - edge[0], az - edge[1]) || 1;
+  const lx = edge[0] + ((ax - edge[0]) / dl) * 12, lz = edge[1] + ((az - edge[1]) / dl) * 12;
+  const lodge = place('hunting_lodge', lx, lz);
+  const store = place('storehouse', lx + ((ax - edge[0]) / dl) * 14, lz + ((az - edge[1]) / dl) * 14);
+  const crewOf = (b: BuildingState, role: 'gather' | 'haul', sexes: ('m' | 'f')[]) => {
+    b.assigned = sexes.length;
+    sexes.forEach((sex, i) => {
+      const [dx0, dz0] = doorPoint(b);
+      const x = dx0 + (i - (sexes.length - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+    });
+  };
+  if (store) { construction.skipTo(store, 99); crewOf(store, 'haul', ['m', 'f']); }
+  if (lodge) {
+    construction.skipTo(lodge, 99);
+    crewOf(lodge, 'gather', Array(n).fill('m'));
+    faction.setWorkArea(lodge.uid, [zone.cx, zone.cz], 30);
+  }
+  stock.rebase();
+  setEcoOverlay('land', true);
+  cam.lookAt((lx * 2 + zone.cx) / 3, (lz * 2 + zone.cz) / 3);
+  cam.setView({ distance: 70, pitch: 0.85, yaw: 0.3 }, false);
+  colliders.insideWarnings = 0;
+  if (lodge) select(lodge.uid);
 }
-game.addSystem({
-  name: 'ecoWalker',
-  update(dt) {
-    const w = ecoWalker;
-    if (!w) return;
-    const u = state.units.find((x) => x.id === w.uid);
-    if (!u) { ecoWalker = null; return; }
-    if (w.rest > 0) { w.rest -= dt; return; }
-    const t = w.to ? w.b : w.a;
-    if (walk(u, t[0], t[1], dt)) { w.to = w.to ? 0 : 1; w.rest = 3; }
-  },
-});
-dev.onEcoScene = ecoTest;
+dev.onEcoScene = () => huntTest();
 dev.onEcoSpeed = (x) => { eco.speed = x; };
 dev.onEcoExtinct = (id) => eco.extinctZone(id);
 dev.onEcoRespawn = () => eco.skipRespawn();
@@ -1738,7 +1781,7 @@ game.addFrameUpdater({
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
-    animals.update(dt * game.speed, cam.target);
+    animals.update(dt * game.speed, (id) => { const u = state.units.find((q) => q.id === id); return u ? [u.x, u.z] : undefined; });
     ripples.update(dt * game.speed, cam.target);
     ecoView.update(dt);
     pitView.frame(dt * game.speed);
@@ -1781,7 +1824,7 @@ game.start();
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  eco, animals, ecoView, setEcoOverlay, ecoTest, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  eco, animals, ecoView, setEcoOverlay, huntTest, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

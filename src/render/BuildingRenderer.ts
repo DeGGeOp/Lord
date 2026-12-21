@@ -64,7 +64,7 @@ export class BuildingRenderer {
     v.group.position.set(b.x, b.baseY, b.z);
     v.group.rotation.y = b.rot;
     v.onSangryang = () => {
-      this.labels.flash('<b>上樑</b><span>상량 — 종도리를 올렸다</span>', 'sangryang', v.group.localToWorld(model.ridge.clone()), 3.2);
+      this.labels.flash('<b>상량</b><span>종도리를 올렸다</span>', 'sangryang', v.group.localToWorld(model.ridge.clone()), 3.2);
     };
     v.onReveal = (local, stage, dur) => { if (b.status !== 'complete') this.onPartShown?.(b.uid, v.group.localToWorld(local.clone()), stage, dur); };
     this.group.add(v.group);
@@ -123,7 +123,7 @@ export class BuildingRenderer {
   celebrate(uid: number) {
     const v = this.visuals.get(uid);
     if (!v) return;
-    this.labels.flash('<b>落成</b><span>완공</span>', 'complete', v.group.localToWorld(v.model.top.clone()), 3);
+    this.labels.flash('<b>완공</b><span>건물이 다 지어졌다</span>', 'complete', v.group.localToWorld(v.model.top.clone()), 3);
   }
 
   /** 지면 좌표에 있는 건물 */

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HUNT } from '../../data/hunting';
 import { WATER, WELL, headCarry, vesselOf } from '../../data/water';
 import { localToWorld } from '../../entities/BuildingLayout';
 import { wellSpots } from '../../entities/WellGeom';
@@ -15,7 +16,7 @@ import type { CarryAct } from '../../entities/Unit';
 import { actDuration, actPhase } from '../../systems/Carry';
 import { lookOf, personDefaults } from '../../systems/People';
 import type { Terrain } from '../../world/Terrain';
-import { applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, swingRhythm, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind } from './anim';
+import { aimPose, stalkPose, applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, swingRhythm, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind } from './anim';
 import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, hash01, type Posture } from '../../data/fidget';
 import type { UnitStateData } from '../../entities/Unit';
 import { BODY } from './Rig';
@@ -260,8 +261,8 @@ export class PeopleView {
       // 채집 일꾼: 도끼(벌목장)·곡괭이(채석장) — 손에 들었거나 허리 뒤에 멨다
       const hb = u.role === 'gather' ? this.state.building(u.home) : undefined;
       const gk = hb ? gatherOf(Registry.building(hb.defId))?.node : undefined;
-      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : gk === 'soil' ? 'shovel' : undefined;
-      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : undefined;
+      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : gk === 'soil' ? 'shovel' : gk === 'game' ? 'bow' : undefined;
+      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : gk === 'game' ? 'bowBack' : undefined;
       let gDraw = false;
       if (gk && u.state === 'work' && u.action) {
         if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
@@ -273,7 +274,7 @@ export class PeopleView {
         gDraw = true;
         work = 'fidget';
         fid = { posture: 'stand', piece: gAct, pt: Math.max(0, v.wT), pdur: FOREST.draw, time: this.t + v.seed * 0.001, seed: v.seed, pseed: v.seed * 17, far: dist > WORK_LOD.farDist, mallet: !!u.hold };
-      } else if (gAct === 'pick' || digSquat) {
+      } else if (gAct === 'pick' || gAct === 'dress' || digSquat) {
         // 쪼그려 앉아 돌을 챙긴다 (맨손 주섬주섬)
         const cyc = 1.7, k = Math.floor(v.wT / cyc);
         work = 'fidget';
@@ -344,10 +345,21 @@ export class PeopleView {
       const posing = this.frameNo - v.posedAt >= stride;
       if (posing) v.posedAt = this.frameNo;
       const wat = u.role === 'water' && u.water ? this.waterVis(v, u.water, dist, moving, dt) : undefined;
+      // 사냥꾼: 살금살금 · 무릎 꿇고 겨누기 · 쏘기 · 둘러보기
+      let hunt: CarryCtx['custom'];
+      if (gk === 'game' && u.state === 'work') {
+        if (gAct === 'stalk') hunt = { key: moving ? 'stalk' : 'stalkStill', pose: (p) => stalkPose(p, v.phase * 0.8, moving) };
+        else if (gAct === 'aim') { const f = Math.min(1, Math.max(0, v.wT) / HUNT.aim); hunt = { key: 'aim', pose: (p) => aimPose(p, Math.min(1, f * 1.4), 0) }; }
+        else if (gAct === 'shoot') { const t = Math.max(0, v.wT); hunt = { key: 'aim', pose: (p) => aimPose(p, 1, Math.min(1, (t + 0.05) / HUNT.release)) }; }
+        else if (gAct === 'search' || gAct === 'spot' || gAct === 'regroup') {
+          const look = gAct === 'spot' ? 0 : Math.sin((this.t + v.seed) * 0.9) * 0.9;
+          hunt = { key: 'look', pose: (p) => { idlePose(p, this.t + v.seed); p.headYaw = look; p.torsoYaw = look * 0.3; if (gAct === 'spot') { p.pelvisY = -0.06; p.kneeL = p.kneeR = 0.3; p.hipL = p.hipR = 0.2; p.torsoPitch = 0.2; } } };
+        }
+      }
       v.water = wat?.view;
       if (wat) { v.wAct = undefined; v.tool = undefined; }
       this.update(v, {
-        custom: wat?.custom,
+        custom: wat?.custom ?? hunt,
         male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',
         res: u.carry?.res, amt: u.carry?.amt ?? 0, act: u.act,
         work, workT: u.state === 'work' ? u.timer : 0, clipT, bend, fid, sitY, rest: restK, push: this.pushOf?.(u.id) ?? 0, camDist: dist,

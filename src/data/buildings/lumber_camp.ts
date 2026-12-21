@@ -3,7 +3,6 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'lumber_camp',
   name: '벌목장',
-  hanja: '伐木場',
   description: '일꾼이 벌목 구역 안의 다 자란 나무를 도끼로 베어 쓰러뜨리고, 가지를 쳐 토막 낸 원목을 지게로 져 온다. 원목은 헛간에 잠깐 쌓아 두었다가 창고로 날라 간다.',
   footprint: [2, 1],
   stages: [

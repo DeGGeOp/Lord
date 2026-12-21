@@ -7,7 +7,7 @@ interface Label {
   born: number;
 }
 
-/** 3D 위치에 붙는 HTML 라벨 ('자재 부족', '上樑' 같은 표시) */
+/** 3D 위치에 붙는 HTML 라벨 ('자재 부족', '상량' 같은 표시) */
 export class WorldLabels {
   private root: HTMLDivElement;
   private labels = new Map<string, Label>();

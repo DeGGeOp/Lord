@@ -371,6 +371,9 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   mixPit: (p) => [(p.r ?? 0.9) * 2, (p.r ?? 0.9) * 2],
   shovels: () => [1.2, 0.5],
   baskets: () => [1.1, 0.8],
+  meatRack: (p) => [(p.len ?? 2) + 0.3, 0.5],
+  hideFrame: (p) => [(p.w ?? 1.1) + 0.2, 1.0],
+  bowRack: () => [1.3, 0.6],
 };
 
 export function propSize(def: PropDef): [number, number] {

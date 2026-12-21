@@ -40,20 +40,20 @@ export interface SpeciesDef {
 
 export const SPECIES: SpeciesDef[] = [
   // ── 땅 ──
-  { id: 'roe', name: '노루', icon: '獐', habitat: 'land', yield: 6, hide: 1, difficulty: 0.45, growth: 0.06, capPerArea: 1.1, capRange: [4, 30],
+  { id: 'roe', name: '노루', icon: '노', habitat: 'land', yield: 6, hide: 1, difficulty: 0.45, growth: 0.06, capPerArea: 1.1, capRange: [4, 30],
     model: 'roe', scale: 1, walkSpeed: 0.8, fleeSpeed: 6.5, alertDist: 15 },
-  { id: 'deer', name: '사슴', icon: '鹿', habitat: 'land', yield: 10, hide: 1, difficulty: 0.55, growth: 0.045, capPerArea: 0.7, capRange: [3, 20],
+  { id: 'deer', name: '사슴', icon: '사', habitat: 'land', yield: 10, hide: 1, difficulty: 0.55, growth: 0.045, capPerArea: 0.7, capRange: [3, 20],
     model: 'deer', scale: 1.25, walkSpeed: 0.8, fleeSpeed: 6, alertDist: 17 },
-  { id: 'boar', name: '멧돼지', icon: '猪', habitat: 'land', yield: 12, hide: 1, difficulty: 0.6, growth: 0.07, capPerArea: 0.6, capRange: [3, 18],
+  { id: 'boar', name: '멧돼지', icon: '멧', habitat: 'land', yield: 12, hide: 1, difficulty: 0.6, growth: 0.07, capPerArea: 0.6, capRange: [3, 18],
     model: 'boar', scale: 1, walkSpeed: 0.7, fleeSpeed: 5, alertDist: 11 },
-  { id: 'pheasant', name: '꿩', icon: '雉', habitat: 'land', yield: 1.5, difficulty: 0.35, growth: 0.12, capPerArea: 2, capRange: [6, 50],
+  { id: 'pheasant', name: '꿩', icon: '꿩', habitat: 'land', yield: 1.5, difficulty: 0.35, growth: 0.12, capPerArea: 2, capRange: [6, 50],
     model: 'pheasant', scale: 1, walkSpeed: 0.6, fleeSpeed: 5, alertDist: 9 },
-  { id: 'hare', name: '산토끼', icon: '兎', habitat: 'land', yield: 1.2, hide: 0.5, difficulty: 0.4, growth: 0.15, capPerArea: 2.4, capRange: [6, 60],
+  { id: 'hare', name: '산토끼', icon: '토', habitat: 'land', yield: 1.2, hide: 0.5, difficulty: 0.4, growth: 0.15, capPerArea: 2.4, capRange: [6, 60],
     model: 'hare', scale: 1, walkSpeed: 0.7, fleeSpeed: 7, alertDist: 8 },
   // ── 물 ──
-  { id: 'crucian', name: '붕어', icon: '鮒', habitat: 'water', yield: 0.6, difficulty: 0.25, growth: 0.14, capPerArea: 14, capRange: [30, 200], catchChance: 0.7 },
-  { id: 'carp', name: '잉어', icon: '鯉', habitat: 'water', yield: 1.5, difficulty: 0.45, growth: 0.08, capPerArea: 6, capRange: [12, 90], catchChance: 0.55 },
-  { id: 'catfish', name: '메기', icon: '鮎', habitat: 'water', yield: 1.2, difficulty: 0.4, growth: 0.1, capPerArea: 7, capRange: [15, 100], catchChance: 0.6 },
+  { id: 'crucian', name: '붕어', icon: '붕', habitat: 'water', yield: 0.6, difficulty: 0.25, growth: 0.14, capPerArea: 14, capRange: [30, 200], catchChance: 0.7 },
+  { id: 'carp', name: '잉어', icon: '잉', habitat: 'water', yield: 1.5, difficulty: 0.45, growth: 0.08, capPerArea: 6, capRange: [12, 90], catchChance: 0.55 },
+  { id: 'catfish', name: '메기', icon: '메', habitat: 'water', yield: 1.2, difficulty: 0.4, growth: 0.1, capPerArea: 7, capRange: [15, 100], catchChance: 0.6 },
 ];
 
 export const SPECIES_BY_ID: Record<string, SpeciesDef> = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -79,12 +79,15 @@ export const ECOLOGY = {
   /** 구역 다각형: 둘레 꼭짓점 수 · 바깥쪽 들쭉날쭉 */
   polyVerts: 18,
   polyJitter: 0.18,
-  /** 땅 구역 종: 산(경사·높이) / 깊은 숲 / 숲 가장자리 — 2~3종 */
+  /** 땅 구역 종: 산(경사·높이) / 깊은 숲 / 숲 가장자리 — 큰 짐승(노루·사슴·멧돼지)과 작은 짐승(꿩·산토끼)을 늘 섞는다.
+   *  big 중 1~2종 + small 중 1~2종 (합 3종) */
   landMix: {
-    mountain: ['boar', 'roe', 'pheasant'],
-    deep: ['deer', 'roe', 'hare'],
-    edge: ['pheasant', 'hare', 'roe'],
-  } as Record<'mountain' | 'deep' | 'edge', string[]>,
+    mountain: { big: ['boar', 'roe'], small: ['pheasant', 'hare'] },
+    deep: { big: ['deer', 'roe'], small: ['hare', 'pheasant'] },
+    edge: { big: ['roe', 'deer'], small: ['pheasant', 'hare'] },
+  } as Record<'mountain' | 'deep' | 'edge', { big: string[]; small: string[] }>,
+  /** 맵 전체 땅 짐승 하한: 수용력 합(= 시작 개체 수 합)이 이보다 적으면 넓은 구역부터 수용력을 늘린다 */
+  minLandTotal: 50,
   /** 물 구역: 강을 이 길이로 자른다 (m) · 둑까지 띠 폭 여유 (m) */
   riverSeg: 60,
   riverPad: 2,
@@ -115,17 +118,21 @@ export const ECOLOGY = {
     water: { growth: [1.3, 1.1, 0.8, 0.3], catch: [1, 1, 0.9, 0.6] },
   },
 
-  // ── 보이는 동물 ──
-  /** 구역 하나에 보이는 최대 마리 (수 = ceil(n / cap × 이 값), 멸종이면 0) */
-  showMax: 6,
+  // ── 보이는 동물 (사냥감) ──
+  // 평소에는 수치로만 있고 안 보인다. 사냥꾼이 추적을 시작하면 그 앞에 한 마리만 나타난다.
   /** 동물 그림 크기 배율 (나무에 묻히지 않게 조금 크게) */
   modelScale: 1.35,
-  /** 걷기·쉬기 [초] · 풀 뜯는 확률 · 사람에게서 도망칠 때 앞으로 내다보는 거리 (m) */
-  wander: { walk: [2.5, 6] as [number, number], rest: [2, 7] as [number, number], graze: 0.6, fleeAhead: 14 },
-  /** 이 거리(카메라 기준)보다 먼 구역 동물은 움직임을 멈춘다 (m) */
-  activeDist: 220,
-  /** 보이는 수가 바뀔 때 사라지거나 나타나는 시간 (초) */
+  /** 사냥감이 나타나는 거리: 사냥꾼 앞 [최소, 최대] m · 나무 뒤에서 걸어 나오는 거리 (m) */
+  targetDist: [14, 22] as [number, number],
+  walkOut: 4,
+  /** 나타나기·사라지기 (초) */
   fade: 1.2,
+  /** 놀라 달아날 때: 이 거리만큼 숲 쪽으로 뛰다가 사라진다 (m) */
+  fleeDist: 30,
+  /** 쓰러진 뒤 손질이 끝나 사라질 때 가라앉는 시간 (초) */
+  sink: 1.5,
+  /** 이 거리(카메라 기준)보다 먼 물 구역은 물결을 띄우지 않는다 (m) */
+  activeDist: 220,
   /** 물고기 물결·튀어 오름: 구간마다 (n/cap) × 이 값 번 / 분 */
   ripplesPerMin: 10,
   jumpChance: 0.25,

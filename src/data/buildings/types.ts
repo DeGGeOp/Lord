@@ -45,7 +45,7 @@ export type BuildingRole =
 export interface GatherRole {
   type: 'gather';
   /** 캐는 노드 종류 */
-  node: 'rock' | 'tree' | 'soil';
+  node: 'rock' | 'tree' | 'soil' | 'game';
   output: ResourceId;
   /** 배정할 수 있는 최대 인원 */
   maxWorkers: number;
@@ -83,7 +83,8 @@ export type MatKey =
   | 'floor' | 'floorFrame' | 'iron' | 'rawWood' | 'split' | 'rock' | 'signboard'
   | 'jangpan' | 'ondol' | 'hearth'
   | 'wellDark' | 'wet'
-  | 'hwangto' | 'mud' | 'mat';
+  | 'hwangto' | 'mud' | 'mat'
+  | 'meat' | 'hide';
 
 /**
  * 마루.
@@ -171,7 +172,9 @@ export type PropKind =
   // 창고 마당 더미 (재고에 따라 늘고 준다)
   | 'strawStack' | 'clayMound' | 'tileStack' | 'sackPile'
   // 흙채취장
-  | 'sieve' | 'mixPit' | 'shovels' | 'baskets';
+  | 'sieve' | 'mixPit' | 'shovels' | 'baskets'
+  // 사냥막
+  | 'meatRack' | 'hideFrame' | 'bowRack';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -217,7 +220,6 @@ export interface HanokSpec {
 export interface BuildingDef {
   id: string;
   name: string;
-  hanja?: string;
   description: string;
   /** 칸 수 [정면, 측면] — plan/variants가 없을 때 쓰는 직사각형 평면 */
   footprint: [number, number];

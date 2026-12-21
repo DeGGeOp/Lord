@@ -63,6 +63,18 @@ export const JIGE_LAYOUTS: CarryLayout[] = [
     bounds: JIGE_BOUNDS,
   },
   {
+    // 고기: 짚에 싼 덩이를 바지게에 담아 위를 새끼로 묶는다
+    resource: 'meat', container: 'bajige', pattern: 'pile', capacity: 12,
+    slots: [
+      { piece: 'meat', pos: [-0.09, 0.12, -0.22] },
+      { piece: 'meat', pos: [0.1, 0.12, -0.3] },
+      { piece: 'meat', pos: [0, 0.25, -0.26] },
+      { piece: 'meat', pos: [-0.05, 0.12, -0.4], small: true },
+    ],
+    bounds: JIGE_BOUNDS,
+    jitter: { scale: 0.1, rot: 0.6 },
+  },
+  {
     // 가마니 2개를 눕혀 얹는다
     resource: 'rice', container: 'none', pattern: 'brick', capacity: 4,
     slots: [

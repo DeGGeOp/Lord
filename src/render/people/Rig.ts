@@ -37,12 +37,13 @@ export const BODY = (() => {
 })();
 
 /** 짐·연장처럼 사람마다 바뀌지 않는 색 */
-export type FixedSlot = 'wood' | 'woodDark' | 'iron' | 'stone' | 'log' | 'strawLoad' | 'clay' | 'rope';
+export type FixedSlot = 'wood' | 'woodDark' | 'iron' | 'stone' | 'log' | 'strawLoad' | 'clay' | 'rope' | 'hide' | 'feather' | 'string';
 export type PartSlot = ColorSlot | FixedSlot;
 
 export const FIXED_COLORS: Record<FixedSlot, number> = {
   wood: 0x8a6a46, woodDark: 0x6a4e34, iron: 0x6e6f6c, stone: 0xa3a197,
   log: 0x9a7650, strawLoad: 0xc7ab6b, clay: 0x9b7552, rope: 0xb09a6e,
+  hide: 0x8a6440, feather: 0xece4d2, string: 0xd9cfb4,
 };
 
 export interface RigPart {

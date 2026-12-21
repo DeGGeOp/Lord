@@ -22,20 +22,21 @@ export interface ResourceDef {
 }
 
 export const RESOURCES = [
-  { id: 'wood',  name: '목재', icon: '木', carry: 2,  carryMale: 'jige', carryFemale: 'arms', stored: true, order: 0, source: '벌목장', use: '기둥·뼈대·서까래·마루·울타리' },
-  { id: 'stone', name: '석재', icon: '石', carry: 2,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 1, source: '채석장', use: '기단·주춧돌·돌담·우물' },
-  { id: 'clay',  name: '흙',   icon: '土', carry: 3,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 2, source: '흙채취장', use: '벽 바르기·기와 지붕 홍두깨흙' },
-  { id: 'straw', name: '볏짚', icon: '藁', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 3, source: '논 수확 (경제 단계) · 시작 자원', use: '초가 지붕·흙벽 짚' },
-  { id: 'rice',  name: '쌀',   icon: '米', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 4, source: '논 수확 (경제 단계)', use: '식량 (경제 단계)' },
-  { id: 'tile',  name: '기와', icon: '瓦', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 5, source: '기와가마 (경제 단계) · 시작 자원', use: '기와 지붕 (창고·관아)' },
-  { id: 'coin',  name: '엽전', icon: '錢', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '세금·장터 (경제 단계)', use: '아직 없음' },
+  { id: 'wood',  name: '목재', icon: '목', carry: 2,  carryMale: 'jige', carryFemale: 'arms', stored: true, order: 0, source: '벌목장', use: '기둥·뼈대·서까래·마루·울타리' },
+  { id: 'stone', name: '석재', icon: '석', carry: 2,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 1, source: '채석장', use: '기단·주춧돌·돌담·우물' },
+  { id: 'clay',  name: '흙',   icon: '흙', carry: 3,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 2, source: '흙채취장', use: '벽 바르기·기와 지붕 홍두깨흙' },
+  { id: 'straw', name: '볏짚', icon: '짚', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 3, source: '논 수확 (경제 단계) · 시작 자원', use: '초가 지붕·흙벽 짚' },
+  { id: 'rice',  name: '쌀',   icon: '쌀', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 4, source: '논 수확 (경제 단계)', use: '식량 (경제 단계)' },
+  { id: 'tile',  name: '기와', icon: '와', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 5, source: '기와가마 (경제 단계) · 시작 자원', use: '기와 지붕 (창고·관아)' },
+  { id: 'meat',  name: '고기', icon: '고', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '사냥막', use: '식량 (식량 연결 단계)' },
+  { id: 'coin',  name: '엽전', icon: '전', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 7, source: '세금·장터 (경제 단계)', use: '아직 없음' },
 ] as const satisfies readonly ResourceDef[];
 
 export type ResourceId = (typeof RESOURCES)[number]['id'];
 
 /** 창고 자원이 아닌 것 (가구가 따로 가진다) — 점검·툴팁 설명용 */
 export const HOUSEHOLD_GOODS = [
-  { id: 'water', name: '물', icon: '水', source: '우물 (물 긷기)', use: '가구 물통 → 만족도' },
+  { id: 'water', name: '물', icon: '물', source: '우물 (물 긷기)', use: '가구 물통 → 만족도' },
 ] as const;
 
 export const RES_BY_ID = Object.fromEntries(RESOURCES.map((r) => [r.id, r])) as Record<ResourceId, (typeof RESOURCES)[number]>;

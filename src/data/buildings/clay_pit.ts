@@ -9,7 +9,6 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'clay_pit',
   name: '흙채취장',
-  hanja: '取土場',
   description: '일꾼이 채취 구역 안 땅을 삽으로 파서 흙을 져 온다 (남자는 바지게, 여자는 삼태기). 판 자리는 얕게 꺼지고 흙빛이 드러난다. 캔 흙은 헛간 흙 더미에 잠깐 쌓아 두었다가 창고로 날라 간다.',
   footprint: [2, 1],
   stages: [
