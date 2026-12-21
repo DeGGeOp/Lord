@@ -115,27 +115,57 @@ export function generateHabitats(terrain: Terrain, nodes: ResourceNode[], capMul
     zones.push({ id: id++, kind: 'land', name: nth > 1 ? `${base} ${nth}` : base, poly, cx: Math.round(cx * 10) / 10, cz: Math.round(cz * 10) / 10, area: Math.round(ar), pop: popOf(ids, ar, capMul), lastTaken: -999, rest: 999, taken: [] });
   });
 
-  // ── 물: 강 구간 ──
+  // ── 물: 강·개울 구간 (물줄기마다 축을 따라 일정 길이로 자른 띠) ──
+  // seg: 같은 물줄기 안에서 이웃 구간끼리 1 차이 (물줄기마다 1000씩 띄운다 — 낚시터 구간 고르기)
   let seg = 1;
-  for (let z0 = -half + E.edge; z0 < half - E.edge - E.riverSeg * 0.4; z0 += E.riverSeg) {
-    const z1 = Math.min(half - E.edge, z0 + E.riverSeg);
-    const left: P2[] = [], right: P2[] = [];
-    let wSum = 0, n = 0, wet = 0;
-    for (let z = z0; z <= z1 + 1e-6; z += 10) {
-      const x = terrain.riverX(z), w = terrain.riverWidth(z);
-      const hw = w * 0.8 + E.riverPad;
-      left.push([Math.round((x - hw) * 10) / 10, Math.round(z * 10) / 10]);
-      right.push([Math.round((x + hw) * 10) / 10, Math.round(z * 10) / 10]);
-      wSum += w; n++;
-      if (terrain.isWater(x, z)) wet++;
+  terrain.ways.forEach((w, wi) => {
+    let n0 = 1;
+    const lo = Math.max(w.t0, -half + E.edge), hi = Math.min(w.t1, half - E.edge);
+    for (let t0 = lo; t0 < hi - E.riverSeg * 0.4; t0 += E.riverSeg) {
+      const t1 = Math.min(hi, t0 + E.riverSeg);
+      const left: P2[] = [], right: P2[] = [];
+      let wSum = 0, n = 0, wet = 0;
+      for (let t = t0; t <= t1 + 1e-6; t += 10) {
+        const [x, z, wd] = terrain.wayPoint(w, t);
+        const hw = wd * 0.8 + E.riverPad;
+        const r = (v: number) => Math.round(v * 10) / 10;
+        if (w.axis === 'ns') { left.push([r(x - hw), r(z)]); right.push([r(x + hw), r(z)]); }
+        else { left.push([r(x), r(z - hw)]); right.push([r(x), r(z + hw)]); }
+        wSum += wd; n++;
+        if (terrain.isWater(x, z)) wet++;
+      }
+      if (!n || wet < n * 0.5) continue;
+      const poly: P2[] = [...left, ...right.reverse()];
+      const ar = polyArea(poly);
+      const [mx, mz] = terrain.wayPoint(w, (t0 + t1) / 2);
+      const ids = E.waterMix[w.stream ? 'narrow' : wSum / n > E.wideRiver ? 'wide' : 'narrow'];
+      const name = terrain.ways.length > 1 || w.stream ? `${w.stream ? '개울' : '강'}${wi ? ` ${wi + 1}` : ''} ${n0}구간` : `강 ${seg}구간`;
+      zones.push({ id: id++, kind: 'water', name, poly, cx: Math.round(mx * 10) / 10, cz: Math.round(mz * 10) / 10, area: Math.round(ar), pop: popOf(ids, ar, capMul), lastTaken: -999, rest: 999, taken: [], seg: wi * 1000 + n0 });
+      seg++; n0++;
     }
-    if (!n || wet < n * 0.5) continue;
-    const poly: P2[] = [...left, ...right.reverse()];
-    const ar = polyArea(poly);
-    const zc = (z0 + z1) / 2;
-    const ids = E.waterMix[wSum / n > E.wideRiver ? 'wide' : 'narrow'];
-    zones.push({ id: id++, kind: 'water', name: `강 ${seg}구간`, poly, cx: Math.round(terrain.riverX(zc) * 10) / 10, cz: Math.round(zc * 10) / 10, area: Math.round(ar), pop: popOf(ids, ar, capMul), lastTaken: -999, rest: 999, taken: [], seg });
-    seg++;
+  });
+  // ── 물: 바다 (해안을 따라 E.seaCell 칸마다 물가 띠 한 구역) ──
+  if (terrain.seaDepth(0, 0) !== -Infinity) {
+    const C = E.seaCell;
+    const cells = new Map<string, { xs: number[]; zs: number[]; n: number }>();
+    for (let z = -half + E.edge; z <= half - E.edge; z += 12) for (let x = -half + E.edge; x <= half - E.edge; x += 12) {
+      const d = terrain.seaDepth(x, z);
+      if (d < E.seaBand[0] || d > E.seaBand[1] || !terrain.isWater(x, z)) continue;
+      const k = `${Math.floor(x / C)},${Math.floor(z / C)}`;
+      const c = cells.get(k) ?? cells.set(k, { xs: [], zs: [], n: 0 }).get(k)!;
+      c.xs.push(x); c.zs.push(z); c.n++;
+    }
+    // 해안을 따라 차례가 이어지게: 맵 가운데에서 본 각도 순
+    const list = [...cells.values()].filter((c) => c.n >= 6).map((c) => {
+      const cx = c.xs.reduce((a, v) => a + v, 0) / c.n, cz = c.zs.reduce((a, v) => a + v, 0) / c.n;
+      return { c, cx, cz, a: Math.atan2(cz, cx) };
+    }).sort((p, q) => p.a - q.a);
+    list.forEach(({ c, cx, cz }, i) => {
+      const x0 = Math.min(...c.xs) - 6, x1 = Math.max(...c.xs) + 6, z0 = Math.min(...c.zs) - 6, z1 = Math.max(...c.zs) + 6;
+      const poly: P2[] = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+      const ar = c.n * 144;
+      zones.push({ id: id++, kind: 'water', name: `바다 ${i + 1}`, poly, cx: Math.round(cx * 10) / 10, cz: Math.round(cz * 10) / 10, area: ar, pop: popOf(E.waterMix.sea, ar, capMul), lastTaken: -999, rest: 999, taken: [], seg: 90000 + i });
+    });
   }
   // 땅 짐승 하한: 모자라면 넓은 구역부터 수용력을 한 마리씩 늘린다
   const land = zones.filter((z) => z.kind === 'land').sort((a, b) => b.area - a.area);

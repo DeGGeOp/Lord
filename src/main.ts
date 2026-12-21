@@ -8,6 +8,9 @@ import { LOBBY } from './data/lobby';
 import { Lobby } from './ui/Lobby';
 import { RegionSelect } from './ui/RegionSelect';
 import { DEFAULT_REGION, region } from './data/regions';
+import { START_SITE } from './data/startSite';
+import { enoughNature, startCandidates } from './world/StartSite';
+import { Loading } from './ui/Loading';
 import { applyFontParam } from './ui/fonts';
 import { PauseMenu } from './ui/PauseMenu';
 import { dialogOpen } from './ui/Dialog';
@@ -126,6 +129,12 @@ const IN_LOBBY = isLobby();
 applyFontParam();
 if (IN_LOBBY) document.body.classList.add('in-lobby');
 const SEED = IN_LOBBY ? LOBBY.seed : (bootParams().seed || 20261219);
+/** 지역 지형: 로비·예전 세이브(v12 이하)는 예전 지형 그대로, 그 밖에는 고른 지역(없으면 경기)의 지형 성격 */
+const LEGACY_LAND = IN_LOBBY || !!bootParams().legacy;
+const REGION = region(bootParams().region);
+const LAND = LEGACY_LAND ? undefined : REGION.land;
+const loading = new Loading(IN_LOBBY ? '상량' : REGION.name, IN_LOBBY ? '조선 후기 · 마을 짓기' : bootParams().action === 'load' ? '불러오는 중' : `시드 ${SEED}`);
+await loading.step(0.05, '땅을 고르는 중');
 
 const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
@@ -135,12 +144,32 @@ const game = new Game();
 const state = new GameState(SEED);
 // 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
 state.foodGrace = state.time + FOOD.graceDays;
-const terrain = new Terrain({ seed: SEED, size: IN_LOBBY ? LOBBY.map : mapSize(), cell: MAP.cell });
+const terrain = new Terrain({ seed: SEED, size: IN_LOBBY ? LOBBY.map : mapSize(), cell: MAP.cell, land: LAND });
 state.mapSize = terrain.size;
+await loading.step(0.3, '숲과 바위를 놓는 중');
 /** 다시 세운 뒤 불러올 세이브 (sessionStorage) */
 const PENDING_LOAD = 'sangryang.pendingLoad';
-const nature = generateNature(terrain);
+/**
+ * 시작 자리: 물가 가까운 넓은 평지 후보를 차례로 — 둘레에 숲·바위가 넉넉하면 그 자리 (예전 지형은 맵 가운데).
+ * 후보끼리는 떨어져 있게 고른다. 모두 모자라면 첫 후보.
+ */
+let START: [number, number] = [0, 0];
+let made: ReturnType<typeof generateNature> | null = null;
+if (LAND) {
+  const picks: [number, number][] = [];
+  for (const c of startCandidates(terrain)) {
+    if (picks.length >= START_SITE.tries) break;
+    if (picks.every((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) > 120)) picks.push(c);
+  }
+  for (const c of picks) {
+    const n = generateNature(terrain, c);
+    if (enoughNature(n, c)) { START = c; made = n; break; }
+  }
+  if (!made) { START = picks[0] ?? [0, 0]; made = generateNature(terrain, START); }
+} else made = generateNature(terrain);
+const nature = made;
 state.nodes = nature;
+await loading.step(0.55, '마을 자리를 그리는 중');
 
 // ── 시스템 ───────────────────────────
 const construction = new ConstructionSystem(state, game.bus);
@@ -339,7 +368,7 @@ people.jarOf = (hh) => { const h = state.households.find((x) => x.id === hh); re
 // 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
 game.addSystem(colliders.post);
 // 생태: 서식 구역 (숲·산 짐승 · 강 구간 물고기) · 개체 수
-const ecoCap = (id: string) => faction.apply(`eco.cap.${id}`, 1);
+const ecoCap = (id: string) => faction.apply(`eco.cap.${id}`, 1) * (LAND?.animals[id] ?? LAND?.fish[id] ?? 1);
 state.habitats = generateHabitats(terrain, nature, ecoCap);
 const eco = new EcologySystem(state, faction);
 game.addSystem(eco);
@@ -846,7 +875,7 @@ function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = 
     const n = r === 0 ? 1 : 8 * r;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2;
-      const x = Math.round(Math.cos(a) * r * 12), z = Math.round(Math.sin(a) * r * 12);
+      const x = Math.round(START[0] + Math.cos(a) * r * 12), z = Math.round(START[1] + Math.sin(a) * r * 12);
       const fp = occupancy.footprint(def, variantId, seed, x, z, 0);
       const ev = occupancy.evaluate(fp);
       if (ev.ok) return build(defId, variantId, seed, fp, ev.baseY);
@@ -1568,7 +1597,7 @@ function startRoad(b: BuildingState) {
   }
 }
 if (first) { startRoad(first); plotAround(first, 'commoner'); }
-cam.lookAt(first?.x ?? 0, first?.z ?? 0);
+cam.lookAt(first?.x ?? START[0], first?.z ?? START[1]);
 cam.setView({ distance: 30, pitch: 0.6 }, true);
 if (first) select(first.uid);
 
@@ -1588,21 +1617,27 @@ function saveToSlot(slot: string): string | null {
   savedAt = state.time;
   return null;
 }
-/** 저장 칸을 불러온다: 시드·맵 크기를 미리 읽어 그 값으로 바로 다시 세운다 (한 번만 다시 읽기) */
+/** 세이브의 지형: v12 이하는 예전 지형, 그 뒤는 지역 (없으면 경기) */
+function worldOf(raw: unknown): { legacy: boolean; region: string } {
+  const r = (raw ?? {}) as { version?: number; region?: string };
+  return { legacy: (r.version ?? 1) < 13, region: r.region ?? DEFAULT_REGION };
+}
+/** 저장 칸을 불러온다: 시드·맵 크기·지형을 미리 읽어 그 값으로 바로 다시 세운다 (한 번만 다시 읽기) */
 function bootSlot(slot: string) {
   const raw = readSlot(slot) as { seed?: number; mapSize?: number } | null;
   if (!raw) return;
-  reboot({ action: 'load', slot, seed: raw.seed, map: raw.mapSize ?? LEGACY_MAP_SIZE });
+  reboot({ action: 'load', slot, seed: raw.seed, map: raw.mapSize ?? LEGACY_MAP_SIZE, ...worldOf(raw) });
 }
 const regionName = (id?: string) => region(id).name;
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
   if (!d) return '저장 데이터가 없음';
-  // 다른 시드·맵 크기: 그 값으로 세상을 다시 세운 뒤 불러온다 (페이지 다시 읽기)
-  if ((d.seed && d.seed !== state.seed) || (d.mapSize ?? LEGACY_MAP_SIZE) !== terrain.size) {
+  // 다른 시드·맵 크기·지형(지역 / 예전 지형): 그 값으로 세상을 다시 세운 뒤 불러온다 (페이지 다시 읽기)
+  const w = worldOf(raw);
+  if ((d.seed && d.seed !== state.seed) || (d.mapSize ?? LEGACY_MAP_SIZE) !== terrain.size || IN_LOBBY || w.legacy !== LEGACY_LAND || (!w.legacy && w.region !== REGION.id)) {
     try { sessionStorage.setItem(PENDING_LOAD, JSON.stringify(raw)); } catch { return '저장 데이터가 너무 큼'; }
-    reboot({ seed: d.seed || state.seed, map: d.mapSize ?? LEGACY_MAP_SIZE, action: 'load' });
+    reboot({ seed: d.seed || state.seed, map: d.mapSize ?? LEGACY_MAP_SIZE, action: 'load', ...w });
     return '세상을 다시 세우는 중…';
   }
   placer.cancel(); roadTool.cancel(); plotTool.cancel();
@@ -1854,7 +1889,7 @@ function lobbyScene() {
       lobby.hide();
       if (!regionSel) regionSel = new RegionSelect({
         onBack: () => { regionSel?.hide(); lobby.show(); },
-        onStart: (id) => reboot({ action: 'new', region: id }),
+        onStart: (id, seed) => reboot({ action: 'new', region: id, seed, map: MAP.size }),
       });
       regionSel.show();
     },
@@ -2167,7 +2202,8 @@ game.addFrameUpdater({
   },
 });
 
-if (!IN_LOBBY) showTitleCard();
+await loading.step(0.95, '사람들이 모이는 중');
+if (!IN_LOBBY && bootParams().action !== 'load') showTitleCard();
 game.bus.emit('world:ready', { seed: SEED });
 if (IN_LOBBY) lobbyScene();
 // 다른 시드·맵 크기의 세이브를 고르면 그 값으로 다시 세운 뒤 여기서 불러온다 (저장 칸이면 그 칸)
@@ -2182,12 +2218,13 @@ if (bootParams().action === 'load') {
   }
 }
 game.start();
+loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

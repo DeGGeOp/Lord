@@ -3,7 +3,7 @@ import { REGIONS, type RegionDef } from '../data/regions';
 
 export interface RegionSelectHooks {
   onBack(): void;
-  onStart(region: string): void;
+  onStart(region: string, seed: number): void;
 }
 
 /** 이름표를 섬 옆으로 비킨다 (섬이 작아 가리지 않게) */
@@ -30,6 +30,8 @@ export class RegionSelect {
         <div class="region-map"></div>
         <div class="region-info"></div>
         <div class="region-bar">
+          <label class="region-seed">시드 <input type="text" inputmode="numeric" maxlength="9"><button class="dlg-btn small region-reroll" title="무작위로 다시 뽑기">다시 뽑기</button></label>
+          <span class="bar-gap"></span>
           <button class="dlg-btn region-back">돌아가기</button>
           <button class="dlg-btn primary region-start" disabled>시작</button>
         </div>
@@ -37,7 +39,17 @@ export class RegionSelect {
     this.info = el.querySelector('.region-info') as HTMLElement;
     this.startBtn = el.querySelector('.region-start') as HTMLButtonElement;
     (el.querySelector('.region-back') as HTMLElement).addEventListener('click', () => this.hooks.onBack());
-    this.startBtn.addEventListener('click', () => { if (this.chosen) this.hooks.onStart(this.chosen); });
+    // 시드: 같은 지역이라도 시드마다 땅이 다르다. 직접 넣거나 다시 뽑는다 (숫자만)
+    const seedIn = el.querySelector('.region-seed input') as HTMLInputElement;
+    const roll = () => { seedIn.value = String(1 + Math.floor(Math.random() * 999999998)); };
+    roll();
+    seedIn.addEventListener('input', () => { seedIn.value = seedIn.value.replace(/[^0-9]/g, ''); });
+    (el.querySelector('.region-reroll') as HTMLElement).addEventListener('click', (e) => { e.preventDefault(); roll(); });
+    this.startBtn.addEventListener('click', () => {
+      if (!this.chosen) return;
+      const seed = Number(seedIn.value) || 1;
+      this.hooks.onStart(this.chosen, seed);
+    });
     (el.querySelector('.region-map') as HTMLElement).appendChild(this.buildMap());
     this.showInfo(null);
     document.body.appendChild(el);

@@ -35,7 +35,8 @@ import { WATER, WELL } from '../data/water';
  * 10: + 서식 구역(habitats: 다각형·종별 개체 수·수용력·멸종 시각·재등장 시계·휴식 경과·최근 잡힌 수).
  *    보이는 동물은 저장하지 않는다 (불러오면 개체 수에 맞춰 다시). 예전 세이브: 맵에서 구역을 새로 만들고 개체 수를 가득 채운다.
  */
-export const SAVE_VERSION = 12;
+/** v13: 지역별 지형 — 지역 id로 지형·자연물을 다시 만든다. v12 이하는 예전 지형(지역 없음 → 경기로 본다) */
+export const SAVE_VERSION = 13;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }

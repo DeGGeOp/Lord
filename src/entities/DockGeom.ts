@@ -50,7 +50,7 @@ export function dockFor(fp: Footprint, t: Terrain): { dock: Dock | null; reason:
   const wet = (x: number, z: number) => t.isWater(x, z);
   let tw = -1;
   for (let s = 0; s <= maxS + 0.01; s += 0.25) if (wet(ox + nx * s, oz + nz * s)) { tw = s; break; }
-  if (tw < 0) return { dock: null, reason: `출입구 앞 ${maxS}m 안에 강이 없음` };
+  if (tw < 0) return { dock: null, reason: `출입구 앞 ${maxS}m 안에 강·바다가 없음` };
   if (tw < minS) return { dock: null, reason: '물가에 너무 붙음 (마당이 없음)' };
   const D = FISH.dock;
   const s0 = Math.max(minS - 1, tw - D.landIn);

@@ -111,7 +111,8 @@ class FaceShade {
   private soilC = new THREE.Color(CLAY.soilColor);
   private tmp = new THREE.Color();
   readonly c = new THREE.Color();
-  constructor(terrain: Terrain) { this.tint = new Noise2D(terrain.seed + 7); }
+  private gravel = new THREE.Color(0x8f8a7c);
+  constructor(private terrain: Terrain) { this.tint = new Noise2D(terrain.seed + 7); }
 
   color(cx: number, cz: number, h: number, slope: number, soil: number): THREE.Color {
     const c = this.c, tmp = this.tmp;
@@ -130,6 +131,14 @@ class FaceShade {
       c.lerp(tmp, rockT);
       // 높은 봉우리 → 옅은 먹빛(여백)
       c.lerp(PALETTE.peak, smoothstep(45, 80, h + n * 8));
+    }
+    // 바닷가: 모래 해변, 군데군데 자갈
+    if (h < 2.6) {
+      const beach = this.terrain.beachAt(cx, cz);
+      if (beach > 0) {
+        tmp.copy(PALETTE.sand).lerp(this.gravel, smoothstep(0.15, 0.45, this.tint.fbm(cx * 0.02 + 40, cz * 0.02, 2)));
+        c.lerp(tmp, beach * smoothstep(2.6, 1.2, h));
+      }
     }
     // 흙채취로 드러난 흙
     if (soil > 0) c.lerp(this.soilC, Math.min(1, soil) * (0.85 + n * 0.15));

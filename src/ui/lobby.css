@@ -139,3 +139,23 @@ body.in-lobby .title-card { display: none; }
 .region-desc, .region-hint { font-size: 18px; color: var(--ink-soft); }
 .region-info h3 { font-size: 16px; margin: 18px 0 6px; }
 .region-bar { grid-column: 1 / span 2; display: flex; justify-content: flex-end; gap: 12px; padding-top: 14px; }
+
+/* ── 불러오기 화면 ───────────────────── */
+.loading {
+  position: fixed; inset: 0; z-index: 80; border: 0; border-radius: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  transition: opacity .55s;
+}
+.loading.fade { opacity: 0; pointer-events: none; }
+.loading-title { font-family: var(--font-title); font-size: clamp(90px, 16vh, 170px); line-height: 1; color: #1d1813;
+  text-shadow: 0 0 2px rgba(29, 24, 19, .5), 0 0 12px rgba(29, 24, 19, .2); }
+.loading-sub { font-size: 17px; color: var(--ink-soft); letter-spacing: .1em; }
+.loading-track { width: min(420px, 70vw); height: 8px; margin-top: 22px; border-radius: 4px; border: 1px solid var(--border); background: rgba(255, 255, 255, .35); overflow: hidden; }
+.loading-bar { width: 0; height: 100%; background: linear-gradient(90deg, #5a4630, #2f2a24); transition: width .25s; }
+.loading-label { font-size: 13px; color: var(--ink-soft); min-height: 1.2em; }
+.loading-tip { position: absolute; bottom: 9vh; font-size: 15px; color: var(--ink-soft); max-width: 70vw; text-align: center; }
+.region-bar { align-items: center; }
+.bar-gap { flex: 1; }
+.region-seed { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-soft); }
+.region-seed input { width: 118px; padding: 6px 8px; font: 15px var(--font-menu); color: var(--ink); background: #fbf6e8; border: 1px solid var(--border); border-radius: 6px; }
+.dlg-btn.small { min-width: 0; padding: 6px 10px; font-size: 13px; }

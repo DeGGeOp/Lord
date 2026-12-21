@@ -54,6 +54,10 @@ export const SPECIES: SpeciesDef[] = [
   { id: 'crucian', name: '붕어', icon: '붕', habitat: 'water', yield: 0.6, difficulty: 0.25, growth: 0.14, capPerArea: 14, capRange: [30, 200], catchChance: 0.7 },
   { id: 'carp', name: '잉어', icon: '잉', habitat: 'water', yield: 1.5, difficulty: 0.45, growth: 0.08, capPerArea: 6, capRange: [12, 90], catchChance: 0.55 },
   { id: 'catfish', name: '메기', icon: '메', habitat: 'water', yield: 1.2, difficulty: 0.4, growth: 0.1, capPerArea: 7, capRange: [15, 100], catchChance: 0.6 },
+  // 바다 (바닷가 낚시터)
+  { id: 'mackerel', name: '고등어', icon: '고', habitat: 'water', yield: 0.9, difficulty: 0.35, growth: 0.13, capPerArea: 10, capRange: [20, 160], catchChance: 0.6 },
+  { id: 'croaker', name: '조기', icon: '조', habitat: 'water', yield: 0.8, difficulty: 0.3, growth: 0.14, capPerArea: 12, capRange: [20, 180], catchChance: 0.65 },
+  { id: 'flatfish', name: '넙치', icon: '넙', habitat: 'water', yield: 1.6, difficulty: 0.5, growth: 0.07, capPerArea: 4, capRange: [8, 60], catchChance: 0.5 },
 ];
 
 export const SPECIES_BY_ID: Record<string, SpeciesDef> = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -92,7 +96,10 @@ export const ECOLOGY = {
   riverSeg: 60,
   riverPad: 2,
   /** 물 구역 종: 강폭이 넓은 곳(깊은 물) / 좁은 곳 */
-  waterMix: { wide: ['carp', 'catfish', 'crucian'], narrow: ['crucian', 'catfish'] } as Record<'wide' | 'narrow', string[]>,
+  waterMix: { wide: ['carp', 'catfish', 'crucian'], narrow: ['crucian', 'catfish'], sea: ['mackerel', 'croaker', 'flatfish'] } as Record<'wide' | 'narrow' | 'sea', string[]>,
+  /** 바다 구역: 해안을 이 크기 칸으로 묶는다 (m) · 물가에서 바다 쪽 띠 [안, 밖] (m, 바다 깊이 좌표) */
+  seaCell: 90,
+  seaBand: [4, 46] as [number, number],
   wideRiver: 9.8,
 
   // ── 개체 수 규칙 ──

@@ -2,12 +2,14 @@
  * 세상을 세울 때 쓰는 값 (시드·맵 크기·지역). main이 시작할 때 한 번 읽는다.
  * 다른 값으로 세상을 다시 세워야 하면(다른 시드·맵 크기의 세이브 불러오기, 새 게임) 값과 할 일을
  * sessionStorage에 적고 페이지를 다시 읽는다 — 지형·자연물·격자를 모두 새로 만드는 가장 단순하고 확실한 길.
- * 개발용 주소 값(?seed= · ?map=)이 있으면 그것이 먼저.
+ * 개발용 주소 값(?seed= · ?map= · ?region=)이 있으면 그것이 먼저.
  */
 export interface BootParams {
   seed?: number;
   map?: number;
   region?: string;
+  /** 예전 세이브(v12 이하)를 불러오려고: 예전 지형 그대로 세운다 */
+  legacy?: boolean;
   /** 다시 읽은 뒤 할 일: 'load' = 저장 슬롯 불러오기, 'new' = 새 게임 */
   action?: 'load' | 'new';
   slot?: string;
@@ -29,6 +31,8 @@ export function bootParams(): BootParams {
   const seed = Number(q.get('seed')), map = Number(q.get('map'));
   if (seed) p.seed = seed;
   if (Number.isFinite(map) && map >= 240 && map <= 4096) p.map = map;
+  const region = q.get('region');
+  if (region) p.region = region;
   cached = p;
   return p;
 }
@@ -40,6 +44,7 @@ export function reboot(p: BootParams) {
   u.searchParams.delete('seed');
   u.searchParams.delete('map');
   u.searchParams.delete('play');
+  u.searchParams.delete('region');
   location.replace(u.toString());
 }
 
@@ -51,5 +56,5 @@ export function isLobby(): boolean {
   const p = bootParams();
   if (p.action) return false;
   const q = new URLSearchParams(location.search);
-  return !q.has('play') && !q.has('seed') && !q.has('map');
+  return !q.has('play') && !q.has('seed') && !q.has('map') && !q.has('region');
 }

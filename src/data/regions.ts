@@ -1,4 +1,5 @@
 import type { ResourceId } from './resources';
+import { LANDS, type LandParams } from './land';
 
 /**
  * 새 게임 지역 (조선 8도 + 제주). 지역을 고르면 그 세력이 플레이어 세력이 된다.
@@ -15,6 +16,8 @@ export interface RegionDef {
   faction: string;
   /** 지형 성격 한 줄 (사람이 읽는 글) */
   landText: string;
+  /** 지형 성격 (지형 만들기 값 — data/land) */
+  land: LandParams;
   /** 시작 자원 보정: 기본 시작 자원에 더한다 (지금은 모두 0 — 구조만) */
   startBonus: Partial<Record<ResourceId, number>>;
   /** 지도 바탕색 (옅은 흙빛·붉은빛·청록빛) */
@@ -34,7 +37,7 @@ export const REGIONS: RegionDef[] = [
   { id: 'honam', name: '호남', faction: 'honam', mapColor: '#e0b9a6', landText: '넓은 평야와 여러 갈래 강, 해안에 작은 섬들' },
   { id: 'yeongnam', name: '영남', faction: 'yeongnam', mapColor: '#b9cbbd', landText: '산으로 둘러싸인 넓은 분지와 가운데 큰 강' },
   { id: 'jeju', name: '제주', faction: 'jeju', mapColor: '#d8c39c', landText: '가운데가 높은 화산 섬, 사방이 바다, 검은 바위' },
-].map((r) => ({ ...r, description: PLACEHOLDER, pros: [], cons: [], startBonus: { ...ZERO_BONUS } }));
+].map((r) => ({ ...r, land: LANDS[r.id], description: PLACEHOLDER, pros: [], cons: [], startBonus: { ...ZERO_BONUS } }));
 
 /** 예전 세이브(지역 없음)는 경기로 본다 */
 export const DEFAULT_REGION = 'gyeonggi';

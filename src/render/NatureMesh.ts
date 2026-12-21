@@ -61,11 +61,14 @@ function broadleafFarGeometry(): THREE.BufferGeometry {
   ])!;
 }
 /** 먼 곳 바위: 납작한 팔면체 */
-function rockFarGeometry(): THREE.BufferGeometry {
-  return paint(new THREE.OctahedronGeometry(0.85, 0).scale(1.2, 0.6, 1).translate(0, 0.25, 0), PALETTE.stone);
+/** 현무암 (제주처럼 검은 바위 지역 — data/land darkRock) */
+const BASALT = new THREE.Color(0x55524d);
+
+function rockFarGeometry(color: THREE.Color = PALETTE.stone): THREE.BufferGeometry {
+  return paint(new THREE.OctahedronGeometry(0.85, 0).scale(1.2, 0.6, 1).translate(0, 0.25, 0), color);
 }
 
-function rockGeometry(): THREE.BufferGeometry {
+function rockGeometry(color: THREE.Color = PALETTE.stone): THREE.BufferGeometry {
   const g = new THREE.DodecahedronGeometry(0.8, 0);
   const pos = g.attributes.position;
   // 납작하고 불규칙하게
@@ -74,7 +77,7 @@ function rockGeometry(): THREE.BufferGeometry {
     const k = 1 + Math.sin(x * 7.1 + z * 3.3) * 0.18;
     pos.setXYZ(i, x * k * 1.2, y * 0.62 * k + 0.25, z * k);
   }
-  return paint(g, PALETTE.stone);
+  return paint(g, color);
 }
 
 /** 그루터기: 짧은 원기둥 + 밝은 자른 면 */
@@ -267,7 +270,7 @@ export class NatureMesh {
     const kinds: { geo: THREE.BufferGeometry; far: THREE.BufferGeometry; filter: (n: ResourceNode) => boolean }[] = [
       { geo: pineGeometry(), far: pineFarGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 0 },
       { geo: broadleafGeometry(), far: broadleafFarGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 1 },
-      { geo: rockGeometry(), far: rockFarGeometry(), filter: (n) => n.kind === 'rock' },
+      { geo: rockGeometry(terrain.land?.darkRock ? BASALT : undefined), far: rockFarGeometry(terrain.land?.darkRock ? BASALT : undefined), filter: (n) => n.kind === 'rock' },
     ];
     const q = new THREE.Quaternion();
     const s = new THREE.Vector3();

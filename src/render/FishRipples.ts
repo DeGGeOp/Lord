@@ -43,9 +43,10 @@ export class FishRipples {
       if (Math.random() > rate * dt) continue;
       // 구역 안 물 위 한 점
       for (let k = 0; k < 10; k++) {
-        const zz = z.cz + (Math.random() * 2 - 1) * E.riverSeg * 0.5;
-        const half = this.terrain.riverWidth(zz) * 0.7;
-        const x = this.terrain.riverX(zz) + (Math.random() * 2 - 1) * half;
+        // 구역 다각형 둘레 상자 안 한 점 (강·개울·바다 모두)
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (const [px, pz] of z.poly) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); z0 = Math.min(z0, pz); z1 = Math.max(z1, pz); }
+        const x = x0 + Math.random() * (x1 - x0), zz = z0 + Math.random() * (z1 - z0);
         if (!this.terrain.isWater(x, zz) || !pointInPoly(x, zz, z.poly)) continue;
         if (Math.random() < E.jumpChance) {
           const mesh = new THREE.Mesh(this.fishGeo, this.fishMat);
