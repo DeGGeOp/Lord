@@ -15,11 +15,15 @@ export interface Household {
   water?: number;
   /** 물이 바닥난 채 지난 날 (만족도 — 물이 있으면 천천히 준다) */
   dry?: number;
+  /** 못 먹은 날 (배고픔 — 먹으면 줄어든다) */
+  hunger?: number;
+  /** 식량 종류 → 마지막으로 먹은 날 (식단 다양성) */
+  ate?: Partial<Record<string, number>>;
 }
 
 export function migrateHouseholds(raw: unknown): Household[] {
   if (!Array.isArray(raw)) return [];
   return (raw as Partial<Household>[])
     .filter((h) => h && typeof h.id === 'number' && typeof h.plot === 'number')
-    .map((h) => ({ id: h.id!, plot: h.plot!, surname: h.surname ?? '김', members: Array.isArray(h.members) ? h.members : [], couples: Array.isArray(h.couples) ? h.couples.map((c) => ({ m: c.m, f: c.f, since: c.since ?? 0, wait: c.wait ?? 1 })) : [], camp: h.camp || undefined, water: typeof h.water === 'number' ? h.water : undefined, dry: typeof h.dry === 'number' ? h.dry : undefined }));
+    .map((h) => ({ id: h.id!, plot: h.plot!, surname: h.surname ?? '김', members: Array.isArray(h.members) ? h.members : [], couples: Array.isArray(h.couples) ? h.couples.map((c) => ({ m: c.m, f: c.f, since: c.since ?? 0, wait: c.wait ?? 1 })) : [], camp: h.camp || undefined, water: typeof h.water === 'number' ? h.water : undefined, dry: typeof h.dry === 'number' ? h.dry : undefined, hunger: typeof h.hunger === 'number' ? h.hunger : undefined, ate: h.ate && typeof h.ate === 'object' ? { ...h.ate } : undefined }));
 }

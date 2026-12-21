@@ -63,6 +63,8 @@ export interface GatherRole {
 export interface BufferSpec {
   resource: ResourceId;
   capacity: number;
+  /** 부산물: 같이 생겨 이 건물에 쌓아 두기만 하는 자원 (운반하지 않음 — 사냥막 가죽) */
+  byproduct?: { resource: ResourceId; capacity: number };
 }
 
 /**

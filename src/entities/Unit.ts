@@ -158,4 +158,6 @@ export interface UnitStateData {
   water?: WaterTrip;
   /** (낚시) 다래끼: 잡은 마리 수·생선 양 · 지금 걸린 종 (없으면 빈 바늘) · 부두 위에 있다 */
   creel?: { n: number; amt: number; sp?: string; deck?: boolean };
+  /** (사냥) 손질하고 같이 지고 오는 가죽 (사냥막에 부릴 때 부산물로 쌓는다) */
+  hide?: number;
 }

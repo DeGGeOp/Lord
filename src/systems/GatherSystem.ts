@@ -915,6 +915,7 @@ export class GatherSystem implements System {
             const amt = Math.min(this.carry(g, u), speciesOf(sp).yield * eco.yieldMul() * this.faction.apply('yield.meat', 1));
             view.remove(u.id);
             u.carry = { res: 'meat', amt: Math.max(0.5, Math.round(amt * 10) / 10) };
+            u.hide = (u.hide ?? 0) + (speciesOf(sp).hide ?? 0) * this.faction.apply('yield.hide', 1);
             startAct(u, 'load', 'meat', u.carry.amt, true, 'jige');
             return;
           }
@@ -1143,6 +1144,13 @@ export class GatherSystem implements System {
     const put = Math.min(u.carry.amt, g.buffer.capacity - have);
     // 생산: 임시 저장에 새로 쌓인다 (장부 +)
     if (put > 0) this.produce(b, res, put);
+    // 부산물 (사냥막 가죽): 자리가 있는 만큼 같이 쌓는다 (넘치면 버린다)
+    const bp = g.buffer.byproduct;
+    if (bp && u.hide) {
+      const h = Math.min(u.hide, bp.capacity - (b.buffer?.[bp.resource] ?? 0));
+      if (h > 1e-6) this.produce(b, bp.resource, h);
+      u.hide = undefined;
+    }
     u.carry.amt -= put;
     if (u.carry.amt <= 1e-6) u.carry = undefined;
   }

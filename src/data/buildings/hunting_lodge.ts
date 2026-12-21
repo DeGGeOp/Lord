@@ -26,7 +26,8 @@ const def: BuildingDef = {
     maxWorkers: 5, workTime: 6, carry: 6, nodeLimit: 1,
     // 사냥 구역: 이 원과 겹치는 짐승 서식 구역에서 사냥한다 (없으면 가장 가까운 구역)
     workArea: { defaultRadius: 45 },
-    buffer: { resource: 'meat', capacity: 30 },
+    // 가죽은 부산물: 손질할 때 같이 생겨 사냥막 가죽 틀에 쌓아 둔다 (쓰임은 나중에)
+    buffer: { resource: 'meat', capacity: 30, byproduct: { resource: 'hide', capacity: 12 } },
   },
   visual: {
     roof: 'choga',
@@ -48,7 +49,8 @@ const def: BuildingDef = {
     { kind: 'meatRack', x: 1.2, z: -0.75, onFloor: true, stock: 'meat', params: { len: 1.5, n: 4 } },
     // 앞마당 오른쪽: 큰 덕 / 왼쪽: 가죽 틀
     { kind: 'meatRack', from: 'front', x: 3.4, z: 1.3, rot: 15, stock: 'meat', params: { len: 1.9, n: 6 } },
-    { kind: 'hideFrame', from: 'front', x: -2.7, z: 1.25, rot: -20 },
+    { kind: 'hideFrame', from: 'front', x: -2.7, z: 1.25, rot: -20, stock: 'hide' },
+    { kind: 'hideFrame', from: 'back', x: 1.1, z: 0.9, rot: 180, stock: 'hide', params: { rank: 1 } },
     // 옆벽: 활 걸이 · 손질 대
     { kind: 'bowRack', from: 'left', x: 0.2, z: 0.2, rot: 90 },
     { kind: 'choppingBlock', from: 'right', x: 0.8, z: 0.4 },

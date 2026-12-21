@@ -1,3 +1,4 @@
+import { FOOD } from '../data/food';
 import type { BuildingState } from '../entities/Building';
 import type { Household } from '../entities/Household';
 import type { PlotState } from '../entities/Plot';
@@ -27,10 +28,12 @@ import { WATER, WELL } from '../data/water';
  * 9: + 자원 정비: 건물 운반 우선순위(b.priority), 현장 남은 자재(b.surplus), 짐 도착지(u.dest·u.haulKind), 시작 자원 받음(startGiven),
  *    흙채취장(b.dig: 칸별 남은 흙·파인 깊이). 자원 예약은 저장하지 않는다 — 불러오면 짐 진 사람의 도착지로 다시 만들고,
  *    가지러 가던 사람은 다시 고른다. 장부는 불러온 총량을 새 기준으로. 예전 세이브: 창고가 있으면 시작 자원을 받은 것으로.
+ * 11: + 식량: 가구 배고픔(hunger)·최근 먹은 종류(ate), foodGrace, 낚시터 구간(b.fishZone), 낚시꾼 다래끼(u.creel), 사냥꾼 가죽(u.hide).
+ *    예전 세이브: 첫 FOOD.graceDays 동안 배고픔 벌칙 없음.
  * 10: + 서식 구역(habitats: 다각형·종별 개체 수·수용력·멸종 시각·재등장 시계·휴식 경과·최근 잡힌 수).
  *    보이는 동물은 저장하지 않는다 (불러오면 개체 수에 맞춰 다시). 예전 세이브: 맵에서 구역을 새로 만들고 개체 수를 가득 채운다.
  */
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -57,6 +60,7 @@ export interface SaveData {
   time?: number;
   /** 이 시각 전엔 물 부족 벌칙 없음 (v7 전 세이브 = 불러온 뒤 하루) */
   waterGrace?: number;
+  foodGrace?: number;
   /** 시작 자원을 받았는가 (v9 전: 없음 → 불러오는 쪽이 창고 유무로 정한다) */
   startGiven?: boolean;
   /** 서식 구역 (v10 전: 없음 → 불러오는 쪽이 맵에서 새로 만든다) */
@@ -91,6 +95,7 @@ export function serialize(state: GameState): SaveData {
     rules: copy(state.rules),
     time: state.time,
     waterGrace: state.waterGrace,
+    foodGrace: state.foodGrace,
     startGiven: state.startGiven,
     habitats: copy(state.habitats),
   };
@@ -141,6 +146,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     time: typeof r.time === 'number' ? r.time : DAY.start,
     startGiven: typeof r.startGiven === 'boolean' ? r.startGiven : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,
+    foodGrace: (r.version ?? 1) < 11 ? (typeof r.time === 'number' ? r.time : DAY.start) + FOOD.graceDays : (typeof r.foodGrace === 'number' ? r.foodGrace : 0),
     waterGrace: (r.version ?? 1) < 7 ? (typeof r.time === 'number' ? r.time : DAY.start) + WATER.graceDays : (typeof r.waterGrace === 'number' ? r.waterGrace : 0),
   };
 }

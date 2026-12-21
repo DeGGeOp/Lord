@@ -3,9 +3,10 @@ import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { FactionDef } from '../data/factions/types';
 import haeseo from '../data/factions/haeseo';
+import honam from '../data/factions/honam';
 import laborTest from '../data/factions/labor_test';
 
-export const FACTIONS: FactionDef[] = [haeseo, laborTest];
+export const FACTIONS: FactionDef[] = [haeseo, honam, laborTest];
 
 /**
  * 세력 수정자와 플레이어 지시를 한곳에서 다룬다.

@@ -501,12 +501,13 @@ const GENS: Record<PropKind, PropGen> = {
     // 가죽 (둥글게 오린 판) + 당기는 끈
     const k = new THREE.Matrix4().makeScale(w * 0.78, h * 0.8, 0.02);
     k.premultiply(m0).setPosition(P(0, h / 2, -0.01));
-    c.part({ geom: 'cyl8', mat: 'hide', matrix: new THREE.Matrix4().makeRotationX(Math.PI / 2).premultiply(k), tint: 0.95 + c.jitter(0.05), appear: 'fade' });
+    const rk = c.params.rank ?? 0;
+    c.part({ geom: 'cyl8', mat: 'hide', matrix: new THREE.Matrix4().makeRotationX(Math.PI / 2).premultiply(k), tint: 0.95 + c.jitter(0.05), appear: 'fade', stockRank: rk });
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const ix = Math.cos(a) * w * 0.36, iy = h / 2 + Math.sin(a) * h * 0.37;
       const ox = Math.sign(ix || 1) * w * 0.5 * (Math.abs(Math.cos(a)) > 0.4 ? 1 : 0.6), oy = Math.abs(Math.cos(a)) > 0.4 ? iy : iy > h / 2 ? h : 0;
-      c.part({ geom: 'box', mat: 'rope', matrix: seg(P(ix, iy, -0.01), P(ox, oy, 0), 0.012, 0.012), appear: 'fade' });
+      c.part({ geom: 'box', mat: 'rope', matrix: seg(P(ix, iy, -0.01), P(ox, oy, 0), 0.012, 0.012), appear: 'fade', stockRank: rk });
     }
     // 뒤 버팀대
     log(c, P(0, h * 0.9), V(0, G, -0.75), 0.045, 'rawWood');

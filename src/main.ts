@@ -50,6 +50,8 @@ import { PitRenderer } from './render/PitRenderer';
 import { WaterRenderer } from './render/people/WaterRenderer';
 import { WATER } from './data/water';
 import { WaterSystem } from './systems/WaterSystem';
+import { FoodSystem } from './systems/FoodSystem';
+import { FOOD, FOOD_KINDS } from './data/food';
 import { AreaTool } from './ui/AreaTool';
 import { PitTool, type PitDraft } from './ui/PitTool';
 import { doorPoint } from './systems/Stockpile';
@@ -115,6 +117,8 @@ const ui = document.getElementById('ui')!;
 // ── 월드 ─────────────────────────────
 const game = new Game();
 const state = new GameState(SEED);
+// 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
+state.foodGrace = state.time + FOOD.graceDays;
 const terrain = new Terrain({ seed: SEED, size: 480, cell: 2 });
 const nature = generateNature(terrain);
 state.nodes = nature;
@@ -302,6 +306,10 @@ waterSys.plotPoly = (id) => plots.plot(id)?.poly;
 waterSys.houseOf = (h) => { const p = plots.plot(h.plot); return p ? homes.houses(p)[0] : undefined; };
 homes.waterFactor = (h) => waterSys.factor(h);
 game.addSystem(waterSys);
+const foodSys = new FoodSystem(state, stock, faction);
+homes.foodFactor = (h) => foodSys.factor(h);
+homes.varietyFactor = (h) => foodSys.variety(h);
+game.addSystem(foodSys);
 // 물: 우물 수면·걸어 둔 두레박·물독·빈 그릇은 사람 그림과 같은 묶음으로
 const waterArt = new WaterRenderer(state, terrain, waterSys, construction);
 people.renderer.extra = (push, cam) => waterArt.draw(push, cam);
@@ -533,7 +541,10 @@ game.bus.on('node:changed', () => { nodeDirty = true; });
 game.bus.on('tree:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
-const hud = new HUD(ui, RESOURCES);
+// HUD 자원 줄: 식량(쌀·생선·고기)은 '식량' 한 칸으로 합친다 (첫 식량 자리에)
+const HUD_FOOD = { id: 'food', name: '식량', icon: '식' };
+const HUD_RES = RESOURCES.flatMap((r) => (!FOOD_KINDS.includes(r.id) ? [r] : r.id === RESOURCES.find((q) => FOOD_KINDS.includes(q.id))!.id ? [HUD_FOOD] : []));
+const hud = new HUD(ui, HUD_RES);
 // 생태 그림: 보이는 동물 · 물결 · 오버레이 (동물 · 물고기 단추)
 const animals = new AnimalRenderer(terrain, () => state.nodes, (id) => eco.zone(id));
 animals.blocked = (x, z) => occupancy.blockedNear(x, z, 1.2, ['core', 'eave', 'clear', 'wall']) || colliders.blockedAt(x, z, 0.5);
@@ -686,6 +697,7 @@ pitTool.onConfirm = (d) => {
 /** 부지 고르기 → 부지 패널 */
 const plotPanel = new PlotPanel(ui, plots, walls, homes, labor);
 plotPanel.water = waterSys;
+plotPanel.food = foodSys;
 // ── 우물: 고스트 사용 반경 · 반경 안 가구 부지 강조 · 길 안내 · 패널 ──
 /** 이 점에서 반경 안에 물독(없으면 부지 가운데)이 드는 가구 부지 */
 const wellReach = (x: number, z: number, r: number) => state.households.filter((h) => {
@@ -1083,7 +1095,9 @@ function wellTest(perf: boolean) {
   // 물독을 반쯤 비워 바로 길러 가게 (집마다 조금씩 다르게)
   state.households.forEach((h, i) => { h.water = WATER.tub.capacity * (0.15 + 0.3 * ((i * 37) % 10) / 10); h.dry = 0; });
   state.waterGrace = 0;
+  state.foodGrace = 0;
   waterSys.reset();
+  foodSys.reset();
   if (!(state.clock > WATER.hours[0] && state.clock < WATER.hours[1] - 0.1)) dev.onTimeSkip('morning');
   const pts = [...houses, ...wells];
   if (pts.length) {
@@ -1584,6 +1598,7 @@ function loadGame(raw: unknown): string | null {
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
   state.waterGrace = d.waterGrace ?? 0;
+  state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
   if (d.habitats) state.habitats = d.habitats;
   eco.reset();
@@ -1847,7 +1862,27 @@ function bName(uid: number) {
   const b = state.building(uid);
   return b ? Registry.building(b.defId).name : uid < 0 ? '마을' : '(철거됨)';
 }
+/** 식량 툴팁: 종류별 창고·임시 저장, 최근 하루 생산·소비, 하루 먹는 양, 버티는 날 */
+function foodTip(): string {
+  const rows = (list: [string, string][], cls = '') => list.map(([a, b]) => `<div class="row ${cls}"><span>${a}</span><span>${b}</span></div>`).join('');
+  let total = 0, prod = 0, cons = 0;
+  const kinds = FOOD_KINDS.map((k) => {
+    const r = RES_BY_ID[k];
+    const s = stock.total(k), buf = stock.buffered(k), d = stock.ledger.dayDelta(k);
+    total += s; prod += d.produced; cons += d.consumed;
+    return [r.name, `${Math.floor(s)}${buf >= 1 ? ` (+${Math.floor(buf)})` : ''} · +${d.produced.toFixed(1)} / −${d.consumed.toFixed(1)}`] as [string, string];
+  });
+  const need = foodSys.dailyNeed();
+  const days = need > 0 ? total / need : Infinity;
+  const fed = state.households.filter((h) => (h.hunger ?? 0) > 0.05).length;
+  return `<h4>식 식량</h4>
+    <div class="sec">쌀·생선·고기를 가구가 골고루 나눠 먹는다 (여러 가지를 먹으면 만족도가 오른다)</div>
+    <div class="sec">종류별: 창고 (+생산 건물) · 최근 하루 생산 / 소비</div>${rows(kinds)}
+    <div class="sec">하루 먹는 양 ${need.toFixed(1)} (가구 ${state.households.length})</div>
+    ${rows([['창고 식량으로 버티는 날', Number.isFinite(days) ? `${days.toFixed(1)}일` : '-'], ['굶는 가구', `${fed}`]], fed ? 'minus' : '')}`;
+}
 hud.tipFor = (id) => {
+  if (id === 'food') return foodTip();
   const r = RES_BY_ID[id as ResourceId];
   if (!r) return '';
   const res = id as ResourceId;
@@ -1881,6 +1916,12 @@ function updateBufferHud(dt: number) {
     hud.setDelta(r.id, d.produced - d.consumed);
     hud.setShort(r.id, short.has(r.id));
   }
+  let ft = 0, fb = 0, fd = 0;
+  for (const k of FOOD_KINDS) { ft += stock.total(k); fb += stock.buffered(k); const d = stock.ledger.dayDelta(k); fd += d.produced - d.consumed; }
+  hud.setResource('food', ft);
+  hud.setExtra('food', fb >= 1 ? `(+${Math.floor(fb)})` : '');
+  hud.setDelta('food', fd);
+  hud.setShort('food', FOOD_KINDS.some((k) => short.has(k)));
   hud.refreshTip();
 }
 
@@ -1948,7 +1989,7 @@ game.start();
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

@@ -83,6 +83,7 @@ export class BuildingRenderer {
       if (buf) {
         const amt = b.buffer?.[buf.resource] ?? 0;
         v.setStock(buf.resource, amt / buf.capacity);
+        if (buf.byproduct) v.setStock(buf.byproduct.resource, (b.buffer?.[buf.byproduct.resource] ?? 0) / buf.byproduct.capacity);
         const fk = `full${b.uid}`;
         if (b.status === 'complete' && amt >= buf.capacity - 1e-6) {
           this.labels.set(fk, `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));

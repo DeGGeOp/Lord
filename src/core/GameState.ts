@@ -41,6 +41,8 @@ export class GameState {
   time = DAY.start;
   /** 이 시각(time)까지는 물 부족 벌점이 없다 (예전 세이브를 불러온 첫날) */
   waterGrace = 0;
+  /** 이 시각(날) 전에는 배고픔 벌칙 없음 (새 게임·예전 세이브) */
+  foodGrace = 0;
   /** 시작 자원을 이미 받았는가 (처음 완공된 창고에 한 번 — data/economy startStock) */
   startGiven = false;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */

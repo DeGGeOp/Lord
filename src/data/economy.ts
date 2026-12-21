@@ -17,7 +17,7 @@ export const ECONOMY = {
    * 시작 자원: 처음 완공된 창고에 한 번 넣어 준다 (흙채취장·벌목장·채석장을 자동 공급 없이도 지을 수 있게).
    * 볏짚·기와는 아직 만드는 곳이 없어(경제 단계) 시작 자원으로만 얻는다.
    */
-  startStock: { wood: 40, stone: 30, clay: 16, straw: 30, tile: 24 } as Partial<Record<import('./resources').ResourceId, number>>,
+  startStock: { wood: 40, stone: 30, clay: 16, straw: 30, tile: 24, rice: 40 } as Partial<Record<import('./resources').ResourceId, number>>,
 
   /**
    * 운반 우선순위 (창고 운반 일꾼): 일 종류마다 기본 점수 — 높은 것부터.

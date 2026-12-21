@@ -54,10 +54,12 @@ export function personName(id: number, sex: 'm' | 'f' | undefined, surname?: str
   return (surname ?? '') + ' ' + g;
 }
 
-/** 식량 배율 (식량 시스템 전 자리값) */
-export const foodFactor = () => 1;
 /**
- * 만족도 0~1 (만족도 시스템 전 자리값). 항목별 배율을 곱한다 — 지금은 물(systems/WaterSystem.factor, 수정자 'satisfaction.water')만.
+ * 만족도 0~1. 항목별 배율을 곱한다:
+ * - water: 물 (systems/WaterSystem.factor, 수정자 'satisfaction.water')
+ * - food: 배고픔 (systems/FoodSystem.factor, 수정자 'satisfaction.food')
+ * - variety: 식단 (FoodSystem.variety = FOOD.base + 종류 수 보너스, 수정자 'satisfaction.variety')
  * 항목이 늘면 여기에 더한다.
  */
-export const satisfaction = (parts: { water?: number } = {}) => Math.max(0, Math.min(1, parts.water ?? 1));
+export const satisfaction = (parts: { water?: number; food?: number; variety?: number } = {}) =>
+  Math.max(0, Math.min(1, (parts.water ?? 1) * (parts.food ?? 1) * (parts.variety ?? 1)));

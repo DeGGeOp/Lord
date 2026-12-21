@@ -3,7 +3,7 @@ import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { resolveVariant } from '../data/buildings/types';
-import { HOUSEHOLD, foodFactor, satisfaction } from '../data/households';
+import { HOUSEHOLD, satisfaction } from '../data/households';
 import { plotType, wallRank } from '../data/plots';
 import { POPULATION } from '../data/population';
 import { LABOR } from '../data/labor';
@@ -42,8 +42,12 @@ export class HouseholdSystem implements System {
   private rand = Math.random;
   /** 가구의 물 만족도 배율 (main이 WaterSystem.factor로 잇는다) */
   waterFactor: (h: Household) => number = () => 1;
+  /** 식량 배율 (배고픔) — main 에서 FoodSystem.factor 연결 */
+  foodFactor: (h: Household) => number = () => 1;
+  /** 식단 배율 — main 에서 FoodSystem.variety 연결 */
+  varietyFactor: (h: Household) => number = () => 1;
   /** 가구 만족도 0~1 */
-  satisfactionOf(h: Household) { return satisfaction({ water: this.waterFactor(h) }); }
+  satisfactionOf(h: Household) { return satisfaction({ water: this.waterFactor(h), food: this.foodFactor(h), variety: this.varietyFactor(h) }); }
 
   constructor(
     private state: GameState,
@@ -275,7 +279,7 @@ export class HouseholdSystem implements System {
         if (h.members.length >= cap) continue;
         const f = this.unit(c.f);
         if (!f || (f.age ?? 0) > H.maxMotherAge) continue;
-        const chance = this.faction.apply('birth.chance', H.birthChance) * foodFactor() * this.satisfactionOf(h);
+        const chance = this.faction.apply('birth.chance', H.birthChance) * this.foodFactor(h) * this.satisfactionOf(h);
         if (this.rand() >= chance) continue;
         this.born(h, c, f);
       }

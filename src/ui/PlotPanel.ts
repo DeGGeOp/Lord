@@ -11,6 +11,8 @@ import type { WallSystem } from '../systems/WallSystem';
 import type { LaborSystem } from '../systems/Labor';
 import { laborClick, laborHtml } from './LaborUI';
 import type { WaterSystem } from '../systems/WaterSystem';
+import type { FoodSystem } from '../systems/FoodSystem';
+import { FOOD } from '../data/food';
 import type { Household } from '../entities/Household';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
@@ -35,6 +37,7 @@ export class PlotPanel {
   onCouple: (id: number) => void = () => {};
   /** 물 (main이 잇는다) */
   water: WaterSystem | null = null;
+  food: FoodSystem | null = null;
 
   private pick = { picking: false };
 
@@ -95,6 +98,18 @@ export class PlotPanel {
     for (let i = next.length; i < cur.length; i++) cur[i].remove();
   }
 
+  /** 식사: 하루 먹는 양 · 배고픔 · 최근 먹은 종류 (식단 보너스) */
+  private foodHtml(h: Household): string {
+    const f = this.food;
+    if (!f) return '';
+    const kinds = f.recentKinds(h);
+    const hunger = h.hunger ?? 0;
+    const bonus = f.variety(h) - FOOD.base;
+    return `
+      <div class="bp-row"><span>식사</span><span class="${hunger > 0.05 ? 'bp-full' : ''}">하루 ${f.needPerDay(h).toFixed(1)} · ${hunger > 0.05 ? `배고픔 ${hunger.toFixed(1)}일` : '배부름'}</span></div>
+      <div class="bp-row"><span>최근 ${FOOD.varietyDays}일 먹은 것</span><span>${kinds.length ? kinds.map((k) => resName[k]).join('·') : '없음'}${bonus > 0 ? ` · 식단 +${Math.round(bonus * 100)}%` : ''}</span></div>`;
+  }
+
   /** 물통 상태 · 쓰는 우물 · 물 긷는 사람 · 만족도 */
   private waterHtml(h: Household): string {
     const w = this.water;
@@ -108,7 +123,7 @@ export class PlotPanel {
       <div class="bp-row"><span>물통</span><span class="${st === 'ample' ? '' : 'bp-full'}">${JAR_TEXT[st]} · ${Math.round(lv)} / ${cap}L</span></div>
       <div class="bar"><i style="width:${(lv / cap) * 100}%"></i></div>
       <div class="bp-row"><span>우물</span><span>${well ? (well.plot === h.plot ? '집안 우물' : `공용 우물 · ${Math.round(Math.hypot(well.x - (w.jar(h)?.x ?? well.x), well.z - (w.jar(h)?.z ?? well.z)))}m`) : '<i class="bp-full">근처에 우물이 없음</i>'}${who ? ` · ${who.sex === 'f' ? '여' : '남'}${isChild(who) ? '(아이)' : ''} 물 긷는 중` : ''}</span></div>
-      <div class="bp-row"><span>만족도</span><span>${Math.round(sat * 100)}%${w.factor(h) < 0.999 ? ' · 물 부족' : ''} <button class="btn small" data-act="emptyJar">디버그: 물통 비우기</button></span></div>`;
+      <div class="bp-row"><span>만족도</span><span>${Math.round(sat * 100)}%${w.factor(h) < 0.999 ? ' · 물 부족' : ''}${this.food && this.food.factor(h) < 0.999 ? ' · 배고픔' : ''} <button class="btn small" data-act="emptyJar">디버그: 물통 비우기</button></span></div>`;
   }
 
   private html(p: PlotState): string {
@@ -153,6 +168,7 @@ export class PlotPanel {
           <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}</span></div>
           <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
+          ${this.foodHtml(h)}
           ${this.waterHtml(h)}
           <ul class="pp-list">${rows}</ul>`;
       } else {
