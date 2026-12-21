@@ -1,13 +1,9 @@
 /* 게임 글꼴 — 저장소 안의 woff2 (CDN 없음). 라이선스: src/assets/fonts/licenses (SIL OFL 1.1) */
 @font-face { font-family: 'Sangryang Title EastSea'; src: url('../assets/fonts/title-eastseadokdo.woff2') format('woff2'); font-display: block; }
-@font-face { font-family: 'Sangryang Title Brush'; src: url('../assets/fonts/title-nanumbrush.woff2') format('woff2'); font-display: block; }
-@font-face { font-family: 'Sangryang Title SongMyung'; src: url('../assets/fonts/title-songmyung.woff2') format('woff2'); font-display: block; }
-@font-face { font-family: 'Sangryang Gowun'; src: url('../assets/fonts/menu-gowunbatang.woff2') format('woff2'); font-display: swap; }
 @font-face { font-family: 'Sangryang Hahmlet'; src: url('../assets/fonts/menu-hahmlet.woff2') format('woff2'); font-display: swap; }
-@font-face { font-family: 'Sangryang Myeongjo'; src: url('../assets/fonts/menu-nanummyeongjo.woff2') format('woff2'); font-display: swap; }
 
 :root {
-  /* 제목: 붓글씨 (로비 제목·지역 이름) / 메뉴: 바탕체 (로비 메뉴·패널 제목·게임 안 글) */
-  --font-title: 'Sangryang Title EastSea', 'Sangryang Gowun', serif;
-  --font-menu: 'Sangryang Gowun', 'Noto Serif KR', 'Nanum Myeongjo', serif;
+  /* 제목: 동해 독도 (로비 제목·지역 이름) / 메뉴: 함렛 (로비 메뉴·패널 제목·게임 안 글) */
+  --font-title: 'Sangryang Title EastSea', 'Sangryang Hahmlet', serif;
+  --font-menu: 'Sangryang Hahmlet', 'Noto Serif KR', 'Nanum Myeongjo', serif;
 }

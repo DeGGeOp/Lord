@@ -12,7 +12,6 @@ import { START_SITE } from './data/startSite';
 import { START_CONDITIONS } from './data/startConditions';
 import { enoughNature, startCandidates } from './world/StartSite';
 import { Loading } from './ui/Loading';
-import { applyFontParam } from './ui/fonts';
 import { PauseMenu } from './ui/PauseMenu';
 import { dialogOpen } from './ui/Dialog';
 import { readSlot, writeSlot } from './core/SaveSlots';
@@ -127,7 +126,6 @@ import { RESOURCES, RES_BY_ID } from './data/resources';
 
 /** 로비: 고정 시드·작은 맵의 배경 마을 (data/lobby) — 메뉴에서 새 게임·불러오기를 고르면 다시 세운다 */
 const IN_LOBBY = isLobby();
-applyFontParam();
 if (IN_LOBBY) document.body.classList.add('in-lobby');
 const SEED = IN_LOBBY ? LOBBY.seed : (bootParams().seed || 20261219);
 /** 지역 지형: 로비·예전 세이브(v12 이하)는 예전 지형 그대로, 그 밖에는 고른 지역(없으면 경기)의 지형 성격 */
