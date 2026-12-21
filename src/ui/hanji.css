@@ -308,3 +308,22 @@ html, body {
 .res-tip .plus { color: #3f6b3a; } .res-tip .minus { color: var(--accent); }
 .hud-res { gap: 11px; }
 .hud-res .r .k { display: none; }
+
+/* ── 생태 오버레이 ─────────────────── */
+.wlabel.eco-label {
+  background: rgba(243,236,217,.9); color: var(--ink); border: 1px solid var(--border);
+  padding: 2px 7px 3px; border-radius: 2px; font-size: 11px; box-shadow: 0 2px 7px rgba(40,30,10,.22); gap: 1px;
+}
+.wlabel.eco-label b { font-size: 12px; }
+.wlabel.eco-label.water { border-color: #6b8fa0; }
+.wlabel.eco-label.extinct { background: rgba(214,212,204,.92); }
+.eco-label .er { display: flex; gap: 4px; align-items: center; }
+.eco-label .er em { font-style: normal; font-weight: bold; font-size: 12px; }
+.eco-label .er.rich em { color: #3f7a40; } .eco-label .er.ok em { color: #a08a1e; }
+.eco-label .er.low em { color: #c06a20; } .eco-label .er.danger em { color: #b3362a; }
+.eco-label .er.extinct { color: #6d6d68; }
+.eco-label i { font-style: normal; font-size: 10px; } .eco-label i.up { color: #3f7a40; } .eco-label i.dn { color: #b3362a; } .eco-label i.eq { color: #8a8070; }
+.eco-label .rest { color: #2f6b8a; font-size: 10px; border-top: 1px dashed rgba(80,110,130,.4); }
+.eco-tip { pointer-events: none; min-width: 190px; }
+.eco-tip h4 small { font-weight: normal; color: var(--ink-soft); }
+.eco-tip .row.sub { font-size: 11px; color: var(--ink-soft); padding-left: 12px; }

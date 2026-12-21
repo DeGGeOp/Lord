@@ -9,6 +9,11 @@ import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
 import { generateNature } from './world/NatureGen';
+import { generateHabitats } from './world/HabitatGen';
+import { EcologySystem } from './systems/EcologySystem';
+import { AnimalRenderer } from './render/AnimalRenderer';
+import { FishRipples } from './render/FishRipples';
+import { EcoOverlay } from './ui/EcoOverlay';
 import { createRenderer } from './render/Renderer';
 import { setupScene } from './render/SceneSetup';
 import { buildTerrainMesh, buildWater, updateTerrainMesh } from './render/TerrainMesh';
@@ -73,6 +78,8 @@ import { PeopleView, galleryLooks, showMaxAmt, type Motion } from './render/peop
 import type { ResourceId } from './data/resources';
 import { VillagerSystem } from './systems/VillagerSystem';
 import { newPerson } from './systems/People';
+import { walk } from './systems/Movement';
+import { speciesOf } from './data/species';
 import { AreaRing } from './render/AreaRing';
 import { Occupancy, type Footprint } from './systems/Occupancy';
 import { Ghost } from './render/Ghost';
@@ -298,6 +305,11 @@ people.renderer.extra = (push, cam) => waterArt.draw(push, cam);
 people.jarOf = (hh) => { const h = state.households.find((x) => x.id === hh); return h ? waterSys.jar(h) : undefined; };
 // 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
 game.addSystem(colliders.post);
+// 생태: 서식 구역 (숲·산 짐승 · 강 구간 물고기) · 개체 수
+const ecoCap = (id: string) => faction.apply(`eco.cap.${id}`, 1);
+state.habitats = generateHabitats(terrain, nature, ecoCap);
+const eco = new EcologySystem(state, faction);
+game.addSystem(eco);
 // 자원 장부 검사 (디버그): 기준 + 생산 − 소비 = 창고 + 임시 저장 + 짐 + 현장 남은 자재
 let ledgerWarnAt = -1e9;
 game.addSystem({
@@ -519,6 +531,15 @@ game.bus.on('tree:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
 const hud = new HUD(ui, RESOURCES);
+// 생태 그림: 보이는 동물 · 물결 · 오버레이 (동물 · 물고기 단추)
+const animals = new AnimalRenderer(terrain, state, eco);
+rig.scene.add(animals.group);
+const ripples = new FishRipples(terrain, eco);
+rig.scene.add(ripples.group);
+const ecoView = new EcoOverlay(terrain, eco, labels, ui);
+rig.scene.add(ecoView.group);
+hud.onEco = (k, on) => ecoView.set(k, on);
+const setEcoOverlay = (k: 'land' | 'water', on: boolean) => { hud.setEco(k, on); ecoView.set(k, on); };
 new SettingsPanel(ui, hud.settingsButton, state);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
@@ -757,6 +778,11 @@ const removeAll = () => {
   stock.resv.clear();
   stock.rebase();
   state.startGiven = false;
+  ecoWalker = null;
+  // 생태: 구역을 처음 상태(가득)로
+  state.habitats = generateHabitats(terrain, nature, ecoCap);
+  eco.reset();
+  animals.reset();
   // 흙채취로 판 땅을 메운다
   const dug = terrain.clearDug();
   if (dug) game.bus.emit('terrain:changed', { x0: dug[0] - 2, z0: dug[1] - 2, x1: dug[2] + 2, z1: dug[3] + 2 });
@@ -1126,6 +1152,51 @@ function clayTest(econ: boolean) {
   colliders.insideWarnings = 0;
   if (pit) select(pit.uid);
 }
+/**
+ * 생태 장면: 카메라 가까운 숲 구역 + 가장 가까운 강 구간을 보여 주고 동물·물고기 오버레이를 켠다.
+ * 시험 일꾼 1명이 구역을 가로질러 오가며 동물이 달아나는지 본다.
+ */
+let ecoWalker: { uid: number; a: [number, number]; b: [number, number]; to: 0 | 1; rest: number } | null = null;
+function ecoTest() {
+  placer.cancel(); pitTool.cancel(); select(null);
+  removeAll();
+  const land = eco.zones.filter((z) => z.kind === 'land');
+  const water = eco.zones.filter((z) => z.kind === 'water');
+  const d2 = (a: { cx: number; cz: number }, x: number, z: number) => (a.cx - x) ** 2 + (a.cz - z) ** 2;
+  // 강에 가까운 숲 구역
+  const near = (z: { cx: number; cz: number }) => Math.min(...water.map((w) => d2(w, z.cx, z.cz)));
+  const zone = land.sort((p, q) => near(p) - near(q))[0];
+  if (!zone) return;
+  const riv = water.sort((p, q) => d2(p, zone.cx, zone.cz) - d2(q, zone.cx, zone.cz))[0];
+  // 걷는 사람: 구역 가운데를 지나는 선
+  const a: [number, number] = [zone.cx - 25, zone.cz], b: [number, number] = [zone.cx + 25, zone.cz];
+  const u = { id: state.nextUnitId++, role: 'test' as const, home: -2, x: a[0], z: a[1], state: 'idle' as const, timer: 0, direct: true, ...newPerson('migrant'), sex: 'm' as const };
+  state.units.push(u);
+  ecoWalker = { uid: u.id, a, b, to: 1, rest: 4 };
+  setEcoOverlay('land', true); setEcoOverlay('water', true);
+  const cx = riv ? (zone.cx * 2 + riv.cx) / 3 : zone.cx, cz = riv ? (zone.cz * 2 + riv.cz) / 3 : zone.cz;
+  cam.lookAt(cx, cz);
+  cam.setView({ distance: 120, pitch: 0.85, yaw: 0.3 }, false);
+}
+game.addSystem({
+  name: 'ecoWalker',
+  update(dt) {
+    const w = ecoWalker;
+    if (!w) return;
+    const u = state.units.find((x) => x.id === w.uid);
+    if (!u) { ecoWalker = null; return; }
+    if (w.rest > 0) { w.rest -= dt; return; }
+    const t = w.to ? w.b : w.a;
+    if (walk(u, t[0], t[1], dt)) { w.to = w.to ? 0 : 1; w.rest = 3; }
+  },
+});
+dev.onEcoScene = ecoTest;
+dev.onEcoSpeed = (x) => { eco.speed = x; };
+dev.onEcoExtinct = (id) => eco.extinctZone(id);
+dev.onEcoRespawn = () => eco.skipRespawn();
+dev.onEcoHunt = (id) => eco.hunt(id, 0.25);
+dev.onEcoPop = (id, sp, n) => eco.setPop(id, sp, n);
+dev.ecoZones = () => eco.zones.map((z) => ({ id: z.id, name: `${z.name} (${z.kind === 'land' ? '짐승' : '물고기'})`, pop: Object.entries(z.pop).map(([sp, p]) => ({ sp, name: speciesOf(sp).name, n: p.n, cap: p.cap })) }));
 dev.onClayTest = () => clayTest(false);
 dev.onEconTest = () => clayTest(true);
 dev.onLedger = (on) => { stock.ledger.checking = on; if (on) stock.rebase(); };
@@ -1348,6 +1419,10 @@ function loadGame(raw: unknown): string | null {
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
   state.waterGrace = d.waterGrace ?? 0;
+  // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
+  if (d.habitats) state.habitats = d.habitats;
+  eco.reset();
+  animals.reset();
   // 흙채취장: 판 칸 깊이·흙빛을 지형에 다시
   gather.applyDig();
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
@@ -1582,6 +1657,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   areaTool.move(p);
   roadTool.move(p, e.shiftKey);
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
+  ecoView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
   if (plotEdit.dragging && p) plotEdit.move(p.x, p.z, e.altKey);
   hover = p
@@ -1662,6 +1738,9 @@ game.addFrameUpdater({
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
+    animals.update(dt * game.speed, cam.target);
+    ripples.update(dt * game.speed, cam.target);
+    ecoView.update(dt);
     pitView.frame(dt * game.speed);
     people.frame(dt, cam.camera);
     wellRingFrame(dt);
@@ -1702,7 +1781,7 @@ game.start();
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  eco, animals, ecoView, setEcoOverlay, ecoTest, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

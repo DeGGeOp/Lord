@@ -73,6 +73,32 @@ export class ConstructionDebug {
   onEconTest: () => void = () => {};
   onLedger: (on: boolean) => void = () => {};
   onWaterUse: (x: number) => void = () => {};
+  /** 생태: 배속 · 장면 · 구역 멸종 · 재등장 건너뛰기 · 잡기(수용력의 25%) · 종별 개체 수 */
+  onEcoSpeed: (x: number) => void = () => {};
+  onEcoScene: () => void = () => {};
+  onEcoExtinct: (zone: number) => void = () => {};
+  onEcoRespawn: () => void = () => {};
+  onEcoHunt: (zone: number) => void = () => {};
+  onEcoPop: (zone: number, sp: string, n: number) => void = () => {};
+  /** 구역 목록 (main이 채운다) */
+  ecoZones: () => { id: number; name: string; pop: { sp: string; name: string; n: number; cap: number }[] }[] = () => [];
+  /** 고른 구역 */
+  get ecoZone() { return Number(this.el.querySelector<HTMLSelectElement>('[data-ecoz]')?.value ?? -1); }
+  /** 구역 고르기 목록·종 슬라이더 다시 */
+  refreshEco() {
+    const sel = this.el.querySelector<HTMLSelectElement>('[data-ecoz]')!;
+    const cur = sel.value;
+    const zs = this.ecoZones();
+    sel.innerHTML = zs.map((z) => `<option value="${z.id}">${z.name}</option>`).join('');
+    if (zs.some((z) => String(z.id) === cur)) sel.value = cur;
+    const z = zs.find((q) => String(q.id) === sel.value);
+    const box = this.el.querySelector<HTMLElement>('[data-ecopop]')!;
+    box.innerHTML = z ? z.pop.map((p) => `<label class="dbg-slider"><span>${p.name}</span><input type="range" min="0" max="${p.cap}" step="1" value="${Math.floor(p.n)}" data-esp="${p.sp}"><b>${Math.floor(p.n)}/${p.cap}</b></label>`).join('') : '';
+    box.querySelectorAll<HTMLInputElement>('[data-esp]').forEach((i) => i.addEventListener('input', () => {
+      (i.nextElementSibling as HTMLElement).textContent = `${i.value}/${i.max}`;
+      this.onEcoPop(this.ecoZone, i.dataset.esp!, Number(i.value));
+    }));
+  }
   onEmptyJars: () => void = () => {};
   onWellRadius: (on: boolean) => void = () => {};
   private radiusRow: HTMLElement;
@@ -130,6 +156,12 @@ export class ConstructionDebug {
       <div class="dbg-row"><span>물 쓰는 속도</span><span class="seg" data-g="wuse"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="50">×50</button></span></div>
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
+      <div class="dbg-sec">생태 <span class="muted">(서식 구역·개체 수)</span></div>
+      <div class="dbg-grid"><button class="btn" data-act="ecoscene">생태 장면</button><button class="btn" data-act="ecorespawn">재등장 시계 건너뛰기</button></div>
+      <div class="dbg-row"><span>생태 배속</span><span class="seg" data-g="eco"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="100">×100</button></span></div>
+      <div class="dbg-row"><span>구역</span><select data-ecoz></select></div>
+      <div data-ecopop></div>
+      <div class="dbg-grid"><button class="btn" data-act="ecohunt">잡기 (25%)</button><button class="btn" data-act="ecoext">구역 즉시 멸종</button></div>
       <div class="dbg-sec">길 <span class="muted">(배속은 위 건설 배속과 같다)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="speedtest">속도 비교</button><button class="btn" data-act="jointest">길 연결 테스트</button></div>
       <label class="dbg-row chk"><span>길 와이어프레임</span><input type="checkbox" data-wire></label>
@@ -196,6 +228,17 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="welltest"]')!.addEventListener('click', () => this.onWellTest(false));
     this.el.querySelector('[data-act="wellperf"]')!.addEventListener('click', () => this.onWellTest(true));
     this.el.querySelector('[data-act="claytest"]')!.addEventListener('click', () => this.onClayTest());
+    this.el.querySelector('[data-act="ecoscene"]')!.addEventListener('click', () => { this.onEcoScene(); this.refreshEco(); });
+    this.el.querySelector('[data-act="ecorespawn"]')!.addEventListener('click', () => { this.onEcoRespawn(); this.refreshEco(); });
+    this.el.querySelector('[data-act="ecohunt"]')!.addEventListener('click', () => { this.onEcoHunt(this.ecoZone); this.refreshEco(); });
+    this.el.querySelector('[data-act="ecoext"]')!.addEventListener('click', () => { this.onEcoExtinct(this.ecoZone); this.refreshEco(); });
+    const ecoSel = this.el.querySelector<HTMLSelectElement>('[data-ecoz]')!;
+    ecoSel.addEventListener('change', () => this.refreshEco());
+    ecoSel.addEventListener('pointerdown', () => { if (!ecoSel.options.length) this.refreshEco(); });
+    this.el.querySelectorAll<HTMLButtonElement>('[data-g="eco"] button').forEach((b) => b.addEventListener('click', () => {
+      this.el.querySelectorAll('[data-g="eco"] button').forEach((x) => x.classList.toggle('on', x === b));
+      this.onEcoSpeed(Number(b.dataset.v));
+    }));
     this.el.querySelector('[data-act="econtest"]')!.addEventListener('click', () => this.onEconTest());
     this.el.querySelector<HTMLInputElement>('#dbg-ledger')!.addEventListener('change', (e) => this.onLedger((e.target as HTMLInputElement).checked));
     this.el.querySelector('[data-act="emptyjars"]')!.addEventListener('click', () => this.onEmptyJars());

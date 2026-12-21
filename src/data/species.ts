@@ -1,0 +1,147 @@
+/**
+ * 생태: 물고기·동물 종과 개체 수 규칙 (systems/EcologySystem, world/HabitatGen).
+ * 개체 수는 서식 구역 단위로만 계산한다 (동물 하나하나를 시뮬레이션하지 않는다).
+ * 보이는 동물은 개체 수 비율만큼 몇 마리 — 저장하지 않는다.
+ *
+ * 수정자 (FactionController.apply):
+ *  - eco.growth.<종>  번식 속도 배율
+ *  - eco.cap.<종>     수용력 배율 (구역을 만들 때)
+ */
+export type Habitat = 'land' | 'water';
+export type AnimalModel = 'roe' | 'deer' | 'boar' | 'pheasant' | 'hare';
+
+export interface SpeciesDef {
+  id: string;
+  name: string;
+  /** 오버레이 표에 쓰는 글자 */
+  icon: string;
+  habitat: Habitat;
+  /** 한 마리에서 얻는 양 (땅: 고기, 물: 생선) */
+  yield: number;
+  /** 가죽 (땅 짐승만, 사냥막 단계에서 쓴다) */
+  hide?: number;
+  /** 잡기 어려움 0~1 (사냥 성공·낚시 걸림에 쓴다) */
+  difficulty: number;
+  /** 하루 번식률 r (로지스틱) */
+  growth: number;
+  /** 수용력: 구역 넓이 1000㎡당 마리 */
+  capPerArea: number;
+  /** 한 구역 수용력 [최소, 최대] */
+  capRange: [number, number];
+  /** 보이는 동물: 모델·크기·걷기/도망 속도(m/초)·경계 거리(m) */
+  model?: AnimalModel;
+  scale?: number;
+  walkSpeed?: number;
+  fleeSpeed?: number;
+  alertDist?: number;
+  /** 물고기: 입질했을 때 걸려 올라올 확률 (개체 수 비율을 곱한다) */
+  catchChance?: number;
+}
+
+export const SPECIES: SpeciesDef[] = [
+  // ── 땅 ──
+  { id: 'roe', name: '노루', icon: '獐', habitat: 'land', yield: 6, hide: 1, difficulty: 0.45, growth: 0.06, capPerArea: 1.1, capRange: [4, 30],
+    model: 'roe', scale: 1, walkSpeed: 0.8, fleeSpeed: 6.5, alertDist: 15 },
+  { id: 'deer', name: '사슴', icon: '鹿', habitat: 'land', yield: 10, hide: 1, difficulty: 0.55, growth: 0.045, capPerArea: 0.7, capRange: [3, 20],
+    model: 'deer', scale: 1.25, walkSpeed: 0.8, fleeSpeed: 6, alertDist: 17 },
+  { id: 'boar', name: '멧돼지', icon: '猪', habitat: 'land', yield: 12, hide: 1, difficulty: 0.6, growth: 0.07, capPerArea: 0.6, capRange: [3, 18],
+    model: 'boar', scale: 1, walkSpeed: 0.7, fleeSpeed: 5, alertDist: 11 },
+  { id: 'pheasant', name: '꿩', icon: '雉', habitat: 'land', yield: 1.5, difficulty: 0.35, growth: 0.12, capPerArea: 2, capRange: [6, 50],
+    model: 'pheasant', scale: 1, walkSpeed: 0.6, fleeSpeed: 5, alertDist: 9 },
+  { id: 'hare', name: '산토끼', icon: '兎', habitat: 'land', yield: 1.2, hide: 0.5, difficulty: 0.4, growth: 0.15, capPerArea: 2.4, capRange: [6, 60],
+    model: 'hare', scale: 1, walkSpeed: 0.7, fleeSpeed: 7, alertDist: 8 },
+  // ── 물 ──
+  { id: 'crucian', name: '붕어', icon: '鮒', habitat: 'water', yield: 0.6, difficulty: 0.25, growth: 0.14, capPerArea: 14, capRange: [30, 200], catchChance: 0.7 },
+  { id: 'carp', name: '잉어', icon: '鯉', habitat: 'water', yield: 1.5, difficulty: 0.45, growth: 0.08, capPerArea: 6, capRange: [12, 90], catchChance: 0.55 },
+  { id: 'catfish', name: '메기', icon: '鮎', habitat: 'water', yield: 1.2, difficulty: 0.4, growth: 0.1, capPerArea: 7, capRange: [15, 100], catchChance: 0.6 },
+];
+
+export const SPECIES_BY_ID: Record<string, SpeciesDef> = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
+
+export const ECOLOGY = {
+  // ── 서식 구역 만들기 ──
+  /** 땅 구역 수: 맵 넓이 1만㎡당 (지금 맵 480m → 약 12곳), 최소·최대 */
+  landPer10k: 0.55,
+  landMin: 6,
+  landMax: 24,
+  /** 점수 격자 (m) · 나무를 세는 반경 (m) */
+  grid: 12,
+  treeRadius: 20,
+  /** 점수: 나무 한 그루 + 산(높이 h > hill) 보너스 + 경사 보너스. minScore 밑 칸은 서식지 아님 */
+  hill: 8,
+  hillBonus: 3,
+  slopeBonus: 6,
+  minScore: 5,
+  /** 구역 씨앗 사이 최소 거리 (m) · 한 구역 칸 수 [최소, 최대] · 맵 가장자리 여백 (m) */
+  seedGap: 55,
+  cells: [6, 40] as [number, number],
+  edge: 14,
+  /** 구역 다각형: 둘레 꼭짓점 수 · 바깥쪽 들쭉날쭉 */
+  polyVerts: 18,
+  polyJitter: 0.18,
+  /** 땅 구역 종: 산(경사·높이) / 깊은 숲 / 숲 가장자리 — 2~3종 */
+  landMix: {
+    mountain: ['boar', 'roe', 'pheasant'],
+    deep: ['deer', 'roe', 'hare'],
+    edge: ['pheasant', 'hare', 'roe'],
+  } as Record<'mountain' | 'deep' | 'edge', string[]>,
+  /** 물 구역: 강을 이 길이로 자른다 (m) · 둑까지 띠 폭 여유 (m) */
+  riverSeg: 60,
+  riverPad: 2,
+  /** 물 구역 종: 강폭이 넓은 곳(깊은 물) / 좁은 곳 */
+  waterMix: { wide: ['carp', 'catfish', 'crucian'], narrow: ['crucian', 'catfish'] } as Record<'wide' | 'narrow', string[]>,
+  wideRiver: 9.8,
+
+  // ── 개체 수 규칙 ──
+  /** 계산 간격 (초, 게임 시간) */
+  tick: 1,
+  /** 휴식 회복: 이 날 수 동안 아무도 잡지 않으면 번식 배율 */
+  restDays: 3,
+  restBonus: 2,
+  /** 멸종: 이 수 밑이면 멸종 (더 늘지도, 잡히지도 않는다) */
+  extinctBelow: 1,
+  /** 재등장: 멸종 뒤 이 날 수가 지나면 respawnN 마리로 다시 생긴다. 이웃 구역(같은 종)이 많을수록 빨라진다 */
+  respawnDays: 10,
+  respawnN: 2,
+  /** 이웃 구역: 가운데 거리 이 안 · 이웃의 (n/cap)만큼 재등장 시계가 빨리 간다 (× 이 값) */
+  neighborDist: 140,
+  neighborBoost: 1.5,
+  /** 최근 잡힌 수를 세는 창 (날) */
+  takenWindow: 1,
+  /** 철 (state.time 날 → 30일마다 봄·여름·가을·겨울): 번식·잡힘·고기 양 배율 */
+  seasonDays: 30,
+  season: {
+    land: { growth: [1.3, 1, 0.8, 0.4], yield: [0.9, 1, 1.25, 0.9] },
+    water: { growth: [1.3, 1.1, 0.8, 0.3], catch: [1, 1, 0.9, 0.6] },
+  },
+
+  // ── 보이는 동물 ──
+  /** 구역 하나에 보이는 최대 마리 (수 = ceil(n / cap × 이 값), 멸종이면 0) */
+  showMax: 6,
+  /** 동물 그림 크기 배율 (나무에 묻히지 않게 조금 크게) */
+  modelScale: 1.35,
+  /** 걷기·쉬기 [초] · 풀 뜯는 확률 · 사람에게서 도망칠 때 앞으로 내다보는 거리 (m) */
+  wander: { walk: [2.5, 6] as [number, number], rest: [2, 7] as [number, number], graze: 0.6, fleeAhead: 14 },
+  /** 이 거리(카메라 기준)보다 먼 구역 동물은 움직임을 멈춘다 (m) */
+  activeDist: 220,
+  /** 보이는 수가 바뀔 때 사라지거나 나타나는 시간 (초) */
+  fade: 1.2,
+  /** 물고기 물결·튀어 오름: 구간마다 (n/cap) × 이 값 번 / 분 */
+  ripplesPerMin: 10,
+  jumpChance: 0.25,
+
+  // ── 오버레이 ──
+  /** 비율 경계 (위부터): 풍부 · 보통 · 적음 · 위험 */
+  bands: [
+    { min: 0.66, color: 0x58a05a, name: '풍부' },
+    { min: 0.4, color: 0xd9c24a, name: '보통' },
+    { min: 0.18, color: 0xe08a3a, name: '적음' },
+    { min: 0, color: 0xc9473a, name: '위험' },
+  ],
+  extinctColor: 0x8b8b86,
+  opacity: 0.32,
+};
+
+export function speciesOf(id: string): SpeciesDef {
+  return SPECIES_BY_ID[id];
+}

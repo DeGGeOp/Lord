@@ -5,6 +5,7 @@ import { emptyRoads, type RoadState } from '../entities/Road';
 import type { PlotState } from '../entities/Plot';
 import type { Household } from '../entities/Household';
 import type { PitState } from '../entities/Pit';
+import type { HabitatZone } from '../entities/Habitat';
 import { LABOR, type BuildLaborRule } from '../data/labor';
 import { DAY } from '../data/daynight';
 
@@ -34,6 +35,8 @@ export class GameState {
   nextHouseholdId = 1;
   /** 채석 구덩이 (uid는 건물과 같은 번호 공간) */
   pits: PitState[] = [];
+  /** 서식 구역 (땅: 숲·산 / 물: 강 구간) — 종별 개체 수 (systems/EcologySystem) */
+  habitats: HabitatZone[] = [];
   /** 흐른 날 (정수부 = 날짜, 소수부 = 하루 시각 0~1, 0 = 자정) — data/daynight */
   time = DAY.start;
   /** 이 시각(time)까지는 물 부족 벌점이 없다 (예전 세이브를 불러온 첫날) */

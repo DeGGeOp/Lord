@@ -15,6 +15,10 @@ export class HUD {
   private popEl: HTMLElement;
   private speedBtns: HTMLButtonElement[] = [];
   onSpeed: (s: number) => void = () => {};
+  /** 생태 오버레이 단추 (동물 · 물고기) */
+  onEco: (kind: 'land' | 'water', on: boolean) => void = () => {};
+  /** 생태 단추 켜짐 표시 */
+  setEco(kind: 'land' | 'water', on: boolean) { this.el.querySelector(`[data-eco="${kind}"]`)?.classList.toggle('on', on); }
   get settingsButton() { return this.el.querySelector<HTMLElement>('[data-settings]')!; }
 
   constructor(root: HTMLElement, resources: readonly HudResource[]) {
@@ -36,6 +40,9 @@ export class HUD {
         <button class="btn" data-s="2">2×</button>
         <button class="btn" data-s="3">3×</button>
       </span>
+      <span class="hud-sep"></span>
+      <button class="btn" data-eco="land" title="동물 서식 구역 · 개체 수 (오버레이)">동물</button>
+      <button class="btn" data-eco="water" title="물고기 서식 구역 · 개체 수 (오버레이)">물고기</button>
       <button class="btn hud-set" data-settings title="설정">설정</button>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
@@ -54,6 +61,10 @@ export class HUD {
     this.popEl = this.el.querySelector('[data-pop]')!;
     this.speedBtns = [...this.el.querySelectorAll<HTMLButtonElement>('[data-s]')];
     this.speedBtns.forEach((b) => b.addEventListener('click', () => this.onSpeed(Number(b.dataset.s))));
+    this.el.querySelectorAll<HTMLButtonElement>('[data-eco]').forEach((b) => b.addEventListener('click', () => {
+      b.classList.toggle('on');
+      this.onEco(b.dataset.eco as 'land' | 'water', b.classList.contains('on'));
+    }));
   }
 
   private showTip() {
