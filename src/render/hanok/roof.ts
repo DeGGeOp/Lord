@@ -35,6 +35,9 @@ export interface RoofFace {
   eaveLen: number;
 }
 
+/** 초가 지붕이 중턱에서 솟는 건물: 최고점에서 용마루까지 더 오르는 양 (볼록 값 배율) */
+const ROOF_CHOGA_RISE = 0.12;
+
 const dedupe = (pts: THREE.Vector3[]) =>
   pts.filter((p, i) => p.distanceTo(pts[(i + pts.length - 1) % pts.length]) > 1e-3);
 
@@ -195,12 +198,45 @@ export class Roof {
     return h;
   }
 
+  /** 초가 볼록함: 기준면 위로 더하는 양 (h = 처마 0 ~ 용마루 1) */
+  private chogaBulge(h: number): number {
+    return this.p.curve * Math.sin(Math.PI * Math.min(1, h * 1.08));
+  }
+
+  /**
+   * 초가 지붕이 중턱에서 가장 높아지는 곳 (h). 없으면 1.
+   * 측면이 좁은(1칸) 건물은 경사 높이보다 볼록함이 커서 중턱이 용마루보다 솟고 용마루를 따라 골이 졌다 →
+   * 그 지점부터 용마루까지는 낮아지지 않게 둥글게 잇는다 (chogaPeak 뒤는 chogaRise만큼 살짝 더 오름).
+   */
+  private chogaPeak = -1;
+  private chogaTop = 0;
+  private peak(): number {
+    if (this.chogaPeak >= 0) return this.chogaPeak;
+    const R = this.H - this.Ye;
+    const N = 400;
+    let best = 0, at = 1;
+    for (let i = 0; i <= N; i++) {
+      const h = i / N, y = h * R + this.chogaBulge(h);
+      if (y > best + 1e-6) { best = y; at = h; }
+    }
+    // 용마루 높이보다 2cm 넘게 솟을 때만 고친다 (초가집·벌목장은 그대로)
+    const ridge = R + this.chogaBulge(1);
+    this.chogaPeak = best - ridge > 0.02 && at < 0.98 ? at : 1;
+    this.chogaTop = best;
+    return this.chogaPeak;
+  }
+
   /** 덮개층 곡선. baseY = 기준면 높이 */
   curveOffset(baseY: number): number {
     const h = THREE.MathUtils.clamp((baseY - this.Ye) / (this.H - this.Ye), 0, 1);
-    return this.p.style === 'choga'
-      ? this.p.curve * Math.sin(Math.PI * Math.min(1, h * 1.08))   // 초가: 볼록
-      : this.p.curve * h * h;                                       // 기와: 마루 쪽으로 가파른 오목함
+    if (this.p.style !== 'choga') return this.p.curve * h * h;   // 기와: 마루 쪽으로 가파른 오목함
+    // 초가: 볼록. 중턱 최고점을 넘으면 용마루까지 낮아지지 않고 둥글게 (기울기 0에서 시작해 0으로 끝남)
+    const hp = this.peak();
+    if (h <= hp) return this.chogaBulge(h);
+    const R = this.H - this.Ye;
+    const t = (h - hp) / (1 - hp);
+    const rise = ROOF_CHOGA_RISE * this.p.curve;
+    return this.chogaTop + rise * Math.sin((Math.PI / 2) * t) ** 2 - h * R;
   }
 
   /** 기준면 점 → 덮개층 점 (vertical offset + 곡선 + 들림) */
