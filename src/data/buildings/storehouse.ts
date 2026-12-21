@@ -17,7 +17,7 @@ const def: BuildingDef = {
   ],
   // 운반 일꾼 2명: 채석장 같은 임시 저장 건물에서 창고로 나른다
   // 용량: 전체 200 + 자원별 상한(caps) — 넘치면 운반 일꾼이 더 가져오지 않는다
-  role: { type: 'storage', capacity: 200, caps: { wood: 80, stone: 80, clay: 60, straw: 60, rice: 80, tile: 60, meat: 60, coin: 500 }, haulers: 2, haulCarry: 4, vehicles: { ox_cart: 1 } },
+  role: { type: 'storage', capacity: 200, caps: { wood: 80, stone: 80, clay: 60, straw: 60, rice: 80, tile: 60, meat: 60, fish: 60, coin: 500 }, haulers: 2, haulCarry: 4, vehicles: { ox_cart: 1 } },
   maru: { type: 'toet' },
   // 기와집은 데이터 수치에 1.1배 (메쉬 확대 아님)
   sizeScale: 1.1,

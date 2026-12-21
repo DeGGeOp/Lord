@@ -53,6 +53,8 @@ export interface BuildingState {
   surplus?: Partial<Record<ResourceId, number>>;
   /** (흙채취장) 채취 칸: 지형 정점 번호 → [남은 흙, 파인 깊이(m), 다 판 시각(날)] */
   dig?: Record<number, [number, number, number?]>;
+  /** (낚시터) 고른 낚시 구간 (물 서식 구역 id — 없으면 부두가 닿는 구간) */
+  fishZone?: number;
 }
 
 export type HaulPriority = 'high' | 'normal' | 'low';

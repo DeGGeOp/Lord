@@ -75,6 +75,19 @@ export const JIGE_LAYOUTS: CarryLayout[] = [
     jitter: { scale: 0.1, rot: 0.6 },
   },
   {
+    // 생선: 바지게에 수북이 담는다
+    resource: 'fish', container: 'bajige', pattern: 'pile', capacity: 12,
+    slots: [
+      { piece: 'fish', pos: [-0.08, 0.1, -0.24] },
+      { piece: 'fish', pos: [0.08, 0.1, -0.3] },
+      { piece: 'fish', pos: [-0.04, 0.15, -0.36] },
+      { piece: 'fish', pos: [0.05, 0.19, -0.26] },
+      { piece: 'fish', pos: [0, 0.1, -0.42], small: true },
+    ],
+    bounds: JIGE_BOUNDS,
+    jitter: { scale: 0.1, rot: 0.9 },
+  },
+  {
     // 가마니 2개를 눕혀 얹는다
     resource: 'rice', container: 'none', pattern: 'brick', capacity: 4,
     slots: [

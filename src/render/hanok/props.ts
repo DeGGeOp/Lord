@@ -530,6 +530,73 @@ const GENS: Record<PropKind, PropGen> = {
     for (let i = 0; i < 4; i++) c.part({ geom: 'box', mat: 'paper', matrix: seg(q.clone().add(V(-0.06 + (i % 2) * 0.04, 0.68, -0.08 + (i > 1 ? 0.03 : -0.02))), q.clone().add(V(-0.07 + (i % 2) * 0.04, 0.86, -0.1 + (i > 1 ? 0.03 : -0.02))), 0.02, 0.04), appear: 'fade' });
   },
 
+  /** 생선 덕장: 두 기둥에 가로대, 새끼줄에 생선을 줄줄이 꿰어 건다 (저장량에 따라 늘고 준다) */
+  fishRack(c) {
+    const len = c.params.len ?? 2, h = 1.6;
+    for (const x of [-len / 2, len / 2]) log(c, V(x, G, 0), V(x, G + h + 0.1, 0), 0.07, 'rawWood');
+    log(c, V(-len / 2 - 0.1, G + h, 0), V(len / 2 + 0.1, G + h, 0), 0.055, 'bamboo');
+    const n = c.params.n ?? 8;
+    for (let i = 0; i < n; i++) {
+      const x = -len / 2 + 0.18 + (i * (len - 0.36)) / Math.max(1, n - 1);
+      const drop = 0.12 + c.jitter(0.04);
+      c.part({ geom: 'box', mat: 'rope', matrix: seg(V(x, G + h, 0), V(x, G + h - drop, 0), 0.012, 0.012), appear: 'fade', stockRank: i });
+      // 머리를 위로 매단 생선: 둥근 몸(반구 둘) + 납작한 꼬리
+      const y = G + h - drop - 0.17, yaw = c.rand() * 3, k = 0.9 + c.jitter(0.12);
+      for (const flip of [false, true]) {
+        const m = new THREE.Matrix4().makeRotationY(yaw).scale(V(0.06 * k, 0.17 * k, 0.03 * k)).setPosition(x, y, 0);
+        if (flip) m.multiply(new THREE.Matrix4().makeRotationX(Math.PI));
+        c.part({ geom: 'dome', mat: 'fish', matrix: m, tint: 0.9 + c.jitter(0.1), appear: 'fade', stockRank: i });
+      }
+      const t = new THREE.Matrix4().makeRotationY(yaw).scale(V(0.07 * k, 0.09 * k, 0.012)).setPosition(x, y - 0.21 * k, 0);
+      c.part({ geom: 'cone', mat: 'fish', matrix: t, tint: 0.8, appear: 'fade', stockRank: i });
+    }
+  },
+
+  /** 그물: 벽에 기대 세운 두 막대에 늘어뜨린 그물과 찌(박) 몇 개 */
+  netHang(c) {
+    log(c, V(-0.55, G, 0.2), V(-0.55, G + 1.6, -0.02), 0.04, 'wood');
+    log(c, V(0.55, G, 0.2), V(0.55, G + 1.6, -0.02), 0.04, 'wood');
+    log(c, V(-0.65, G + 1.5, 0), V(0.65, G + 1.5, 0), 0.04, 'wood');
+    // 늘어진 그물: 위가 넓고 아래로 좁아지는 얇은 판 세 겹
+    for (let i = 0; i < 3; i++) {
+      const y = G + 1.45 - i * 0.42, w = 1.15 - i * 0.18;
+      c.part({ geom: 'box', mat: 'net', matrix: boxAt(c.jitter(0.04), y - 0.2, 0.04 + i * 0.03, w, 0.44, 0.02, 0), tint: 0.9 + c.jitter(0.1), appear: 'fade' });
+    }
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Matrix4().makeScale(0.07, 0.05, 0.07).setPosition(-0.45 + i * 0.3, G + 1.38, 0.05);
+      c.part({ geom: 'cyl8', mat: 'paper', matrix: m, tint: 0.85, appear: 'fade' });
+    }
+  },
+
+  /** 기대 세운 낚싯대 세 자루 (대나무) */
+  rodLean(c) {
+    for (let i = 0; i < 3; i++) {
+      const x = -0.3 + i * 0.28 + c.jitter(0.05);
+      c.part({ geom: 'box', mat: 'bamboo', matrix: seg(V(x, G, 0.55 + c.jitter(0.08)), V(x + c.jitter(0.15), G + 2.4 + c.jitter(0.2), 0.02), 0.03, 0.03), tint: 0.9 + c.jitter(0.1), appear: 'drop', dropH: 0.5 });
+    }
+  },
+
+  /** 통발: 대나무로 엮은 원통 (한쪽은 깔때기 입구, 한쪽은 묶은 끝) — 눕혀 둔다 */
+  fishTrap(c) {
+    const L = 0.75, r = 0.2;
+    const body = new THREE.Matrix4().makeRotationZ(Math.PI / 2).scale(V(r * 2, L, r * 2)).setPosition(0, G + r, 0);
+    c.part({ geom: 'cyl8', mat: 'bamboo', matrix: body, tint: 0.85 + c.jitter(0.1), appear: 'drop', dropH: 0.3 });
+    // 테 (진한 줄 세 개)
+    for (const x of [-L * 0.35, 0, L * 0.35]) c.part({ geom: 'cyl8', mat: 'rope', matrix: new THREE.Matrix4().makeRotationZ(Math.PI / 2).scale(V(r * 2.08, 0.03, r * 2.08)).setPosition(x, G + r, 0), appear: 'fade' });
+    // 묶은 끝 (원뿔)
+    c.part({ geom: 'cone', mat: 'bamboo', matrix: new THREE.Matrix4().makeRotationZ(-Math.PI / 2).scale(V(r * 1.6, 0.25, r * 1.6)).setPosition(L / 2 + 0.12, G + r, 0), tint: 0.8, appear: 'fade' });
+  },
+
+  /** 큰 광주리: 납작한 대바구니에 생선 몇 마리 */
+  basket(c) {
+    c.part({ geom: 'cyl8', mat: 'bamboo', matrix: new THREE.Matrix4().makeScale(0.75, 0.2, 0.75).setPosition(0, G + 0.1, 0), tint: 0.9, appear: 'drop', dropH: 0.3 });
+    c.part({ geom: 'cyl8', mat: 'rope', matrix: new THREE.Matrix4().makeScale(0.78, 0.04, 0.78).setPosition(0, G + 0.2, 0), appear: 'fade' });
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Matrix4().makeRotationY(c.rand() * 6).scale(V(0.17, 0.05, 0.05)).setPosition(c.jitter(0.12), G + 0.2, c.jitter(0.12));
+      c.part({ geom: 'dome', mat: 'fish', matrix: m, tint: 0.9 + c.jitter(0.1), appear: 'fade' });
+    }
+  },
+
 };
 
 const UPV = V(0, 1, 0);

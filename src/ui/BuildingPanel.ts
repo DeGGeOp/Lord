@@ -14,7 +14,7 @@ import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS: Record<BuildingState['status'], string> = { building: '건설 중', stalled: '자재 부족', complete: '완공' };
-const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기', meat: '사냥' };
+const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기', meat: '사냥', fish: '낚시' };
 const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   none: '<span class="muted">일꾼을 배정하세요</span>',
   working: `${work} 중`,
@@ -28,6 +28,7 @@ const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   depleted: '<b class="bp-full">대기: 구덩이 고갈</b>',
   noSoil: '<b class="bp-full">대기: 채취 구역의 흙이 다했음</b>',
   noGame: '<b class="bp-full">대기: 사냥할 짐승이 없음</b>',
+  noFish: '<b class="bp-full">대기: 이 구역에 물고기가 없음</b>',
 }[s]);
 
 /** 건물을 클릭하면 뜨는 정보 패널 */
@@ -56,6 +57,8 @@ export class BuildingPanel {
       const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'area') this.onEditArea(this.uid);
       if (act === 'pit') this.onPlacePit(this.uid);
+      const fz = (e.target as HTMLElement).closest<HTMLElement>('[data-fishz]')?.dataset.fishz;
+      if (fz !== undefined) { const fb = this.construction.building(this.uid); if (fb) { fb.fishZone = Number(fz); this.acc = 1; } }
       const pr = (e.target as HTMLElement).closest<HTMLElement>('[data-prio]')?.dataset.prio;
       const pb = this.uid >= 0 ? this.construction.building(this.uid) : undefined;
       if (pr && pb) { pb.priority = pr === 'normal' ? undefined : pr as 'high' | 'low'; this.acc = 1; }
@@ -112,6 +115,25 @@ export class BuildingPanel {
         ${st === 'noGame' || !zs.length ? '<div class="bp-sub bp-full">가까운 짐승 구역에 잡을 짐승이 없음 — 구역을 옮기거나 시간이 지나 다시 늘기를 기다리세요.</div>' : ''}
         <div class="bp-sub">짐승 수는 '동물' 오버레이로 본다. 맞힐 때만 그 구역 짐승이 한 마리 준다.</div>
         <div class="bp-row"><span></span><span><button class="btn" data-act="area">사냥 구역 설정</button></span></div>`;
+  }
+
+  private fishRows(b: BuildingState, st: GatherStatus) {
+    const z = this.gather.fishZone(b);
+    if (!z) return '<div class="bp-sub bp-full">닿는 강 구간이 없음</div>';
+    let n = 0, cap = 0, dead = 0;
+    for (const p of Object.values(z.pop)) { cap += p.cap; if (p.extinctAt !== undefined) dead++; else n += Math.floor(p.n); }
+    const ratio = cap > 0 ? n / cap : 0;
+    const all = dead === Object.keys(z.pop).length;
+    const col = all ? '#8a8a8a' : ratio >= 0.66 ? '#3d8a3a' : ratio >= 0.4 ? '#b59a1c' : ratio >= 0.2 ? '#c8702a' : '#b8362a';
+    const day = z.taken.reduce((a, t) => a + t[2], 0);
+    const choices = this.gather.fishChoices(b);
+    const btns = choices.map((c) => `<button class="btn${c.id === z.id ? ' on' : ''}" data-fishz="${c.id}">${c.name}</button>`).join(' ');
+    return `
+        <div class="bp-row"><span>낚시 구역</span><span>${z.name} · <b style="color:${col}">물고기 ${n}/${cap}</b>${all ? ' · 멸종' : ''}</span></div>
+        <div class="bp-row"><span>최근 하루</span><span>이 구간에서 ${day}마리 잡힘</span></div>
+        ${st === 'noFish' ? '<div class="bp-sub bp-full">이 구간에 잡을 물고기가 없음 — 이웃 구간으로 바꾸거나 다시 늘기를 기다리세요.</div>' : ''}
+        ${choices.length > 1 ? `<div class="bp-row"><span>구간 바꾸기</span><span>${btns}</span></div>` : ''}
+        <div class="bp-sub">물고기 수는 '물고기' 오버레이로 본다. 걸려 올라올 때만 그 구간 물고기가 한 마리 준다.</div>`;
   }
 
   private pitRows(b: BuildingState, st: GatherStatus) {
@@ -191,7 +213,7 @@ export class BuildingPanel {
         const job = this.labor.jobForBuilding(b);
         bufHtml += `
         ${job ? laborHtml(this.labor, job, this.pick.picking, `${WORK_NAME[g.output] ?? '채집'} 인원`) : ''}
-        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : g.node === 'game' ? this.huntRows(b, g, st) : this.pitRows(b, st)}
+        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : g.node === 'game' ? this.huntRows(b, g, st) : g.node === 'fish' ? this.fishRows(b, st) : this.pitRows(b, st)}
         <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, WORK_NAME[g.output] ?? '채집')}</span></div>`;
       }
       bufHtml += `

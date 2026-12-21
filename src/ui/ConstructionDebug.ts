@@ -76,6 +76,7 @@ export class ConstructionDebug {
   /** 생태: 배속 · 장면 · 구역 멸종 · 재등장 건너뛰기 · 잡기(수용력의 25%) · 종별 개체 수 */
   onEcoSpeed: (x: number) => void = () => {};
   onEcoScene: () => void = () => {};
+  onFishScene: () => void = () => {};
   onEcoExtinct: (zone: number) => void = () => {};
   onEcoRespawn: () => void = () => {};
   onEcoHunt: (zone: number) => void = () => {};
@@ -157,7 +158,8 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
       <div class="dbg-sec">생태 <span class="muted">(서식 구역·개체 수)</span></div>
-      <div class="dbg-grid"><button class="btn" data-act="ecoscene">사냥 장면</button><button class="btn" data-act="ecorespawn">재등장 시계 건너뛰기</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="ecoscene">사냥 장면</button><button class="btn" data-act="fishscene">낚시 장면</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="ecorespawn">재등장 시계 건너뛰기</button></div>
       <div class="dbg-row"><span>생태 배속</span><span class="seg" data-g="eco"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="100">×100</button></span></div>
       <div class="dbg-row"><span>구역</span><select data-ecoz></select></div>
       <div data-ecopop></div>
@@ -229,6 +231,7 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="wellperf"]')!.addEventListener('click', () => this.onWellTest(true));
     this.el.querySelector('[data-act="claytest"]')!.addEventListener('click', () => this.onClayTest());
     this.el.querySelector('[data-act="ecoscene"]')!.addEventListener('click', () => { this.onEcoScene(); this.refreshEco(); });
+    this.el.querySelector('[data-act="fishscene"]')!.addEventListener('click', () => { this.onFishScene(); this.refreshEco(); });
     this.el.querySelector('[data-act="ecorespawn"]')!.addEventListener('click', () => { this.onEcoRespawn(); this.refreshEco(); });
     this.el.querySelector('[data-act="ecohunt"]')!.addEventListener('click', () => { this.onEcoHunt(this.ecoZone); this.refreshEco(); });
     this.el.querySelector('[data-act="ecoext"]')!.addEventListener('click', () => { this.onEcoExtinct(this.ecoZone); this.refreshEco(); });

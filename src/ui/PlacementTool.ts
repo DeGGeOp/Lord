@@ -54,6 +54,10 @@ export class PlacementTool {
   plotRot: ((x: number, z: number, fp: Footprint) => { plot: number; rot: number }) | null = null;
   /** 길 정렬: 이 자리에서 출입구가 길을 보는 각도와 그 길 (없으면 null) */
   roadRot: ((x: number, z: number, fp: Footprint) => { edge: number; rot: number } | null) | null = null;
+  /** 강가 건물: 출입구가 가장 가까운 물을 보는 회전 (없으면 null) */
+  riverRot: ((x: number, z: number, fp: Footprint) => number | null) | null = null;
+  /** 강가 건물: 부두를 놓을 수 있는가 (안 되면 까닭) · 고스트 부두 미리보기 */
+  riverCheck: ((fp: Footprint, ok: boolean) => string) | null = null;
   /** 자동 생산 부지 미리보기 */
   onFit: (fit: PlotFit | null) => void = () => {};
   onPlace: (p: Placement) => void = () => {};
@@ -197,7 +201,16 @@ export class PlacementTool {
     if (!this.at) { this.ghost.hide(); return; }
     let fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
     // 자동 회전: 부지 안이면 정면(길 쪽), 아니면 가까운 길을 보게 — 그 맥락에서 R로 직접 돌리면 유지
-    if (!this.hold?.dragged) {
+    if (!this.hold?.dragged && this.def.riverside) {
+      // 강가 건물: 부두가 가장 가까운 물 쪽을 보게 (R로 돌리면 그 자리에서 유지)
+      const want = this.riverRot?.(this.at.x, this.at.z, fp) ?? null;
+      const ctx = want !== null ? `w${Math.round(this.at.x / 6)},${Math.round(this.at.z / 6)}` : '';
+      if (ctx !== this.ctx) { this.ctx = ctx; this.manualRot = false; }
+      if (want !== null && !this.manualRot && Math.abs(wrapAngle(want - this.rot)) > 1e-4) {
+        this.rot = want;
+        fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
+      }
+    } else if (!this.hold?.dragged) {
       const pr = this.plotRot?.(this.at.x, this.at.z, fp);
       const rr = !pr?.plot && settings.roadSnap ? this.roadRot?.(this.at.x, this.at.z, fp) ?? null : null;
       const ctx = pr?.plot ? `p${pr.plot}` : rr ? `r${rr.edge}` : '';
@@ -213,6 +226,10 @@ export class PlacementTool {
     if (ev.ok && fit && !fit.ok) ev = { ...ev, ok: false, reason: fit.reason };
     // 우물: 물이 나오는 자리인가 (지금은 늘 참 — 나중에 수맥)
     if (ev.ok && this.def.needsWater && !hasWater(fp.x, fp.z)) ev = { ...ev, ok: false, reason: '물이 나오지 않는 자리' };
+    if (this.def.riverside && this.riverCheck) {
+      const why = this.riverCheck(fp, ev.ok);
+      if (why && ev.ok) ev = { ...ev, ok: false, reason: why };
+    }
     this.onFit(ev.ok && fit?.auto ? fit : null);
     this.last = { fp, ev, fit };
     this.ghost.update(fp, ev);
@@ -221,7 +238,7 @@ export class PlacementTool {
     const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
       + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
       + (this.hint ? this.hint(fp, fit) : '')
-      + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : ' · 길 정렬') : ''}</span>`;
+      + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : this.ctx[0] === 'w' ? ' · 물 쪽' : ' · 길 정렬') : ''}</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);
     this.labels.set('ghost', html, ev.ok ? 'ghost' : 'ghost bad', () => pos);
   }

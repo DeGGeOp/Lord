@@ -45,7 +45,7 @@ export type BuildingRole =
 export interface GatherRole {
   type: 'gather';
   /** 캐는 노드 종류 */
-  node: 'rock' | 'tree' | 'soil' | 'game';
+  node: 'rock' | 'tree' | 'soil' | 'game' | 'fish';
   output: ResourceId;
   /** 배정할 수 있는 최대 인원 */
   maxWorkers: number;
@@ -84,7 +84,7 @@ export type MatKey =
   | 'jangpan' | 'ondol' | 'hearth'
   | 'wellDark' | 'wet'
   | 'hwangto' | 'mud' | 'mat'
-  | 'meat' | 'hide';
+  | 'meat' | 'hide' | 'fish' | 'net';
 
 /**
  * 마루.
@@ -174,7 +174,8 @@ export type PropKind =
   // 흙채취장
   | 'sieve' | 'mixPit' | 'shovels' | 'baskets'
   // 사냥막
-  | 'meatRack' | 'hideFrame' | 'bowRack';
+  | 'meatRack' | 'hideFrame' | 'bowRack'
+  | 'fishRack' | 'netHang' | 'rodLean' | 'fishTrap' | 'basket';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -253,6 +254,8 @@ export interface BuildingDef {
   publicSpace?: boolean;
   /** 배치할 때 물이 나오는 자리여야 한다 (world/waterSource.hasWater — 지금은 늘 참, 나중에 수맥) */
   needsWater?: boolean;
+  /** 강가 건물: 출입구 앞으로 부두가 물까지 뻗어야 한다 (entities/DockGeom — 낚시터) */
+  riverside?: boolean;
   /** 이 건물이 돌아가는 데 드는 자원 (나중: 기와가마 물 등 — 지금은 구조만, 가구 물만 구현) */
   inputs?: { water?: number };
 }

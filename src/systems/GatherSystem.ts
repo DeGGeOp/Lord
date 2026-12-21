@@ -7,6 +7,8 @@ import { FOREST } from '../data/forestry';
 import { PIT } from '../data/quarryPit';
 import { CLAY } from '../data/clayPit';
 import { HUNT } from '../data/hunting';
+import { FISH } from '../data/fishing';
+import { onDeck, type Dock } from '../entities/DockGeom';
 import { speciesOf } from '../data/species';
 import { pointInPoly } from '../core/geom';
 import type { HabitatZone } from '../entities/Habitat';
@@ -24,7 +26,7 @@ import type { Occupancy } from './Occupancy';
 import type { PitSpot, PitSystem } from './PitSystem';
 
 /** 채집 거점 상태 (패널 표시용) */
-export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil' | 'noGame';
+export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil' | 'noGame' | 'noFish';
 
 export { walk } from './Movement';
 import { walk } from './Movement';
@@ -35,7 +37,8 @@ type Act =
   | 'draw' | 'holster' | 'back'      // 도구 꺼내기·넣기, 쓰러질 때 물러서기
   | 'mine' | 'pick' | 'dig'          // (채석) 벽 깨기 / 돌 챙기기 / 구덩이 공사
   | 'shovel'                         // (흙채취) 삽질
-  | 'search' | 'spot' | 'stalk' | 'aim' | 'shoot' | 'regroup' | 'dress'; // (사냥)
+  | 'search' | 'spot' | 'stalk' | 'aim' | 'shoot' | 'regroup' | 'dress' // (사냥)
+  | 'settle' | 'cast' | 'wait' | 'bite' | 'hook' | 'land' | 'droop';     // (낚시)
 
 /**
  * 채집: 벌목장·채석장에 배정된 일꾼(성인 남자, LaborSystem)의 행동.
@@ -73,6 +76,8 @@ export class GatherSystem implements System {
   /** 사냥: 생태 (개체 수) · 사냥감 그리기 (main이 넣는다) */
   eco: EcologySystem | null = null;
   game: HuntView | null = null;
+  /** 낚시: 낚시터 부두 (main이 넣는다) */
+  dockOf: (b: BuildingState) => Dock | null = () => null;
 
   constructor(private state: GameState, private bus: EventBus, private faction: FactionController) {}
 
@@ -91,6 +96,7 @@ export class GatherSystem implements System {
   carry(g: GatherRole, u?: UnitStateData) {
     if (g.node === 'soil') return Math.max(1, Math.round(this.faction.apply('carry.clay', CLAY.carry[u?.sex === 'f' ? 'f' : 'm'])));
     if (g.node === 'game') return Math.max(1, Math.round(this.faction.apply('carry.meat', HUNT.carryMax)));
+    if (g.node === 'fish') return Math.max(1, Math.round(this.faction.apply('carry.fish', FISH.carryMax)));
     return Math.max(1, Math.round(this.faction.apply(`carry.${g.output}`, g.node === 'tree' ? FOREST.carryLogs : PIT.carry)));
   }
 
@@ -110,6 +116,7 @@ export class GatherSystem implements System {
       if (h.g.node === 'tree') this.lumber(u, h.b, h.g, dt, claims);
       else if (h.g.node === 'soil') this.soil(u, h.b, h.g, dt);
       else if (h.g.node === 'game') this.hunt(u, h.b, h.g, dt);
+      else if (h.g.node === 'fish') this.fish(u, h.b, h.g, dt);
       else this.quarry(u, h.b, h.g, dt);
     }
     this.soilTick(dt);
@@ -128,7 +135,7 @@ export class GatherSystem implements System {
     }
     if (mine.every((u) => u.state === 'wait')) {
       if (mine.some((u) => u.waitReason === 'full')) return this.storeSpace(g.buffer.resource) ? 'full' : 'storeFull';
-      return g.node === 'tree' ? 'noNode' : g.node === 'soil' ? 'noSoil' : g.node === 'game' ? 'noGame' : 'depleted';
+      return g.node === 'tree' ? 'noNode' : g.node === 'soil' ? 'noSoil' : g.node === 'game' ? 'noGame' : g.node === 'fish' ? 'noFish' : 'depleted';
     }
     if (mine.some((u) => u.state === 'work')) return 'working';
     return 'hauling';
@@ -938,6 +945,182 @@ export class GatherSystem implements System {
     }
   }
 
+  // ── 낚시 ───────────────────────────
+
+  /** 낚시 구간: 고른 구간(b.fishZone) 또는 부두 끝이 닿는 강 구간 (없으면 가장 가까운 물 구역) */
+  fishZone(b: BuildingState): HabitatZone | undefined {
+    const eco = this.eco;
+    if (!eco) return undefined;
+    const pick = b.fishZone !== undefined ? eco.zone(b.fishZone) : undefined;
+    if (pick && pick.kind === 'water') return pick;
+    return this.homeZone(b);
+  }
+
+  /** 부두 끝이 닿는 강 구간 */
+  homeZone(b: BuildingState): HabitatZone | undefined {
+    const eco = this.eco, d = this.dockOf(b);
+    if (!eco) return undefined;
+    const ws = eco.zones.filter((z) => z.kind === 'water');
+    const x = d ? d.ex : b.x, z = d ? d.ez : b.z;
+    return ws.find((w) => pointInPoly(x, z, w.poly)) ?? [...ws].sort((p, q) => Math.hypot(p.cx - x, p.cz - z) - Math.hypot(q.cx - x, q.cz - z))[0];
+  }
+
+  /** 고를 수 있는 구간: 기본 구간과 위·아래 이웃 구간 */
+  fishChoices(b: BuildingState): HabitatZone[] {
+    const eco = this.eco, h = this.homeZone(b);
+    if (!eco || !h) return [];
+    return eco.zones.filter((z) => z.kind === 'water' && z.seg !== undefined && h.seg !== undefined && Math.abs(z.seg - h.seg) <= 1).sort((p, q) => (p.seg ?? 0) - (q.seg ?? 0));
+  }
+
+  private fishable(z: HabitatZone) {
+    return Object.keys(z.pop).some((sp) => !!this.eco?.canTake(z, sp));
+  }
+
+  /** 걸릴 확률 (종 catchChance × 철 배율 × 노동 효율 × 수정자 fish.catch) */
+  catchChance(u: UnitStateData, b: BuildingState, sp: string) {
+    const s = speciesOf(sp);
+    const p = (s.catchChance ?? 0.5) * (this.eco?.catchMul() ?? 1) * this.effOf(u, b) * this.faction.apply('fish.catch', 1);
+    return Math.max(FISH.hit.min, Math.min(FISH.hit.max, p));
+  }
+
+  /** 찌 던질 자리: 자리 앞 물 위 (뭍이면 가까이 당긴다) */
+  private newCast(u: UnitStateData, d: Dock) {
+    const sp = d.spots[u.spot ?? 0];
+    const t = this.terrain;
+    const a = sp.heading + (Math.random() - 0.5) * 0.6;
+    let r = FISH.cast.dist[0] + Math.random() * (FISH.cast.dist[1] - FISH.cast.dist[0]);
+    let x = sp.x + Math.sin(a) * r, z = sp.z + Math.cos(a) * r;
+    while (r > 1.5 && t && !t.isWater(x, z)) { r -= 0.5; x = sp.x + Math.sin(a) * r; z = sp.z + Math.cos(a) * r; }
+    u.fx = x; u.fz = z;
+    u.state = 'work'; u.action = 'cast'; u.timer = 0; u.dur = FISH.cast.dur;
+  }
+
+  private fish(u: UnitStateData, b: BuildingState, g: GatherRole, dt: number) {
+    const home = doorPoint(b);
+    const eco = this.eco, d = this.dockOf(b);
+    if (!eco || !d) { this.waitAt(u, home, dt, 'noNode'); return; }
+    const eff = this.effOf(u, b);
+    const zone = this.fishZone(b);
+    const sp = u.spot !== undefined ? d.spots[u.spot] : undefined;
+    const root: [number, number] = [d.sx + d.nx * 0.3, d.sz + d.nz * 0.3];
+    const c = (u.creel ??= { n: 0, amt: 0 });
+    // 자리를 떠나 집으로: 다래끼를 짐으로 (남자 지게·여자 광주리)
+    const leave = () => {
+      if (c.amt > 0) u.carry = { res: 'fish', amt: Math.round(c.amt * 10) / 10 };
+      c.n = 0; c.amt = 0; c.sp = undefined;
+      u.target = undefined; u.action = undefined; u.spot = undefined;
+      u.state = 'toHome';
+    };
+    switch (u.state) {
+      case 'idle':
+      case 'wait': {
+        if (c.amt > 0) { leave(); return; }
+        if (u.carry) { if (!this.tryUnload(u, b, g)) this.waitAt(u, home, dt, 'full'); return; }
+        if (!this.room(b, g, 1)) { this.waitAt(u, home, dt, 'full'); return; }
+        if (!zone || !this.fishable(zone)) { this.waitAt(u, home, dt, 'noNode'); return; }
+        // 빈 낚시 자리 (같은 낚시터 사람이 잡지 않은 곳)
+        const used = new Set(this.state.units.filter((o) => o !== u && o.role === 'gather' && o.home === b.uid && o.spot !== undefined).map((o) => o.spot!));
+        const free = d.spots.map((_, i) => i).filter((i) => !used.has(i));
+        if (!free.length) { this.waitAt(u, home, dt, 'noNode'); return; }
+        u.spot = free[0];
+        u.target = zone.id;
+        u.state = 'toNode'; u.action = undefined; u.waitReason = undefined; u.timer = 0;
+        c.deck = false;
+        return;
+      }
+      case 'toNode': {
+        if (!sp) { this.drop(u); return; }
+        if (sp.onDock) {
+          // 부두 뿌리까지 걸어간 뒤 널빤지를 따라 곧장
+          if (!c.deck) { if (!walk(u, root[0], root[1], dt)) return; c.deck = true; }
+          const dd = Math.hypot(sp.x - u.x, sp.z - u.z);
+          stepTo(u, sp.x, sp.z, 1.1 * dt);
+          if (dd > 1.1 * dt) return;
+        } else if (!walk(u, sp.x, sp.z, dt)) return;
+        u.x = sp.x; u.z = sp.z;
+        u.fx = sp.x + Math.sin(sp.heading) * 6; u.fz = sp.z + Math.cos(sp.heading) * 6;
+        u.state = 'work'; u.action = 'settle'; u.timer = 0; u.dur = FISH.settle;
+        return;
+      }
+      case 'work': {
+        if (!sp) { this.drop(u); return; }
+        u.timer += dt;
+        switch (u.action as Act) {
+          case 'settle':
+            if (u.timer >= FISH.settle) this.newCast(u, d);
+            return;
+          case 'cast': {
+            if (u.timer < FISH.cast.dur) return;
+            // 기다림: 구간 개체 수 비율이 높을수록 짧다
+            let ratio = 0;
+            if (zone) { let n = 0, cap = 0; for (const p of Object.values(zone.pop)) if (p.extinctAt === undefined) { n += p.n; cap += p.cap; } ratio = cap > 0 ? n / cap : 0; }
+            const w = FISH.wait[0] + Math.random() * (FISH.wait[1] - FISH.wait[0]);
+            u.action = 'wait'; u.timer = 0;
+            u.dur = w * (1 + FISH.waitSlow * (1 - ratio)) * this.faction.apply('fish.wait', 1) / Math.max(0.3, eff);
+            return;
+          }
+          case 'wait': {
+            if (u.timer < (u.dur ?? 10)) return;
+            if (!zone || !this.fishable(zone)) { leave(); return; }
+            u.action = 'bite'; u.timer = 0;
+            return;
+          }
+          case 'bite': {
+            if (u.timer < FISH.bite) return;
+            // 챔질: 종을 개체 수에 비례해 고르고 확률로 걸린다 (걸릴 때만 구간 수가 준다)
+            c.sp = undefined;
+            if (zone) {
+              const list = Object.keys(zone.pop).filter((s) => eco.canTake(zone, s));
+              const sum = list.reduce((a, s) => a + zone.pop[s].n, 0);
+              let r = Math.random() * sum, pick = list[0];
+              for (const s of list) { r -= zone.pop[s].n; if (r <= 0) { pick = s; break; } }
+              if (pick && Math.random() < this.catchChance(u, b, pick) && eco.take(zone.id, pick, 1) > 0) c.sp = pick;
+            }
+            u.action = 'hook'; u.timer = 0;
+            return;
+          }
+          case 'hook':
+            if (u.timer < FISH.hook) return;
+            u.action = c.sp ? 'land' : 'droop'; u.timer = 0;
+            return;
+          case 'land': {
+            if (u.timer < FISH.land) return;
+            const s = c.sp ? speciesOf(c.sp) : undefined;
+            c.n++;
+            c.amt += (s?.yield ?? 1) * this.faction.apply('yield.fish', 1) * this.efficiency(b.uid);
+            c.sp = undefined;
+            if (c.n >= FISH.creel || c.amt >= this.carry(g, u)) { u.action = 'rise'; u.timer = 0; u.state = 'toHome'; leave(); return; }
+            this.newCast(u, d);
+            return;
+          }
+          case 'droop':
+            if (u.timer < FISH.droop) return;
+            this.newCast(u, d);
+            return;
+          default:
+            this.newCast(u, d);
+        }
+        return;
+      }
+      case 'toHome': {
+        // 부두 위면 뿌리까지 널빤지를 따라 먼저
+        if (onDeck(d, u.x, u.z, 0.4) && Math.hypot(root[0] - u.x, root[1] - u.z) > 0.2) { stepTo(u, root[0], root[1], 1.1 * dt); return; }
+        if (!u.carry) { u.state = 'idle'; return; }
+        if (walk(u, home[0], home[1], dt) && !this.tryUnload(u, b, g)) this.waitAt(u, home, dt, 'full');
+        return;
+      }
+      case 'unload': {
+        if (!stepAct(u, dt)) return;
+        this.deposit(u, b, g);
+        u.state = u.carry ? 'wait' : 'idle';
+        if (u.carry) u.waitReason = 'full';
+        return;
+      }
+      default:
+        u.state = 'idle';
+    }
+  }
+
   // ── 공통 ───────────────────────────
 
   /** 헛간에 자리가 있으면 내리기 시작 (들어갈 만큼만) */
@@ -947,6 +1130,7 @@ export class GatherSystem implements System {
     if (put <= 1e-6) return false;
     if (g.node === 'soil') startAct(u, 'unload', u.carry.res, put, true);
     else if (g.node === 'game') startAct(u, 'unload', u.carry.res, put, true, 'jige');
+    else if (g.node === 'fish') startAct(u, 'unload', u.carry.res, put, true);
     else startAct(u, 'unload', u.carry.res, put, true, 'jige');
     u.waitReason = undefined;
     return true;

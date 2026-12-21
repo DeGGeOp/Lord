@@ -21,7 +21,7 @@ export class FishRipples {
 
   constructor(private terrain: Terrain, private eco: EcologySystem) {}
 
-  private ring(x: number, z: number, size: number) {
+  ring(x: number, z: number, size: number) {
     let r = this.rings.find((q) => !q.mesh.visible);
     if (!r) {
       const mesh = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xe9f1ef, transparent: true, depthWrite: false }));

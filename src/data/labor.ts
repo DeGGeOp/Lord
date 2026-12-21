@@ -10,7 +10,7 @@ import type { Sex } from './appearance/types';
  *      아이 노동 금지         → { key: 'labor.*.child.*', op: 'mul', value: 0 }
  *      여자도 벌목·채석        → { key: 'labor.heavy.adult.f', op: 'add', value: 1 }
  */
-export type LaborKind = 'heavy' | 'farming' | 'light_craft' | 'build_heavy' | 'build_light' | 'haul' | 'fetch_water' | 'dig' | 'hunt';
+export type LaborKind = 'heavy' | 'farming' | 'light_craft' | 'build_heavy' | 'build_light' | 'haul' | 'fetch_water' | 'dig' | 'hunt' | 'fish';
 export type AgeGroup = 'child' | 'adult';
 
 /** 자격 조건 한 줄: 빈 칸은 '아무나' */
@@ -39,6 +39,7 @@ export const LABOR = {
     dig:         { name: '흙 파기',     icon: '파', who: [{ age: 'adult' }], short: '흙을 팔 성인이 없습니다' },
     // 사냥: 성인 남자 (활을 쏘고 짐승을 지고 온다)
     hunt:        { name: '사냥',        icon: '냥', who: [{ age: 'adult', sex: 'm' }], short: '사냥할 성인 남자가 없습니다' },
+    fish:        { name: '낚시',        icon: '낚', who: [{ age: 'adult', sex: 'm' }, { age: 'adult', sex: 'f' }], short: '낚시할 성인이 없습니다' },
     haul:        { name: '나르기',      icon: '운', who: [{ age: 'adult' }], short: '일할 수 있는 성인이 부족합니다' },
     // 물 긷기: who 순서가 곧 우선순위 (성인 여자 → 아이 → 성인 남자). 일하러 배정된 사람은 쉬는 동안만 (systems/WaterSystem)
     fetch_water: { name: '물 긷기',     icon: '물', who: [{ age: 'adult', sex: 'f' }, { age: 'child' }, { age: 'adult', sex: 'm' }], short: '물 길을 사람이 없습니다' },

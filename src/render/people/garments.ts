@@ -144,6 +144,9 @@ function build() {
     bowString: (() => { const R = 0.5, A = 2.0; const tipY = R - R * Math.cos(A / 2) - 0.06; return new THREE.CylinderGeometry(0.005, 0.005, 2 * R * Math.sin(A / 2), 3).rotateX(Math.PI / 2).translate(0, tipY, 0); })(),
     // 화살통: 가죽 통 + 깃 몇 개 (등 오른쪽에 비스듬히)
     quiver: new THREE.CylinderGeometry(0.055, 0.045, 0.5, 8).translate(0, -0.1, 0),
+    // 낚싯대 (어깨에 멜 때 — 낚을 때는 render/FishingView가 그린다) · 다래끼 (허리에 차는 작은 바구니)
+    rod: new THREE.CylinderGeometry(0.008, 0.016, 2.3, 5).translate(0, 0.8, 0),
+    creel: mergeGeometries([new THREE.CylinderGeometry(0.085, 0.065, 0.16, 8), new THREE.TorusGeometry(0.085, 0.012, 4, 10).rotateX(Math.PI / 2).translate(0, 0.08, 0)])!,
     fletch: mergeGeometries([0, 1, 2].map((i) => new THREE.BoxGeometry(0.03, 0.11, 0.008).translate((i - 1) * 0.025, 0.2, (i % 2) * 0.02 - 0.01)))!,
     // 작은 손망치: 짧은 자루 + 동글동글한 나무 머리 (둥근 통을 양끝 둥글게)
     // 크기는 data/fidget MALLET.scale (머리 가운데 = 손에서 0.2 × scale — anim MALLET_REACH와 같게)
@@ -308,6 +311,12 @@ export function addTool(r: Rig, tool: ToolKind) {
     const o = { pos: [-0.18, -0.35, -0.16] as [number, number, number], rot: [0.15, 0.2, Math.PI * 0.12] as [number, number, number] };
     r.add(g.shovelHandle, smooth, r.pelvis, 'wood', o);
     r.add(g.shovelBlade, smooth, r.pelvis, 'iron', o);
+    return;
+  }
+  if (tool === 'rod' || tool === 'creel') {
+    // 다래끼는 늘 오른쪽 허리에. 낚싯대는 오른 어깨에 멘다 (낚을 때는 손에 — FishingView)
+    r.add(g.creel, smooth, r.pelvis, 'strawLoad', { pos: [-0.21, -0.06, 0.04], rot: [0, 0, 0.12] });
+    if (tool === 'rod') r.add(g.rod, smooth, r.torsoBody, 'wood', { pos: [-0.17, 0.3, 0.02], rot: [-0.95, 0, 0.12] });
     return;
   }
   if (tool === 'bow' || tool === 'bowBack') {

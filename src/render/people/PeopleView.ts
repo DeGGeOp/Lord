@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { HUNT } from '../../data/hunting';
+import { rodPitch } from '../../data/fishing';
+import type { BuildingState } from '../../entities/Building';
 import { WATER, WELL, headCarry, vesselOf } from '../../data/water';
 import { localToWorld } from '../../entities/BuildingLayout';
 import { wellSpots } from '../../entities/WellGeom';
@@ -16,7 +18,7 @@ import type { CarryAct } from '../../entities/Unit';
 import { actDuration, actPhase } from '../../systems/Carry';
 import { lookOf, personDefaults } from '../../systems/People';
 import type { Terrain } from '../../world/Terrain';
-import { aimPose, stalkPose, applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, swingRhythm, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind } from './anim';
+import { aimPose, fishPose, stalkPose, applyCarry, applyPush, floorSitPose, leanPose, BUILD_CLIP_LIST, CLIPS, crouchPose, fidgetPose, idlePose, runPose, sampleLoop, sitPose, stackPose, swingRhythm, tiePose, walkPose, WORK_CLIPS, WORK_TOOL, type FidgetIn, type HitLocal, type ToolKind } from './anim';
 import { ACTIONS, BLEND, DUST, JUMP_CHECK, WORK_LOD, hash01, type Posture } from '../../data/fidget';
 import type { UnitStateData } from '../../entities/Unit';
 import { BODY } from './Rig';
@@ -180,6 +182,13 @@ export class PeopleView {
   /** 문 미는 팔 세기 (main: 문 여닫기) */
   pushOf: ((id: number) => number) | null = null;
   standY: (u: UnitStateData, x: number, z: number, ground: number) => number = (_u, _x, _z, g) => g;
+  /** 낚시 자리 (앉기·서기) — main이 부두로 잇는다 */
+  fishSpot: ((b: BuildingState, spot: number | undefined) => { sit: boolean } | undefined) | null = null;
+  /** 몸 위치·방향·높이 (낚싯대 그림) */
+  bodyOf(id: number): { x: number; y: number; z: number; heading: number; scale: number; wT: number } | undefined {
+    const v = this.vis.get(id);
+    return v ? { x: v.x, y: v.y, z: v.z, heading: v.heading, scale: v.look.scale ?? 1, wT: v.wT } : undefined;
+  }
   /** 디버그: 망치질 IK가 못 닿은 최대 거리 (m) */
   ikMiss = 0;
   /** 디버그: 일꾼 몸 높이가 한 프레임에 너무 많이 바뀌면 경고 */
@@ -261,8 +270,9 @@ export class PeopleView {
       // 채집 일꾼: 도끼(벌목장)·곡괭이(채석장) — 손에 들었거나 허리 뒤에 멨다
       const hb = u.role === 'gather' ? this.state.building(u.home) : undefined;
       const gk = hb ? gatherOf(Registry.building(hb.defId))?.node : undefined;
-      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : gk === 'soil' ? 'shovel' : gk === 'game' ? 'bow' : undefined;
-      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : gk === 'game' ? 'bowBack' : undefined;
+      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : gk === 'soil' ? 'shovel' : gk === 'game' ? 'bow' : gk === 'fish' ? 'creel' : undefined;
+      // 낚시꾼: 오갈 땐 낚싯대를 어깨에 (낚을 땐 손에 — FishingView가 그린다)
+      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : gk === 'game' ? 'bowBack' : gk === 'fish' ? (u.state === 'work' ? 'creel' : 'rod') : undefined;
       let gDraw = false;
       if (gk && u.state === 'work' && u.action) {
         if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
@@ -355,6 +365,12 @@ export class PeopleView {
           const look = gAct === 'spot' ? 0 : Math.sin((this.t + v.seed) * 0.9) * 0.9;
           hunt = { key: 'look', pose: (p) => { idlePose(p, this.t + v.seed); p.headYaw = look; p.torsoYaw = look * 0.3; if (gAct === 'spot') { p.pelvisY = -0.06; p.kneeL = p.kneeR = 0.3; p.hipL = p.hipR = 0.2; p.torsoPitch = 0.2; } } };
         }
+      }
+      // 낚시꾼: 걸터앉거나 서서 낚싯대를 잡는다 (던지기·챔질은 낚싯대 각으로)
+      if (gk === 'fish' && u.state === 'work' && hb) {
+        const spot = this.fishSpot?.(hb, u.spot);
+        const sit = !!spot?.sit, t = Math.max(0, v.wT), act = gAct;
+        hunt = { key: sit ? 'fishSit' : 'fishStand', pose: (p) => fishPose(p, this.t, v.seed, sit, rodPitch(act, t), act, t) };
       }
       v.water = wat?.view;
       if (wat) { v.wAct = undefined; v.tool = undefined; }

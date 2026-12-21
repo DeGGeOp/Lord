@@ -12,7 +12,10 @@ import { generateNature } from './world/NatureGen';
 import { generateHabitats } from './world/HabitatGen';
 import { EcologySystem } from './systems/EcologySystem';
 import { AnimalRenderer } from './render/AnimalRenderer';
+import { DockRenderer } from './render/DockRenderer';
+import { dockFor, onDeck, type Dock } from './entities/DockGeom';
 import { FishRipples } from './render/FishRipples';
+import { FishingView } from './render/FishingView';
 import { EcoOverlay } from './ui/EcoOverlay';
 import { createRenderer } from './render/Renderer';
 import { setupScene } from './render/SceneSetup';
@@ -235,7 +238,7 @@ people.malletStage = (u) => {
   return !!kind && Object.values(TOOL_RULE[kind] ?? {}).includes('mallet');
 };
 // 발 높이: 올라선 단(기단·마루·댓돌·방바닥·계단) — 충돌체 바닥 (부재가 나타나야 오른다)
-people.standY = (_u, x, z, ground) => colliders.floorAt(x, z, pits.groundAt(x, z, ground));
+people.standY = (_u, x, z, ground) => deckAt(x, z) ?? colliders.floorAt(x, z, pits.groundAt(x, z, ground));
 // 도끼·곡괭이가 맞는 순간: 나뭇조각 / 돌가루 · 나무가 땅에 닿음: 먼지
 game.bus.on('work:hit', ({ x, y, z, kind }) => people.renderer.dust.burst(x, y, z, kind));
 natureMesh.onLand = (x, y, z) => { for (let i = 0; i < 3; i++) people.renderer.dust.burst(x + (Math.random() - 0.5), y + 0.2, z + (Math.random() - 0.5), 'dust', 2); };
@@ -263,7 +266,7 @@ roadBar.onPick = (m) => {
   if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
 };
 roadTool.onChange = (m) => roadBar.setActive(m);
-placer.onChange = (on) => { if (on) { roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
+placer.onChange = (on) => { if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
 
 // ── 부지 ─────────────────────────────
 const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
@@ -552,8 +555,57 @@ gather.game = {
     animals.shoot(from, to, HUNT.arrowSpeed, hit);
   },
 };
+// 낚시터 부두: 건물 자리·회전에서 계산 (저장 안 함) · 공정에 맞춰 말뚝 → 가로대 → 널빤지 → 나룻배
+const dockCache = new Map<number, { k: string; d: Dock | null }>();
+const dockOf = (b: BuildingState): Dock | null => {
+  const def = Registry.building(b.defId);
+  if (!def.riverside) return null;
+  const k = `${b.x},${b.z},${b.rot},${b.variantId},${b.seed}`;
+  const c = dockCache.get(b.uid);
+  if (c && c.k === k) return c.d;
+  const d = dockFor(occupancy.footprint(def, b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot), terrain).dock;
+  dockCache.set(b.uid, { k, d });
+  return d;
+};
+/** 이 점이 완공된 부두 위면 널빤지 높이 */
+const deckAt = (x: number, z: number): number | null => {
+  for (const b of state.buildings) {
+    if (b.status !== 'complete' || !Registry.building(b.defId).riverside) continue;
+    const d = dockOf(b);
+    if (d && onDeck(d, x, z, 0.3)) return d.deckY;
+  }
+  return null;
+};
+const docks = new DockRenderer(terrain, dockOf, (b) => Registry.building(b.defId), (b) => construction.stageFraction(b));
+rig.scene.add(docks.group);
+// 강가 건물 배치: 출입구가 가장 가까운 물을 보게 돌리고, 부두를 놓을 수 있어야 한다 (고스트 부두 · 물고기 오버레이)
+placer.riverRot = (x, z, fp) => {
+  let best = Infinity, bx = 0, bz = 0;
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+    for (let s = 2; s < Math.min(best, 32); s += 0.5) if (terrain.isWater(x + dx * s, z + dz * s)) { best = s; bx = dx; bz = dz; break; }
+  }
+  if (!Number.isFinite(best)) return null;
+  const n = fp.layout.entrance.n;
+  return Math.atan2(bx, bz) - Math.atan2(n[0], n[1]);
+};
+let waterAuto = false;
+placer.riverCheck = (fp, ok) => {
+  if (!ecoView.on.water) { setEcoOverlay('water', true); waterAuto = true; }
+  const r = dockFor(fp, terrain);
+  docks.preview(r.dock, ok && !!r.dock);
+  return r.reason;
+};
 const ripples = new FishRipples(terrain, eco);
 rig.scene.add(ripples.group);
+// 낚시: 부두·낚시 자리 (GatherSystem) · 낚싯대·줄·찌 (FishingView)
+gather.dockOf = dockOf;
+const spotOf = (u: UnitStateData) => { const b = state.building(u.home); const d = b ? dockOf(b) : null; return d && u.spot !== undefined ? d.spots[u.spot] : undefined; };
+people.fishSpot = (b, spot) => { const d = dockOf(b); return d && spot !== undefined ? d.spots[spot] : undefined; };
+const fishing = new FishingView((id) => people.bodyOf(id), (u) => !!spotOf(u)?.sit);
+fishing.ripple = (x, z, s) => ripples.ring(x, z, s);
+rig.scene.add(fishing.group);
+const isFisher = (u: UnitStateData) => { if (u.role !== 'gather') return false; const b = state.building(u.home); return !!b && Registry.building(b.defId).riverside === true; };
 const ecoView = new EcoOverlay(terrain, eco, labels, ui);
 rig.scene.add(ecoView.group);
 let ecoAuto = false;
@@ -684,7 +736,9 @@ plotPanel.onWall = (id, w) => {
 plotPanel.onGate = (id, on) => { gatePlot = on ? id : null; gateDrag = false; };
 plotPanel.onDelete = (id) => { const why = plots.remove(id); if (why) plotFlash(id, why); else selectPlot(null); };
 plotPanel.onCouple = (id) => { const why = homes.addCouple(id); plotFlash(id, why ?? '부부가 들어왔다', why ? 'warn' : 'info'); };
+let selUid: number | null = null;
 const select = (uid: number | null) => {
+  selUid = uid;
   if (uid != null) selectPlot(null);
   buildings.select(uid, state.buildings);
   const b = uid != null ? state.building(uid) : undefined;
@@ -695,8 +749,16 @@ const select = (uid: number | null) => {
   const huntSel = !!b && gatherOf(Registry.building(b.defId))?.node === 'game';
   if (huntSel && !ecoView.on.land) { setEcoOverlay('land', true); ecoAuto = true; }
   else if (!huntSel && ecoAuto) { setEcoOverlay('land', false); ecoAuto = false; }
+  // 낚시터를 고르면 물고기 오버레이
+  const fishSel = fishSelected();
+  if (fishSel && !ecoView.on.water) { setEcoOverlay('water', true); waterAuto = true; }
+  else if (!fishSel && waterAuto && !placer.active) { setEcoOverlay('water', false); waterAuto = false; }
 };
-hud.onEco = (k, on) => { ecoView.set(k, on); if (k === 'land') ecoAuto = false; };
+hud.onEco = (k, on) => { ecoView.set(k, on); if (k === 'land') ecoAuto = false; else waterAuto = false; };
+function fishSelected(): boolean {
+  const b = selUid != null ? state.building(selUid) : undefined;
+  return !!b && gatherOf(Registry.building(b.defId))?.node === 'fish';
+}
 panel.onClose = () => select(null);
 // 건물 위 일꾼 머리 아이콘 줄 (모자란 생산 건물 — 누르면 패널)
 const badges = new WorkerBadges(labels, labor, state, (uid) => { const v = buildings.visual(uid); return v ? v.group.localToWorld(v.model.top.clone().add(new THREE.Vector3(0, 1.1, 0))) : null; });
@@ -1233,7 +1295,67 @@ function huntTest(n = 5) {
   colliders.insideWarnings = 0;
   if (lodge) select(lodge.uid);
 }
+/** 낚시 장면: 강가 낚시터(남2·여2) + 창고(운반 2) — 가장 가운데에 가까운 강 구간 */
+function fishTest(n = 4) {
+  placer.cancel(); pitTool.cancel(); select(null);
+  removeAll();
+  crew.autoSupply = false;
+  const def = Registry.building('fishing_hut'), v = pickVariant(def, 0.3).id;
+  let hut: BuildingState | null = null;
+  let side = 1;
+  for (let k = 0; k < 40 && !hut; k++) {
+    const z = Math.round(((k % 2 ? 1 : -1) * Math.ceil(k / 2) * 6));
+    for (const sd of [1, -1]) {
+      for (const off of [9, 11, 13, 15]) {
+        const x = Math.round(terrain.riverX(z) + sd * (terrain.riverWidth(z) + off));
+        let fp = occupancy.footprint(def, v, 7, x, z, 0);
+        const rot = placer.riverRot!(x, z, fp);
+        if (rot === null) continue;
+        fp = occupancy.footprint(def, v, 7, x, z, rot);
+        const ev = occupancy.evaluate(fp);
+        if (!ev.ok || !dockFor(fp, terrain).dock) continue;
+        hut = build('fishing_hut', v, 7, fp, ev.baseY);
+        side = sd;
+        break;
+      }
+      if (hut) break;
+    }
+  }
+  if (!hut) { console.warn('[낚시 장면] 자리를 못 찾음'); return; }
+  const sdef = Registry.building('storehouse'), sv = pickVariant(sdef, 0.3).id;
+  let store: BuildingState | null = null;
+  for (let r = 12; r < 90 && !store; r += 3) {
+    const k = Math.ceil((2 * Math.PI * r) / 4);
+    for (let i = 0; i < k && !store; i++) {
+      const a = (i / k) * Math.PI * 2;
+      const x = Math.round(hut.x + Math.cos(a) * r), z = Math.round(hut.z + Math.sin(a) * r);
+      // 강 건너편·강가 쪽은 빼고 뭍 쪽으로
+      if ((x - terrain.riverX(z)) * side < terrain.riverWidth(z) + 8) continue;
+      const fp = occupancy.footprint(sdef, sv, 7, x, z, 0);
+      const ev = occupancy.evaluate(fp);
+      if (ev.ok) store = build('storehouse', sv, 7, fp, ev.baseY);
+    }
+  }
+  const crewOf = (b: BuildingState, role: 'gather' | 'haul', sexes: ('m' | 'f')[]) => {
+    b.assigned = sexes.length;
+    sexes.forEach((sex, i) => {
+      const [dx0, dz0] = doorPoint(b);
+      const x = dx0 + (i - (sexes.length - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+    });
+  };
+  if (store) { construction.skipTo(store, 99); crewOf(store, 'haul', ['m', 'f']); }
+  construction.skipTo(hut, 99);
+  crewOf(hut, 'gather', (['m', 'f', 'm', 'f'] as ('m' | 'f')[]).slice(0, n));
+  stock.rebase();
+  const d = dockOf(hut);
+  cam.lookAt(d ? (hut.x + d.ex) / 2 : hut.x, d ? (hut.z + d.ez) / 2 : hut.z);
+  cam.setView({ distance: 40, pitch: 0.8, yaw: 0.6 }, false);
+  colliders.insideWarnings = 0;
+  select(hut.uid);
+}
 dev.onEcoScene = () => huntTest();
+dev.onFishScene = () => fishTest();
 dev.onEcoSpeed = (x) => { eco.speed = x; };
 dev.onEcoExtinct = (id) => eco.extinctZone(id);
 dev.onEcoRespawn = () => eco.skipRespawn();
@@ -1781,8 +1903,10 @@ game.addFrameUpdater({
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
+    docks.update(state.buildings);
     animals.update(dt * game.speed, (id) => { const u = state.units.find((q) => q.id === id); return u ? [u.x, u.z] : undefined; });
     ripples.update(dt * game.speed, cam.target);
+    fishing.update(dt * game.speed, state.units, isFisher, cam.target);
     ecoView.update(dt);
     pitView.frame(dt * game.speed);
     people.frame(dt, cam.camera);
@@ -1824,7 +1948,7 @@ game.start();
 Object.assign(window as object, {
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  eco, animals, ecoView, setEcoOverlay, huntTest, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

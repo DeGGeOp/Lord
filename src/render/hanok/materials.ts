@@ -42,6 +42,8 @@ export const BASE_COLORS: Record<MatKey, number> = {
   wellDark: 0x1b1916,    // 우물 안 (어둠)
   wet: 0x6a5c49,         // 물에 젖은 우물가 흙
   meat: 0x8e4436,        // 말리는 고기
+  fish: 0x9aa4a6,        // 말리는 생선
+  net: 0x7d7663,         // 그물
   hide: 0xa27c55,        // 무두질한 가죽
 };
 

@@ -508,7 +508,7 @@ export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
 ];
 
 /** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */
-export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack' | 'shovel' | 'shovelBack' | 'bow' | 'bowBack';
+export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack' | 'shovel' | 'shovelBack' | 'bow' | 'bowBack' | 'rod' | 'creel';
 
 /** 도끼질·곡괭이질 리듬: 몇 번 휘두르고(swings) 잠깐 쉬고(pause) — 횟수·쉬는 길이는 사람·묶음마다 다르다 */
 export interface SwingCfg { swings: readonly number[]; pause: readonly number[]; swingTime: number; hitAt: number }
@@ -667,5 +667,36 @@ export function aimPose(out: Pose, draw: number, release: number): Pose {
   out.shoulderAbdR = 0.1 + d * 0.45 + back * 0.25;
   out.elbowR = 0.9 + d * 1.55 - back * 0.9;
   out.shoulderTwistR = -0.3 * d;
+  return out;
+}
+
+/**
+ * 낚시: 부두에 걸터앉거나(sit, 발은 널빤지 아래로) 기슭에 서서 두 손으로 낚싯대를 잡는다.
+ * pitch = 낚싯대 숙임 각 (data/fishing rodPitch) — 젖히면 팔이 머리 위로, 앞으로 휙 내리면 가슴 앞으로.
+ * wait 중엔 가끔 고개를 갸웃하고, droop(놓침)은 고개를 숙인다.
+ */
+export function fishPose(out: Pose, time: number, seed: number, sit: boolean, pitch: number, action: string | undefined, t: number): Pose {
+  if (sit) sitPose(out, time, seed, 0);
+  else idlePose(out, time + seed);
+  const k = Math.max(0, pitch - 0.45);
+  out.shoulderL = out.shoulderR = 0.85 + k * 1.15;
+  out.elbowL = out.elbowR = 1.05 - k * 0.35;
+  out.shoulderAbdL = 0.05; out.shoulderAbdR = 0.12;
+  out.shoulderTwistR = -0.15;
+  out.torsoPitch = (sit ? 0.12 : 0.06) - k * 0.08;
+  if (action === 'wait') {
+    // 가끔 고개를 갸웃·자세 고치기
+    const tilt = noise1(time * 0.35, seed + 60);
+    out.headYaw = tilt * 0.35;
+    out.headRoll = Math.max(0, Math.abs(noise1(time * 0.22, seed + 61)) - 0.55) * 0.9 * Math.sign(tilt);
+    out.headPitch = 0.12;
+  } else if (action === 'bite') {
+    out.headPitch = 0.2; out.torsoPitch += 0.08;
+  } else if (action === 'droop') {
+    const d = Math.min(1, t / 0.4) * (1 - Math.max(0, (t - 1.2) / 0.4));
+    out.headPitch = 0.15 + d * 0.4; out.torsoPitch += d * 0.12;
+  } else if (action === 'land') {
+    out.headPitch = 0.1; out.torsoYaw = -0.2 * Math.min(1, t / 0.6);
+  }
   return out;
 }

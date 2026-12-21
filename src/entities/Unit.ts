@@ -156,4 +156,6 @@ export interface UnitStateData {
   inside?: number;
   /** (물 긷기) 진행 */
   water?: WaterTrip;
+  /** (낚시) 다래끼: 잡은 마리 수·생선 양 · 지금 걸린 종 (없으면 빈 바늘) · 부두 위에 있다 */
+  creel?: { n: number; amt: number; sp?: string; deck?: boolean };
 }

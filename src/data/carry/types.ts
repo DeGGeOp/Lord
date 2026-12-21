@@ -14,7 +14,7 @@ export type CarryStyle = 'jige' | 'head' | 'arms' | 'cart';
 export type Container = 'none' | 'bajige' | 'hamji' | 'gwangju' | 'samtaegi';
 /** brick: 엇갈려 쌓기 · bundle: 다발을 나란히 · pile: 큰 것 아래 작은 것 위 · mound: 봉우리 하나 · stack: 세워 겹친 묶음 */
 export type Pattern = 'brick' | 'bundle' | 'pile' | 'mound' | 'stack';
-export type PieceKind = 'log' | 'stoneL' | 'stoneM' | 'stoneS' | 'sheaf' | 'clayLump' | 'tileRow' | 'strawPad' | 'sack' | 'meat';
+export type PieceKind = 'log' | 'stoneL' | 'stoneM' | 'stoneS' | 'sheaf' | 'clayLump' | 'tileRow' | 'strawPad' | 'sack' | 'meat' | 'fish';
 export type V3 = [number, number, number];
 
 export interface CarrySlot {

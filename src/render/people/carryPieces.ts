@@ -133,6 +133,8 @@ export function P() {
     sack: new THREE.CapsuleGeometry(0.1, 0.32, 4, 10).rotateZ(Math.PI / 2).scale(1, 0.85, 0.85),
     /** 고기: 짚에 싼 둥근 덩이 */
     meat: new THREE.SphereGeometry(0.11, 10, 8).scale(1.35, 0.85, 1),
+    // 생선: 길쭉한 몸 + 꼬리 (앞 = +X)
+    fish: mergeGeometries([new THREE.SphereGeometry(0.05, 8, 6).scale(2.6, 0.9, 0.55), new THREE.ConeGeometry(0.045, 0.08, 4).rotateZ(Math.PI / 2).scale(1, 1, 0.3).translate(-0.16, 0, 0)])!,
     /** 새끼줄 마디: 길이 1, 가운데 원점 (y축) */
     rope: new THREE.CylinderGeometry(0.011, 0.011, 1, 4, 1),
   };
@@ -151,6 +153,7 @@ export const PIECE_BOX: Record<PieceKind, [V3, V3]> = {
   strawPad: [[-0.18, 0, -0.03], [0.18, 0.26, 0.03]],
   sack: [[-0.26, -0.085, -0.085], [0.26, 0.085, 0.085]],
   meat: [[-0.15, -0.094, -0.11], [0.15, 0.094, 0.11]],
+  fish: [[-0.2, -0.045, -0.03], [0.13, 0.045, 0.03]],
 };
 
 /** 슬롯 하나가 차지하는 상자 (회전·크기 반영, 레이아웃 좌표) */
@@ -175,5 +178,5 @@ export const PIECE_COLOR: Record<string, number> = {
   bajige: 0xb59660, hamji: 0x8d6a45, samtaegi: 0xa88b58, gwangju: 0xb39a6b, ttwari: 0xc2a465,
   log: 0x9a7650, stoneL: 0xa3a197, stoneM: 0x9c9a90, stoneS: 0xaaa89e,
   sheaf: 0xd0b36d, clayLump: 0x9b7552, clayMound: 0x9b7552, tileRow: 0x6c6f75,
-  strawPad: 0xc9b07a, sack: 0xc8b27c, rope: 0xa89466, meat: 0x9a4a3a,
+  strawPad: 0xc9b07a, sack: 0xc8b27c, rope: 0xa89466, meat: 0x9a4a3a, fish: 0x8e9aa0,
 };
