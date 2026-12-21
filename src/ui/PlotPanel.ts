@@ -1,7 +1,7 @@
 import { Registry } from '../core/Registry';
 import { resolveVariant } from '../data/buildings/types';
-import { HOUSEHOLD } from '../data/households';
-import { PLOT_TYPES, WALL_ORDER, plotType, wallDef, wallRank, type PlotTypeId, type WallId } from '../data/plots';
+import { HOUSEHOLD, personName } from '../data/households';
+import { PICKABLE_PLOTS, WALL_ORDER, plotType, wallDef, wallRank, type PlotTypeId, type WallId } from '../data/plots';
 import { RESOURCES, type ResourceId } from '../data/resources';
 import { isLegacyShape, type PlotState } from '../entities/Plot';
 import type { HouseholdSystem } from '../systems/HouseholdSystem';
@@ -128,7 +128,7 @@ export class PlotPanel {
 
   private html(p: PlotState): string {
     const t = plotType(p.type);
-    const types = PLOT_TYPES.map((x) => {
+    const types = PICKABLE_PLOTS.map((x) => {
       const why = x.id === p.type ? null : this.plots.canBe(p, x.id);
       return `<button class="btn ${x.id === p.type ? 'on' : ''}" data-act="type" data-v="${x.id}" ${why ? `disabled title="${why}"` : ''}>${x.name.replace(/ 부지$/, '')}</button>`;
     }).join('');
@@ -162,10 +162,10 @@ export class PlotPanel {
       const why = this.homes.unlivable(p);
       if (h) {
         const ms = this.homes.members(h).sort((a, b) => (b.age ?? 0) - (a.age ?? 0));
-        const rows = ms.map((u) => `<li>${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${ROLE[u.role] ?? u.role}${isChild(u) && u.role !== 'child' ? ' (아이)' : ''}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
+        const rows = ms.map((u) => `<li>${personName(u.id, u.sex, u.surname ?? h.surname, u.given)} · ${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${ROLE[u.role] ?? u.role}${isChild(u) && u.role !== 'child' ? ' (아이)' : ''}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
         home = `
           <div class="bp-head pp-sub"><span class="bp-name">${h.surname}${HOUSEHOLD.nameSuffix}</span><span class="bp-var">가구</span></div>
-          <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}</span></div>
+          <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}${t.temporary ? ' · 움막살이 (초가집이 다 지어지면 옮겨 감)' : ''}</span></div>
           <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
           ${this.foodHtml(h)}
@@ -184,8 +184,8 @@ export class PlotPanel {
         <span class="bp-status ${this.plots.connected(p) ? 's-complete' : 's-stalled'}">${this.plots.connected(p) ? '길에 닿음' : '길 없음'}</span>
       </div>
       <div class="bp-row"><span>넓이</span><span>${Math.round(p.area)}㎡${t.minArea ? ` (최소 ${t.minArea}㎡)` : ''}</span></div>
-      <div class="bp-row"><span>종류</span><span class="seg">${types}</span></div>
-      <div class="bp-row"><span>담장</span><span class="seg">${walls}</span></div>
+      ${t.temporary ? '' : `<div class="bp-row"><span>종류</span><span class="seg">${types}</span></div>
+      <div class="bp-row"><span>담장</span><span class="seg">${walls}</span></div>`}
       ${wallInfo}
       ${farm}
       <div class="bp-row"><span>건물</span><span>${bs.length}채</span></div>

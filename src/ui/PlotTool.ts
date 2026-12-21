@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLOT_RULES, PLOT_TYPES, plotType, type PlotTypeId } from '../data/plots';
+import { PICKABLE_PLOTS, PLOT_RULES, plotType, type PlotTypeId } from '../data/plots';
 import { roadGrade } from '../data/roads';
 import { nearestOnPoly } from '../entities/Road';
 import type { PlotRenderer } from '../render/PlotRenderer';
@@ -359,7 +359,7 @@ export class PlotBar {
     this.el = document.createElement('div');
     this.el.className = 'roadbar plotbar hanji';
     this.el.innerHTML = `<span class="rb-title">부지</span>`
-      + PLOT_TYPES.map((t) => `<button class="btn" data-p="${t.id}" title="최소 ${t.minArea}㎡">${t.name.replace(' 부지', '')}</button>`).join('')
+      + PICKABLE_PLOTS.map((t) => `<button class="btn" data-p="${t.id}" title="최소 ${t.minArea}㎡">${t.name.replace(' 부지', '')}</button>`).join('')
       + `<span class="hud-sep"></span><button class="btn on" data-m="draw" title="꼭짓점 4개를 찍으면 닫혀서 확정">그리기 (4점)</button>`
       + `<button class="btn" data-m="quick" title="길을 따라 끌어 정면, 놓고 깊이">빠른 그리기</button>`
       + `<button class="btn" data-follow title="같은 길 가장자리 두 점 사이 변이 길 곡선을 따라감 (C)">곡선 길 맞춤</button>`

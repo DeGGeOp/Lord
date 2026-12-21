@@ -33,7 +33,7 @@ export function slotsHtml(labor: LaborSystem, state: GameState, job: Job, opts: 
     const s = slots[i];
     if (s) {
       const hh = state.households.find((h) => h.id === s.u.household);
-      const name = personName(s.u.id, s.u.sex, hh?.surname);
+      const name = personName(s.u.id, s.u.sex, s.u.surname ?? hh?.surname, s.u.given);
       const tip = `${name} · ${hh ? hh.surname + HOUSEHOLD.nameSuffix : '-'} · ${s.u.sex === 'f' ? '여' : '남'} ${Math.floor(s.u.age ?? 0)}살${s.arriving ? ' · 일터로 오는 중' : ''}`;
       icons.push(`<button class="wslot ${s.arriving ? 'arrive' : 'on'}${i >= prev ? ' pop' : ''}" data-wslot="${i + 1}" title="${tip}">${HEAD_SVG}</button>`);
     } else {

@@ -7,6 +7,8 @@ import { HOUSEHOLD, satisfaction } from '../data/households';
 import { plotType, wallRank } from '../data/plots';
 import { POPULATION } from '../data/population';
 import { LABOR } from '../data/labor';
+import { NAMES } from '../data/names';
+import { START_CONDITIONS } from '../data/startConditions';
 import type { BuildingState } from '../entities/Building';
 import type { Couple, Household } from '../entities/Household';
 import type { PlotState } from '../entities/Plot';
@@ -47,7 +49,12 @@ export class HouseholdSystem implements System {
   /** 식단 배율 — main 에서 FoodSystem.variety 연결 */
   varietyFactor: (h: Household) => number = () => 1;
   /** 가구 만족도 0~1 */
-  satisfactionOf(h: Household) { return satisfaction({ water: this.waterFactor(h), food: this.foodFactor(h), variety: this.varietyFactor(h) }); }
+  satisfactionOf(h: Household) {
+    const s = satisfaction({ water: this.waterFactor(h), food: this.foodFactor(h), variety: this.varietyFactor(h) });
+    return this.temporary(h) ? s * START_CONDITIONS.hut.satisfaction : s;
+  }
+  /** 움막살이 가구인가 (임시 거처 부지) */
+  temporary(h: Household) { const p = this.plots.plot(h.plot); return !!p && !!plotType(p.type).temporary; }
 
   constructor(
     private state: GameState,
@@ -98,6 +105,7 @@ export class HouseholdSystem implements System {
   birthStatus(h: Household): string {
     const p = this.plots.plot(h.plot);
     if (!p) return '-';
+    if (plotType(p.type).temporary) return '움막에서는 아이를 낳지 않음';
     if (h.members.length >= this.capacity(p)) return '가득 차서 멈춤';
     const ok = h.couples.filter((c) => (this.unit(c.f)?.age ?? 99) <= HOUSEHOLD.maxMotherAge);
     if (!ok.length) return h.couples.length ? '아이 낳을 부부 없음' : '부부 없음';
@@ -118,6 +126,7 @@ export class HouseholdSystem implements System {
     this.found();
     this.adoptOrphans();
     this.cleanup();
+    this.relocate();
     this.births(years);
     if ((this.marryT += years) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
     if ((this.moveT += years) >= HOUSEHOLD.moveInterval) { this.moveT = 0; this.moveOut(); }
@@ -181,7 +190,7 @@ export class HouseholdSystem implements System {
 
   /** 빈 거주 부지 (살 수 있고 가구가 없음) */
   vacant(needRoad = false): PlotState[] {
-    return this.plots.plots.filter((p) => !this.unlivable(p) && !this.ofPlot(p.id) && (!needRoad || this.plots.connected(p)));
+    return this.plots.plots.filter((p) => !plotType(p.type).temporary && !this.unlivable(p) && !this.ofPlot(p.id) && (!needRoad || this.plots.connected(p)));
   }
 
   /** 새 가구 이주: 부부 + 아이 (디버그 '부부 넣기'도 씀) */
@@ -270,6 +279,7 @@ export class HouseholdSystem implements System {
     const H = HOUSEHOLD;
     for (const h of this.list) {
       const p = this.plots.plot(h.plot)!;
+      if (plotType(p.type).temporary) continue;
       const cap = this.capacity(p);
       for (const c of h.couples) {
         c.since += years;
@@ -409,6 +419,69 @@ export class HouseholdSystem implements System {
     if (head && wife) this.wed(head, wife, h);
     for (const c of kids) { c.mother = wife?.id; c.father = head?.id; }
     this.bus.emit('household:arrived', { household: h.id });
+  }
+
+  // ── 시작 가구·움막 ─────────────────────
+
+  /** 이 게임에서 아직 안 쓴 것 하나 (다 썼으면 아무거나) */
+  private fresh(list: readonly string[], used: Set<string>): string {
+    const left = list.filter((x) => !used.has(x));
+    const v = this.pick(left.length ? left : list);
+    used.add(v);
+    return v;
+  }
+  private usedNames(): Set<string> {
+    const s = new Set<string>();
+    for (const u of this.state.units) if (u.given) s.add(u.given);
+    return s;
+  }
+  private usedSurnames(): Set<string> {
+    const s = new Set<string>();
+    for (const h of this.list) s.add(h.surname);
+    for (const u of this.state.units) if (u.surname) s.add(u.surname);
+    return s;
+  }
+
+  /**
+   * 시작 가구 하나 (data/startConditions): 남편 성씨 가구 + 아내(제 성씨) + 아이 (성별 무작위, 일하지 않는 나이).
+   * 성씨·이름은 이 게임 안에서 겹치지 않게 뽑는다 (data/names).
+   */
+  startFamily(p: PlotState): Household {
+    const C = START_CONDITIONS;
+    const sur = this.usedSurnames(), giv = this.usedNames();
+    const h = this.create(p, this.fresh(NAMES.surnames, sur));
+    const b = this.houses(p)[0];
+    const at = b ? doorPoint(b, 1.5) : [p.poly[0][0], p.poly[0][1]] as [number, number];
+    const m = this.person('adult', h, 'm', this.between(C.adultAge.m), at);
+    const f = this.person('adult', h, 'f', this.between(C.adultAge.f), at);
+    m.given = this.fresh(NAMES.m, giv);
+    f.given = this.fresh(NAMES.f, giv);
+    f.surname = this.fresh(NAMES.surnames, sur);
+    this.wed(m, f, h);
+    for (let i = 0; i < C.kids; i++) {
+      const c = this.person('child', h, null, this.between(C.childAge), at);
+      c.given = this.fresh(NAMES[c.sex === 'f' ? 'f' : 'm'], giv);
+      c.mother = f.id; c.father = m.id;
+    }
+    return h;
+  }
+
+  /**
+   * 움막 가구 옮기기: 빈 민가(완공된 집이 있고 가구 없는 거주 부지)가 생기면 움막 가구가 먼저 들어간다 (이주보다 앞).
+   * 옮기면 'household:moved' — main이 빈 움막과 임시 거처 부지를 없앤다.
+   */
+  private relocate() {
+    for (const h of this.list) {
+      if (!this.temporary(h)) continue;
+      const to = this.vacant()[0];
+      if (!to) return;
+      const from = h.plot;
+      h.plot = to.id;
+      for (const u of this.members(h)) this.home(u, h);
+      this.changed(from);
+      this.changed(to.id);
+      this.bus.emit('household:moved', { household: h.id, from });
+    }
   }
 
   /** 불러오기 뒤 (타이머 초기화) */

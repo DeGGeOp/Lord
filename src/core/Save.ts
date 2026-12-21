@@ -35,8 +35,12 @@ import { WATER, WELL } from '../data/water';
  * 10: + 서식 구역(habitats: 다각형·종별 개체 수·수용력·멸종 시각·재등장 시계·휴식 경과·최근 잡힌 수).
  *    보이는 동물은 저장하지 않는다 (불러오면 개체 수에 맞춰 다시). 예전 세이브: 맵에서 구역을 새로 만들고 개체 수를 가득 채운다.
  */
-/** v13: 지역별 지형 — 지역 id로 지형·자연물을 다시 만든다. v12 이하는 예전 지형(지역 없음 → 경기로 본다) */
-export const SAVE_VERSION = 13;
+/**
+ * v13: 지역별 지형 — 지역 id로 지형·자연물을 다시 만든다. v12 이하는 예전 지형(지역 없음 → 경기로 본다)
+ * v14: + 시작 조건 버전(startVersion — data/startConditions), 사람 이름(u.given), 임시 거처 부지(camp)·움막.
+ *    예전 세이브: startVersion 없음(예전 시작 = 초가집 한 채), 이름은 사람 번호로 정해진 그대로.
+ */
+export const SAVE_VERSION = 14;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -51,6 +55,8 @@ export interface SaveData {
   faction?: string;
   /** 지역 id (없으면 예전 세이브 → 경기) */
   region?: string;
+  /** 시작 조건 버전 (data/startConditions — 없으면 v14 전 시작) */
+  startVersion?: number;
   buildings: BuildingState[];
   units: UnitStateData[];
   /** 자원 노드: [id, 남은 양, 나무 상태?] (지형·노드 배치는 seed로 다시 만든다) */
@@ -84,6 +90,7 @@ export function serialize(state: GameState): SaveData {
     nextUnitId: state.nextUnitId,
     faction: state.faction,
     region: state.region,
+    startVersion: state.startVersion,
     buildings: copy(state.buildings),
     units: copy(state.units),
     nodes: state.nodes.filter((n) => n.amount !== (n.max ?? n.amount) || (n.state ?? 'stand') !== 'stand' || n.grow).map((n) => {
@@ -142,6 +149,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextUnitId: r.nextUnitId ?? Math.max(0, ...units.map((u) => u.id)) + 1,
     faction: r.faction,
     region: typeof r.region === 'string' ? r.region : undefined,
+    startVersion: typeof r.startVersion === 'number' ? r.startVersion : undefined,
     // v3 전: rot 0~3 (90° 단위) → 라디안
     buildings: (r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings,
     units,

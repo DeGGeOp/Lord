@@ -6,7 +6,7 @@ import { pointInPoly, samplesIn, unxform } from '../core/geom';
 import type { ResourceId } from '../data/resources';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
 import { RESOURCES } from '../data/resources';
-import { bufferOf } from '../data/buildings/types';
+import { bufferOf, storageOf } from '../data/buildings/types';
 import type { WorldLabels } from '../ui/WorldLabels';
 import { Terrain } from '../world/Terrain';
 import { BuildingVisual } from './BuildingVisual';
@@ -90,8 +90,8 @@ export class BuildingRenderer {
         } else this.labels.remove(fk);
       }
       // 창고: 마당 더미는 자원별 저장량(자원별 상한 대비)을 따른다
-      const role = v.def.role;
-      if (role.type === 'storage' && b.status === 'complete') {
+      const role = storageOf(v.def);
+      if (role && b.status === 'complete') {
         for (const r of RESOURCES) v.setStock(r.id, (b.store?.[r.id] ?? 0) / (role.caps?.[r.id] ?? role.capacity));
       }
       v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));

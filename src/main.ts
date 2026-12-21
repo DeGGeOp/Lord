@@ -9,6 +9,7 @@ import { Lobby } from './ui/Lobby';
 import { RegionSelect } from './ui/RegionSelect';
 import { DEFAULT_REGION, region } from './data/regions';
 import { START_SITE } from './data/startSite';
+import { START_CONDITIONS } from './data/startConditions';
 import { enoughNature, startCandidates } from './world/StartSite';
 import { Loading } from './ui/Loading';
 import { applyFontParam } from './ui/fonts';
@@ -829,6 +830,11 @@ labels.onOpen = (uid) => { if (state.building(uid)) select(uid); };
 
 game.bus.on('construction:completed', ({ uid }) => buildings.celebrate(uid));
 game.bus.on('building:removed', ({ uid }) => { if (buildings.selected === uid) select(null); });
+// 움막 가구가 새 집으로 옮기면 빈 움막과 임시 거처 부지를 없앤다
+game.bus.on('household:moved', ({ from }) => {
+  for (const b of plots.buildingsIn(from)) construction.remove(b.uid);
+  plots.remove(from);
+});
 // 자동으로 만든 생산 부지는 마지막 건물이 헐리면 함께 없어진다
 game.bus.on('building:removed', () => {
   for (const p of [...plots.plots]) if (p.auto && p.type === 'work' && !plots.buildingsIn(p.id).length) plots.remove(p.id);
@@ -1575,30 +1581,62 @@ if (!IN_LOBBY) {
   state.region = region(bootParams().region).id;
   faction.setFaction(region(state.region).faction);
 }
-const first = IN_LOBBY ? null : autoPlace('choga_house', { variantId: 'ilja', seed: 7 });
-/** 처음 집 입구 앞에 소로 한 줄 (완공 상태로) */
-function startRoad(b: BuildingState) {
+/**
+ * 새 게임 시작 (data/startConditions): 관아(완공) + 앞 소로 + 관아 마당가 움막 다섯 + 가구 다섯(부부 + 아이) +
+ * 관아 옆 시작 자원 더미 (창고가 생기기 전까지 관아가 임시 창고). 지역 startBonus를 더한다.
+ */
+function startVillage(): BuildingState | null {
+  const C = START_CONDITIONS;
+  const g = placeDone('gwana', START[0], START[1], 0, 11);
+  if (!g) return null;
+  state.startVersion = C.version;
+  // 관아 앞 소로를 깔고, 움막은 그 길 양쪽(관아 왼쪽 마당가)에 길을 보고 선다
+  const road = startRoad(g);
+  for (let i = 0; i < C.households; i++) {
+    const [along, side] = C.hut.slots[i % C.hut.slots.length];
+    let x: number, z: number, rot = g.rot;
+    if (road) {
+      const a = Math.min(along, road.half - 2);
+      x = road.c[0] + road.t[0] * a + road.n[0] * side;
+      z = road.c[1] + road.t[1] * a + road.n[1] * side;
+      // 길 바깥쪽 움막은 관아 쪽(길)을 본다
+      if (side > 0) rot = g.rot + Math.PI;
+    } else [x, z] = localToWorld(-along, side - 8, g.x, g.z, g.rot);
+    const hut = placeDone(C.hut.building, x, z, rot, 40 + i);
+    if (!hut) continue;
+    homes.startFamily(plotAround(hut, 'camp'));
+  }
+  const bonus = region(state.region).startBonus;
+  const stockAll: Partial<Record<ResourceId, number>> = { ...C.stock };
+  for (const [r, n] of Object.entries(bonus) as [ResourceId, number][]) stockAll[r] = (stockAll[r] ?? 0) + n;
+  stock.giveStart(g, stockAll);
+  state.startGiven = true;
+  return g;
+}
+const first = IN_LOBBY ? null : startVillage();
+/** 처음 건물 입구 앞에 소로 한 줄 (완공 상태로) — 깐 길의 가운데·길 방향(t)·바깥 방향(n)·반 길이 */
+function startRoad(b: BuildingState): { c: [number, number]; t: [number, number]; n: [number, number]; half: number } | null {
   const l = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
   const e = l.entrance;
   // 입구에서 조금씩 멀리 (건물 칸과 겹치지 않는 가장 가까운 줄)
-  for (const gap of [0.6, 1.2, 1.8, 2.4]) {
+  for (const gap of [0.6, 1.2, 1.8, 2.4, 4, 5.5, 7, 8.5]) {
     const out = 1 + roadGrade('small').width / 2 + gap;
     const [dx, dz] = localToWorld(e.p[0] + e.n[0] * out, e.p[1] + e.n[1] * out, b.x, b.z, b.rot);
     const [ax, az] = localToWorld(e.p[0], e.p[1], b.x, b.z, b.rot);
     let nx = dx - ax, nz = dz - az;
     const L = Math.hypot(nx, nz) || 1; nx /= L; nz /= L;
     const tx = -nz, tz = nx;
-    for (const half of [14, 10, 7, 5]) {
+    for (const half of [26, 20, 14, 10, 7, 5]) {
       const ctrl: [number, number][] = [[dx - tx * half, dz - tz * half], [dx, dz], [dx + tx * half, dz + tz * half]];
       if (!roadNet.plan(ctrl, 'small').ok) continue;
       roadNet.commit(ctrl, 'small');
-      return;
+      return { c: [dx, dz], t: [tx, tz], n: [nx, nz], half };
     }
   }
+  return null;
 }
-if (first) { startRoad(first); plotAround(first, 'commoner'); }
 cam.lookAt(first?.x ?? START[0], first?.z ?? START[1]);
-cam.setView({ distance: 30, pitch: 0.6 }, true);
+cam.setView({ distance: 52, pitch: 0.62 }, true);
 if (first) select(first.uid);
 
 // ── 저장·불러오기 ─────────────────────
@@ -1709,6 +1747,7 @@ function loadGame(raw: unknown): string | null {
   link.invalidate();
   // 자원: 예약은 짐 진 사람의 도착지로 다시 만들고, 장부는 불러온 총량을 새 기준으로
   state.startGiven = d.startGiven ?? stock.stores().length > 0;
+  state.startVersion = d.startVersion;
   stock.resv.rebuild(state.units);
   stock.rebase();
   // 충돌체는 저장하지 않는다 — 부재에서 다시 만든 뒤 건물과 겹친 사람은 가장 가까운 빈 자리로 (불러오기 보정)

@@ -31,6 +31,8 @@ export interface GameEvents {
   'wall:progress': { plot: number };
   'household:born': { household: number; unit: number };
   'household:arrived': { household: number };
+  /** 움막 가구가 새 집으로 옮겼다 (from = 비운 임시 거처 부지) */
+  'household:moved': { household: number; from: number };
   /** 지형 높이가 바뀜 (길 평탄화) */
   'terrain:changed': { x0: number; z0: number; x1: number; z1: number };
 }

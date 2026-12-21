@@ -1,6 +1,6 @@
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { bufferOf } from '../data/buildings/types';
+import { bufferOf, storageOf } from '../data/buildings/types';
 import { ECONOMY } from '../data/economy';
 import { RESOURCES, type ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
@@ -89,10 +89,18 @@ export class Stockpile {
     this.ledger = new Ledger(state);
   }
 
-  /** 완공된 창고 */
+  /** 완공된 창고 (관아 같은 임시 창고 포함 — 꺼내 쓰기는 늘, 넣기는 진짜 창고가 없을 때만) */
   stores(): BuildingState[] {
-    return this.state.buildings.filter((b) => b.status === 'complete' && Registry.building(b.defId).role.type === 'storage');
+    return this.state.buildings.filter((b) => b.status === 'complete' && !!storageOf(Registry.building(b.defId)));
   }
+
+  /** 진짜 창고가 하나라도 완공되었는가 (그러면 임시 창고는 더 받지 않는다) */
+  hasRealStore(): boolean {
+    return this.state.buildings.some((b) => b.status === 'complete' && Registry.building(b.defId).role.type === 'storage');
+  }
+
+  /** 임시 창고인가 (관아) */
+  isTemp(b: BuildingState) { return Registry.building(b.defId).role.type !== 'storage' && !!storageOf(Registry.building(b.defId)); }
 
   total(res: ResourceId): number {
     let t = 0;
@@ -117,8 +125,7 @@ export class Stockpile {
   }
 
   private role(b: BuildingState) {
-    const r = Registry.building(b.defId).role;
-    return r.type === 'storage' ? r : null;
+    return storageOf(Registry.building(b.defId)) ?? null;
   }
 
   /** 창고에서 꺼낼 수 있는 양 (이미 다른 사람이 잡은 몫 제외) */
@@ -142,6 +149,7 @@ export class Stockpile {
   space(b: BuildingState, res?: ResourceId, except?: number): number {
     const role = this.role(b);
     if (!role) return 0;
+    if (this.isTemp(b) && this.hasRealStore()) return 0;
     const used = Object.values(b.store ?? {}).reduce((a, v) => a + (v ?? 0), 0);
     let s = role.capacity - used - this.resv.incoming(b.uid, undefined, except);
     if (res) {
@@ -270,9 +278,9 @@ export class Stockpile {
     u.dest = undefined;
   }
 
-  /** 시작 자원 (처음 완공된 창고에 한 번) */
-  giveStart(b: BuildingState) {
-    for (const [r, n] of Object.entries(ECONOMY.startStock) as [ResourceId, number][]) {
+  /** 시작 자원 (처음 완공된 창고에 한 번 / 새 게임: 관아에) */
+  giveStart(b: BuildingState, stock: Partial<Record<ResourceId, number>> = ECONOMY.startStock) {
+    for (const [r, n] of Object.entries(stock) as [ResourceId, number][]) {
       const got = this.deposit(b, r, n);
       this.ledger.produce(r, got, b.uid, '시작 자원');
     }

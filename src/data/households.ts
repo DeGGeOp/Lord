@@ -47,10 +47,10 @@ export const HOUSEHOLD = {
   },
 };
 
-/** 사람 이름 (성 + 이름) — 사람 번호로 정해진다 */
-export function personName(id: number, sex: 'm' | 'f' | undefined, surname?: string): string {
+/** 사람 이름 (성 + 이름) — 정해 둔 이름(given)이 없으면 사람 번호로 정해진다 */
+export function personName(id: number, sex: 'm' | 'f' | undefined, surname?: string, given?: string): string {
   const list = HOUSEHOLD.givenNames[sex === 'f' ? 'f' : 'm'];
-  const g = list[Math.abs((id * 2654435761) >>> 0) % list.length];
+  const g = given ?? list[Math.abs((id * 2654435761) >>> 0) % list.length];
   return (surname ?? '') + ' ' + g;
 }
 

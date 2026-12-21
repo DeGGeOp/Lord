@@ -22,17 +22,7 @@ export type BuildingRole =
      */
     buffer?: BufferSpec;
   }
-  | {
-    type: 'storage'; capacity: number;
-    /** 자원별 상한 (없으면 전체 용량까지) */
-    caps?: Partial<Record<ResourceId, number>>;
-    /** 이 창고에 딸린 운반 일꾼 수 (임시 저장 건물에서 창고로 나른다) */
-    haulers?: number;
-    /** 운반 일꾼이 한 번에 나르는 양 */
-    haulCarry?: number;
-    /** 보유 탈것 (data/vehicles id → 대수) */
-    vehicles?: Record<string, number>;
-  }
+  | StorageRole
   | GatherRole
   /** 우물: 사용 반경 안 가구가 물을 길어 간다 (data/water — 반경은 수정자 'well.radius') */
   | { type: 'well'; radius: number }
@@ -220,6 +210,19 @@ export interface HanokSpec {
   palette?: Partial<Record<MatKey, number>>;
 }
 
+/** 창고 역할 */
+export interface StorageRole {
+  type: 'storage'; capacity: number;
+    /** 자원별 상한 (없으면 전체 용량까지) */
+    caps?: Partial<Record<ResourceId, number>>;
+    /** 이 창고에 딸린 운반 일꾼 수 (임시 저장 건물에서 창고로 나른다) */
+    haulers?: number;
+    /** 운반 일꾼이 한 번에 나르는 양 */
+    haulCarry?: number;
+    /** 보유 탈것 (data/vehicles id → 대수) */
+    vehicles?: Record<string, number>;
+}
+
 export interface BuildingDef {
   id: string;
   name: string;
@@ -246,6 +249,8 @@ export interface BuildingDef {
   buildable?: boolean;
   /** 길과 연결되어야 제대로 돌아가는가 (기본 true, 논·밭 등만 false) */
   requiresRoad?: boolean;
+  /** 창고가 없을 때 임시 창고 노릇 (관아 — data/startConditions gwanaStore). 진짜 창고가 완공되면 더 받지 않는다 */
+  tempStore?: StorageRole;
   /** 지을 수 있는 부지 종류 (없으면 부지 밖에만 — 관아 같은 특수 건물) */
   allowedPlots?: PlotTypeId[];
   /** 완공 뒤 이 건물 일의 노동 종류 (data/labor — 자격 있는 사람만 배정된다) */
@@ -408,6 +413,11 @@ export function bufferOf(def: BuildingDef): BufferSpec | undefined {
   return def.role.type === 'production' || def.role.type === 'gather' ? def.role.buffer : undefined;
 }
 
+/** 창고 역할 (진짜 창고 또는 관아의 임시 창고) */
+export function storageOf(def: BuildingDef): StorageRole | undefined {
+  return def.role.type === 'storage' ? def.role : def.tempStore;
+}
+
 export function gatherOf(def: BuildingDef): GatherRole | undefined {
   return def.role.type === 'gather' ? def.role : undefined;
 }
@@ -417,7 +427,7 @@ export function gatherOf(def: BuildingDef): GatherRole | undefined {
  * 채집 거점 = 배정 인원(b.assigned), 창고 = 운반 일꾼(b.assigned, 처음엔 role.haulers)
  */
 export function jobOf(def: BuildingDef): { kind: LaborKind; max: number; initial: number; role: 'gather' | 'haul' } | undefined {
-  const r = def.role;
+  const r = storageOf(def) ?? def.role;
   if (r.type === 'gather') return { kind: def.labor ?? 'heavy', max: r.maxWorkers, initial: 0, role: 'gather' };
   if (r.type === 'storage' && r.haulers) return { kind: def.labor ?? 'haul', max: r.haulers, initial: r.haulers, role: 'haul' };
   return undefined;

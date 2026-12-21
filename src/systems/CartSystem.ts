@@ -1,7 +1,7 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { bufferOf } from '../data/buildings/types';
+import { bufferOf, storageOf } from '../data/buildings/types';
 import { CART_RULES, vehicle } from '../data/vehicles';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
@@ -25,8 +25,8 @@ export class CartSystem implements System {
   update(dt: number): void {
     const homes = new Map<number, { b: BuildingState; want: [string, number][] }>();
     for (const b of this.enabled ? this.stock.stores() : []) {
-      const role = Registry.building(b.defId).role;
-      if (role.type === 'storage' && role.vehicles) homes.set(b.uid, { b, want: Object.entries(role.vehicles) });
+      const role = storageOf(Registry.building(b.defId));
+      if (role?.vehicles) homes.set(b.uid, { b, want: Object.entries(role.vehicles) });
     }
     this.sync(homes);
     for (const u of this.state.units) {

@@ -1,5 +1,5 @@
 import { Registry } from '../core/Registry';
-import { bufferOf, gatherOf, resolveVariant } from '../data/buildings/types';
+import { bufferOf, gatherOf, resolveVariant, storageOf } from '../data/buildings/types';
 import { RESOURCES, type ResourceId } from '../data/resources';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
@@ -228,12 +228,15 @@ export class BuildingPanel {
         <div class="bp-row"><span>물 긷는 자리</span><span>${w.busy} / ${w.spots}${w.queue ? ` · 차례 기다림 ${w.queue}명` : ''}</span></div>
         ${b.plot == null && w.road > 8 ? `<div class="bp-sub">공용 우물은 길에서 가까울수록 좋다 (가장 가까운 길 ${Math.round(w.road)}m)</div>` : ''}`;
     }
-    if (def.role.type === 'storage' && b.status === 'complete') {
+    const sr = storageOf(def);
+    if (sr && b.status === 'complete') {
       const items = Object.entries(b.store ?? {}).filter(([, v]) => (v ?? 0) >= 1);
       const used = items.reduce((t, [, v]) => t + (v ?? 0), 0);
+      const temp = def.role.type !== 'storage';
       bufHtml = `
-        <div class="bp-row"><span>저장</span><span>${Math.floor(used)} / ${def.role.capacity}</span></div>
-        <div class="bar buf"><i style="width:${(used / def.role.capacity) * 100}%"></i></div>
+        <div class="bp-row"><span>${temp ? '임시 창고' : '저장'}</span><span>${Math.floor(used)} / ${sr.capacity}</span></div>
+        <div class="bar buf"><i style="width:${(used / sr.capacity) * 100}%"></i></div>
+        ${temp ? `<div class="bp-sub">${this.stock.hasRealStore() ? '창고가 생겨 더는 받지 않음 — 남은 자원은 꺼내 쓴다' : '창고를 짓기 전까지 자원을 여기에 둔다'}</div>` : ''}
         <div class="mats">${items.map(([k, v]) => { const cap = this.stock.capOf(b, k as ResourceId); return `<span class="mat ${v! >= cap - 1e-6 ? '' : 'ok'}">${resName[k as ResourceId]} <b>${Math.floor(v!)}</b>/${cap}</span>`; }).join('') || '<span class="muted">비어 있음</span>'}</div>
         ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '운반 일꾼') : ''; })()}`;
     }

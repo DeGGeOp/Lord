@@ -1,7 +1,7 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { bufferOf } from '../data/buildings/types';
+import { bufferOf, storageOf } from '../data/buildings/types';
 import { ECONOMY } from '../data/economy';
 import type { ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
@@ -38,8 +38,8 @@ export class HaulSystem implements System {
   update(dt: number): void {
     const homes = new Map<number, { b: BuildingState; carry: number }>();
     for (const b of this.enabled ? this.stock.stores() : []) {
-      const role = Registry.building(b.defId).role;
-      if (role.type === 'storage' && role.haulers) homes.set(b.uid, { b, carry: role.haulCarry ?? 4 });
+      const role = storageOf(Registry.building(b.defId));
+      if (role?.haulers) homes.set(b.uid, { b, carry: role.haulCarry ?? 4 });
     }
     this.stock.resv.prune(this.state.units);
     this.returnSurplus();

@@ -122,6 +122,8 @@ export interface UnitStateData {
   father?: number;
   /** 성씨 (가구를 새로 꾸릴 때) */
   surname?: string;
+  /** 이름 (시작 가구 — data/names에서 겹치지 않게 뽑음). 없으면 사람 번호로 정한다 */
+  given?: string;
   /** 손으로 골라 배정한 사람 (자동 배정이 빼지 않는다) */
   pinned?: boolean;
   /** 가구 없이 디버그로 만든 일꾼 (일이 끝나면 없어진다) */

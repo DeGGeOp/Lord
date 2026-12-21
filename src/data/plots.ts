@@ -5,7 +5,7 @@ import type { LaborKind } from './labor';
  * 건축 부지.
  * 길을 따라 부지를 잡고 그 안에 건물을 짓는다. 넓이 단위는 ㎡(= 칸).
  */
-export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy';
+export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy' | 'camp';
 export type WallId = 'none' | 'fence' | 'stonewall';
 
 export interface PlotType {
@@ -23,6 +23,8 @@ export interface PlotType {
   field?: 'furrow' | 'paddy';
   /** 이 부지에서 하는 일의 노동 종류 (data/labor — 논·밭 = 농사) */
   labor?: LaborKind;
+  /** 임시 거처 (움막): 부지 도구·패널에 안 나오고, 아이가 생기지 않고, 민가가 생기면 비운다 (data/startConditions hut) */
+  temporary?: boolean;
 }
 
 export const PLOT_TYPES: PlotType[] = [
@@ -31,7 +33,10 @@ export const PLOT_TYPES: PlotType[] = [
   { id: 'work', name: '생산 부지', minArea: 0, minWall: 'none', residential: false, color: 0x70a8d8 },
   { id: 'dryfield', name: '밭', minArea: 60, minWall: 'none', residential: false, color: 0xb08a50, field: 'furrow', labor: 'farming' },
   { id: 'paddy', name: '논', minArea: 120, minWall: 'none', residential: false, color: 0x6fb0a8, field: 'paddy', labor: 'farming' },
+  { id: 'camp', name: '임시 거처', minArea: 0, minWall: 'none', residential: true, color: 0xc8a878, temporary: true },
 ];
+/** 부지 도구·패널에서 고를 수 있는 종류 (임시 거처 제외) */
+export const PICKABLE_PLOTS = PLOT_TYPES.filter((t) => !t.temporary);
 export const plotType = (id: PlotTypeId) => PLOT_TYPES.find((t) => t.id === id) ?? PLOT_TYPES[0];
 
 /** 담장 등급 순서 (뒤로 갈수록 높다) */
