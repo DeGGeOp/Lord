@@ -1,6 +1,6 @@
 import { Registry } from '../core/Registry';
 import { resolveVariant } from '../data/buildings/types';
-import { HOUSEHOLD, personName } from '../data/households';
+import { personName } from '../data/households';
 import { PICKABLE_PLOTS, WALL_ORDER, plotType, wallDef, wallRank, type PlotTypeId, type WallId } from '../data/plots';
 import { RESOURCES, type ResourceId } from '../data/resources';
 import { isLegacyShape, type PlotState } from '../entities/Plot';
@@ -164,7 +164,8 @@ export class PlotPanel {
         const ms = this.homes.members(h).sort((a, b) => (b.age ?? 0) - (a.age ?? 0));
         const rows = ms.map((u) => `<li>${personName(u.id, u.sex, u.surname ?? h.surname, u.given)} · ${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${ROLE[u.role] ?? u.role}${isChild(u) && u.role !== 'child' ? ' (아이)' : ''}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
         home = `
-          <div class="bp-head pp-sub"><span class="bp-name">${h.surname}${HOUSEHOLD.nameSuffix}</span><span class="bp-var">가구</span></div>
+          <div class="bp-head pp-sub"><span class="bp-name">${this.homes.name_(h)}</span><span class="bp-var">${this.homes.className(h)} 가구</span></div>
+          ${p.type === 'gentry' ? `<div class="bp-row"><span>정원</span><span>안채 + 사랑채 수용 인원 합 ${cap}명${this.homes.houses(p).some((b) => b.defId === 'sarangchae') ? ' · 사랑채 만족도 보탬' : ' · 사랑채를 지으면 정원·만족도가 오른다'}</span></div>` : ''}
           <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}${t.temporary ? ' · 움막살이 (초가집이 다 지어지면 옮겨 감)' : ''}</span></div>
           <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>

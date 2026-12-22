@@ -1,3 +1,4 @@
+import { GENTRY } from '../data/gentry';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -41,6 +42,7 @@ export class HouseholdSystem implements System {
   private marryT = 0;
   private moveT = 0;
   private immT = HOUSEHOLD.immigrationInterval - HOUSEHOLD.immigrationWait;
+  private gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
   private rand = Math.random;
   /** 가구의 물 만족도 배율 (main이 WaterSystem.factor로 잇는다) */
   waterFactor: (h: Household) => number = () => 1;
@@ -50,7 +52,10 @@ export class HouseholdSystem implements System {
   varietyFactor: (h: Household) => number = () => 1;
   /** 가구 만족도 0~1 */
   satisfactionOf(h: Household) {
-    const s = satisfaction({ water: this.waterFactor(h), food: this.foodFactor(h), variety: this.varietyFactor(h) });
+    let s = satisfaction({ water: this.waterFactor(h), food: this.foodFactor(h), variety: this.varietyFactor(h) });
+    // 사랑채가 있는 양반가는 만족도를 조금 더 (data/gentry)
+    const p = this.plots.plot(h.plot);
+    if (p && this.houses(p).some((b) => GENTRY.extraHouses.includes(b.defId))) s = Math.min(1, s + GENTRY.sarangSatisfaction);
     return this.temporary(h) ? s * START_CONDITIONS.hut.satisfaction : s;
   }
   /** 움막살이 가구인가 (임시 거처 부지) */
@@ -67,7 +72,8 @@ export class HouseholdSystem implements System {
   get list(): Household[] { return this.state.households; }
   get(id: number | undefined) { return id == null ? undefined : this.list.find((h) => h.id === id); }
   ofPlot(plotId: number) { return this.list.find((h) => h.plot === plotId); }
-  name_(h: Household) { return h.surname + HOUSEHOLD.nameSuffix; }
+  name_(h: Household) { return h.surname + (h.class === 'gentry' ? GENTRY.nameSuffix : HOUSEHOLD.nameSuffix); }
+  className(h: Household) { return GENTRY.className[h.class ?? 'commoner']; }
 
   /** 부지 안의 완공된 집 */
   houses(p: PlotState): BuildingState[] {
@@ -89,6 +95,7 @@ export class HouseholdSystem implements System {
     const t = plotType(p.type);
     if (!t.residential) return '거주 부지가 아님';
     if (!this.houses(p).length) return '완공된 집이 없음';
+    if (t.id === 'gentry' && !this.houses(p).some((b) => b.defId === GENTRY.mainHouse)) return '안채가 다 지어져야 들어옴';
     if (t.minWall !== 'none' && (wallRank(p.wall.type) < wallRank(t.minWall) || !this.walls.complete(p))) return '담장이 다 지어져야 들어옴';
     return null;
   }
@@ -131,6 +138,9 @@ export class HouseholdSystem implements System {
     if ((this.marryT += years) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
     if ((this.moveT += years) >= HOUSEHOLD.moveInterval) { this.moveT = 0; this.moveOut(); }
     if ((this.immT += years) >= HOUSEHOLD.immigrationInterval) { this.immT = 0; this.immigrate(); }
+    if (this.vacant(GENTRY.immigrationNeedsRoad, 'gentry').length) {
+      if ((this.gentryT += years) >= GENTRY.immigrationInterval) { this.gentryT = 0; this.immigrateGentry(); }
+    } else this.gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
   }
 
   // ── 가구 만들기·옮기기 ─────────────────
@@ -188,15 +198,17 @@ export class HouseholdSystem implements System {
   private pick<T>(a: readonly T[]): T { return a[Math.floor(this.rand() * a.length)]; }
   private between([a, b]: readonly [number, number]) { return a + this.rand() * (b - a); }
 
-  /** 빈 거주 부지 (살 수 있고 가구가 없음) */
-  vacant(needRoad = false): PlotState[] {
-    return this.plots.plots.filter((p) => !plotType(p.type).temporary && !this.unlivable(p) && !this.ofPlot(p.id) && (!needRoad || this.plots.connected(p)));
+  /** 빈 거주 부지 (살 수 있고 가구가 없음). 양반가 부지는 양반 가구만 (평민 이주·분가·움막 가구는 민가로) */
+  vacant(needRoad = false, cls: 'commoner' | 'gentry' = 'commoner'): PlotState[] {
+    return this.plots.plots.filter((p) => !plotType(p.type).temporary && (p.type === 'gentry') === (cls === 'gentry') && !this.unlivable(p) && !this.ofPlot(p.id) && (!needRoad || this.plots.connected(p)));
   }
 
   /** 새 가구 이주: 부부 + 아이 (디버그 '부부 넣기'도 씀) */
   settle(p: PlotState, kids = true): Household {
     const H = HOUSEHOLD;
-    const h = this.ofPlot(p.id) ?? this.create(p, this.pick(H.surnames));
+    const gentry = p.type === 'gentry';
+    const h = this.ofPlot(p.id) ?? this.create(p, this.pick(gentry ? GENTRY.surnames : H.surnames));
+    if (gentry) h.class = 'gentry';
     const b = this.houses(p)[0];
     const at = b ? doorPoint(b, 2) : [p.poly[0][0], p.poly[0][1]] as [number, number];
     const m = this.person('adult', h, 'm', this.between(H.coupleAge.m), at);
@@ -383,6 +395,16 @@ export class HouseholdSystem implements System {
     this.bus.emit('household:arrived', { household: h.id });
   }
 
+  /** 양반 가구 이주: 안채 완공 + 돌담 완공(unlivable 없음)된 빈 양반가 부지에 (data/gentry) */
+  private immigrateGentry() {
+    const avg = this.list.length ? this.list.reduce((a, h) => a + this.satisfactionOf(h), 0) / this.list.length : 1;
+    if (avg < GENTRY.immigrationSatisfaction) return;
+    const p = this.vacant(GENTRY.immigrationNeedsRoad, 'gentry')[0];
+    if (!p) return;
+    const h = this.settle(p);
+    this.bus.emit('household:arrived', { household: h.id });
+  }
+
   /** 개척 가구가 천막살이를 하는 중인가 (부지에 짓고 있는 집이 있는 동안) */
   private camping(h: Household, p: PlotState) {
     return !!h.camp && plotType(p.type).residential &&
@@ -395,7 +417,7 @@ export class HouseholdSystem implements System {
    */
   private found() {
     if (this.list.length) return;
-    const p = this.plots.plots.find((q) => plotType(q.type).residential && !this.ofPlot(q.id) &&
+    const p = this.plots.plots.find((q) => plotType(q.type).residential && q.type !== 'gentry' && !this.ofPlot(q.id) &&
       this.plots.buildingsIn(q.id).some((b) => b.status !== 'complete' && Registry.building(b.defId).role?.type === 'housing'));
     if (!p) return;
     const h = this.create(p, this.pick(HOUSEHOLD.surnames));
@@ -488,5 +510,6 @@ export class HouseholdSystem implements System {
   reset() {
     this.marryT = 0; this.moveT = 0;
     this.immT = HOUSEHOLD.immigrationInterval - HOUSEHOLD.immigrationWait;
+    this.gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
   }
 }

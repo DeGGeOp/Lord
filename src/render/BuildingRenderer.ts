@@ -5,7 +5,7 @@ import { getLayout, polyToWorld } from '../entities/BuildingLayout';
 import { pointInPoly, samplesIn, unxform } from '../core/geom';
 import type { ResourceId } from '../data/resources';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
-import { RESOURCES } from '../data/resources';
+import { categoryOf, RESOURCES } from '../data/resources';
 import { bufferOf, storageOf } from '../data/buildings/types';
 import type { WorldLabels } from '../ui/WorldLabels';
 import { Terrain } from '../world/Terrain';
@@ -25,6 +25,8 @@ export class BuildingRenderer {
   private selection: THREE.Group;
   selected: number | null = null;
   /** 공사 중 부재 하나가 나타남 (월드 위치) — 옆 일꾼의 마무리 동작 */
+  /** 이 자원을 받을 창고(맞는 분류의 창고·관아)에 자리가 하나도 없는가 (main이 Stockpile로 잇는다) */
+  noStore: (res: ResourceId) => boolean = () => false;
   onPartShown: ((uid: number, p: THREE.Vector3, stage: import('../data/stages').StageId, dur: number) => void) | null = null;
 
   constructor(
@@ -86,7 +88,10 @@ export class BuildingRenderer {
         if (buf.byproduct) v.setStock(buf.byproduct.resource, (b.buffer?.[buf.byproduct.resource] ?? 0) / buf.byproduct.capacity);
         const fk = `full${b.uid}`;
         if (b.status === 'complete' && amt >= buf.capacity - 1e-6) {
-          this.labels.set(fk, `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
+          const none = this.noStore(buf.resource);
+          this.labels.set(fk, none
+            ? `<b>보관할 곳이 없음</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · ${categoryOf(buf.resource) === 'food' ? '식량 창고' : '자재 창고'}를 지어야 함</span>`
+            : `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
         } else this.labels.remove(fk);
       }
       // 창고: 마당 더미는 자원별 저장량(자원별 상한 대비)을 따른다

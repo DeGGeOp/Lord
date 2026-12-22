@@ -23,7 +23,8 @@ export const ECONOMY = {
    * 운반 우선순위 (창고 운반 일꾼): 일 종류마다 기본 점수 — 높은 것부터.
    * construction = 건설 현장에 자재 나르기, input = 생산 건물 투입 (아직 생산 건물 없음), buffer = 생산 건물 임시 저장소를 창고로 비우기
    */
-  haulPriority: { construction: 300, input: 200, buffer: 100 },
+  // tidy: 맞지 않는 창고(관아 임시 보관·예전 창고의 식량)에 남은 자원을 맞는 창고로 옮기기 — 낮음
+  haulPriority: { construction: 300, input: 200, buffer: 100, tidy: 20 },
   /** 건물 패널 우선순위 (높음/보통/낮음) → 점수에 더함 */
   priorityBonus: { high: 150, normal: 0, low: -150 },
   /** 거리 1m당 깎는 점수 */

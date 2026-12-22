@@ -194,7 +194,8 @@ export class Occupancy {
     });
     const se = this.firstHit(fp.eave, R.blocks.eave, ignoreUid);
     if (se) { bad.eave = true; fail('처마가 ' + BLOCK_REASON[se.kind]); }
-    const sc = this.firstHit(fp.clear, R.blocks.clear, ignoreUid);
+    // 대문 겸 사랑채: 대문간 앞은 담장 자리·길 — 다른 건물 몸채만 막는다
+    const sc = this.firstHit(fp.clear, fp.layout.gate ? ['core'] : R.blocks.clear, ignoreUid);
     if (sc) { bad.clear = true; fail('출입구가 막힘'); }
     for (const [x, z] of fp.clear) if (!t.inBounds(x, z, 2) || t.isWater(x, z)) { bad.clear = true; fail('출입구가 막힘'); break; }
     return { ok: !reason, baseY, reason, bad };

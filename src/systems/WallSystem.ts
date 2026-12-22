@@ -184,10 +184,11 @@ export class WallSystem implements System {
   setWall(p: PlotState, type: WallId): string | null {
     if (wallRank(type) < wallRank(plotType(p.type).minWall)) return `${plotType(p.type).name}는 ${wallDef(plotType(p.type).minWall).name} 이상`;
     if (p.wall.type === type) return null;
-    p.wall = { type, gate: 0, segs: [] };
+    const keep = p.wall.gateBy != null ? { gateBy: p.wall.gateBy, gateW: p.wall.gateW } : {};
+    p.wall = { type, gate: p.wall.gate, segs: [], ...keep };
     this.paths.delete(p.id);
     this.prev.delete(p.id);
-    if (type !== 'none') { p.wall.gate = this.clampGate(p, this.defaultGate(p)); p.wall.segs = this.layout(p, p.wall.gate); }
+    if (type !== 'none') { p.wall.gate = keep.gateBy != null ? p.wall.gate : this.clampGate(p, this.defaultGate(p)); p.wall.segs = this.layout(p, p.wall.gate); }
     this.bus.emit('wall:progress', { plot: p.id });
     this.bus.emit('plots:changed', { id: p.id });
     return null;
@@ -195,7 +196,7 @@ export class WallSystem implements System {
 
   /** 문 옮기기: 구간을 다시 나누고, 새 구간은 옛 담장 선의 같은 자리 구간의 진행을 물려받는다 (문은 처음부터) */
   moveGate(p: PlotState, s: number) {
-    if (p.wall.type === 'none') return;
+    if (p.wall.type === 'none' || p.wall.gateBy != null) return;
     s = this.clampGate(p, s);
     if (Math.abs(s - p.wall.gate) < 1e-3) return;
     this.relayout(p, s, this.path(p));
@@ -250,6 +251,36 @@ export class WallSystem implements System {
     }
   }
 
+  /**
+   * 문 자리 검사 (대문 겸 사랑채): (x, z)에서 가장 가까운 담장 선이 길에 닿는 변인가, 얼마나 떨어졌나
+   */
+  gateSpot(p: PlotState, x: number, z: number): { s: number; d: number; ok: boolean } {
+    if (p.wall.type === 'none') return { s: 0, d: Infinity, ok: false };
+    const w = this.path(p), r = nearestOn(w, x, z), ok = this.gateOk(p);
+    let i = 0;
+    while (i < w.pts.length - 1 && w.acc[i + 1] < r.s) i++;
+    return { ...r, ok: !!ok[i] };
+  }
+
+  /** 대문 겸 사랑채가 부지 문을 맡는다: 문을 (x, z) 앞 담장 선으로 옮기고 폭을 건물 폭으로, 문 짓기는 없앤다 */
+  adoptGate(p: PlotState, uid: number, x: number, z: number, width: number) {
+    if (p.wall.type === 'none') return;
+    p.wall.gateBy = uid;
+    p.wall.gateW = width;
+    this.relayout(p, this.nearestS(p, x, z).s, this.path(p));
+    this.bus.emit('plots:changed', { id: p.id });
+  }
+
+  /** 대문 겸 사랑채가 없어짐: 담장 문을 다시 (같은 자리, 기본 폭) */
+  releaseGate(p: PlotState) {
+    if (p.wall.gateBy == null) return;
+    p.wall.gateBy = undefined;
+    p.wall.gateW = undefined;
+    if (p.wall.type === 'none') return;
+    this.relayout(p, this.clampGate(p, p.wall.gate), this.path(p));
+    this.bus.emit('plots:changed', { id: p.id });
+  }
+
   /** 길이 바뀜: 문 가능 변을 다시 */
   roadsChanged() { for (const c of this.paths.values()) c.gateOk = null; }
 
@@ -257,9 +288,10 @@ export class WallSystem implements System {
   private layout(p: PlotState, gate: number): WallSeg[] {
     const def = wallDef(p.wall.type), w = this.path(p), L = w.length;
     const skip = this.paths.get(p.id)!.skip;
-    const gw = Math.min(def.gate.width, L * 0.3);
+    const gw = p.wall.gateW != null ? Math.min(p.wall.gateW, L * 0.45) : Math.min(def.gate.width, L * 0.3);
     const g0 = gate - gw / 2, g1 = gate + gw / 2;
-    const segs: WallSeg[] = [{ s0: g0, s1: g1, gate: true, stage: 0, work: 0, delivered: {} }];
+    // 대문 겸 사랑채가 문을 대신하면 문 구간은 지을 것 없음 (건물이 문)
+    const segs: WallSeg[] = [{ s0: g0, s1: g1, gate: true, stage: p.wall.gateBy != null ? 1 : 0, work: 0, delivered: {} }];
     const build = skip.map((x) => !x);
     let spans: [number, number][];
     if (build.every(Boolean)) spans = [[g1, g0 + L]];

@@ -220,7 +220,8 @@ export class WallRenderer {
   private fence(p: PlotState, g: WallSeg) {
     const def = wallDef('fence'), H = def.height, L = WALL_LOOK;
     if (g.gate) {
-      if (g.stage < 1) return;
+      // 대문 겸 사랑채가 문을 맡으면 담장 문은 세우지 않는다 (건물의 대문간이 문)
+      if (g.stage < 1 || p.wall.gateBy != null) return;
       const a = this.walls.at(p, g.s0), b = this.walls.at(p, g.s1);
       for (const e of [a, b]) this.put('post', e.x, this.h(e.x, e.z), e.z, 0, 0.13, H + 0.25, 0.13);
       const yaw = Math.atan2(-(b.z - a.z), b.x - a.x);
@@ -248,7 +249,8 @@ export class WallRenderer {
     const cap = L.capByPlot[p.type];
     const capH = 0.24, courseH = (H - capH) / 3;
     if (g.gate) {
-      if (g.stage < 1) return;
+      // 대문 겸 사랑채가 문을 맡으면 담장 문은 세우지 않는다 (건물의 대문간이 문)
+      if (g.stage < 1 || p.wall.gateBy != null) return;
       const a = this.walls.at(p, g.s0), b = this.walls.at(p, g.s1);
       const yaw = Math.atan2(-(b.z - a.z), b.x - a.x), w = Math.hypot(b.x - a.x, b.z - a.z);
       for (const e of [a, b]) this.put('gate', e.x, this.h(e.x, e.z), e.z, yaw, 0.24, H + 0.45, 0.24);

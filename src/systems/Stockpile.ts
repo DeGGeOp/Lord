@@ -114,6 +114,30 @@ export class Stockpile {
     return !(this.isTemp(b) && this.hasRealStore(categoryOf(res)));
   }
 
+  /**
+   * 불러오기 보정 (예전 세이브): 받지 않는 분류를 든 창고(자재 창고의 식량)에서 받는 곳(식량 창고, 없으면 관아)으로
+   * 바로 옮긴다. 받는 곳이 다 차면 남은 것은 그대로 두고, 식량 창고가 생기면 운반 일꾼이 정리 운반으로 옮긴다.
+   * 같은 세이브를 여러 번 불러도 결과가 같다 (이미 옮긴 것은 다시 옮기지 않는다)
+   */
+  moveMisfiled(): void {
+    for (const s of this.stores()) {
+      for (const [res, v] of Object.entries(s.store ?? {}) as [ResourceId, number][]) {
+        if (!(v > 0) || this.takes(s, res)) continue;
+        let left = v;
+        for (const d of this.stores()) {
+          if (d === s || !this.takes(d, res) || left <= 0) continue;
+          const m = Math.min(left, this.space(d, res));
+          if (m <= 0) continue;
+          d.store = { ...d.store, [res]: (d.store?.[res] ?? 0) + m };
+          left -= m;
+        }
+        const st = { ...s.store };
+        if (left < 1e-6) delete st[res]; else st[res] = left;
+        s.store = st;
+      }
+    }
+  }
+
   /** 임시 창고인가 (관아) */
   isTemp(b: BuildingState) { return Registry.building(b.defId).role.type !== 'storage' && !!storageOf(Registry.building(b.defId)); }
 
@@ -223,9 +247,10 @@ export class Stockpile {
    * 창고에서 바로 쓰기 (길·구덩이·담장 공사 — 자재가 순간 사라지는 공사). 예약된 몫은 건드리지 않는다.
    * allowDirectPickup이면 임시 저장 건물에서도. 실제로 쓴 양 (장부 −)
    */
-  withdraw(res: ResourceId, qty: number, uid = -1, why = '공사'): number {
+  withdraw(res: ResourceId, qty: number, uid = -1, why = '공사', near?: [number, number]): number {
     let left = qty;
-    for (const b of this.stores()) {
+    const list = near ? [...this.stores()].sort((a, b) => Math.hypot(a.x - near[0], a.z - near[1]) - Math.hypot(b.x - near[0], b.z - near[1])) : this.stores();
+    for (const b of list) {
       if (left <= 0) break;
       const t = Math.min(this.available(b, res), left);
       if (t > 0) { b.store![res] = (b.store![res] ?? 0) - t; left -= t; }
@@ -319,7 +344,8 @@ const CATEGORIES = [...new Set(RESOURCES.map((r) => r.category))] as ResourceCat
 export function storePoint(b: BuildingState, res: ResourceId | undefined, out = 1.6): [number, number] {
   const def = Registry.building(b.defId);
   const k = res ? storageOf(def)?.bays?.indexOf(res) ?? -1 : -1;
-  if (k < 0) return doorPoint(b, out);
+  // 문 앞 계단이 있는 창고(식량 창고)는 계단 아래 디딤돌 앞에서
+  if (k < 0) return doorPoint(b, def.doorStep ? out + 1.3 : out);
   const l = getLayout(def, b.variantId, b.seed ?? b.uid);
   const f = l.facades.find((x) => x.name === 'front' && !x.interior);
   if (!f || k >= f.kinds.length) return doorPoint(b, out);

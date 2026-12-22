@@ -204,9 +204,9 @@ export class BuildingPanel {
       const amt = b.buffer?.[buf.resource] ?? 0;
       const full = amt >= buf.capacity - 1e-6;
       const haulers = this.stock.stores().reduce((a, s) => a + this.labor.countAt('haul', s.uid), 0);
-      const storeFull = full && !this.stock.anySpace(buf.resource) && this.stock.stores().length > 0;
+      const storeFull = full && !this.stock.anySpace(buf.resource);
       bufHtml = `
-        <div class="bp-row"><span>임시 저장 (${resName[buf.resource]})</span><span>${Math.floor(amt)} / ${buf.capacity}${full ? ` · <b class="bp-full">${storeFull ? '창고 가득 참' : '저장 공간 가득 참'}</b>` : ''}</span></div>
+        <div class="bp-row"><span>임시 저장 (${resName[buf.resource]})</span><span>${Math.floor(amt)} / ${buf.capacity}${full ? ` · <b class="bp-full">${storeFull ? '보관할 곳이 없음' : '저장 공간 가득 참'}</b>` : ''}</span></div>
         <div class="bar buf"><i style="width:${(amt / buf.capacity) * 100}%"></i></div>`;
       if (g) {
         const st = this.gather.statusOf(b.uid);

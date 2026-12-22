@@ -1,3 +1,4 @@
+import { GENTRY } from './data/gentry';
 import { LEGACY_MAP_SIZE, MAP, mapSize } from './data/map';
 import { bootParams, isLobby, reboot } from './core/Boot';
 import { TOOL_RULE } from './data/fidget';
@@ -122,7 +123,7 @@ import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 }
 import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
-import { RESOURCES, RES_BY_ID } from './data/resources';
+import { CATEGORY_NAME, categoryOf, RESOURCES, RES_BY_ID } from './data/resources';
 
 /** 로비: 고정 시드·작은 맵의 배경 마을 (data/lobby) — 메뉴에서 새 게임·불러오기를 고르면 다시 세운다 */
 const IN_LOBBY = isLobby();
@@ -277,6 +278,7 @@ rig.scene.add(vehicles.group);
 
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
+buildings.noStore = (res) => !stock.anySpace(res);
 rig.scene.add(buildings.group);
 // 건설 일꾼: 비계 높이·다음 부재 자리는 렌더 모델에서, 부재가 나타나면 옆 일꾼이 마무리
 buildCrew.upcoming = (b, n) => {
@@ -334,6 +336,23 @@ rig.scene.add(plotView.group);
 const fieldView = new FieldRenderer(terrain, plots);
 rig.scene.add(fieldView.group);
 const walls = new WallSystem(plots, crew, stock, game.bus);
+/** 대문 겸 사랑채: 앞면 가운데(기단 앞 끝) 월드 좌표와 기단 폭 */
+function gateFront(fp: Footprint): { x: number; z: number; w: number } {
+  const L = fp.layout;
+  const xs = L.foundation.map((q) => q[0]), zs = L.foundation.map((q) => q[1]);
+  const gx = L.gate ? (L.gate.x0 + L.gate.x1) / 2 : L.entrance.p[0];
+  const [x, z] = localToWorld(gx, Math.max(...zs), fp.x, fp.z, fp.rot);
+  return { x, z, w: Math.max(...xs) - Math.min(...xs) };
+}
+plots.gateCheck = (p, fp) => {
+  if (p.wall.type === 'none') return '담장을 정해야 대문 겸 사랑채를 지음';
+  if (state.buildings.some((b) => b.plot === p.id && b.defId === fp.def.id && getLayout(fp.def, b.variantId, b.seed ?? 1).gate)) return '이 부지에는 이미 대문 겸 사랑채가 있음';
+  const g = gateFront(fp);
+  const sp = walls.gateSpot(p, g.x, g.z);
+  if (!sp.ok) return '길에 닿은 부지 가장자리에만 (대문 겸 사랑채)';
+  if (sp.d > 2.2) return '앞면을 길 쪽 담장 자리에 붙여야 함 (대문 겸 사랑채)';
+  return null;
+};
 walls.roadNear = (x, z) => !!roadNet.nearest(x, z, PLOT_RULES.frontGap + PLOT_RULES.touchRoad);
 game.addSystem(walls);
 const wallView = new WallRenderer(terrain, plots, walls);
@@ -909,9 +928,42 @@ function placeBuilding(p: Placement): BuildingState {
   // 부지: 들어간 부지 / 부지 없이 놓은 생산 건물은 자동 생산 부지
   if (p.fit?.plot) b.plot = p.fit.plot.id;
   else if (p.fit?.auto) b.plot = plots.create('work', p.fit.auto, true).id;
+  // 대문 겸 사랑채: 부지 문을 이 건물의 대문간으로
+  if (p.fp.layout.gate && p.fit?.plot) { const g = gateFront(p.fp); walls.adoptGate(p.fit.plot, b.uid, g.x, g.z, g.w); }
   if (b.plot) game.bus.emit('plots:changed', { id: b.plot });
   select(b.uid);
+  // 안채를 놓으면 사랑채 고스트를 대문 가까운 추천 자리에 (옮기거나 Esc로 나중에)
+  // (배치 도구가 닫힌 뒤 — Shift로 계속 짓는 중이면 띄우지 않는다)
+  const gp = p.fit?.plot;
+  if (p.defId === GENTRY.mainHouse && gp) queueMicrotask(() => { if (!placer.active) suggestSarang(gp, p.fp); });
   return b;
+}
+
+/** 사랑채 추천 자리: 부지 문(없으면 정면 가운데)에서 가까운, 안채 앞·옆의 빈 자리 (안채와 같은 방향 또는 옆으로 돌린 방향) */
+function suggestSarang(plot: PlotState, anchae: Footprint) {
+  const id = GENTRY.extraHouses[0];
+  if (state.buildings.some((b) => b.plot === plot.id && b.defId === id)) return;
+  const def = Registry.building(id);
+  placer.start(id);
+  const variantId = placer.variant;
+  const g = plot.wall.type !== 'none' ? walls.at(plot, plot.wall.gate) : (() => {
+    const a = plot.poly[0], c = plot.poly[1];
+    return { x: (a[0] + c[0]) / 2, z: (a[1] + c[1]) / 2 };
+  })();
+  let best: { x: number; z: number; rot: number; d: number } | null = null;
+  for (let dx = -15; dx <= 15; dx += 1.5) for (let dz = -15; dz <= 15; dz += 1.5) {
+    const x = g.x + dx, z = g.z + dz;
+    if (Math.hypot(dx, dz) > 16) continue;
+    for (const dr of [0, Math.PI / 2, -Math.PI / 2]) {
+      const rot = anchae.rot + dr;
+      const fp = occupancy.footprint(def, variantId, 1, x, z, rot);
+      const d = Math.hypot(dx, dz) + (dr ? 1.5 : 0);
+      if (best && d >= best.d) continue;
+      if (!occupancy.evaluate(fp).ok || !plots.fit(fp).ok) continue;
+      best = { x, z, rot, d };
+    }
+  }
+  if (best) placer.suggest(best.x, best.z, best.rot, '사랑채 추천 자리 · 옮기거나 R로 돌려도 되고 Esc로 나중에 지어도 된다');
 }
 dev.onSpawn = (id) => { select(null); placer.start(id); };
 
@@ -981,6 +1033,7 @@ dev.onCrowd = (n) => {
     state.units.push({ id: state.nextUnitId++, role: child ? 'child' : 'villager', home: -1, x, z, state: 'idle', timer: rand() * 3, cx: x, cz: z, ...person });
   }
 };
+game.bus.on('building:removed', ({ uid }) => { for (const p of state.plots) if (p.wall.gateBy === uid) walls.releaseGate(p); });
 game.bus.on('building:removed', ({ uid }) => { occupancy.release(uid); labels.remove(`noroad${uid}`); pits.unlink(uid); });
 
 /** 속도 비교: 맨땅·소로·중로·대로·소달구지를 나란히 출발 */
@@ -1757,6 +1810,7 @@ function loadGame(raw: unknown): string | null {
   state.startGiven = d.startGiven ?? stock.stores().length > 0;
   state.startVersion = d.startVersion;
   stock.resv.rebuild(state.units);
+  stock.moveMisfiled();
   stock.rebase();
   // 충돌체는 저장하지 않는다 — 부재에서 다시 만든 뒤 건물과 겹친 사람은 가장 가까운 빈 자리로 (불러오기 보정)
   colliders.snapTicks = 30;
@@ -1847,6 +1901,73 @@ function occTest(cx = cam.target.x, cz = cam.target.z) {
   cam.lookAt(cx, cz);
   return { plots: made.length, placed, x: cx, z: cz };
 }
+/**
+ * 양반가 장면: 곧은 길 한쪽에 양반가 부지 둘 (돌담 완공).
+ * 1) ㄷ자 안채 + 누마루 사랑채  2) 일자 안채 + 대문 겸 사랑채 (길 쪽 담장 자리, 대문간이 부지 문).
+ * 집은 완공 상태 — 양반 가구가 이주해 오는지, 정원(안채+사랑채)·만족도를 본다.
+ */
+function gentryTest(cx = cam.target.x, cz = cam.target.z) {
+  select(null); selectPlot(null); placer.cancel();
+  const line = (x: number, z: number): [number, number][] => [[x - 55, z], [x + 55, z]];
+  // 길을 놓고 부지 둘이 다 들어가는 첫 자리 (마을과 겹치면 길을 걷어 내고 다음 자리)
+  const made: number[] = [];
+  for (let r = 0; r <= 10 && !made.length; r++) for (let k = 0; k < Math.max(1, r * 8) && !made.length; k++) {
+    const a = (k / Math.max(1, r * 8)) * Math.PI * 2, x = cx + Math.cos(a) * r * 30, z = cz + Math.sin(a) * r * 30;
+    if (!roadNet.plan(line(x, z), 'medium').ok) continue;
+    const ids = roadNet.commit(line(x, z), 'medium');
+    for (const id of ids) {
+      const e = roadNet.edge(id);
+      if (!e) continue;
+      const L = roadNet.length(e);
+      for (const side of [1, -1]) {
+        const ds = plots.drafts(id, L / 2 - 46, L / 2 + 46, side, 40, 'gentry', 46);
+        if (ds.length >= 2 && ds.every((d) => d.ok)) { for (const d of ds) made.push(plots.create('gentry', d).id); break; }
+      }
+      if (made.length) break;
+    }
+    if (made.length) { cx = x; cz = z; } else for (const id of ids) roadNet.remove(id);
+  }
+  if (!made.length) return { plots: 0, placed: 0 };
+  const sets: [string, string][][] = [[['anchae', 'digeut'], ['sarangchae', 'numaru4']], [['anchae', 'ilja'], ['sarangchae', 'gate']]];
+  let placed = 0;
+  made.slice(0, 2).forEach((pid, k) => {
+    const p = plots.plot(pid)!;
+    setWall(p, 'stonewall');
+    const [fx, fz] = plots.frontDir(p);
+    const [ox, oz] = PlotRenderer.center(p);
+    sets[k].forEach(([defId, variantId], j) => {
+      const def = Registry.building(defId);
+      const fp0 = occupancy.footprint(def, variantId, 700 + k * 10 + j, 0, 0, 0);
+      const n = fp0.layout.entrance.n;
+      const rot = Math.atan2(fx, fz) - Math.atan2(n[0], n[1]);
+      // 안채는 부지 뒤쪽, 사랑채는 앞쪽 (대문 겸이면 길 쪽 담장 자리에 붙는 첫 자리)
+      const tries = samplesIn(p.poly, 1).sort((a, b) => {
+        const da = (a[0] - ox) * fx + (a[1] - oz) * fz, db = (b[0] - ox) * fx + (b[1] - oz) * fz;
+        const la = Math.abs((a[0] - ox) * fz - (a[1] - oz) * fx), lb = Math.abs((b[0] - ox) * fz - (b[1] - oz) * fx);
+        return j === 0 ? (da + la * 0.3) - (db + lb * 0.3) : (db - lb * 0.3) - (da - la * 0.3);
+      });
+      for (const [x, z] of tries) {
+        const fp = occupancy.footprint(def, variantId, 700 + k * 10 + j, x, z, rot);
+        const ev = occupancy.evaluate(fp);
+        const fit = plots.fit(fp);
+        if (!ev.ok || fit.plot?.id !== pid) continue;
+        const b = build(defId, variantId, 700 + k * 10 + j, fp, ev.baseY);
+        b.plot = pid;
+        if (fp.layout.gate) { const g = gateFront(fp); walls.adoptGate(p, b.uid, g.x, g.z, g.w); }
+        construction.skipTo(b, 99);
+        placed++;
+        break;
+      }
+    });
+  });
+  walls.completeAll();
+  game.bus.emit('plots:changed', { id: 0 });
+  cam.lookAt(cx, cz);
+  cam.setView({ distance: 70, pitch: 0.75, yaw: 0.4 }, false);
+  return { plots: made.length, placed };
+}
+dev.onGentryScene = () => { gentryTest(); };
+(window as unknown as Record<string, unknown>).gentryTest = gentryTest;
 // ── 로비 배경 마을 ─────────────────────
 /** 모양을 둘레로 옮겨 가며 지형·점유가 받아 주는 첫 자리에 완공 상태로 세운다 */
 function placeDone(defId: string, x: number, z: number, rot: number, seed: number): BuildingState | null {
@@ -2137,12 +2258,16 @@ function foodTip(): string {
     total += s; prod += d.produced; cons += d.consumed;
     return [r.name, `${Math.floor(s)}${buf >= 1 ? ` (+${Math.floor(buf)})` : ''} · +${d.produced.toFixed(1)} / −${d.consumed.toFixed(1)}`] as [string, string];
   });
+  const fstores = stock.stores().filter((b) => stock.takes(b, 'rice') || FOOD_KINDS.some((k) => (b.store?.[k] ?? 0) >= 1)).map((b) => [
+    `${Registry.building(b.defId).name} #${b.uid}${stock.takes(b, 'rice') ? (stock.hasRealStore('food') ? '' : ' (임시 보관)') : ' (옮길 것)'}`,
+    FOOD_KINDS.map((k) => `${RES_BY_ID[k].name} ${Math.floor(b.store?.[k] ?? 0)}`).join(' · ')] as [string, string]);
   const need = foodSys.dailyNeed();
   const days = need > 0 ? total / need : Infinity;
   const fed = state.households.filter((h) => (h.hunger ?? 0) > 0.05).length;
   return `<h4>식 식량</h4>
     <div class="sec">쌀·생선·고기를 가구가 골고루 나눠 먹는다 (여러 가지를 먹으면 만족도가 오른다)</div>
     <div class="sec">종류별: 창고 (+생산 건물) · 최근 하루 생산 / 소비</div>${rows(kinds)}
+    <div class="sec">식량 보관 (${stock.hasRealStore('food') ? '가구는 가까운 식량 창고에서 가져간다' : '식량 창고 없음 — 관아가 임시로 맡는다'})</div>${rows(fstores.length ? fstores : [['보관할 곳 없음', '-']])}
     <div class="sec">하루 먹는 양 ${need.toFixed(1)} (가구 ${state.households.length})</div>
     ${rows([['창고 식량으로 버티는 날', Number.isFinite(days) ? `${days.toFixed(1)}일` : '-'], ['굶는 가구', `${fed}`]], fed ? 'minus' : '')}`;
 }
@@ -2153,7 +2278,11 @@ hud.tipFor = (id) => {
   const res = id as ResourceId;
   const day = stock.ledger.dayDelta(res);
   const rows = (list: [string, string][], cls = '') => list.map(([a, b]) => `<div class="row ${cls}"><span>${a}</span><span>${b}</span></div>`).join('');
-  const stores = stock.stores().map((b) => [`${Registry.building(b.defId).name} #${b.uid}`, `${Math.floor(b.store?.[res] ?? 0)} / ${stock.capOf(b, res)}`] as [string, string]);
+  // 이 분류를 받는 창고만 (관아는 임시 보관일 때만, 남아 있는 다른 분류는 '옮길 것'으로)
+  const stores = stock.stores().filter((b) => stock.takes(b, res) || (b.store?.[res] ?? 0) >= 1).map((b) => [
+    `${Registry.building(b.defId).name} #${b.uid}${stock.takes(b, res) ? (storageOf(Registry.building(b.defId))?.type !== 'storage' ? ' (임시 보관)' : '') : ' (옮길 것)'}`,
+    `${Math.floor(b.store?.[res] ?? 0)}${stock.takes(b, res) ? ` / ${stock.capOf(b, res)}` : ''}`] as [string, string]);
+  const cat = categoryOf(res);
   const bufs = state.buildings.filter((b) => (b.buffer?.[res] ?? 0) >= 1).map((b) => [`${bName(b.uid)} 임시 저장`, `${Math.floor(b.buffer![res]!)}`] as [string, string]);
   const flows = stock.ledger.breakdown(res);
   const prod = flows.filter((f) => f.amt > 0).slice(0, 5).map((f) => [`${bName(f.uid)} · ${f.why}`, `+${f.amt.toFixed(1)}`] as [string, string]);
@@ -2161,7 +2290,7 @@ hud.tipFor = (id) => {
   const rv = stock.resv.summary(res);
   return `<h4>${r.icon} ${r.name}</h4>
     <div class="sec">얻는 곳: ${r.source} · 쓰는 곳: ${r.use}</div>
-    <div class="sec">창고</div>${rows(stores.length ? stores : [['창고 없음', '-']])}
+    <div class="sec">${CATEGORY_NAME[cat]} 보관 (${cat === 'food' ? '식량 창고' : '자재 창고'}${stock.hasRealStore(cat) ? '' : ' 없음 — 관아가 임시로 맡는다'})</div>${rows(stores.length ? stores : [['보관할 곳 없음', '-']])}
     ${bufs.length ? `<div class="sec">생산 건물 (창고로 나르기 전)</div>${rows(bufs)}` : ''}
     <div class="sec">최근 하루 생산 +${day.produced.toFixed(1)}</div>${rows(prod, 'plus')}
     <div class="sec">최근 하루 소비 −${day.consumed.toFixed(1)}</div>${rows(cons, 'minus')}

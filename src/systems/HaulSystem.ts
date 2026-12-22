@@ -12,7 +12,7 @@ import { startAct, stepAct } from './Carry';
 import type { ConstructionSystem } from './ConstructionSystem';
 
 /** 운반 일 하나 (점수가 높은 것부터) */
-interface HaulTask { kind: 'construction' | 'buffer'; from: BuildingState; to: BuildingState; res: ResourceId; amt: number; score: number }
+interface HaulTask { kind: 'construction' | 'buffer' | 'tidy'; from: BuildingState; to: BuildingState; res: ResourceId; amt: number; score: number }
 
 /**
  * 운반: 창고에 딸린 운반 일꾼(role 'haul', home = 창고).
@@ -20,6 +20,7 @@ interface HaulTask { kind: 'construction' | 'buffer'; from: BuildingState; to: B
  *  - construction: 자재가 모자란 건설 현장으로 창고 자재를 나른다 (창고 → 현장 자재 더미)
  *  - input: 생산 건물 투입 (생산 건물이 생기면 — 지금은 없음)
  *  - buffer: 생산 건물 임시 저장소를 창고로 비운다 (임시 저장 → 이 창고, 창고 자원별 상한까지)
+ *  - tidy: 받지 않는 분류를 들고 있는 창고(식량 창고가 생긴 뒤의 관아 식량, 예전 세이브 자재 창고의 식량)에서 이 창고로 (낮음)
  * 일을 고르면 출발지 자원과 도착지 자리를 예약한다(Stockpile.resv). 내리면 풀린다.
  */
 export class HaulSystem implements System {
@@ -100,6 +101,19 @@ export class HaulSystem implements System {
       const dist = Math.hypot(u.x - b.x, u.z - b.z) + Math.hypot(b.x - home.x, b.z - home.z);
       // 많이 쌓인 곳 우선 (가득 찬 곳은 일꾼이 멈춰 있다)
       consider({ kind: 'buffer', from: b, to: home, res: buf.resource, amt, score: P.buffer + this.prio(b) + (left / buf.capacity) * 40 - dist * D });
+    }
+    // 4) 정리: 다른 창고에 남은, 그 창고가 받지 않는 자원 → 이 창고 (이 창고가 받는 것만)
+    for (const s of this.stock.stores()) {
+      if (s.uid === home.uid) continue;
+      for (const [res, v] of Object.entries(s.store ?? {}) as [ResourceId, number][]) {
+        if (!(v >= 1) || this.stock.takes(s, res)) continue;
+        const left = this.stock.available(s, res);
+        if (left < 1) continue;
+        const amt = Math.min(left, carry, this.stock.space(home, res));
+        if (amt < 1) continue;
+        const dist = Math.hypot(u.x - s.x, u.z - s.z) + Math.hypot(s.x - home.x, s.z - home.z);
+        consider({ kind: 'tidy', from: s, to: home, res, amt, score: P.tidy + amt - dist * D * 0.2 });
+      }
     }
     return best;
   }

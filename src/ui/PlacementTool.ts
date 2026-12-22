@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
-import { pickVariant, resolveVariant, variantsOf, type BuildingDef } from '../data/buildings/types';
+import { buildingStages, pickVariant, resolveVariant, variantsOf, type BuildingDef } from '../data/buildings/types';
+import { resName, type ResourceId } from '../data/resources';
 import type { Ghost } from '../render/Ghost';
 import type { Evaluation, Footprint, Occupancy } from '../systems/Occupancy';
 import type { WorldLabels } from './WorldLabels';
@@ -69,6 +70,11 @@ export class PlacementTool {
   /** 건물별 덧붙임 안내 줄 (우물: 반경 안 가구 수·길까지 거리) */
   hint: ((fp: Footprint, fit?: PlotFit) => string) | null = null;
   private link: THREE.Line;
+  /** 변형마다 지금 자리 부지에 맞는가 (안 맞는 변형은 흐리게 · Tab으로 고를 수 없다) */
+  private fits = new Map<string, boolean>();
+  /** 추천 자리에 띄운 고스트 (마우스를 움직이면 풀린다) — 라벨 문구 */
+  private suggestNote = '';
+  private suggestAt: { x: number; z: number } | null = null;
 
   constructor(private ghost: Ghost, private occ: Occupancy, private labels: WorldLabels) {
     this.link = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.5, gapSize: 0.3, depthTest: false, transparent: true }));
@@ -134,7 +140,12 @@ export class PlacementTool {
       e.preventDefault();
       const list = variantsOf(this.def);
       const i = list.findIndex((v) => v.id === this.variantId);
-      this.variantId = list[(i + (e.shiftKey ? list.length - 1 : 1)) % list.length].id;
+      // 부지에 안 맞는 변형은 건너뛴다 (다 안 맞으면 차례대로)
+      const okAny = list.some((v) => this.fits.get(v.id) !== false);
+      for (let k = 1; k <= list.length; k++) {
+        const v = list[(i + (e.shiftKey ? list.length - k : k)) % list.length];
+        if (!okAny || this.fits.get(v.id) !== false) { this.variantId = v.id; break; }
+      }
       this.refresh();
       return true;
     }
@@ -178,11 +189,40 @@ export class PlacementTool {
   }
 
   get angle() { return this.rot; }
+  /** 지금 고스트의 변형 id */
+  get variant() { return this.variantId; }
 
   move(p: THREE.Vector3 | null) {
     if (!this.active) return;
-    this.at = p ? { x: Math.round(p.x * 2) / 2, z: Math.round(p.z * 2) / 2 } : null;
+    const at = p ? { x: Math.round(p.x * 2) / 2, z: Math.round(p.z * 2) / 2 } : null;
+    // 추천 자리 고스트: 마우스를 조금 움직여서는 풀리지 않는다 (화면 밖에서 들어온 첫 움직임 무시)
+    if (this.suggestAt && at && Math.hypot(at.x - this.suggestAt.x, at.z - this.suggestAt.z) < 3) return;
+    this.suggestAt = null;
+    this.suggestNote = '';
+    this.at = at;
     this.refresh();
+  }
+
+  /** 추천 자리에 고스트를 띄운다 (안채를 놓은 뒤 사랑채 — 옮기거나 돌리거나 Esc로 나중에) */
+  suggest(x: number, z: number, rot: number, note: string) {
+    if (!this.active) return;
+    this.at = { x, z };
+    this.suggestAt = { x, z };
+    this.rot = rot;
+    this.manualRot = true;
+    this.suggestNote = note;
+    this.refresh();
+  }
+
+  /** 변형 하나의 자재 합 · 수용 인원 (고스트 라벨) */
+  private costLine(): string {
+    if (!this.def) return '';
+    const v = resolveVariant(this.def, this.variantId);
+    const tot: Partial<Record<ResourceId, number>> = {};
+    for (const st of buildingStages(this.def, this.variantId)) for (const [k, n] of Object.entries(st.materials) as [ResourceId, number][]) tot[k] = (tot[k] ?? 0) + n;
+    const mats = Object.entries(tot).map(([k, n]) => `${resName(k)} ${n}`).join(' · ');
+    const cap = this.def.role?.type === 'housing' ? `수용 ${v.capacity ?? this.def.role.capacity}명 · ` : '';
+    return `<span>${cap}자재 ${mats}</span>`;
   }
 
   click(shift: boolean) {
@@ -230,12 +270,26 @@ export class PlacementTool {
       const why = this.riverCheck(fp, ev.ok);
       if (why && ev.ok) ev = { ...ev, ok: false, reason: why };
     }
+    // 변형마다 부지에 맞는지 (여러 변형 + 부지 안일 때만)
+    this.fits.clear();
+    const variants = variantsOf(this.def);
+    if (variants.length > 1 && this.plotFit && fit?.plot) {
+      for (const vv of variants) {
+        if (vv.id === this.variantId) { this.fits.set(vv.id, fit.ok); continue; }
+        const f2 = this.occ.footprint(this.def, vv.id, this.seed, this.at.x, this.at.z, this.rot);
+        this.fits.set(vv.id, this.plotFit(f2).ok);
+      }
+    }
     this.onFit(ev.ok && fit?.auto ? fit : null);
     this.last = { fp, ev, fit };
     this.ghost.update(fp, ev);
     const v = resolveVariant(this.def, this.variantId);
     const many = variantsOf(this.def).length > 1;
+    const vlist = many && this.fits.size
+      ? `<span class="vlist">${variants.map((x) => `<i class="${x.id === v.id ? 'on' : this.fits.get(x.id) === false ? 'off' : ''}">${x.name}</i>`).join('')}</span>` : '';
     const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
+      + (this.suggestNote ? `<span class="suggest">${this.suggestNote}</span>` : '')
+      + this.costLine() + vlist
       + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
       + (this.hint ? this.hint(fp, fit) : '')
       + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : this.ctx[0] === 'w' ? ' · 물 쪽' : ' · 길 정렬') : ''}</span>`;

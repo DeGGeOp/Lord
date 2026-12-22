@@ -399,6 +399,18 @@ const GENS: Record<PropKind, PropGen> = {
     }
   },
 
+  /** 나무 계단: 디딤돌 위에 옆판 두 장과 디딤판 (높은 바닥 문 앞) — 소품 z+ 쪽이 바깥, 위 끝이 z− */
+  woodStairs(c) {
+    const w = c.params.w ?? 1.1, H = c.params.h ?? 0.9, n = Math.max(2, Math.round(H / 0.22));
+    const run = H * 1.25, z0 = -run / 2, z1 = run / 2;
+    c.part({ geom: 'box', mat: 'fieldstone', matrix: boxAt(0, G + 0.08, z1 + 0.3, w + 0.2, 0.16, 0.5, c.jitter(0.05)), tint: 0.92, appear: 'drop', dropH: 0.4 });
+    for (const x of [-w / 2, w / 2]) c.part({ geom: 'box', mat: 'woodDark', matrix: seg(V(x, G + 0.05, z1), V(x, G + H, z0), 0.07, 0.24), appear: 'drop', dropH: 0.4 });
+    for (let k = 0; k < n; k++) {
+      const t = (k + 1) / (n + 0.4);
+      c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0, G + H * t, z1 - run * t, w, 0.05, 0.28), tint: 0.88 + c.jitter(0.08), appear: 'drop', dropH: 0.3 });
+    }
+  },
+
   /** 기와 더미: 암키와를 세워 겹친 줄 (줄 하나 = 재고 한 칸) */
   tileStack(c) {
     const len = c.params.len ?? 1.6, rows = c.params.rows ?? 4;

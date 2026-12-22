@@ -211,6 +211,11 @@ html, body {
 }
 .wlabel.noroad::before { content: '⛌ '; }
 .wlabel .nolink { color: #b5651d; font-style: normal; }
+.wlabel .vlist { display: flex; flex-wrap: wrap; gap: 3px; max-width: 340px; }
+.wlabel .vlist i { font-style: normal; padding: 0 5px; border-radius: 8px; border: 1px solid rgba(90, 60, 30, 0.25); }
+.wlabel .vlist i.on { background: rgba(140, 40, 30, 0.85); color: #fff8ea; border-color: transparent; }
+.wlabel .vlist i.off { opacity: 0.35; text-decoration: line-through; }
+.wlabel .suggest { color: #2f6b3a; }
 .wlabel.noroad { flex-direction: row; }
 
 /* 아래 도구 막대들 (길 · 부지) */

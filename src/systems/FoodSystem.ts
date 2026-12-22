@@ -87,12 +87,15 @@ export class FoodSystem implements System {
   /** 골고루 가져가기: 있는 종류에 똑같이 나누고, 모자란 몫은 남은 종류로 다시 나눈다 */
   private eat(h: Household, need: number): number {
     let left = need;
+    // 가구 집(부지 가운데)에서 가까운 창고부터 꺼낸다
+    const p = this.state.plots.find((q) => q.id === h.plot);
+    const near: [number, number] | undefined = p ? [p.poly.reduce((a, v) => a + v[0], 0) / p.poly.length, p.poly.reduce((a, v) => a + v[1], 0) / p.poly.length] : undefined;
     let kinds = FOOD_KINDS.filter((k) => this.stock.availableTotal(k) > 1e-3);
     for (let round = 0; round < 3 && left > 1e-6 && kinds.length; round++) {
       const share = left / kinds.length;
       const next: ResourceId[] = [];
       for (const k of kinds) {
-        const got = this.stock.withdraw(k, share, -1, '가구 식사');
+        const got = this.stock.withdraw(k, share, -1, '가구 식사', near);
         if (got > 1e-6) (h.ate ??= {})[k] = this.state.time;
         left -= got;
         if (got >= share - 1e-6) next.push(k);

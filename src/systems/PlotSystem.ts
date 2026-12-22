@@ -511,6 +511,9 @@ export class PlotSystem {
 
   // ── 건물 ────────────────────────────
 
+  /** 대문 겸 사랑채 자리 검사 (main이 WallSystem.gateSpot으로 잇는다) — 안 되면 까닭 */
+  gateCheck: ((p: PlotState, fp: Footprint) => string | null) | null = null;
+
   /** 이 자리에 이 건물을 놓을 수 있는가 (부지 규칙만 — 지형·겹침은 Occupancy). 다각형 판정 */
   fit(fp: Footprint, ignoreUid = -1): PlotFit {
     const allowed = fp.def.allowedPlots;
@@ -527,6 +530,11 @@ export class PlotSystem {
       // 몸채는 담장 두께만큼 안쪽, 처마는 부지 안
       const m = PLOT_RULES.buildMargin;
       if (!fp.core.every((c) => polyInside(c, p.poly, m)) || !polyInside(fp.eave, p.poly)) return { ok: false, reason: '부지 경계를 넘음' };
+      // 대문 겸 사랑채: 대문간이 부지 문 — 앞면이 길에 닿은 부지 가장자리(담장 자리)에 붙어야 한다
+      if (fp.layout.gate) {
+        const why = this.gateCheck?.(p, fp) ?? null;
+        return why ? { ok: false, reason: why } : { ok: true, reason: '', plot: p };
+      }
       if (this.plots.some((q) => q !== p && polysOverlap(fp.clear, q.poly))) return { ok: false, reason: '출입구가 다른 부지로 막힘' };
       // 출입구 앞은 담장 자리(clearMargin)를 비워야 문에서 집까지 다닐 수 있다
       if (!polyInside(fp.clear, p.poly, PLOT_RULES.clearMargin)) return { ok: false, reason: '출입구 앞이 부지 경계(담장 자리)에 막힘' };

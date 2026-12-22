@@ -68,6 +68,8 @@ export class ConstructionDebug {
   onCarryView: (o: { res: string; amt: number; yaw: number; spin: boolean }) => void = () => {};
   /** 물: 우물 장면(perf = 50가구·우물 5) · 물 쓰는 배속 · 물통 비우기 · 우물 반경 겹쳐 보기 */
   onWellTest: (perf: boolean) => void = () => {};
+  /** 양반가 장면: 부지 둘 (ㄷ자 안채 + 누마루 사랑채 / 일자 안채 + 대문 겸 사랑채) */
+  onGentryScene: () => void = () => {};
   /** 흙채취장 장면 / 자원 흐름 장면 (자동 공급 끔) / 자원 장부 검사 */
   onClayTest: () => void = () => {};
   onEconTest: () => void = () => {};
@@ -153,6 +155,7 @@ export class ConstructionDebug {
       <div class="dbg-row"><span>하루 배속</span><span class="seg" data-g="day"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="40">×40</button></span></div>
       <div class="dbg-sec">물 <span class="muted">(우물·물통·물 긷기)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="welltest">우물 장면</button><button class="btn" data-act="wellperf">성능: 50가구·우물 5</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="gentryscene">양반가 장면</button></div>
       <div class="dbg-grid"><button class="btn" data-act="claytest">흙채취장 장면</button><button class="btn" data-act="econtest">자원 흐름 (자동 공급 끔)</button></div>
       <div class="dbg-row"><span>물 쓰는 속도</span><span class="seg" data-g="wuse"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="50">×50</button></span></div>
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
@@ -228,6 +231,7 @@ export class ConstructionDebug {
       this.onPitBench(k);
     });
     this.el.querySelector('[data-act="welltest"]')!.addEventListener('click', () => this.onWellTest(false));
+    this.el.querySelector('[data-act="gentryscene"]')!.addEventListener('click', () => this.onGentryScene());
     this.el.querySelector('[data-act="wellperf"]')!.addEventListener('click', () => this.onWellTest(true));
     this.el.querySelector('[data-act="claytest"]')!.addEventListener('click', () => this.onClayTest());
     this.el.querySelector('[data-act="ecoscene"]')!.addEventListener('click', () => { this.onEcoScene(); this.refreshEco(); });

@@ -21,6 +21,10 @@ export interface WallState {
   /** 문 가운데의 둘레 거리 */
   gate: number;
   segs: WallSeg[];
+  /** 대문 겸 사랑채가 문을 대신함 (건물 uid) — 담장 문을 세우지 않고 그 건물 폭만큼 비운다 */
+  gateBy?: number;
+  /** 문 구간 폭 (gateBy일 때 건물 폭) */
+  gateW?: number;
 }
 
 /**
@@ -186,7 +190,7 @@ export function migratePlots(raw: unknown): PlotState[] {
     if (!p || typeof p.id !== 'number' || !Array.isArray(p.poly) || p.poly.length < 3) continue;
     const type = PLOT_TYPES.some((t) => t.id === p.type) ? p.type! : 'commoner';
     const w = p.wall;
-    const wall: WallState = w && WALLS.some((x) => x.id === w.type) ? { type: w.type, gate: w.gate ?? 0, segs: Array.isArray(w.segs) ? w.segs.map((s) => ({ ...s, delivered: s.delivered ?? {} })) : [] } : emptyWall();
+    const wall: WallState = w && WALLS.some((x) => x.id === w.type) ? { type: w.type, gate: w.gate ?? 0, segs: Array.isArray(w.segs) ? w.segs.map((s) => ({ ...s, delivered: s.delivered ?? {} })) : [], gateBy: typeof w.gateBy === 'number' ? w.gateBy : undefined, gateW: typeof w.gateW === 'number' ? w.gateW : undefined } : emptyWall();
     let verts: P2[], edges: PlotEdge[];
     if (Array.isArray(p.verts) && Array.isArray(p.edges) && p.verts.length >= 3 && p.edges.length === p.verts.length) {
       verts = p.verts as P2[]; edges = p.edges as PlotEdge[];

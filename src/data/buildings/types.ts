@@ -62,8 +62,9 @@ export interface BufferSpec {
  * - wall 벽, door 외여닫이 문, window 창, tallDoor 키 큰 분합문
  * - open 트인 칸 (벽 없음), lifted 들어열개 분합문을 들쇠에 걸어 올린 칸
  * - low 낮은 흙벽 (허리 높이 — visual.lowWall, 위는 트임. 자재 창고 뒷벽)
+ * - vent 벽 위쪽에 세로 나무살 살창 (바람이 통하게 — 식량 창고)
  */
-export type BayKind = 'wall' | 'door' | 'window' | 'tallDoor' | 'open' | 'lifted' | 'low';
+export type BayKind = 'wall' | 'door' | 'window' | 'tallDoor' | 'open' | 'lifted' | 'low' | 'vent';
 
 export type RoofStyle = 'choga' | 'matbae' | 'paljak';
 
@@ -105,7 +106,9 @@ export interface MaruSpec {
 /** 평면. rect: 일자 / L: ㄱ자 (몸채 + 날개채) */
 export type PlanSpec =
   | { shape: 'rect'; front: number; side: number; /** 앞뒤로 트인 칸 번호 (0부터) */ openBay?: number }
-  | { shape: 'L'; main: [number, number]; wing: [number, number]; wingSide: 'left' | 'right' };
+  | { shape: 'L'; main: [number, number]; wing: [number, number]; wingSide: 'left' | 'right' }
+  /** ㄷ자: 몸채 양 끝에서 날개채 둘이 앞으로 (안마당을 감싼다). 칸 번호: 몸채 → 왼쪽 날개 → 오른쪽 날개 */
+  | { shape: 'U'; main: [number, number]; wing: [number, number] };
 
 /** 한 건물의 평면 변형. 배치할 때 weight 비율로 무작위 선택된다. */
 export interface VariantDef {
@@ -126,6 +129,21 @@ export interface VariantDef {
   props?: PropDef[];
   /** 거주 건물: 이 변형의 수용 인원 (없으면 role.capacity) */
   capacity?: number;
+  /**
+   * 누마루: 이 칸(칸 번호)의 바닥을 기단보다 height(m) 높이 띄우고 둘레에 계자 난간을 두른다.
+   * 아래는 기둥만 (벽·바닥 충돌 없음 — 사람이 밑으로 지나갈 수 있다). 바깥 면은 트이고 방 쪽은 칸막이 데이터대로
+   */
+  numaru?: { bays: number[]; height: number };
+  /** 대문 겸 사랑채: 이 칸(칸 번호)이 앞뒤로 트인 대문간 — 부지 문을 대신한다 (길에 닿은 부지 가장자리에만) */
+  gateBay?: number;
+  /** 자재·일 배율 (큰 평면은 더 든다 — 기본 1) */
+  costScale?: number;
+  /** 이 변형만의 기단 앞 돌계단 (없으면 visual.steps) */
+  steps?: boolean;
+  /** 이 변형만의 지붕 모양 (없으면 visual.roof) */
+  roof?: RoofStyle;
+  /** 시드에 따라 기와 빛·기단 돌·나무 색을 조금씩 바꾼다 (기와집) */
+  seedTint?: boolean;
   /** 칸 용도 (정면 칸 왼쪽부터, ㄱ자는 몸채 칸 뒤에 날개채 칸 — 없으면 data/rooms 기본 용도표) */
   bayUses?: import('../rooms').RoomUse[];
   /**
@@ -171,6 +189,8 @@ export type PropKind =
   | 'strawStack' | 'clayMound' | 'tileStack' | 'sackPile'
   // 자재 창고 칸: 세워 쌓은 볏단
   | 'strawSheaves'
+  // 식량 창고: 문 앞 짧은 나무 계단 + 디딤돌
+  | 'woodStairs'
   // 흙채취장
   | 'sieve' | 'mixPit' | 'shovels' | 'baskets'
   // 사냥막
@@ -202,7 +222,8 @@ export interface HanokSpec {
   /** 지붕 곡선: 초가는 볼록함, 기와는 오목함의 세기 */
   curve?: number;
   walls?: {
-    finish?: 'clay' | 'plaster';
+    /** clay 흙벽 · plaster 회벽 · plank 세로 널빤지 판벽 (판벽이면 문도 두꺼운 널문 + 자물쇠) */
+    finish?: 'clay' | 'plaster' | 'plank';
     front?: BayKind[];
     back?: BayKind[];
     left?: BayKind[];
@@ -210,6 +231,10 @@ export interface HanokSpec {
   };
   /** 벽 아래쪽 막돌 쌓기 (이 높이까지 돌벽, 그 위는 흙벽). 벽 단계에서 흙벽보다 먼저 한 켜씩 쌓인다 */
   wallBase?: { height: number; course?: number };
+  /** 땅에서 띄운 마루 바닥 (식량 창고): 기단 위 height(m)에 바닥, 아래는 짧은 동바리 + 쥐막이 돌판. 벽은 바닥 위부터 */
+  raisedFloor?: { height: number; guards?: boolean };
+  /** 창호 살 간격 (m) 기본 0.11 — 기와집은 촘촘하게 */
+  lattice?: number;
   /** 낮은 흙벽(BayKind 'low') 높이 (m, 하방 위) 기본 1.1 */
   lowWall?: number;
   /** 칸막이: 정면 칸 경계마다 앞뒤로 낮은 나무 칸막이 (자재 창고 칸 나누기) — 벽 단계 */
@@ -279,11 +304,17 @@ export interface BuildingDef {
   needsWater?: boolean;
   /** 강가 건물: 출입구 앞으로 부두가 물까지 뻗어야 한다 (entities/DockGeom — 낚시터) */
   riverside?: boolean;
+  /**
+   * 문 앞 마루 대신 계단 단 (식량 창고 — 바닥이 높아 마루를 두지 않는다).
+   * 문 앞 마루 검증(validateDoorMaru)에서 빠진다
+   */
+  doorStep?: boolean;
   /** 이 건물이 돌아가는 데 드는 자원 (나중: 기와가마 물 등 — 지금은 구조만, 가구 물만 구현) */
   inputs?: { water?: number };
 }
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls'>> & {
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor'>> & {
+  raisedFloor: HanokSpec['raisedFloor'];
   wallBase: HanokSpec['wallBase'];
   stalls: HanokSpec['stalls'];
   walls: NonNullable<HanokSpec['walls']>;
@@ -352,6 +383,8 @@ export function resolveSpec(def: BuildingDef): ResolvedSpec {
     openBays: v.openBays,
     wallBase: v.wallBase && { ...v.wallBase, height: v.wallBase.height * k },
     lowWall: (v.lowWall ?? 1.1) * k,
+    raisedFloor: v.raisedFloor && { ...v.raisedFloor, height: v.raisedFloor.height * k },
+    lattice: v.lattice ?? (straw ? 0.11 : 0.085),
     stalls: v.stalls && { ...v.stalls, height: v.stalls.height * k },
     chimney: v.chimney ?? straw,
     steps: v.steps ?? !straw,
@@ -414,10 +447,14 @@ export function buildingStages(def: BuildingDef, variantId?: string): StageDef[]
     wood.pillars += MARU_WOOD.toet.pillars;
     wood.walls += MARU_WOOD.toet.walls;
   }
+  const k = variant.costScale ?? 1;
   const stages = def.stages.map((s) => {
     const add = s.id === 'pillars' ? wood.pillars : s.id === 'walls' ? wood.walls : 0;
-    if (!add) return s;
-    return { ...s, materials: { ...s.materials, wood: (s.materials.wood ?? 0) + add } };
+    if (!add && k === 1) return s;
+    const mats = { ...s.materials, ...(add ? { wood: (s.materials.wood ?? 0) + add } : {}) };
+    // 변형 크기 배율 (큰 평면은 자재·일이 더 든다)
+    if (k !== 1) for (const r of Object.keys(mats) as ResourceId[]) mats[r] = Math.round(mats[r]! * k);
+    return { ...s, work: Math.round(s.work * k), materials: mats };
   });
   stageCache.set(key, stages);
   return stages;
