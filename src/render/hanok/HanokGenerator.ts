@@ -489,6 +489,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           appear: 'drop', dropH: 0.6,
         });
         if (kind === 'lifted') { liftedDoors(sd, a0, a1); continue; }
+        if (kind === 'low') { lowWall(sd, a0, a1); continue; }
         if (wb && (kind === 'wall' || kind === 'window')) rubbleWall(sd, a0, a1);
         let open: [number, number, number, number] | null = null;
         const mid = (a0 + a1) / 2;
@@ -561,6 +562,57 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           board(1.2, 0.08, 0.02, 0.055, 'signboard', 2);
         }
       }
+    }
+
+    // 칸막이: 정면 칸 경계마다 뒷벽에서 앞쪽까지 낮은 널 칸막이 (자재 창고)
+    if (s.stalls) {
+      const m = L.masses[0];
+      const st = s.stalls;
+      const zb = m.rect.z0 + pr + 0.05, zf = m.rect.z1 - (st.front ?? 0.3);
+      const g0 = fH;
+      m.lines.slice(1, -1).forEach((x, i) => {
+        const id = `stall:${i}`;
+        for (const z of [zf, (zb + zf) / 2]) {
+          add({
+            stage: 'walls', order: oSill++, geom: 'box', mat: 'wood', collide: id,
+            matrix: boxAt(x, g0 + (st.height + 0.08) / 2, z, 0.12, st.height + 0.08, 0.12),
+            appear: 'rise', dropH: 0.5,
+          });
+        }
+        const nB = Math.max(2, Math.round(st.height / 0.22));
+        for (let k = 0; k < nB; k++) {
+          const y = g0 + 0.1 + (k + 0.5) * ((st.height - 0.1) / nB);
+          add({
+            stage: 'walls', order: oWin++, geom: 'box', mat: 'rawWood', collide: id,
+            matrix: boxAt(x, y, (zb + zf) / 2, 0.05, (st.height - 0.1) / nB - 0.03, zf - zb),
+            tint: 0.86 + jitter(0.1), appear: 'drop', dropH: 0.3,
+          });
+        }
+      });
+    }
+
+    /** 낮은 흙벽: 하방 위 허리 높이까지 외를 엮고 흙을 바른 뒤 위에 널 한 장을 얹는다 (위는 트임) */
+    function lowWall(sd: Side, a0: number, a1: number) {
+      const h0 = y0, h1 = Math.min(y1, y0 + s.lowWall);
+      const nV = Math.max(1, Math.floor((a1 - a0) / 0.17));
+      for (let k = 0; k < nV; k++) {
+        const al = a0 + (a1 - a0) * (k + 0.5) / nV;
+        add({
+          stage: 'walls', order: oLath++, geom: 'box', mat: 'lath',
+          matrix: boxBasis(at(sd, al, (h0 + h1) / 2), sd.t, sd.n, 0.035, h1 - h0, 0.035),
+          tint: 0.9 + jitter(0.1), appear: 'grow', growAxis: 'y', pivot: at(sd, al, h0), buried: true,
+        });
+      }
+      add({
+        stage: 'walls', order: oClay++, geom: 'box', mat: finish,
+        matrix: boxBasis(at(sd, (a0 + a1) / 2, (h0 + h1) / 2), sd.t, sd.n, a1 - a0 + 0.01, h1 - h0, thick + 0.06),
+        tint: 0.96 + jitter(0.04), appear: 'grow', growAxis: 'y', pivot: at(sd, (a0 + a1) / 2, h0),
+      });
+      add({
+        stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
+        matrix: boxBasis(at(sd, (a0 + a1) / 2, h1 + 0.03), sd.t, sd.n, a1 - a0 + 0.02, 0.06, thick + 0.12),
+        appear: 'drop', dropH: 0.3,
+      });
     }
 
     /** 막돌 쌓기: 크기가 조금씩 다른 돌을 켜마다 엇갈려 놓는다 */

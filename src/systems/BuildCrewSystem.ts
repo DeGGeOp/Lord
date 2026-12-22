@@ -15,7 +15,7 @@ import type { ConstructionSystem } from './ConstructionSystem';
 import type { DebugCrewSystem } from './DebugCrewSystem';
 import type { LaborSystem } from './Labor';
 import { freeTarget, walk } from './Movement';
-import { doorPoint, type Stockpile } from './Stockpile';
+import { doorPoint, storePoint, type Stockpile } from './Stockpile';
 
 /** 작업 지점 (월드 좌표, 건물 몸체 바깥 둘레 땅) */
 export interface BuildSpot {
@@ -527,7 +527,7 @@ export class BuildCrewSystem implements System {
     this.freeSpot(u, site);
     this.claims.set(u.id, { res: need.res, amt, from });
     u.action = undefined;
-    const [tx, tz] = this.sourcePoint(b, from);
+    const [tx, tz] = this.sourcePoint(b, from, need.res);
     this.legs.set(u.id, [{ k: 'path', x: tx, z: tz }]);
     u.state = 'toPile';
     return true;
@@ -552,10 +552,10 @@ export class BuildCrewSystem implements System {
     return amt;
   }
 
-  /** 자재를 받는 곳: 창고 문 앞 / 자동 공급이면 현장 앞 길가 */
-  private sourcePoint(b: BuildingState, from?: number): [number, number] {
+  /** 자재를 받는 곳: 창고의 그 자원 칸 앞(또는 문 앞) / 자동 공급이면 현장 앞 길가 */
+  private sourcePoint(b: BuildingState, from?: number, res?: ResourceId): [number, number] {
     const s = from !== undefined ? this.state.building(from) : undefined;
-    if (s) return doorPoint(s, 2.3);
+    if (s) return storePoint(s, res, 2.3);
     return doorPoint(b, LABOR.build.supplyDist);
   }
 

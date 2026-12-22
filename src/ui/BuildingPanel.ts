@@ -1,6 +1,6 @@
 import { Registry } from '../core/Registry';
 import { bufferOf, gatherOf, resolveVariant, storageOf } from '../data/buildings/types';
-import { RESOURCES, type ResourceId } from '../data/resources';
+import { CATEGORY_NAME, RESOURCES, type ResourceId } from '../data/resources';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
@@ -236,7 +236,13 @@ export class BuildingPanel {
       bufHtml = `
         <div class="bp-row"><span>${temp ? '임시 창고' : '저장'}</span><span>${Math.floor(used)} / ${sr.capacity}</span></div>
         <div class="bar buf"><i style="width:${(used / sr.capacity) * 100}%"></i></div>
-        ${temp ? `<div class="bp-sub">${this.stock.hasRealStore() ? '창고가 생겨 더는 받지 않음 — 남은 자원은 꺼내 쓴다' : '창고를 짓기 전까지 자원을 여기에 둔다'}</div>` : ''}
+        ${temp ? `<div class="bp-sub">${(() => {
+          const mat = this.stock.hasRealStore('material'), food = this.stock.hasRealStore('food');
+          if (mat && food) return '창고가 생겨 더는 받지 않음 — 남은 자원은 꺼내 쓴다';
+          if (mat) return '자재 창고가 생겨 자재는 더 받지 않음 — 식량은 식량 창고를 짓기 전까지 여기에 둔다';
+          if (food) return '식량 창고가 생겨 식량은 더 받지 않음 — 자재는 자재 창고를 짓기 전까지 여기에 둔다';
+          return '창고를 짓기 전까지 자원을 여기에 둔다';
+        })()}</div>` : sr.accepts ? `<div class="bp-sub">${sr.accepts.map((c) => CATEGORY_NAME[c]).join('·')}만 받는다</div>` : ''}
         <div class="mats">${items.map(([k, v]) => { const cap = this.stock.capOf(b, k as ResourceId); return `<span class="mat ${v! >= cap - 1e-6 ? '' : 'ok'}">${resName[k as ResourceId]} <b>${Math.floor(v!)}</b>/${cap}</span>`; }).join('') || '<span class="muted">비어 있음</span>'}</div>
         ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '운반 일꾼') : ''; })()}`;
     }

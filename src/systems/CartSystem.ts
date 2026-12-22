@@ -8,7 +8,7 @@ import type { UnitStateData } from '../entities/Unit';
 import { startAct, stepAct } from './Carry';
 import { walk } from './Movement';
 import { newPerson } from './People';
-import { doorPoint, type Stockpile } from './Stockpile';
+import { doorPoint, storePoint, type Stockpile } from './Stockpile';
 
 /**
  * 수레 운반: 창고가 가진 탈것(role.vehicles, 지금은 소달구지)이 생산 건물의 임시 저장을 한꺼번에 나른다.
@@ -89,7 +89,7 @@ export class CartSystem implements System {
         return;
       }
       case 'toStore': {
-        const [tx, tz] = doorPoint(home, CART_RULES.stopOut);
+        const [tx, tz] = storePoint(home, u.carry?.res, CART_RULES.stopOut);
         if (!walk(u, tx, tz, dt)) return;
         if (u.carry && this.stock.space(home, u.carry.res, u.id) > 0) { startAct(u, 'unload', u.carry.res, Math.min(u.carry.amt, this.stock.space(home, u.carry.res, u.id)), false, 'cart'); return; }
         u.state = u.carry ? 'wait' : 'idle';

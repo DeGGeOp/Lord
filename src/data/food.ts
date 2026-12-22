@@ -1,7 +1,7 @@
-import type { ResourceId } from './resources';
+import { RESOURCES, type ResourceId } from './resources';
 
 /**
- * 식량 (식량 연결 단계). 쌀·생선·고기 = 식량 (data/resources의 food 표시).
+ * 식량 (식량 연결 단계). 쌀·생선·고기 = 식량 (data/resources의 category 'food').
  * 가구는 FOOD.interval(날)마다 한 끼씩 창고에서 식량을 가져간다 — 있는 종류에서 골고루 나눠 가져가고,
  * 한 가지가 모자라면 다른 것으로 채운다. 길을 걸어 나르지는 않는다 (장부에서 '가구 식사'로 빠진다).
  * 수정자: food.need(먹는 양 배율), satisfaction.food(배고픔 배율), satisfaction.variety(식단 보너스 배율).
@@ -22,4 +22,4 @@ export const FOOD = {
 };
 
 /** 식량인 자원 (HUD 식량 합계·가구 식사) */
-export const FOOD_KINDS: readonly ResourceId[] = ['rice', 'fish', 'meat'];
+export const FOOD_KINDS: readonly ResourceId[] = RESOURCES.filter((r) => r.category === 'food').map((r) => r.id);

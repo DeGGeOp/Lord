@@ -366,6 +366,7 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   strawStack: (p) => [(p.r ?? 0.9) * 2, (p.r ?? 0.9) * 2],
   clayMound: (p) => [(p.r ?? 1) * 2, (p.r ?? 1) * 1.6],
   tileStack: (p) => [p.len ?? 1.6, 0.9],
+  strawSheaves: (p) => [p.w ?? 1.5, p.d ?? 3],
   sackPile: () => [1.5, 1.0],
   sieve: () => [1.3, 0.8],
   mixPit: (p) => [(p.r ?? 0.9) * 2, (p.r ?? 0.9) * 2],

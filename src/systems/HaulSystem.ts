@@ -7,7 +7,7 @@ import type { ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
-import { doorPoint, type Stockpile } from './Stockpile';
+import { doorPoint, storePoint, type Stockpile } from './Stockpile';
 import { startAct, stepAct } from './Carry';
 import type { ConstructionSystem } from './ConstructionSystem';
 
@@ -129,9 +129,9 @@ export class HaulSystem implements System {
         const src = u.target !== undefined ? this.state.building(u.target) : undefined;
         const r = R.of(u);
         if (!src || !r?.take) { this.drop(u); return; }
-        const [tx, tz] = doorPoint(src, 2.3);
-        if (!walk(u, tx + ((u.id % 3) - 1) * 0.5, tz, dt)) return;
         const { res, amt } = r.take;
+        const [tx, tz] = u.haulKind === 'buffer' ? doorPoint(src, 2.3) : storePoint(src, res, 2.3);
+        if (!walk(u, tx + ((u.id % 3) - 1) * 0.5, tz, dt)) return;
         const got = u.haulKind === 'buffer' ? this.stock.takeBuffer(src, res, amt, u) : this.stock.takeFrom(src, res, amt, u);
         u.target = undefined;
         if (got <= 1e-6) { this.drop(u); return; }
@@ -145,11 +145,11 @@ export class HaulSystem implements System {
         return;
       }
       case 'toStore': {
-        // 짐을 내릴 곳: 예약한 도착지 (현장이면 자재 더미, 창고면 문 앞)
+        // 짐을 내릴 곳: 예약한 도착지 (현장이면 자재 더미, 창고면 그 자원 칸 앞 / 문 앞)
         let dst = u.dest !== undefined ? this.state.building(u.dest) : undefined;
         if (!dst || (u.haulKind === 'construction' && dst.status === 'complete')) { u.dest = home.uid; u.haulKind = 'buffer'; dst = home; if (u.carry) R.put(u, home.uid, u.carry.res, u.carry.amt); }
         const site = u.haulKind === 'construction';
-        const [tx, tz] = site ? this.sitePoint(dst) : doorPoint(dst);
+        const [tx, tz] = site ? this.sitePoint(dst) : storePoint(dst, u.carry?.res);
         if (!walk(u, tx, tz, dt)) return;
         if (!u.carry) { this.drop(u); return; }
         if (site) { startAct(u, 'unload', u.carry.res, u.carry.amt); return; }

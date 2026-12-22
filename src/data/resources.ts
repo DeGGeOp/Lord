@@ -5,9 +5,13 @@
  * - carry: 사람 하나가 한 번에 나르는 기본 양 (건물·수정자가 덮어쓸 수 있다)
  * - carryMale / carryFemale: 운반 방식 (data/carry 레이아웃: jige 지게·바지게, head 머리에 이기, arms 안기)
  * - stored: 창고에 보관하는 자원인가 (물은 가구 물통에 따로 — data/water)
+ * - category: 분류 — 창고는 role.accepts에 적은 분류만 받는다 (자재 창고 material / 식량 창고 food)
  * - order: HUD 정렬 순서
  * - source / use: 얻는 곳·쓰는 곳 설명 (HUD 툴팁·점검 보고)
  */
+export type ResourceCategory = 'material' | 'food';
+export const CATEGORY_NAME: Record<ResourceCategory, string> = { material: '건축 자재', food: '식량' };
+
 export interface ResourceDef {
   id: string;
   name: string;
@@ -19,23 +23,23 @@ export interface ResourceDef {
   order: number;
   source: string;
   use: string;
-  /** 식량인가 (HUD는 식량을 합쳐 한 칸으로 — data/food) */
-  food?: boolean;
+  /** 분류: material 건축 자재(자재 창고) · food 식량(식량 창고, HUD는 합쳐 한 칸 — data/food) */
+  category: ResourceCategory;
   /** 썩는 빠르기 (하루에 줄어드는 비율) — 아직 쓰지 않는 자리 (부패는 나중에) */
   spoils?: number;
 }
 
 export const RESOURCES = [
-  { id: 'wood',  name: '목재', icon: '목', carry: 2,  carryMale: 'jige', carryFemale: 'arms', stored: true, order: 0, source: '벌목장', use: '기둥·뼈대·서까래·마루·울타리' },
-  { id: 'stone', name: '석재', icon: '석', carry: 2,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 1, source: '채석장', use: '기단·주춧돌·돌담·우물' },
-  { id: 'clay',  name: '흙',   icon: '흙', carry: 3,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 2, source: '흙채취장', use: '벽 바르기·기와 지붕 홍두깨흙' },
-  { id: 'straw', name: '볏짚', icon: '짚', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 3, source: '논 수확 (경제 단계) · 시작 자원', use: '초가 지붕·흙벽 짚' },
-  { id: 'rice',  name: '쌀',   icon: '쌀', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 4, source: '논 수확 (경제 단계) · 시작 자원', use: '식량 (가구 식사)', food: true },
-  { id: 'tile',  name: '기와', icon: '와', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 5, source: '기와가마 (경제 단계) · 시작 자원', use: '기와 지붕 (창고·관아)' },
-  { id: 'meat',  name: '고기', icon: '고', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '사냥막', use: '식량 (가구 식사)', food: true },
-  { id: 'fish',  name: '생선', icon: '생', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 7, source: '낚시터', use: '식량 (가구 식사)', food: true },
-  { id: 'hide',  name: '가죽', icon: '죽', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 8, source: '사냥막 (짐승 손질 부산물, 사냥막에 쌓아 둠)', use: '아직 없음 (나중에)' },
-  { id: 'coin',  name: '엽전', icon: '전', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 9, source: '세금·장터 (경제 단계)', use: '아직 없음' },
+  { id: 'wood',  name: '목재', icon: '목', carry: 2,  carryMale: 'jige', carryFemale: 'arms', stored: true, order: 0, source: '벌목장', use: '기둥·뼈대·서까래·마루·울타리', category: 'material' },
+  { id: 'stone', name: '석재', icon: '석', carry: 2,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 1, source: '채석장', use: '기단·주춧돌·돌담·우물', category: 'material' },
+  { id: 'clay',  name: '흙',   icon: '흙', carry: 3,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 2, source: '흙채취장', use: '벽 바르기·기와 지붕 홍두깨흙', category: 'material' },
+  { id: 'straw', name: '볏짚', icon: '짚', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 3, source: '논 수확 (경제 단계) · 시작 자원', use: '초가 지붕·흙벽 짚', category: 'material' },
+  { id: 'rice',  name: '쌀',   icon: '쌀', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 4, source: '논 수확 (경제 단계) · 시작 자원', use: '식량 (가구 식사)', category: 'food' },
+  { id: 'tile',  name: '기와', icon: '와', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 5, source: '기와가마 (경제 단계) · 시작 자원', use: '기와 지붕 (창고·관아)', category: 'material' },
+  { id: 'meat',  name: '고기', icon: '고', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '사냥막', use: '식량 (가구 식사)', category: 'food' },
+  { id: 'fish',  name: '생선', icon: '생', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 7, source: '낚시터', use: '식량 (가구 식사)', category: 'food' },
+  { id: 'hide',  name: '가죽', icon: '죽', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 8, source: '사냥막 (짐승 손질 부산물, 사냥막에 쌓아 둠)', use: '아직 없음 (나중에)', category: 'material' },
+  { id: 'coin',  name: '엽전', icon: '전', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 9, source: '세금·장터 (경제 단계)', use: '아직 없음', category: 'material' },
 ] as const satisfies readonly ResourceDef[];
 
 export type ResourceId = (typeof RESOURCES)[number]['id'];
@@ -49,3 +53,6 @@ export const RES_BY_ID = Object.fromEntries(RESOURCES.map((r) => [r.id, r])) as 
 export const resName = (id: string) => (RES_BY_ID as Record<string, { name: string }>)[id]?.name ?? id;
 /** HUD 순서 */
 export const RESOURCE_ORDER: ResourceId[] = [...RESOURCES].sort((a, b) => a.order - b.order).map((r) => r.id);
+
+/** 자원의 분류 */
+export const categoryOf = (id: ResourceId): ResourceCategory => RES_BY_ID[id].category;

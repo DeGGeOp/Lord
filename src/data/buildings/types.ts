@@ -1,4 +1,4 @@
-import type { ResourceId } from '../resources';
+import { categoryOf, type ResourceCategory, type ResourceId } from '../resources';
 import type { BuildStageId, StageId } from '../stages';
 import type { PlotTypeId } from '../plots';
 import type { LaborKind } from '../labor';
@@ -61,8 +61,9 @@ export interface BufferSpec {
  * 창호/벽 종류
  * - wall 벽, door 외여닫이 문, window 창, tallDoor 키 큰 분합문
  * - open 트인 칸 (벽 없음), lifted 들어열개 분합문을 들쇠에 걸어 올린 칸
+ * - low 낮은 흙벽 (허리 높이 — visual.lowWall, 위는 트임. 자재 창고 뒷벽)
  */
-export type BayKind = 'wall' | 'door' | 'window' | 'tallDoor' | 'open' | 'lifted';
+export type BayKind = 'wall' | 'door' | 'window' | 'tallDoor' | 'open' | 'lifted' | 'low';
 
 export type RoofStyle = 'choga' | 'matbae' | 'paljak';
 
@@ -154,6 +155,11 @@ export interface PropDef {
   stock?: ResourceId;
   /** 건물 안 소품: 기단 윗면(흙바닥)에 놓는다 */
   onFloor?: boolean;
+  /**
+   * 재고 채우는 순서: 'after'면 앞에 적은 같은 자원 소품이 다 찬 뒤에 찬다 (자재 창고 칸 → 앞마당 넘친 더미).
+   * 없으면 같은 자원 소품끼리 함께 늘고 준다.
+   */
+  stockFill?: 'after';
 }
 
 export type PropKind =
@@ -163,6 +169,8 @@ export type PropKind =
   | 'derrick' | 'stoneStack' | 'sleepers' | 'toolStone' | 'stretcher'
   // 창고 마당 더미 (재고에 따라 늘고 준다)
   | 'strawStack' | 'clayMound' | 'tileStack' | 'sackPile'
+  // 자재 창고 칸: 세워 쌓은 볏단
+  | 'strawSheaves'
   // 흙채취장
   | 'sieve' | 'mixPit' | 'shovels' | 'baskets'
   // 사냥막
@@ -202,6 +210,10 @@ export interface HanokSpec {
   };
   /** 벽 아래쪽 막돌 쌓기 (이 높이까지 돌벽, 그 위는 흙벽). 벽 단계에서 흙벽보다 먼저 한 켜씩 쌓인다 */
   wallBase?: { height: number; course?: number };
+  /** 낮은 흙벽(BayKind 'low') 높이 (m, 하방 위) 기본 1.1 */
+  lowWall?: number;
+  /** 칸막이: 정면 칸 경계마다 앞뒤로 낮은 나무 칸막이 (자재 창고 칸 나누기) — 벽 단계 */
+  stalls?: { height: number; /** 정면 쪽에서 비우는 거리 (m) */ front?: number };
   /** 정면에서 개방할 칸. style: open(벽 없음) | liftedDoors(들어열개를 들어 올림) */
   openBays?: { front: number[]; style?: 'open' | 'liftedDoors'; signboard?: boolean };
   chimney?: boolean;
@@ -213,6 +225,10 @@ export interface HanokSpec {
 /** 창고 역할 */
 export interface StorageRole {
   type: 'storage'; capacity: number;
+    /** 받는 자원 분류 (data/resources category). 없으면 모두 받는다 (관아 임시 창고) */
+    accepts?: ResourceCategory[];
+    /** 칸마다 둘 자원 (정면 칸 왼쪽부터) — 운반 일꾼이 그 칸 앞에 내려놓고 꺼낸다 (Stockpile.storePoint). 없으면 출입구 앞 */
+    bays?: ResourceId[];
     /** 자원별 상한 (없으면 전체 용량까지) */
     caps?: Partial<Record<ResourceId, number>>;
     /** 이 창고에 딸린 운반 일꾼 수 (임시 저장 건물에서 창고로 나른다) */
@@ -267,8 +283,9 @@ export interface BuildingDef {
   inputs?: { water?: number };
 }
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase'>> & {
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls'>> & {
   wallBase: HanokSpec['wallBase'];
+  stalls: HanokSpec['stalls'];
   walls: NonNullable<HanokSpec['walls']>;
   palette: NonNullable<HanokSpec['palette']>;
   bayWidths: NonNullable<HanokSpec['bayWidths']>;
@@ -334,6 +351,8 @@ export function resolveSpec(def: BuildingDef): ResolvedSpec {
     walls: v.walls ?? {},
     openBays: v.openBays,
     wallBase: v.wallBase && { ...v.wallBase, height: v.wallBase.height * k },
+    lowWall: (v.lowWall ?? 1.1) * k,
+    stalls: v.stalls && { ...v.stalls, height: v.stalls.height * k },
     chimney: v.chimney ?? straw,
     steps: v.steps ?? !straw,
     palette: v.palette ?? {},
@@ -416,6 +435,11 @@ export function bufferOf(def: BuildingDef): BufferSpec | undefined {
 /** 창고 역할 (진짜 창고 또는 관아의 임시 창고) */
 export function storageOf(def: BuildingDef): StorageRole | undefined {
   return def.role.type === 'storage' ? def.role : def.tempStore;
+}
+
+/** 이 창고가 이 자원을 받는가 (분류) */
+export function accepts(role: StorageRole, res: ResourceId): boolean {
+  return !role.accepts || role.accepts.includes(categoryOf(res));
 }
 
 export function gatherOf(def: BuildingDef): GatherRole | undefined {

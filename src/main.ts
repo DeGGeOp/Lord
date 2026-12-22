@@ -19,7 +19,7 @@ import { readSlot, writeSlot } from './core/SaveSlots';
 import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
-import { bufferOf, gatherOf, pickVariant, variantsOf } from './data/buildings/types';
+import { accepts, bufferOf, gatherOf, pickVariant, storageOf, variantsOf } from './data/buildings/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
@@ -1571,6 +1571,16 @@ dev.onRadius = (uid, r) => {
 dev.onStock = (f) => {
   buildings.stock.set('wood', f);
   buildings.stock.set('stone', f);
+  // 갤러리 창고: 받는 자원마다 자원별 상한의 f만큼 채운다 (칸 더미·넘친 더미·걸대 확인)
+  for (const uid of gallery) {
+    const b = state.building(uid);
+    const role = b && storageOf(Registry.building(b.defId));
+    if (!b || !role || Registry.building(b.defId).role.type !== 'storage') continue;
+    const store: Partial<Record<ResourceId, number>> = {};
+    for (const r of RESOURCES) if (accepts(role, r.id) && role.caps?.[r.id] !== undefined) store[r.id] = Math.round(f * role.caps[r.id]!);
+    b.store = store;
+  }
+  stock.rebase();
 };
 
 // 시작: 초가집 한 채를 바로 짓기 시작

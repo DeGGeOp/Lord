@@ -17,6 +17,7 @@ import { siteGeom } from './SiteGeom';
  *  agu:g           부엌 부뚜막
  *  scf:k           비계 기둥
  *  prop:i          소품
+ *  stall:i         칸막이 (자재 창고 칸 나누기)
  *  pile            현장 자재 더미 (공사 중에만)
  *  (id 없음)       통로: 문·댓돌·계단을 지나는 칸 (길찾기 래스터에서 늘 연다)
  */
@@ -145,6 +146,13 @@ export function buildingColliders(L: Layout): ColliderSet {
     // 기둥 사이 (칸 끝 기둥 반지름만큼) 빈틈은 기둥 원이 막는다
   };
   for (const f of L.facades) wallSegs(f);
+
+  // 칸막이 (자재 창고) — 생성기 7. 벽의 stalls와 같은 자리
+  if (s.stalls && L.masses[0]) {
+    const m = L.masses[0];
+    const zb = m.rect.z0 + pr + 0.05, zf = m.rect.z1 - (s.stalls.front ?? 0.3);
+    m.lines.slice(1, -1).forEach((x, i) => shapes.push({ id: `stall:${i}`, k: 'seg', a: [x, zb], b: [x, zf], hw: C.wallHalf }));
+  }
 
   // 기단: 낮으면 가장자리가 부드럽게 오르고, 높으면 가장자리를 막는다 (계단 틈)
   const high = fH > C.stepMax;

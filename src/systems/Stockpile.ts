@@ -1,8 +1,8 @@
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { bufferOf, storageOf } from '../data/buildings/types';
+import { accepts, bufferOf, storageOf } from '../data/buildings/types';
 import { ECONOMY } from '../data/economy';
-import { RESOURCES, type ResourceId } from '../data/resources';
+import { categoryOf, RESOURCES, type ResourceCategory, type ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { getLayout, localToWorld } from '../entities/BuildingLayout';
@@ -94,9 +94,24 @@ export class Stockpile {
     return this.state.buildings.filter((b) => b.status === 'complete' && !!storageOf(Registry.building(b.defId)));
   }
 
-  /** 진짜 창고가 하나라도 완공되었는가 (그러면 임시 창고는 더 받지 않는다) */
-  hasRealStore(): boolean {
-    return this.state.buildings.some((b) => b.status === 'complete' && Registry.building(b.defId).role.type === 'storage');
+  /**
+   * 이 분류를 받는 진짜 창고가 완공되었는가 (그러면 임시 창고는 그 분류를 더 받지 않는다).
+   * 분류를 안 주면: 모든 분류가 진짜 창고로 덮였는가
+   */
+  hasRealStore(cat?: ResourceCategory): boolean {
+    if (!cat) return CATEGORIES.every((c) => this.hasRealStore(c));
+    return this.state.buildings.some((b) => {
+      if (b.status !== 'complete') return false;
+      const r = Registry.building(b.defId).role;
+      return r.type === 'storage' && (!r.accepts || r.accepts.includes(cat));
+    });
+  }
+
+  /** 이 창고가 이 자원을 받는가 (분류 — 임시 창고는 그 분류의 진짜 창고가 없을 때만) */
+  takes(b: BuildingState, res: ResourceId): boolean {
+    const role = this.role(b);
+    if (!role || !accepts(role, res)) return false;
+    return !(this.isTemp(b) && this.hasRealStore(categoryOf(res)));
   }
 
   /** 임시 창고인가 (관아) */
@@ -149,7 +164,7 @@ export class Stockpile {
   space(b: BuildingState, res?: ResourceId, except?: number): number {
     const role = this.role(b);
     if (!role) return 0;
-    if (this.isTemp(b) && this.hasRealStore()) return 0;
+    if (res ? !this.takes(b, res) : this.isTemp(b) && this.hasRealStore()) return 0;
     const used = Object.values(b.store ?? {}).reduce((a, v) => a + (v ?? 0), 0);
     let s = role.capacity - used - this.resv.incoming(b.uid, undefined, except);
     if (res) {
@@ -295,6 +310,26 @@ export class Stockpile {
 
 /** 모든 자원 id */
 export const ALL_RES = RESOURCES.map((r) => r.id) as ResourceId[];
+
+const CATEGORIES = [...new Set(RESOURCES.map((r) => r.category))] as ResourceCategory[];
+
+/**
+ * 창고에서 이 자원을 내려놓고 꺼내는 자리: 칸 창고(role.bays)면 그 자원 칸 앞 기단 가장자리 바깥, 아니면 출입구 앞.
+ */
+export function storePoint(b: BuildingState, res: ResourceId | undefined, out = 1.6): [number, number] {
+  const def = Registry.building(b.defId);
+  const k = res ? storageOf(def)?.bays?.indexOf(res) ?? -1 : -1;
+  if (k < 0) return doorPoint(b, out);
+  const l = getLayout(def, b.variantId, b.seed ?? b.uid);
+  const f = l.facades.find((x) => x.name === 'front' && !x.interior);
+  if (!f || k >= f.kinds.length) return doorPoint(b, out);
+  const len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]);
+  const u = (f.cuts[k] + f.cuts[k + 1]) / 2;
+  const d = l.spec.foundation.margin + Math.max(0.45, out - 1.15);
+  const x = f.a[0] + ((f.b[0] - f.a[0]) / len) * u + f.n[0] * d;
+  const z = f.a[1] + ((f.b[1] - f.a[1]) / len) * u + f.n[1] * d;
+  return localToWorld(x, z, b.x, b.z, b.rot);
+}
 
 /** 건물 출입구 바로 앞 (일꾼이 드나들고 기다리는 자리) */
 export function doorPoint(b: BuildingState, out = 1.6): [number, number] {

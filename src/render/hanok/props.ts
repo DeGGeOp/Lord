@@ -381,6 +381,24 @@ const GENS: Record<PropKind, PropGen> = {
     }
   },
 
+  /** 세워 쌓은 볏단: 묶은 볏단을 이삭이 위로 가게 촘촘히 세우고 그 위에 한 켜 더 (볏단 하나 = 재고 한 칸, 뒤·아래부터) */
+  strawSheaves(c) {
+    const w = c.params.w ?? 1.5, d = c.params.d ?? 3, layers = c.params.layers ?? 2, sp = 0.34, h = 0.8;
+    const nx = Math.max(1, Math.floor(w / sp)), nz = Math.max(1, Math.floor(d / sp));
+    let rank = 0;
+    for (let k = 0; k < layers; k++) {
+      const y = G + 0.14 + k * (h - 0.06);
+      for (let j = 0; j < nz; j++) {
+        for (let i = 0; i < nx; i++) {
+          const x = -w / 2 + sp * (i + 0.5) + (w - nx * sp) / 2 + c.jitter(0.03);
+          const z = -d / 2 + sp * (j + 0.5) + (d - nz * sp) / 2 + c.jitter(0.03);
+          const lean = V(c.jitter(0.05), 0, c.jitter(0.05));
+          c.part({ geom: 'cyl6', mat: 'thatch', matrix: seg(V(x, y, z), V(x, y + h, z).add(lean), 0.3, 0.3), tint: 0.86 + c.jitter(0.12), appear: 'drop', dropH: 0.4, stockRank: rank++ });
+        }
+      }
+    }
+  },
+
   /** 기와 더미: 암키와를 세워 겹친 줄 (줄 하나 = 재고 한 칸) */
   tileStack(c) {
     const len = c.params.len ?? 1.6, rows = c.params.rows ?? 4;
@@ -614,10 +632,13 @@ export function generateProps(ctx: GenCtx, props: PlacedProp[], seed: number) {
     return (rocks[k] ??= ctx.custom(rockGeometry(seed * 31 + k * 977 + 5)));
   };
   let order = 0;
+  /** 자원별 지금까지 나온 재고 순위 끝 (stockFill 'after' 소품은 그 뒤부터) */
+  const rankEnd = new Map<string, number>();
   props.forEach((pp, pi) => {
     const rotM = new THREE.Matrix4().makeRotationY(pp.rot);
     const xf = rotM.clone().setPosition(pp.x, pp.y, pp.z);
     const p = pp.def;
+    const rankBase = p.stock && p.stockFill === 'after' ? rankEnd.get(p.stock) ?? 0 : 0;
     const pc: PropCtx = {
       params: p.params ?? {},
       rand: ctx.rand,
@@ -639,8 +660,9 @@ export function generateProps(ctx: GenCtx, props: PlacedProp[], seed: number) {
           timed: timed || undefined,
           stagger: timed ? q.stagger ?? 0.09 : undefined,
           stock: q.stockRank !== undefined && p.stock ? p.stock : undefined,
-          stockRank: q.stockRank !== undefined && p.stock ? q.stockRank : undefined,
+          stockRank: q.stockRank !== undefined && p.stock ? rankBase + q.stockRank : undefined,
         });
+        if (q.stockRank !== undefined && p.stock) rankEnd.set(p.stock, Math.max(rankEnd.get(p.stock) ?? 0, rankBase + q.stockRank + 1));
       },
     };
     GENS[p.kind](pc);

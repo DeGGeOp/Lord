@@ -208,7 +208,8 @@ export class BuildingVisual {
         continue;
       }
       if (timedLike) {
-        p.delay = p.target ? (showDelay += p.spec.stagger ?? 0.035) : (hideDelay += 0.025);
+        // 재고 더미는 한꺼번에 많이 바뀔 수 있어 간격을 짧게 (저장량이 크게 바뀌어도 금방 다 보이게)
+        p.delay = p.target ? (showDelay += p.spec.stock ? 0.012 : p.spec.stagger ?? 0.035) : (hideDelay += 0.025);
       } else {
         p.delay = 0;
         if (p.spec.tag === 'sangryang' && p.target === 1) this.onSangryang?.();
