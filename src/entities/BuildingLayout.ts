@@ -412,6 +412,19 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
   return l;
 }
 
+/** 날개채 기본: 몸채 깊이의 82%, 용마루가 몸채보다 0.6m 이상 낮게 */
+export const WING_ROOF = { depth: 0.82, minDrop: 0.6 };
+/**
+ * 날개채 폭(깊이, m). 같은 물매라 용마루 높이 차 = (몸채 깊이 - 날개채 폭) / 2 × 물매.
+ * 폭 비율만으로 minDrop이 안 나오면 폭을 더 줄인다 (처마 높이는 몸채와 같다).
+ */
+export function wingSpan(def: BuildingDef, spec: ResolvedSpec, mainD: number): number {
+  const wr = def.visual?.wingRoof;
+  const ratio = wr?.depth ?? WING_ROOF.depth;
+  const minDrop = (wr?.minDrop ?? WING_ROOF.minDrop) * (def.sizeScale ?? 1);
+  return Math.max(1.2, Math.min(ratio * mainD, mainD - (2 * minDrop) / spec.pitch));
+}
+
 function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Layout {
   const base = resolveSpec(def);
   const ks = def.sizeScale ?? 1;
@@ -454,9 +467,9 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     // ㄷ자: 몸채 양 끝 칸 = 날개채 너비 (기둥 공유), 날개채는 몸채 뒤 기둥선부터 앞으로
     const [mf, ms] = plan.main;
     const [wf, ws] = plan.wing;
-    const spanW = ws * bd;
     const sw = fill(ms, bd, spec.bayWidths.side);
     const D = sum(sw);
+    const spanW = wingSpan(def, spec, D);
     const fw = [spanW, ...fill(mf - 2, bw, spec.bayWidths.front), spanW];
     const W = sum(fw);
     const lines = cum(-W / 2, fw), spanLines = cum(-D / 2, sw);
@@ -468,7 +481,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const wCum = cum(D / 2, ww);
     const wLines = [...spanLines, ...wCum.slice(1)];
     for (const [wx0, wx1] of [[-W / 2, -W / 2 + spanW], [W / 2 - spanW, W / 2]]) {
-      const wSpan = cum(wx0, fill(ws, bd));
+      const wSpan = cum(wx0, fill(ws, spanW / ws));
       masses.push({ rect: { x0: wx0, x1: wx1, z0: -D / 2, z1: D / 2 + sum(ww) }, axis: 'z', lines: wLines, spanLines: wSpan });
       for (let i = 0; i < wf; i++) for (let j = 0; j < ws; j++) {
         cells.push({ x0: wSpan[j], x1: wSpan[j + 1], z0: wCum[i], z1: wCum[i + 1], open: false });
@@ -480,9 +493,9 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     sx = plan.wingSide === 'left' ? -1 : 1;
     const [mf, ms] = plan.main;
     const [wf, ws] = plan.wing;
-    const spanW = ws * bd;                       // 날개채 너비 = 모서리 칸 너비 (기둥 공유)
     const sw = fill(ms, bd, spec.bayWidths.side);
     const D = sum(sw);
+    const spanW = wingSpan(def, spec, D);        // 날개채 너비 = 모서리 칸 너비 (기둥 공유)
     const fwRight = [...fill(mf - 1, bw, spec.bayWidths.front), spanW];
     const fw = sx > 0 ? fwRight : [...fwRight].reverse();
     const W = sum(fw);
@@ -498,7 +511,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const wingLen = sum(ww);
     const wCum = cum(D / 2, ww);
     const wLines = [...spanLines, ...wCum.slice(1)];
-    const wSpan = cum(wx0, fill(ws, bd));
+    const wSpan = cum(wx0, fill(ws, spanW / ws));
     masses.push({ rect: { x0: wx0, x1: wx1, z0: -D / 2, z1: D / 2 + wingLen }, axis: 'z', lines: wLines, spanLines: wSpan });
     for (let i = 0; i < wf; i++) for (let j = 0; j < ws; j++) {
       cells.push({ x0: wSpan[j], x1: wSpan[j + 1], z0: wCum[i], z1: wCum[i + 1], open: false });

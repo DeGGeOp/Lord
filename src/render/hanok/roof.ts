@@ -274,6 +274,8 @@ export interface BandOpts {
   coverTop: boolean; coverBottom: boolean; withBottom?: boolean;
   /** 윗면에 면 좌표 uv (처마 방향 u / uvScale[0], 경사 방향 s / uvScale[1]) — 먼 기와 텍스처용 */
   uvScale?: [number, number];
+  /** 이 지붕 면만 (몸채·날개채 지붕을 따로 덮는 순서용). 없으면 모든 지붕 */
+  roof?: Roof;
 }
 
 export type RoofPiece = RoofFace & { roof: Roof };
@@ -287,6 +289,7 @@ function bandOf(faces: RoofPiece[], opts: BandOpts): THREE.BufferGeometry {
   const push = (...vs: THREE.Vector3[]) => vs.forEach((v) => pos.push(v.x, v.y, v.z));
   for (const f of faces) {
     const R = f.roof;
+    if (opts.roof && R !== opts.roof) continue;
     let poly = clipY(f.poly, opts.y0, true);
     poly = clipY(poly, opts.y1, false);
     if (poly.length < 3) continue;

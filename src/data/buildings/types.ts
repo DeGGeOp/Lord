@@ -210,6 +210,14 @@ export interface HanokSpec {
   bayWidths?: { front?: number[]; side?: number[]; wing?: number[] };
   /** 기와집 창호 선택 (openingStyle 'gentry'): 방문 살 무늬 · 대청 분합문 상태 (기본 닫힘) */
   gentryOpenings?: { roomDoor?: 'ttisal' | 'ajasal'; bunhap?: 'closed' | 'lifted' };
+  /**
+   * ㄱ자·ㄷ자 날개채 지붕. 날개채는 몸채보다 폭(깊이)이 좁고 같은 물매라 용마루가 저절로 낮아진다
+   * (날개채 용마루 = 처마 높이 + 날개채 폭/2 × 물매 — 몸채 높이를 물려받지 않는다).
+   * - depth: 날개채 폭 / 몸채 깊이 (기본 0.82)
+   * - minDrop: 날개채 용마루가 몸채보다 적어도 이만큼(m) 낮게 — 폭 비율로 모자라면 날개채 폭을 더 줄인다 (기본 0.6)
+   * - end: 날개채 바깥 끝 모양 (기본 = 몸채 지붕: 팔작이면 작은 합각, 'matbae'면 박공)
+   */
+  wingRoof?: { depth?: number; minDrop?: number; end?: RoofStyle };
   pillarHeight?: number;
   pillarRadius?: number;
   foundation?: { height: number; margin: number; material: 'stone' | 'earth' };
@@ -319,7 +327,7 @@ export interface BuildingDef {
   inputs?: { water?: number };
 }
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings'>> & {
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings' | 'wingRoof'>> & {
   raisedFloor: HanokSpec['raisedFloor'];
   wallBase: HanokSpec['wallBase'];
   stalls: HanokSpec['stalls'];

@@ -90,6 +90,10 @@ export interface HanokModel {
   heights: { body: number; roof: number };
   /** 기와 결 검사 (기와 지붕만): 지붕 면마다 경사 방향과 실제로 깐 기와 줄 방향 */
   grain?: RoofGrain[];
+  /** 마루 들뜸 검사 (기와 지붕만): 표본 수, 허용(3cm)보다 뜬 표본 수, 가장 큰 틈 (m, 음수면 묻힘) */
+  /** 지붕마다(0 = 몸채, 1~ = 날개채) 용마루 기준면 높이 - 처마 높이 (m) */
+  roofTops?: number[];
+  ridgeCheck?: { n: number; over: number; max: number; worst?: string; worstAt?: [number, number, number] };
 }
 
 /** 지붕 면 하나의 기와 결 기록 (로컬 좌표) — 디버그 화살표·검사용 */

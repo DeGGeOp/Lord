@@ -21,7 +21,7 @@ import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
 import { accepts, bufferOf, gatherOf, pickVariant, storageOf, variantsOf } from './data/buildings/types';
-import { generateHanok } from './render/hanok/HanokGenerator';
+import { generateHanok, RIDGE_GAP_TOL } from './render/hanok/HanokGenerator';
 import type { RoofGrain } from './render/hanok/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
@@ -1549,23 +1549,25 @@ dev.onGrainView = (on) => grainView(on);
 game.bus.on('building:placed', () => { if (grainOn) setTimeout(() => grainView(true), 0); });
 /** 모든 기와 건물·변형·시드에서 어긋난 면 수를 센다 (콘솔 표 + 반환) */
 function roofGrainCheck(seeds = [1, 7, 42]) {
-  const rows: { 건물: string; 변형: string; 면: number; 어긋난면: number; 최대각: number; 넘침: number }[] = [];
+  const rows: { 건물: string; 변형: string; 면: number; 어긋난면: number; 최대각: number; 넘침: number; 마루들뜸: number; 최대틈cm: number }[] = [];
   for (const def of Registry.buildings()) for (const v of variantsOf(def)) {
-    let faces = 0, bad = 0, maxA = 0, spill = 0, tile = false;
+    let faces = 0, bad = 0, maxA = 0, spill = 0, tile = false, rOver = 0, rMax = -1;
     for (const seed of seeds) {
       const m = generateHanok(def, { seed, padDepth: 0.3, variantId: v.id });
       if (!m.grain?.length) continue;
       tile = true;
       for (const f of m.grain) { faces++; if (grainBad(f)) bad++; maxA = Math.max(maxA, f.angle); spill += f.spill; }
+      if (m.ridgeCheck) { rOver += m.ridgeCheck.over; rMax = Math.max(rMax, m.ridgeCheck.max); }
     }
-    if (tile) rows.push({ 건물: def.name, 변형: v.name ?? v.id, 면: faces, 어긋난면: bad, 최대각: Math.round(maxA * 10) / 10, 넘침: spill });
+    if (rOver) console.warn(`[마루 들뜸] ${def.name} ${v.name ?? v.id}: 마루 밑이 지붕에서 ${Math.round(RIDGE_GAP_TOL * 100)}cm 넘게 뜬 표본 ${rOver}곳 (가장 큰 틈 ${Math.round(rMax * 100)}cm)`);
+    if (tile) rows.push({ 건물: def.name, 변형: v.name ?? v.id, 면: faces, 어긋난면: bad, 최대각: Math.round(maxA * 10) / 10, 넘침: spill, 마루들뜸: rOver, 최대틈cm: Math.round(rMax * 100) });
   }
   console.table(rows);
-  return { rows, bad: rows.reduce((t, r) => t + r.어긋난면, 0) };
+  return { rows, bad: rows.reduce((t, r) => t + r.어긋난면, 0), ridgeOver: rows.reduce((t, r) => t + r.마루들뜸, 0) };
 }
 dev.onGrainCheck = () => {
   const r = roofGrainCheck();
-  labels.flash(`<b>기와 결 검사</b><span>${r.rows.length}종 · 어긋난 면 ${r.bad}</span>`, r.bad ? 'warn' : 'info', cam.target.clone(), 3);
+  labels.flash(`<b>기와 결·마루 검사</b><span>${r.rows.length}종 · 어긋난 면 ${r.bad} · 마루 들뜸 ${r.ridgeOver}</span>`, r.bad || r.ridgeOver ? 'warn' : 'info', cam.target.clone(), 3);
 };
 dev.onCrew = (b, n) => {
   if (construction.isComplete(b)) return;
