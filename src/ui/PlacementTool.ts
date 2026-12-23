@@ -25,6 +25,8 @@ export interface Placement {
   baseY: number;
   /** 부지 판정 (들어갈 부지 / 자동으로 만들 생산 부지) */
   fit?: PlotFit;
+  /** (광산) 깎인 벽 높이 */
+  wall?: number;
 }
 
 /**
@@ -59,6 +61,12 @@ export class PlacementTool {
   riverRot: ((x: number, z: number, fp: Footprint) => number | null) | null = null;
   /** 강가 건물: 부두를 놓을 수 있는가 (안 되면 까닭) · 고스트 부두 미리보기 */
   riverCheck: ((fp: Footprint, ok: boolean) => string) | null = null;
+  /** 광산: 마당 앞이 산 아래를 보는 회전 (산비탈이 아니면 null) */
+  mineRot: ((x: number, z: number, fp: Footprint) => number | null) | null = null;
+  /** 광산: 이 자리 광맥 종류(변형) — 광맥 밖이면 null */
+  mineVariant: ((x: number, z: number, fp: Footprint) => string | null) | null = null;
+  /** 광산: 광맥 안·광맥당 광산 수 (안 되면 까닭) */
+  mineCheck: ((fp: Footprint) => string) | null = null;
   /** 자동 생산 부지 미리보기 */
   onFit: (fit: PlotFit | null) => void = () => {};
   onPlace: (p: Placement) => void = () => {};
@@ -138,6 +146,7 @@ export class PlacementTool {
     }
     if (e.code === 'Tab') {
       e.preventDefault();
+      if (this.def.structure === 'mine') return true;
       const list = variantsOf(this.def);
       const i = list.findIndex((v) => v.id === this.variantId);
       // 부지에 안 맞는 변형은 건너뛴다 (다 안 맞으면 차례대로)
@@ -228,7 +237,7 @@ export class PlacementTool {
   click(shift: boolean) {
     if (!this.active || !this.def || !this.last) return;
     if (!this.last.ev.ok) return;
-    this.onPlace({ defId: this.def.id, variantId: this.variantId, seed: this.seed, fp: this.last.fp, baseY: this.last.ev.baseY, fit: this.last.fit });
+    this.onPlace({ defId: this.def.id, variantId: this.variantId, seed: this.seed, fp: this.last.fp, baseY: this.last.ev.baseY, fit: this.last.fit, wall: this.last.ev.wall });
     if (shift) {
       this.newRoll();
       this.refresh();
@@ -241,7 +250,25 @@ export class PlacementTool {
     if (!this.at) { this.ghost.hide(); return; }
     let fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
     // 자동 회전: 부지 안이면 정면(길 쪽), 아니면 가까운 길을 보게 — 그 맥락에서 R로 직접 돌리면 유지
-    if (!this.hold?.dragged && this.def.riverside) {
+    const mine = this.def.structure === 'mine';
+    if (mine) {
+      // 광산: 발밑 광맥 종류가 곧 변형 (Tab 없음) · 마당 앞이 산 아래를 보게 (R로 돌리면 그 자리에서 유지)
+      const vv = this.mineVariant?.(this.at.x, this.at.z, fp) ?? null;
+      if (vv && vv !== this.variantId) {
+        this.variantId = vv;
+        this.ghost.setModel(this.def, this.variantId, this.seed);
+        fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
+      }
+    }
+    if (!this.hold?.dragged && mine) {
+      const want = this.mineRot?.(this.at.x, this.at.z, fp) ?? null;
+      const ctx = want !== null ? `m${Math.round(this.at.x / 6)},${Math.round(this.at.z / 6)}` : '';
+      if (ctx !== this.ctx) { this.ctx = ctx; this.manualRot = false; }
+      if (want !== null && !this.manualRot && Math.abs(wrapAngle(want - this.rot)) > 1e-4) {
+        this.rot = want;
+        fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
+      }
+    } else if (!this.hold?.dragged && this.def.riverside) {
       // 강가 건물: 부두가 가장 가까운 물 쪽을 보게 (R로 돌리면 그 자리에서 유지)
       const want = this.riverRot?.(this.at.x, this.at.z, fp) ?? null;
       const ctx = want !== null ? `w${Math.round(this.at.x / 6)},${Math.round(this.at.z / 6)}` : '';
@@ -266,6 +293,11 @@ export class PlacementTool {
     if (ev.ok && fit && !fit.ok) ev = { ...ev, ok: false, reason: fit.reason };
     // 우물: 물이 나오는 자리인가 (지금은 늘 참 — 나중에 수맥)
     if (ev.ok && this.def.needsWater && !hasWater(fp.x, fp.z)) ev = { ...ev, ok: false, reason: '물이 나오지 않는 자리' };
+    if (mine && this.mineCheck) {
+      // 광맥 밖이면 그 까닭이 먼저 (산비탈·깎기 높이보다)
+      const why = this.mineCheck(fp);
+      if (why) ev = { ...ev, ok: false, reason: why };
+    }
     if (this.def.riverside && this.riverCheck) {
       const why = this.riverCheck(fp, ev.ok);
       if (why && ev.ok) ev = { ...ev, ok: false, reason: why };
@@ -284,15 +316,15 @@ export class PlacementTool {
     this.last = { fp, ev, fit };
     this.ghost.update(fp, ev);
     const v = resolveVariant(this.def, this.variantId);
-    const many = variantsOf(this.def).length > 1;
+    const many = variantsOf(this.def).length > 1 && !mine;
     const vlist = many && this.fits.size
       ? `<span class="vlist">${variants.map((x) => `<i class="${x.id === v.id ? 'on' : this.fits.get(x.id) === false ? 'off' : ''}">${x.name}</i>`).join('')}</span>` : '';
-    const html = `<b>${this.def.name}${many ? ` · ${v.name}` : ''}</b>`
+    const html = `<b>${mine ? v.name : this.def.name}${many ? ` · ${v.name}` : ''}</b>`
       + (this.suggestNote ? `<span class="suggest">${this.suggestNote}</span>` : '')
       + this.costLine() + vlist
       + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
       + (this.hint ? this.hint(fp, fit) : '')
-      + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : this.ctx[0] === 'w' ? ' · 물 쪽' : ' · 길 정렬') : ''}</span>`;
+      + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : this.ctx[0] === 'w' ? ' · 물 쪽' : this.ctx[0] === 'm' ? ' · 산 아래 쪽' : ' · 길 정렬') : ''}</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);
     this.labels.set('ghost', html, ev.ok ? 'ghost' : 'ghost bad', () => pos);
   }

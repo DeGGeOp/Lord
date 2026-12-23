@@ -57,7 +57,11 @@ export const RESOURCES = [
   { id: 'meat',  name: '고기', icon: '고', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '사냥막', use: '식량 (가구 식사)', category: 'food' },
   { id: 'fish',  name: '생선', icon: '생', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 7, source: '낚시터', use: '식량 (가구 식사)', category: 'food' },
   { id: 'hide',  name: '가죽', icon: '죽', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 8, source: '사냥막 (짐승 손질 부산물, 사냥막에 쌓아 둠)', use: '아직 없음 (나중에)', category: 'material', packaging: 'bundle' },
-  { id: 'coin',  name: '엽전', icon: '전', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 9, source: '세금·장터 (경제 단계)', use: '아직 없음', category: 'material' },
+  { id: 'coin',  name: '엽전', icon: '전', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 12, source: '세금·장터 (경제 단계)', use: '아직 없음', category: 'material' },
+  // 광석 (data/ores): 광산에서 캔다. 쓰임(제련·엽전·무기)은 나중에 — 지금은 자원 정의만
+  { id: 'ore_copper', name: '구리 광석', icon: '동', carry: 4, carryMale: 'jige', carryFemale: 'head', stored: true, order: 9, source: '광산 (구리 광맥)', use: '아직 없음 (제련은 나중에)', category: 'material', packaging: 'crate' },
+  { id: 'ore_iron',   name: '철 광석',   icon: '철', carry: 3, carryMale: 'jige', carryFemale: 'head', stored: true, order: 10, source: '광산 (철 광맥)', use: '아직 없음 (제련은 나중에)', category: 'material', packaging: 'crate' },
+  { id: 'ore_gold',   name: '금 광석',   icon: '금', carry: 2, carryMale: 'jige', carryFemale: 'head', stored: true, order: 11, source: '광산 (금 광맥)', use: '아직 없음 (제련은 나중에)', category: 'material', packaging: 'crate' },
 ] as const satisfies readonly ResourceDef[];
 
 export type ResourceId = (typeof RESOURCES)[number]['id'];

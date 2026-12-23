@@ -1,4 +1,5 @@
-import { brickSlots, type CarryLayout } from './types';
+import type { ResourceId } from '../resources';
+import { brickSlots, type CarryLayout, type PieceKind } from './types';
 
 /**
  * 지게 짐 레이아웃. 새 자원은 여기에 항목 하나만 더하면 된다.
@@ -6,7 +7,24 @@ import { brickSlots, type CarryLayout } from './types';
  */
 const JIGE_BOUNDS = { min: [-0.42, -0.02, -0.56] as [number, number, number], max: [0.42, 1.12, -0.03] as [number, number, number] };
 
+/** 바지게에 광석: 큰 덩이 아래, 작은 덩이 위 (data/ores 종류별 색) */
+function oreJige(res: ResourceId, L: PieceKind, S: PieceKind): CarryLayout {
+  return {
+    resource: res, container: 'bajige', pattern: 'pile', capacity: 4,
+    slots: [
+      { piece: L, pos: [-0.1, 0.1, -0.2] }, { piece: L, pos: [0.11, 0.1, -0.23] }, { piece: L, pos: [0, 0.1, -0.36] },
+      { piece: S, pos: [-0.05, 0.22, -0.24] }, { piece: S, pos: [0.08, 0.21, -0.31] }, { piece: S, pos: [-0.04, 0.2, -0.38] },
+      { piece: S, pos: [0.02, 0.3, -0.29], small: true },
+    ],
+    bounds: JIGE_BOUNDS,
+    jitter: { scale: 0.12, rot: 3.14 },
+  };
+}
+
 export const JIGE_LAYOUTS: CarryLayout[] = [
+  oreJige('ore_copper', 'oreCuL', 'oreCuS'),
+  oreJige('ore_iron', 'oreFeL', 'oreFeS'),
+  oreJige('ore_gold', 'oreAuL', 'oreAuS'),
   {
     // 통나무를 가로로 눕혀 가지에 걸친다: 3 → 2 → 1 엇갈림. 양옆으로 조금 나온다
     resource: 'wood', container: 'none', pattern: 'brick', capacity: 4,

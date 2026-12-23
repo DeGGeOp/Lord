@@ -1,5 +1,6 @@
 import type { ResourceId } from './resources';
 import { LANDS, type LandParams } from './land';
+import type { OreId } from './ores';
 
 /**
  * 새 게임 지역 (조선 8도 + 제주). 지역을 고르면 그 세력이 플레이어 세력이 된다.
@@ -20,12 +21,18 @@ export interface RegionDef {
   land: LandParams;
   /** 시작 자원 보정: 기본 시작 자원에 더한다 (지금은 모두 0 — 구조만) */
   startBonus: Partial<Record<ResourceId, number>>;
+  /** 광맥 생길 확률 보정 (data/ores chance에 더한다) — 해서만 값, 나머지 0 */
+  oreBonus: Record<OreId, number>;
   /** 지도 바탕색 (옅은 흙빛·붉은빛·청록빛) */
   mapColor: string;
 }
 
 const ZERO_BONUS: Partial<Record<ResourceId, number>> = { wood: 0, stone: 0, clay: 0, straw: 0, tile: 0, rice: 0, fish: 0, meat: 0 };
 const PLACEHOLDER = '선택 지역에 관한 내용';
+/** 광맥 확률 보정: 해서는 광업이 발달한 고장 (+), 나머지는 아직 0 (제주 등 − 값은 나중에) */
+const ORE_BONUS: Record<string, Record<OreId, number>> = {
+  haeseo: { copper: 0.15, iron: 0.2, gold: 0.1 },
+};
 
 export const REGIONS: RegionDef[] = [
   { id: 'gwanbuk', name: '관북', faction: 'gwanbuk', mapColor: '#c9cdb4', landText: '높고 험한 산, 좁은 골짜기, 침엽수 숲. 춥고 겨울이 길다' },
@@ -37,7 +44,7 @@ export const REGIONS: RegionDef[] = [
   { id: 'honam', name: '호남', faction: 'honam', mapColor: '#e0b9a6', landText: '넓은 평야와 여러 갈래 강, 해안에 작은 섬들' },
   { id: 'yeongnam', name: '영남', faction: 'yeongnam', mapColor: '#b9cbbd', landText: '산으로 둘러싸인 넓은 분지와 가운데 큰 강' },
   { id: 'jeju', name: '제주', faction: 'jeju', mapColor: '#d8c39c', landText: '가운데가 높은 화산 섬, 사방이 바다, 검은 바위' },
-].map((r) => ({ ...r, land: LANDS[r.id], description: PLACEHOLDER, pros: [], cons: [], startBonus: { ...ZERO_BONUS } }));
+].map((r) => ({ ...r, land: LANDS[r.id], description: PLACEHOLDER, pros: [], cons: [], startBonus: { ...ZERO_BONUS }, oreBonus: ORE_BONUS[r.id] ?? { copper: 0, iron: 0, gold: 0 } }));
 
 /** 예전 세이브(지역 없음)는 경기로 본다 */
 export const DEFAULT_REGION = 'gyeonggi';

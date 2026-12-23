@@ -11,6 +11,7 @@ import { FLOORS } from '../../data/rooms';
 import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
 import { generateMaru } from './maru';
 import { generateProps } from './props';
+import { generateMine } from './mine';
 import { generateWell } from './well';
 import { Roof, RoofSet, type RoofFace } from './roof';
 import type { GenCtx, HanokModel, PartInput, PartSpec, RoofGrain } from './types';
@@ -82,12 +83,13 @@ function freeRun(blocked: (x: number) => boolean, a: number, b: number): [number
 /** 마루 밑면이 지붕 겉면에서 이보다 더 뜨면 들뜸 (m) */
 export const RIDGE_GAP_TOL = 0.03;
 
-export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string }): HanokModel {
+export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string; mineWall?: number }): HanokModel {
   /** 기와 결 기록 (기와 지붕일 때만 tileRoof가 채운다) */
   let grain: RoofGrain[] | undefined;
   /** 마루 들뜸 검사 (기와 지붕만) */
   let ridgeCheck: HanokModel['ridgeCheck'];
   if (def.structure === 'well') return generateWell(def, opts);
+  if (def.structure === 'mine') return generateMine(def, opts);
   const L = getLayout(def, opts.variantId, opts.seed);
   const s = L.spec;
   const rand = mulberry32(opts.seed * 7919 + 101);

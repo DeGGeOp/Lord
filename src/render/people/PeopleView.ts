@@ -270,9 +270,9 @@ export class PeopleView {
       // 채집 일꾼: 도끼(벌목장)·곡괭이(채석장) — 손에 들었거나 허리 뒤에 멨다
       const hb = u.role === 'gather' ? this.state.building(u.home) : undefined;
       const gk = hb ? gatherOf(Registry.building(hb.defId))?.node : undefined;
-      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' ? 'pick' : gk === 'soil' ? 'shovel' : gk === 'game' ? 'bow' : gk === 'fish' ? 'creel' : undefined;
+      const gHand: ToolKind | undefined = gk === 'tree' ? 'axe' : gk === 'rock' || gk === 'ore' ? 'pick' : gk === 'soil' ? 'shovel' : gk === 'game' ? 'bow' : gk === 'fish' ? 'creel' : undefined;
       // 낚시꾼: 오갈 땐 낚싯대를 어깨에 (낚을 땐 손에 — FishingView가 그린다)
-      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : gk === 'game' ? 'bowBack' : gk === 'fish' ? (u.state === 'work' ? 'creel' : 'rod') : undefined;
+      const gBack: ToolKind | undefined = gk === 'tree' ? 'axeBack' : gk === 'rock' || gk === 'ore' ? 'pickBack' : gk === 'soil' ? 'shovelBack' : gk === 'game' ? 'bowBack' : gk === 'fish' ? (u.state === 'work' ? 'creel' : 'rod') : undefined;
       let gDraw = false;
       if (gk && u.state === 'work' && u.action) {
         if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
@@ -289,6 +289,13 @@ export class PeopleView {
         const cyc = 1.7, k = Math.floor(v.wT / cyc);
         work = 'fidget';
         fid = { posture: 'squat', piece: k % 3 === 2 ? 'look' : 'fiddle', pt: v.wT - k * cyc, pdur: cyc, time: this.t + v.seed * 0.001, seed: v.seed, pseed: (v.seed * 31 + k * 7) | 0, far: dist > WORK_LOD.farDist, mallet: false };
+      } else if (gAct === 'sort') {
+        // 광산 선별대: 서서 광석을 두드려 고른다 (꾸밈)
+        const cyc = 1.5, k = Math.floor(v.wT / cyc);
+        const pieces = ['tap', 'tap', 'pause', 'tap', 'look'];
+        work = 'fidget';
+        fid = { posture: 'stand', piece: pieces[k % pieces.length], pt: v.wT - k * cyc, pdur: cyc, time: this.t + v.seed * 0.001, seed: v.seed, pseed: (v.seed * 29 + k * 5) | 0, far: dist > WORK_LOD.farDist, mallet: false,
+          hit: { hx: -0.06, hy: 0.78, hz: 0.47, px: 0.13, py: 0.62, pz: 0.47, high: false } };
       } else if (gAct === 'shovel') {
         // 삽질: 밟아 박고 → 떠서 → 옆으로 던진다. 던질 때 흙이 튄다
         const r = swingRhythm(Math.max(0, v.wT), v.seed * 5 + (u.target ?? 0) * 3, CLAY.scoop);
@@ -345,6 +352,8 @@ export class PeopleView {
       // 건설 일꾼의 손망치: 손에 들었거나(꺼내기·꽂기 중엔 조각 가운데서 바뀜) 망치 단계면 허리춤에
       const malletOn = u.role === 'build' && (!!u.hold || u.action === 'draw' || u.action === 'holster' || (u.task === 'work' && this.malletStage(u)));
       v.tool = malletOn ? 'handMalletBelt' : gk ? (u.hold ? gHand : gBack) : tool;
+      // 광부: 갱도 어둠 속으로 (1이면 그리지 않는다)
+      v.dark = u.tunnel;
       const restK = u.state === 'sit' && (u.rest === 'cross' || u.rest === 'wall' || u.rest === 'lean') ? u.rest : undefined;
       const sitY = u.state === 'sit' && !restK && u.seatH !== undefined ? u.seatH / scale + 0.08 - BODY.PELVIS_H : undefined;
       // 싣기·내리기 시각: 시뮬레이션 timer를 따라가되 거꾸로 가지 않게

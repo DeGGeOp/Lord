@@ -19,6 +19,9 @@ export class HUD {
   onEco: (kind: 'land' | 'water', on: boolean) => void = () => {};
   /** 생태 단추 켜짐 표시 */
   setEco(kind: 'land' | 'water', on: boolean) { this.el.querySelector(`[data-eco="${kind}"]`)?.classList.toggle('on', on); }
+  /** 광맥 오버레이 단추 */
+  onVein: (on: boolean) => void = () => {};
+  setVein(on: boolean) { this.el.querySelector('[data-vein]')?.classList.toggle('on', on); }
   get settingsButton() { return this.el.querySelector<HTMLElement>('[data-settings]')!; }
 
   constructor(root: HTMLElement, resources: readonly HudResource[]) {
@@ -43,6 +46,7 @@ export class HUD {
       <span class="hud-sep"></span>
       <button class="btn" data-eco="land" title="동물 서식 구역 · 개체 수 (오버레이)">동물</button>
       <button class="btn" data-eco="water" title="물고기 서식 구역 · 개체 수 (오버레이)">물고기</button>
+      <button class="btn" data-vein title="광맥 영역 · 매장량 (오버레이)">광맥</button>
       <button class="btn hud-set" data-settings title="설정">설정</button>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
@@ -65,6 +69,12 @@ export class HUD {
       b.classList.toggle('on');
       this.onEco(b.dataset.eco as 'land' | 'water', b.classList.contains('on'));
     }));
+    this.bindVein();
+  }
+
+  private bindVein() {
+    const b = this.el.querySelector<HTMLButtonElement>('[data-vein]');
+    b?.addEventListener('click', () => { b.classList.toggle('on'); this.onVein(b.classList.contains('on')); });
   }
 
   private showTip() {

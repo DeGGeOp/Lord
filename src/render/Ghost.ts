@@ -49,7 +49,7 @@ export class Ghost {
     const prims = primitives();
     const list: THREE.BufferGeometry[] = [];
     for (const p of m.parts) {
-      if (p.removeAt || p.buried || p.stage === 'site' || p.stage === 'well_mark' || p.stock) continue;
+      if (p.removeAt || p.buried || p.stage === 'site' || p.stage === 'well_mark' || p.stage === 'mine_mark' || p.stock) continue;
       const src = m.geoms.get(p.geom) ?? prims[p.geom];
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position.clone());

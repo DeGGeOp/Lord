@@ -1,3 +1,4 @@
+import type { VeinState } from '../entities/Vein';
 import type { BuildingState } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
@@ -43,6 +44,8 @@ export class GameState {
   pits: PitState[] = [];
   /** 서식 구역 (땅: 숲·산 / 물: 강 구간) — 종별 개체 수 (systems/EcologySystem) */
   habitats: HabitatZone[] = [];
+  /** 광맥 (data/ores — 시드로 만들고, 남은 매장량은 저장) */
+  veins: VeinState[] = [];
   /** 흐른 날 (정수부 = 날짜, 소수부 = 하루 시각 0~1, 0 = 자정) — data/daynight */
   time = DAY.start;
   /** 이 시각(time)까지는 물 부족 벌점이 없다 (예전 세이브를 불러온 첫날) */
@@ -64,6 +67,10 @@ export class GameState {
 
   pit(uid: number): PitState | undefined {
     return this.pits.find((p) => p.uid === uid);
+  }
+
+  vein(id: number): VeinState | undefined {
+    return this.veins.find((v) => v.id === id);
   }
 
   node(id: number): ResourceNode | undefined {

@@ -28,6 +28,15 @@ import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
 import { generateNature } from './world/NatureGen';
 import { generateHabitats } from './world/HabitatGen';
+import { generateVeins } from './world/VeinGen';
+import type { VeinState } from './entities/Vein';
+import { VeinOverlay } from './ui/VeinOverlay';
+import { VeinCues } from './render/VeinCues';
+import { MineSystem } from './systems/MineSystem';
+import { MineView } from './render/MineView';
+import { MINE } from './data/mine';
+import { ORES, ORE_ORDER, VEIN, veinBand } from './data/ores';
+import { mineDims } from './entities/MineGeom';
 import { EcologySystem } from './systems/EcologySystem';
 import { AnimalRenderer } from './render/AnimalRenderer';
 import { DockRenderer } from './render/DockRenderer';
@@ -121,7 +130,7 @@ import { SettingsPanel } from './ui/SettingsPanel';
 import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
 import { migrateHouseholds } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
-import { offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
+import { bboxOf, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
 import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
@@ -171,6 +180,9 @@ if (LAND) {
 } else made = generateNature(terrain);
 const nature = made;
 state.nodes = nature;
+// 광맥 (data/ores): 시드·지형·시작 자리로 늘 같게 — 예전 세이브도 불러올 때 이것을 쓴다
+const makeVeins = () => (IN_LOBBY ? [] : generateVeins(terrain, START, LEGACY_LAND ? {} : REGION.oreBonus));
+state.veins = makeVeins();
 await loading.step(0.55, '마을 자리를 그리는 중');
 
 // ── 시스템 ───────────────────────────
@@ -238,6 +250,9 @@ game.addSystem(pits);
 game.addSystem(colliders.sync);
 game.addSystem(mover);
 game.addSystem(construction);
+// 광산: '산 깎기' 단계에 맞춰 지형을 몇 번에 나눠 깎는다 (바뀐 청크만)
+const mines = new MineSystem(state, game.bus, terrain, construction);
+game.addSystem(mines);
 game.addSystem(crew);
 game.addSystem(labor);
 game.addSystem(buildCrew);
@@ -325,7 +340,7 @@ roadBar.onPick = (m) => {
   if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
 };
 roadTool.onChange = (m) => roadBar.setActive(m);
-placer.onChange = (on) => { if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
+placer.onChange = (on) => { if (!on && veinAuto) { setVeinOverlay(false); veinAuto = false; } if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
 
 // ── 부지 ─────────────────────────────
 const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
@@ -576,6 +591,8 @@ game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
   terrainMesh.changed(x0, z0, x1, z1);
   pathfinder.refreshTerrain(x0, z0, x1, z1);
   roadView.terrainChanged(x0, z0, x1, z1);
+  // 광맥 단서 바위: 바뀐 범위에 걸친 광맥이 있으면 높이를 다시 맞춘다
+  if (state.veins.some((v) => v.cx + 40 > x0 && v.cx - 40 < x1 && v.cz + 40 > z0 && v.cz - 40 < z1)) cueDirty = true;
 });
 game.bus.on('roads:changed', ({ edges }) => {
   roadView.changed();
@@ -615,7 +632,11 @@ game.bus.on('tree:changed', () => { nodeDirty = true; });
 // ── UI ───────────────────────────────
 // HUD 자원 줄: 식량(쌀·생선·고기)은 '식량' 한 칸으로 합친다 (첫 식량 자리에)
 const HUD_FOOD = { id: 'food', name: '식량', icon: '식' };
-const HUD_RES = RESOURCES.flatMap((r) => (!FOOD_KINDS.includes(r.id) ? [r] : r.id === RESOURCES.find((q) => FOOD_KINDS.includes(q.id))!.id ? [HUD_FOOD] : []));
+// 광석 세 가지(구리·철·금)도 한 칸 '광석'으로 묶는다 (툴팁에 종류별)
+const ORE_KINDS = ORE_ORDER.map((o) => ORES[o].resource);
+const HUD_ORE = { id: 'ore', name: '광석', icon: '광' };
+const HUD_RES = RESOURCES.flatMap((r) => (FOOD_KINDS.includes(r.id) ? (r.id === RESOURCES.find((q) => FOOD_KINDS.includes(q.id))!.id ? [HUD_FOOD] : [])
+  : ORE_KINDS.includes(r.id) ? (r.id === RESOURCES.find((q) => ORE_KINDS.includes(q.id))!.id ? [HUD_ORE] : []) : [r]));
 const hud = new HUD(ui, HUD_RES);
 // 생태 그림: 보이는 동물 · 물결 · 오버레이 (동물 · 물고기 단추)
 const animals = new AnimalRenderer(terrain, () => state.nodes, (id) => eco.zone(id));
@@ -693,6 +714,47 @@ const ecoView = new EcoOverlay(terrain, eco, labels, ui);
 rig.scene.add(ecoView.group);
 let ecoAuto = false;
 const setEcoOverlay = (k: 'land' | 'water', on: boolean) => { hud.setEco(k, on); ecoView.set(k, on); };
+// 광맥: 오버레이 (단추 · 광산 고스트가 뜨면 저절로) + 산 표면 단서 바위
+const veinView = new VeinOverlay(terrain, () => state.veins, labels, ui);
+rig.scene.add(veinView.group);
+const veinCues = new VeinCues(terrain);
+rig.scene.add(veinCues.group);
+veinCues.build(state.veins);
+let veinAuto = false;
+const setVeinOverlay = (on: boolean) => { hud.setVein(on); veinView.set(on); };
+hud.onVein = (on) => { veinView.set(on); veinAuto = false; };
+let cueDirty = false;
+const isMine = (b: BuildingState) => Registry.building(b.defId).structure === 'mine';
+veinView.minesOn = (v) => state.buildings.filter((b) => isMine(b) && b.mine?.vein === v.id).length;
+// 단서 바위는 광산 마당·바위벽 자리에는 두지 않는다
+veinCues.blocked = (x, z) => state.buildings.some((b) => isMine(b) && Math.hypot(x - b.x, z - b.z) < 14 && occupancy.footprint(Registry.building(b.defId), b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot).core.some((p) => pointInPoly(x, z, p)));
+/** 이 점의 광맥 */
+const veinAt = (x: number, z: number) => state.veins.find((v) => Math.abs(x - v.cx) < 40 && Math.abs(z - v.cz) < 40 && pointInPoly(x, z, v.poly));
+/** 광산 갱구 자리 (월드) — 광맥 판정은 여기로 */
+const portalOf = (fp: { x: number; z: number; rot: number }) => localToWorld(MINE.portal.x, mineDims().wallZ, fp.x, fp.z, fp.rot);
+placer.mineVariant = (_x, _z, fp) => { const [px, pz] = portalOf(fp); return (veinAt(px, pz) ?? veinAt(fp.x, fp.z))?.ore ?? null; };
+// 마당 앞(+Z)이 산 아래를 보게: 지형 기울기 반대쪽
+placer.mineRot = (x, z, fp) => {
+  const e = 3, gx = (terrain.heightAt(x + e, z) - terrain.heightAt(x - e, z)) / (2 * e), gz = (terrain.heightAt(x, z + e) - terrain.heightAt(x, z - e)) / (2 * e);
+  if (Math.hypot(gx, gz) < MINE.minSlope * 0.5) return null;
+  const n = fp.layout.entrance.n;
+  return Math.atan2(-gx, -gz) - Math.atan2(n[0], n[1]);
+};
+placer.mineCheck = (fp) => {
+  // 광산 고스트를 띄우면 광맥 오버레이를 저절로 켠다 (닫으면 끈다)
+  if (!veinView.on) { setVeinOverlay(true); veinAuto = true; }
+  const [px, pz] = portalOf(fp);
+  const v = veinAt(px, pz);
+  if (!v) return '광맥 위 산비탈에 지어야 합니다';
+  if (v.left <= 1e-6) return '고갈된 광맥';
+  if (veinView.minesOn(v) >= VEIN.minesPerVein) return `이 광맥에는 이미 광산이 ${VEIN.minesPerVein}곳 있음`;
+  return '';
+};
+// 광산 꾸밈: 밤 등불 · 광맥 고갈 표시 · 갱구 먼지
+const mineView = new MineView(labels, (id) => state.vein(id));
+rig.scene.add(mineView.group);
+mineView.dust = (x, y, z, m) => people.renderer.dust.burst(x, y, z, 'dust', m);
+gather.mineDust = (b) => mineView.dustAt(b);
 new SettingsPanel(ui, hud.settingsButton, state);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
@@ -928,6 +990,13 @@ placer.onPlace = (p) => {
 function placeBuilding(p: Placement): BuildingState {
   haul.enabled = true; carts.enabled = true;
   const b = build(p.defId, p.variantId, p.seed, p.fp, p.baseY);
+  // 광산: 캐는 광맥 · 깎인 벽 높이 (단서 바위는 마당 자리에서 뺀다)
+  if (p.fp.layout.mine) {
+    const [px, pz] = portalOf(p.fp);
+    const v = veinAt(px, pz) ?? veinAt(p.fp.x, p.fp.z);
+    b.mine = { vein: v?.id ?? -1, wall: p.wall ?? MINE.ghostWall };
+    cueDirty = true;
+  }
   // 부지: 들어간 부지 / 부지 없이 놓은 생산 건물은 자동 생산 부지
   if (p.fit?.plot) b.plot = p.fit.plot.id;
   else if (p.fit?.auto) b.plot = plots.create('work', p.fit.auto, true).id;
@@ -989,8 +1058,12 @@ const removeAll = () => {
   state.habitats = generateHabitats(terrain, nature, ecoCap);
   eco.reset();
   animals.reset();
+  // 광맥: 처음 상태로
+  state.veins = makeVeins();
+  cueDirty = true;
   // 흙채취로 판 땅을 메운다
   const dug = terrain.clearDug();
+  mines.reset();
   if (dug) game.bus.emit('terrain:changed', { x0: dug[0] - 2, z0: dug[1] - 2, x1: dug[2] + 2, z1: dug[3] + 2 });
   select(null);
 };
@@ -1481,6 +1554,126 @@ function fishTest(n = 4) {
 }
 dev.onEcoScene = () => huntTest();
 dev.onFishScene = () => fishTest();
+// ── 광맥·광산 디버그 ──
+/**
+ * 광맥 생성 검사: 시드 runs개로 지형(480m — 빠르게)을 만들어 광맥을 뽑아 본다.
+ * 광맥 0개인 맵 수(0이어야 함)·종류별로 생긴 맵 비율·광맥 수·첫 광맥이 시작 지점에서 nearMax 안인 비율
+ */
+function veinCheck(runs = VEIN.checkRuns) {
+  const t0 = performance.now();
+  let zero = 0, near = 0, total = 0;
+  const maps: Record<string, number> = { copper: 0, iron: 0, gold: 0 }, count: Record<string, number> = { copper: 0, iron: 0, gold: 0 };
+  for (let i = 0; i < runs; i++) {
+    const seed = (1000 + i * 7919) >>> 0;
+    const tr = new Terrain({ seed, size: 480, cell: MAP.cell, land: LAND });
+    const st = (LAND ? startCandidates(tr)[0] : undefined) ?? [0, 0] as [number, number];
+    const vs = generateVeins(tr, st, LAND ? REGION.oreBonus : {});
+    if (!vs.length) zero++;
+    total += vs.length;
+    for (const o of ORE_ORDER) if (vs.some((v) => v.ore === o)) maps[o]++;
+    for (const v of vs) count[v.ore]++;
+    if (vs.some((v) => Math.hypot(v.cx - st[0], v.cz - st[1]) <= VEIN.nearMax)) near++;
+  }
+  const ms = performance.now() - t0;
+  const pct = (n: number) => `${Math.round((n / runs) * 100)}%`;
+  const out = { runs, zero, perMap: (total / runs).toFixed(2), copper: pct(maps.copper), iron: pct(maps.iron), gold: pct(maps.gold), veins: count, nearStart: pct(near), ms: Math.round(ms) };
+  console.info('[광맥 검사]', out);
+  return `<span>${runs}개 시드 · <b class="${zero ? 'bad' : ''}">광맥 0개인 맵 ${zero}</b> · 맵당 ${out.perMap}개 · 구리 ${out.copper} · 철 ${out.iron} · 금 ${out.gold} · 시작 ${VEIN.nearMax}m 안 ${out.nearStart} (${out.ms}ms)</span>`;
+}
+dev.onVeinCheck = () => veinCheck();
+dev.veinList = () => state.veins.map((v) => ({ id: v.id, name: `${ORES[v.ore].name} #${v.id}`, left: v.left, max: v.max }));
+dev.onVeinSet = (id, left) => { const v = state.vein(id); if (v) v.left = Math.max(0, Math.min(v.max, left)); };
+/** 이 광맥 안에서 광산을 놓을 수 있는 자리 (가운데에 가까운 순) */
+function mineSpotIn(v: VeinState, ignoreLimit = true) {
+  const def = Registry.building('mine');
+  const pts: [number, number][] = [];
+  const bb = bboxOf(v.poly);
+  for (let x = bb.x0; x <= bb.x1; x += 2.5) for (let z = bb.z0; z <= bb.z1; z += 2.5) if (pointInPoly(x, z, v.poly)) pts.push([x, z]);
+  pts.sort((a, b) => Math.hypot(a[0] - v.cx, a[1] - v.cz) - Math.hypot(b[0] - v.cx, b[1] - v.cz));
+  for (const [x, z] of pts) {
+    let fp = occupancy.footprint(def, v.ore, 7, x, z, 0);
+    const r = placer.mineRot!(x, z, fp);
+    if (r === null) continue;
+    // 자동 회전 둘레로 조금씩 돌려 본다
+    for (const dr of [0, 0.25, -0.25, 0.5, -0.5]) {
+      fp = occupancy.footprint(def, v.ore, 7, x, z, r + dr);
+      const ev = occupancy.evaluate(fp);
+      if (!ev.ok) continue;
+      const [px, pz] = portalOf(fp);
+      if (veinAt(px, pz)?.id !== v.id) continue;
+      if (!ignoreLimit && veinView.minesOn(v) >= VEIN.minesPerVein) return null;
+      return { fp, ev };
+    }
+  }
+  return null;
+}
+/** 광산 장면: 구리·철·금 광맥마다 광산 하나 (완공) + 광부 5명, 가까운 곳에 창고 (운반 2) */
+function mineScene() {
+  placer.cancel(); pitTool.cancel(); select(null);
+  removeAll();
+  const made: BuildingState[] = [];
+  for (const o of ORE_ORDER) {
+    // 이 종류 광맥: 시작 지점에서 가까운 것, 없으면 시험용으로 하나 더 만든다
+    let vs = state.veins.filter((v) => v.ore === o).sort((a, b) => Math.hypot(a.cx - START[0], a.cz - START[1]) - Math.hypot(b.cx - START[0], b.cz - START[1]));
+    let spot = vs.map((v) => ({ v, s: mineSpotIn(v) })).find((q) => q.s);
+    if (!spot) {
+      const only = { copper: -1, iron: -1, gold: -1, [o]: 1 };
+      for (let salt = 1; salt < 8 && !spot; salt++) {
+        const extra = generateVeins(terrain, START, only, salt).filter((v) => v.ore === o);
+        for (const v of extra) {
+          v.id = Math.max(0, ...state.veins.map((q) => q.id)) + 1;
+          state.veins.push(v);
+          const s = mineSpotIn(v);
+          if (s) { spot = { v, s }; break; }
+        }
+      }
+      vs = state.veins.filter((v) => v.ore === o);
+    }
+    if (!spot?.s) { console.warn(`[광산 장면] ${ORES[o].name} 광산 자리를 찾지 못함`); continue; }
+    const b = build('mine', o, 7, spot.s.fp, spot.s.ev.baseY);
+    b.mine = { vein: spot.v.id, wall: spot.s.ev.wall ?? MINE.ghostWall };
+    construction.skipTo(b, 99);
+    b.assigned = MINE.maxWorkers;
+    for (let i = 0; i < MINE.maxWorkers; i++) {
+      const [dx0, dz0] = doorPoint(b);
+      const x = dx0 + (i - 2) * 0.8, z = dz0 + 0.6 * (i % 2);
+      state.units.push({ id: state.nextUnitId++, role: 'gather', home: b.uid, x, z, state: 'idle', timer: Math.random() * 2, cx: x, cz: z, sex: 'm', age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+    }
+    made.push(b);
+  }
+  // 창고: 첫 광산 앞 산 아래 쪽 빈 자리
+  if (made[0]) {
+    const m = made[0], def = Registry.building('storehouse'), v = pickVariant(def, 0.3).id;
+    const [fx, fz] = doorPoint(m, 12);
+    let store: BuildingState | null = null;
+    for (let r = 0; r <= 60 && !store; r += 3) {
+      const k = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 4);
+      for (let i = 0; i < k && !store; i++) {
+        const a = (i / k) * Math.PI * 2;
+        const fp = occupancy.footprint(def, v, 7, Math.round(fx + Math.cos(a) * r), Math.round(fz + Math.sin(a) * r), m.rot);
+        const ev = occupancy.evaluate(fp);
+        if (ev.ok) store = build('storehouse', v, 7, fp, ev.baseY);
+      }
+    }
+    if (store) {
+      construction.skipTo(store, 99);
+      store.assigned = 2;
+      for (const sex of ['m', 'f'] as const) {
+        const [dx0, dz0] = doorPoint(store);
+        state.units.push({ id: state.nextUnitId++, role: 'haul', home: store.uid, x: dx0, z: dz0, state: 'idle', timer: 0, cx: dx0, cz: dz0, sex, age: 30, seed: (Math.random() * 1e9) | 0, debug: true });
+      }
+    }
+    cam.lookAt(m.x, m.z);
+    cam.setView({ distance: 38, pitch: 0.6, yaw: m.rot + Math.PI }, false);
+    select(m.uid);
+  }
+  cueDirty = true;
+  stock.rebase();
+  setVeinOverlay(true);
+  console.info(`[광산 장면] 광산 ${made.length}곳: ${made.map((b) => `${Registry.building(b.defId).name}(${b.variantId}) #${b.uid} 벽 ${b.mine?.wall.toFixed(1)}m`).join(', ')}`);
+  return made;
+}
+dev.onMineScene = () => { mineScene(); };
 dev.onEcoSpeed = (x) => { eco.speed = x; };
 dev.onEcoExtinct = (id) => eco.extinctZone(id);
 dev.onEcoRespawn = () => eco.skipRespawn();
@@ -1661,7 +1854,7 @@ dev.onGalleryProgress = (p) => {
 };
 /** 임시 저장이 있는 건물의 저장량을 용량 비율로 맞춘다 (디버그) */
 function setBuffer(b: BuildingState, f: number) {
-  const buf = bufferOf(Registry.building(b.defId));
+  const buf = bufferOf(Registry.building(b.defId), b.variantId);
   if (buf) b.buffer = { ...b.buffer, [buf.resource]: Math.round(f * buf.capacity) };
   stock.rebase();
 }
@@ -1843,10 +2036,16 @@ function loadGame(raw: unknown): string | null {
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
   if (d.habitats) state.habitats = d.habitats;
+  // 광맥: 저장된 남은 매장량 (예전 세이브는 같은 시드로 새로 만든 그대로 — 보장 규칙 포함)
+  // 예전 세이브(광맥 없음): 같은 시드로 광맥을 다시 만든다 (생성은 시드로만 정해진다)
+  state.veins = d.veins ?? makeVeins();
+  cueDirty = true;
   eco.reset();
   animals.reset();
   // 흙채취장: 판 칸 깊이·흙빛을 지형에 다시
   gather.applyDig();
+  // 광산: 단계에 맞춰 깎인 마당을 다시 (다음 update)
+  mines.reset();
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
   buildCrew.reset();
   labor.cleanLoaded();
@@ -2294,6 +2493,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   roadTool.move(p, e.shiftKey);
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
   ecoView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
+  veinView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
   if (plotEdit.dragging && p) plotEdit.move(p.x, p.z, e.altKey);
   hover = p
@@ -2341,8 +2541,22 @@ function foodTip(): string {
     <div class="sec">하루 먹는 양 ${need.toFixed(1)} (가구 ${state.households.length})</div>
     ${rows([['창고 식량으로 버티는 날', Number.isFinite(days) ? `${days.toFixed(1)}일` : '-'], ['굶는 가구', `${fed}`]], fed ? 'minus' : '')}`;
 }
+/** 광석 툴팁: 종류별 창고·광산 더미·최근 하루 채광, 광맥 남은 양 */
+function oreTip(): string {
+  const rows = (list: [string, string][], cls = '') => list.map(([a, b]) => `<div class="row ${cls}"><span>${a}</span><span>${b}</span></div>`).join('');
+  const kinds = ORE_ORDER.map((o) => {
+    const res = ORES[o].resource, s = stock.total(res), buf = stock.buffered(res), d = stock.ledger.dayDelta(res);
+    return [`${ORES[o].name} 광석`, `${Math.floor(s)}${buf >= 1 ? ` (+${Math.floor(buf)})` : ''} · 하루 +${d.produced.toFixed(1)}`] as [string, string];
+  });
+  const veins = state.veins.map((v) => [`${ORES[v.ore].name} 광맥 #${v.id}`, `${Math.floor(v.left)} / ${v.max} · ${veinBand(v.left, v.max)}`] as [string, string]);
+  return `<h4>광 광석</h4>
+    <div class="sec">광산에서 캔다 · 쓰는 곳: 아직 없음 (제련은 나중에)</div>
+    <div class="sec">종류별: 창고 (+광산 더미) · 최근 하루 채광</div>${rows(kinds)}
+    <div class="sec">광맥 (남은 매장량 — 다하면 다시 생기지 않는다)</div>${rows(veins.length ? veins : [['광맥 없음', '-']])}`;
+}
 hud.tipFor = (id) => {
   if (id === 'food') return foodTip();
+  if (id === 'ore') return oreTip();
   const r = RES_BY_ID[id as ResourceId];
   if (!r) return '';
   const res = id as ResourceId;
@@ -2386,6 +2600,11 @@ function updateBufferHud(dt: number) {
   hud.setExtra('food', fb >= 1 ? `(+${Math.floor(fb)})` : '');
   hud.setDelta('food', fd);
   hud.setShort('food', FOOD_KINDS.some((k) => short.has(k)));
+  let ot = 0, ob = 0, od = 0;
+  for (const k of ORE_KINDS) { ot += stock.total(k); ob += stock.buffered(k); const d = stock.ledger.dayDelta(k); od += d.produced - d.consumed; }
+  hud.setResource('ore', ot);
+  hud.setExtra('ore', ob >= 1 ? `(+${Math.floor(ob)})` : '');
+  hud.setDelta('ore', od);
   hud.refreshTip();
 }
 
@@ -2416,6 +2635,10 @@ game.addFrameUpdater({
     ripples.update(dt * game.speed, cam.target);
     fishing.update(dt * game.speed, state.units, isFisher, cam.target);
     ecoView.update(dt);
+    veinView.update(dt);
+    mineView.update(state.buildings, isNight(state.clock) ? 1 : 0, performance.now() / 1000);
+    veinCues.frame(dt);
+    if (cueDirty) { cueDirty = false; veinCues.build(state.veins); }
     pitView.frame(dt * game.speed);
     people.frame(dt, cam.camera);
     wellRingFrame(dt);
@@ -2470,7 +2693,7 @@ loading.done();
 Object.assign(window as object, {
   buildingsView: buildings,
   buildTest,
-  labor, buildCrew, roofGrainCheck, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
+  labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {

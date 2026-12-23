@@ -35,7 +35,7 @@ export type BuildingRole =
 export interface GatherRole {
   type: 'gather';
   /** 캐는 노드 종류 */
-  node: 'rock' | 'tree' | 'soil' | 'game' | 'fish';
+  node: 'rock' | 'tree' | 'soil' | 'game' | 'fish' | 'ore';
   output: ResourceId;
   /** 배정할 수 있는 최대 인원 */
   maxWorkers: number;
@@ -55,6 +55,8 @@ export interface BufferSpec {
   capacity: number;
   /** 부산물: 같이 생겨 이 건물에 쌓아 두기만 하는 자원 (운반하지 않음 — 사냥막 가죽) */
   byproduct?: { resource: ResourceId; capacity: number };
+  /** 변형마다 다른 저장 자원·용량 (광산: 광맥 종류 → 광석) */
+  byVariant?: Record<string, { resource: ResourceId; capacity: number }>;
 }
 
 /**
@@ -78,7 +80,8 @@ export type MatKey =
   | 'jangpan' | 'ondol' | 'hearth'
   | 'wellDark' | 'wet'
   | 'hwangto' | 'mud' | 'mat'
-  | 'meat' | 'hide' | 'fish' | 'net';
+  | 'meat' | 'hide' | 'fish' | 'net'
+  | 'rockCut' | 'mineDark' | 'lamp' | 'oreBig' | 'oreSmall';
 
 /**
  * 마루.
@@ -309,7 +312,7 @@ export interface BuildingDef {
   /** 완공 뒤 이 건물 일의 노동 종류 (data/labor — 자격 있는 사람만 배정된다) */
   labor?: LaborKind;
   /** 모양 생성기: hanok(기본, 한옥 평면) / well(둥근 돌 우물 — entities/WellGeom, render/hanok/well) */
-  structure?: 'hanok' | 'well';
+  structure?: 'hanok' | 'well' | 'mine';
   /** 부지 밖 마을 공용 공간에도 지을 수 있다 (자동 생산 부지를 만들지 않는다) */
   publicSpace?: boolean;
   /** 배치할 때 물이 나오는 자리여야 한다 (world/waterSource.hasWater — 지금은 늘 참, 나중에 수맥) */
@@ -479,8 +482,19 @@ export function totalWork(def: BuildingDef): number {
 }
 
 /** 건물의 임시 저장 설정 (없으면 undefined) */
-export function bufferOf(def: BuildingDef): BufferSpec | undefined {
-  return def.role.type === 'production' || def.role.type === 'gather' ? def.role.buffer : undefined;
+/** 임시 저장 (변형마다 자원이 다른 건물 — 광산은 광맥 종류 — 은 byVariant로 바꾼다) */
+export function bufferOf(def: BuildingDef, variantId?: string): BufferSpec | undefined {
+  const b = def.role.type === 'production' || def.role.type === 'gather' ? def.role.buffer : undefined;
+  if (!b?.byVariant) return b;
+  const v = variantId ? b.byVariant[variantId] : undefined;
+  return v ? { ...b, ...v } : b;
+}
+
+/** 이 건물(변형)이 캐는 자원 */
+export function outputOf(def: BuildingDef, variantId?: string): ResourceId | undefined {
+  const g = gatherOf(def);
+  if (!g) return undefined;
+  return bufferOf(def, variantId)?.resource ?? g.output;
 }
 
 /** 창고 역할 (진짜 창고 또는 관아의 임시 창고) */

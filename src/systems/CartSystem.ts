@@ -71,7 +71,7 @@ export class CartSystem implements System {
       }
       case 'toPickup': {
         const src = u.target !== undefined ? this.state.building(u.target) : undefined;
-        const buf = src && bufferOf(Registry.building(src.defId));
+        const buf = src && bufferOf(Registry.building(src.defId), src.variantId);
         const r = R.of(u);
         if (!src || !buf || !r?.take) { R.release(u); u.state = 'idle'; u.target = undefined; return; }
         const [tx, tz] = doorPoint(src, CART_RULES.stopOut);
@@ -124,7 +124,7 @@ export class CartSystem implements System {
     let best: { b: BuildingState; res: import('../data/resources').ResourceId; amt: number } | null = null, bs = 0;
     for (const b of this.state.buildings) {
       if (b.status !== 'complete') continue;
-      const buf = bufferOf(Registry.building(b.defId));
+      const buf = bufferOf(Registry.building(b.defId), b.variantId);
       if (!buf) continue;
       const left = this.stock.bufferAvailable(b, buf.resource);
       const amt = Math.min(left, cap, this.stock.space(home, buf.resource));

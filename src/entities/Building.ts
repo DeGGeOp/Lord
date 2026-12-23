@@ -55,6 +55,8 @@ export interface BuildingState {
   dig?: Record<number, [number, number, number?]>;
   /** (낚시터) 고른 낚시 구간 (물 서식 구역 id — 없으면 부두가 닿는 구간) */
   fishZone?: number;
+  /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
+  mine?: { vein: number; wall: number; day?: [number, number]; last?: number };
 }
 
 export type HaulPriority = 'high' | 'normal' | 'low';
@@ -84,7 +86,7 @@ export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; def
     variantId: resolveVariant(Registry.building(raw.defId), raw.variantId).id,
     seed: raw.seed ?? raw.uid,
     // 저장량은 그대로 두되 용량을 넘지 않게 (모델이 바뀌어도 진행 단계·저장량 유지)
-    buffer: clampBuffer(raw.defId, raw.buffer),
+    buffer: clampBuffer(raw.defId, raw.buffer, raw.variantId),
     // 채집 구역이 없던 예전 세이브 → 건물 위치 + 기본 반경
     workArea: raw.workArea ?? defaultWorkArea(raw.defId, raw.x ?? 0, raw.z ?? 0),
     // 배정 인원(채집·운반): 최대 인원을 넘지 않게, 없으면 일자리의 처음 인원
@@ -94,8 +96,8 @@ export function migrateBuilding(raw: Partial<BuildingState> & { uid: number; def
   } as BuildingState;
 }
 
-function clampBuffer(defId: string, buf?: Partial<Record<ResourceId, number>>) {
-  const spec = bufferOf(Registry.building(defId));
+function clampBuffer(defId: string, buf?: Partial<Record<ResourceId, number>>, variantId?: string) {
+  const spec = bufferOf(Registry.building(defId), variantId);
   if (!spec) return buf;
   const v = Math.max(0, Math.min(spec.capacity, buf?.[spec.resource] ?? 0));
   return { ...buf, [spec.resource]: v };

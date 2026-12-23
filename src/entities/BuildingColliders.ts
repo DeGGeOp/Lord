@@ -3,6 +3,8 @@ import { FLOORS } from '../data/rooms';
 import { WELL } from '../data/water';
 import { DOOR_KINDS, propSize, type Facade, type Layout, type P2, type Rect } from './BuildingLayout';
 import { siteGeom } from './SiteGeom';
+import { MINE } from '../data/mine';
+import { hutRect, mineDims } from './MineGeom';
 
 /**
  * 건물 충돌체 (건물 로컬, 순수 계산). 생성기가 같은 id를 부재에 붙이고(PartSpec.collide),
@@ -116,6 +118,30 @@ export function buildingColliders(L: Layout): ColliderSet {
   if (L.well) {
     shapes.push({ id: 'wbody', k: 'circle', x: 0, z: 0, r: WELL.outerR + 0.04 });
     L.pillars.forEach(([x, z], i) => shapes.push({ id: `pil:${i}`, k: 'circle', x, z, r: pr + C.pillarPad }));
+    const [px, pz] = siteGeom(L).pile;
+    shapes.push({ id: 'pile', k: 'seg', a: [px, pz + 0.3], b: [px, pz - 4 * 1.15 - 0.3], hw: C.pileHalf });
+    const set = { shapes, floors, portals, rests };
+    cache.set(L, set);
+    return set;
+  }
+
+  // 광산: 깎인 바위벽(갱구 틈) · 갱도 양옆 · 옆 바위 · 작업막 기둥·벽 · 광석 더미 · 선별대 — 갱도 안 사람은 충돌을 끈다
+  if (L.mine) {
+    const { hw, hd, wallZ, sideX } = mineDims();
+    const P = MINE.portal, gx0 = P.x - P.w / 2 - 0.12, gx1 = P.x + P.w / 2 + 0.12;
+    shapes.push({ id: 'mwall', k: 'seg', a: [-sideX, wallZ], b: [gx0, wallZ], hw: C.wallHalf });
+    shapes.push({ id: 'mwall', k: 'seg', a: [gx1, wallZ], b: [sideX, wallZ], hw: C.wallHalf });
+    for (const x of [gx0, gx1]) shapes.push({ id: 'mwall', k: 'seg', a: [x, wallZ], b: [x, wallZ - P.depth], hw: C.wallHalf });
+    shapes.push({ id: 'mwall', k: 'seg', a: [gx0, wallZ - P.depth], b: [gx1, wallZ - P.depth], hw: C.wallHalf });
+    // 옆 바위: 앞으로 갈수록 낮아진다 — 사람 키보다 낮은 앞쪽 2m는 막지 않는다
+    for (const s of [-1, 1]) shapes.push({ id: 'mwall', k: 'seg', a: [s * (hw + 0.15), wallZ], b: [s * (hw + 0.15), hd - 2], hw: C.wallHalf });
+    L.pillars.forEach(([x, z], i) => shapes.push({ id: `pil:${i}`, k: 'circle', x, z, r: pr + C.pillarPad }));
+    const h = hutRect();
+    shapes.push({ id: 'hwall', k: 'seg', a: [h.x0, h.z0], b: [h.x1, h.z0], hw: C.wallHalf });
+    shapes.push({ id: 'hwall', k: 'seg', a: [h.x0, h.z0], b: [h.x0, h.z1], hw: C.wallHalf });
+    shapes.push({ id: 'hwall', k: 'seg', a: [h.x1, h.z0], b: [h.x1, h.z1 - 0.9], hw: C.wallHalf });
+    shapes.push({ id: 'heap', k: 'circle', x: MINE.heap.x, z: MINE.heap.z, r: MINE.heap.r * 0.8 });
+    shapes.push({ id: 'mtable', k: 'circle', x: MINE.table.x, z: MINE.table.z, r: Math.max(MINE.table.w, MINE.table.d) * 0.55 });
     const [px, pz] = siteGeom(L).pile;
     shapes.push({ id: 'pile', k: 'seg', a: [px, pz + 0.3], b: [px, pz - 4 * 1.15 - 0.3], hw: C.pileHalf });
     const set = { shapes, floors, portals, rests };

@@ -7,6 +7,7 @@ import type { UnitStateData } from '../entities/Unit';
 import type { TreeState } from '../entities/ResourceNode';
 import type { PitState } from '../entities/Pit';
 import type { HabitatZone } from '../entities/Habitat';
+import type { VeinState } from '../entities/Vein';
 import type { GameRules, GameState } from './GameState';
 import { buildRuleOf } from '../data/labor';
 import { DAY } from '../data/daynight';
@@ -40,7 +41,11 @@ import { WATER, WELL } from '../data/water';
  * v14: + 시작 조건 버전(startVersion — data/startConditions), 사람 이름(u.given), 임시 거처 부지(camp)·움막.
  *    예전 세이브: startVersion 없음(예전 시작 = 초가집 한 채), 이름은 사람 번호로 정해진 그대로.
  */
-export const SAVE_VERSION = 14;
+/**
+ * v15: + 광맥(veins: 종류·영역·처음·남은 매장량), 광산 건물(b.mine: 광맥 id·깎은 벽 높이 — 깎은 지형은 건설 진행도로 다시 깎는다),
+ *    갱도 안 인부(u.mine: 단계·남은 시간). 예전 세이브: 같은 시드로 광맥을 새로 만든다 (보장 규칙 포함).
+ */
+export const SAVE_VERSION = 15;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -78,6 +83,8 @@ export interface SaveData {
   startGiven?: boolean;
   /** 서식 구역 (v10 전: 없음 → 불러오는 쪽이 맵에서 새로 만든다) */
   habitats?: HabitatZone[];
+  /** 광맥 (v15 전: 없음 → 불러오는 쪽이 같은 시드로 새로 만든다) */
+  veins?: VeinState[];
 }
 
 export function serialize(state: GameState): SaveData {
@@ -114,6 +121,7 @@ export function serialize(state: GameState): SaveData {
     foodGrace: state.foodGrace,
     startGiven: state.startGiven,
     habitats: copy(state.habitats),
+    veins: copy(state.veins),
   };
 }
 
@@ -164,6 +172,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     rules: { buildLabor: buildRuleOf(r.rules?.buildLabor) },
     time: typeof r.time === 'number' ? r.time : DAY.start,
     startGiven: typeof r.startGiven === 'boolean' ? r.startGiven : undefined,
+    veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,
     foodGrace: (r.version ?? 1) < 11 ? (typeof r.time === 'number' ? r.time : DAY.start) + FOOD.graceDays : (typeof r.foodGrace === 'number' ? r.foodGrace : 0),
     waterGrace: (r.version ?? 1) < 7 ? (typeof r.time === 'number' ? r.time : DAY.start) + WATER.graceDays : (typeof r.waterGrace === 'number' ? r.waterGrace : 0),

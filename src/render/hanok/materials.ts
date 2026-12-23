@@ -45,6 +45,11 @@ export const BASE_COLORS: Record<MatKey, number> = {
   fish: 0x9aa4a6,        // 말리는 생선
   net: 0x7d7663,         // 그물
   hide: 0xa27c55,        // 무두질한 가죽
+  rockCut: 0x857e72,     // 광산: 깎인 바위벽 (모난 면)
+  mineDark: 0x0c0b0a,    // 갱도 안 (어둠)
+  lamp: 0xffd890,        // 등불 (완공 — 밤에 은은히)
+  oreBig: 0x6f6a60,      // 광석 큰 덩이 (광맥 종류 색은 생성기 palette)
+  oreSmall: 0x8a8478,    // 광석 작은 덩이
 };
 
 const cache = new Map<string, THREE.Material>();

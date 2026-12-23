@@ -1,3 +1,4 @@
+import { ORES } from '../../data/ores';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PieceKind, V3 } from '../../data/carry/types';
@@ -135,6 +136,10 @@ export function P() {
     meat: new THREE.SphereGeometry(0.11, 10, 8).scale(1.35, 0.85, 1),
     // 생선: 길쭉한 몸 + 꼬리 (앞 = +X)
     fish: mergeGeometries([new THREE.SphereGeometry(0.05, 8, 6).scale(2.6, 0.9, 0.55), new THREE.ConeGeometry(0.045, 0.08, 4).rotateZ(Math.PI / 2).scale(1, 1, 0.3).translate(-0.16, 0, 0)])!,
+    // 광석 덩이 (data/ores 색 — 큰 덩이 아래·작은 덩이 위)
+    oreCuL: new THREE.DodecahedronGeometry(0.095, 0).scale(1.2, 0.8, 1), oreCuS: new THREE.IcosahedronGeometry(0.06, 0),
+    oreFeL: new THREE.DodecahedronGeometry(0.095, 0).scale(1.2, 0.8, 1), oreFeS: new THREE.IcosahedronGeometry(0.06, 0),
+    oreAuL: new THREE.DodecahedronGeometry(0.095, 0).scale(1.2, 0.8, 1), oreAuS: new THREE.IcosahedronGeometry(0.06, 0),
     /** 새끼줄 마디: 길이 1, 가운데 원점 (y축) */
     rope: new THREE.CylinderGeometry(0.011, 0.011, 1, 4, 1),
   };
@@ -154,6 +159,9 @@ export const PIECE_BOX: Record<PieceKind, [V3, V3]> = {
   sack: [[-0.26, -0.085, -0.085], [0.26, 0.085, 0.085]],
   meat: [[-0.15, -0.094, -0.11], [0.15, 0.094, 0.11]],
   fish: [[-0.2, -0.045, -0.03], [0.13, 0.045, 0.03]],
+  oreCuL: [[-0.115, -0.076, -0.095], [0.115, 0.076, 0.095]], oreCuS: [[-0.06, -0.06, -0.06], [0.06, 0.06, 0.06]],
+  oreFeL: [[-0.115, -0.076, -0.095], [0.115, 0.076, 0.095]], oreFeS: [[-0.06, -0.06, -0.06], [0.06, 0.06, 0.06]],
+  oreAuL: [[-0.115, -0.076, -0.095], [0.115, 0.076, 0.095]], oreAuS: [[-0.06, -0.06, -0.06], [0.06, 0.06, 0.06]],
 };
 
 /** 슬롯 하나가 차지하는 상자 (회전·크기 반영, 레이아웃 좌표) */
@@ -179,4 +187,7 @@ export const PIECE_COLOR: Record<string, number> = {
   log: 0x9a7650, stoneL: 0xa3a197, stoneM: 0x9c9a90, stoneS: 0xaaa89e,
   sheaf: 0xd0b36d, clayLump: 0x9b7552, clayMound: 0x9b7552, tileRow: 0x6c6f75,
   strawPad: 0xc9b07a, sack: 0xc8b27c, rope: 0xa89466, meat: 0x9a4a3a, fish: 0x8e9aa0,
+  oreCuL: ORES.copper.lump[0], oreCuS: ORES.copper.lump[1],
+  oreFeL: ORES.iron.lump[0], oreFeS: ORES.iron.lump[1],
+  oreAuL: ORES.gold.lump[0], oreAuS: ORES.gold.lump[1],
 };

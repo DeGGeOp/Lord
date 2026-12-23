@@ -111,6 +111,8 @@ export interface UnitStateData {
   vehicle?: string;
   /** 길찾기 없이 곧장 걷는다 (디버그 속도 비교) */
   direct?: boolean;
+  /** (광부) 갱도 안 어둠 0~1 — 1이면 안에 들어가 보이지 않는다 (충돌·그리기에서 뺀다). 저장 대상 */
+  tunnel?: number;
   /** 발밑 지면을 이것으로 친다 (디버그 속도 비교) */
   surface?: import('../data/roads').Surface;
   /** 가구 id (주민) */

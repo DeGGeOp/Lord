@@ -8,13 +8,14 @@ import type { GatherStatus, GatherSystem } from '../systems/GatherSystem';
 import type { PitSystem } from '../systems/PitSystem';
 import { pitDepleted, PIT_DONE } from '../entities/Pit';
 import { FOREST } from '../data/forestry';
+import { ORES, veinBand } from '../data/ores';
 import type { Stockpile } from '../systems/Stockpile';
 import type { LaborSystem } from '../systems/Labor';
 import { laborClick, laborHtml } from './LaborUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS: Record<BuildingState['status'], string> = { building: '건설 중', stalled: '자재 부족', complete: '완공' };
-const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기', meat: '사냥', fish: '낚시' };
+const WORK_NAME: Partial<Record<ResourceId, string>> = { stone: '채석', wood: '벌목', clay: '흙 파기', meat: '사냥', fish: '낚시', ore_copper: '채광', ore_iron: '채광', ore_gold: '채광' };
 const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   none: '<span class="muted">일꾼을 배정하세요</span>',
   working: `${work} 중`,
@@ -29,6 +30,8 @@ const GATHER_STATUS = (s: GatherStatus, work: string) => ({
   noSoil: '<b class="bp-full">대기: 채취 구역의 흙이 다했음</b>',
   noGame: '<b class="bp-full">대기: 사냥할 짐승이 없음</b>',
   noFish: '<b class="bp-full">대기: 이 구역에 물고기가 없음</b>',
+  veinOut: '<b class="bp-full">광맥 고갈</b>',
+  noVein: '<b class="bp-full">광맥 없음</b>',
 }[s]);
 
 /** 건물을 클릭하면 뜨는 정보 패널 */
@@ -168,6 +171,25 @@ export class BuildingPanel {
         <div class="bp-sub">물고기 수는 '물고기' 오버레이로 본다. 걸려 올라올 때만 그 구간 물고기가 한 마리 준다.</div>`;
   }
 
+  /** 광산: 광맥 종류·남은 매장량 (막대 + 숫자) · 최근 하루 채광량 · 광부마다 상태 */
+  private mineRows(b: BuildingState, st: GatherStatus) {
+    const v = b.mine ? this.gather.veinOf(b.mine.vein) : undefined;
+    if (!v) return `<div class="bp-sub bp-full">이 광산의 광맥을 찾을 수 없습니다.</div>`;
+    const o = ORES[v.ore];
+    const day = Math.floor(this.gather.now());
+    const today = b.mine?.day && b.mine.day[0] === day ? b.mine.day[1] : 0;
+    const yday = b.mine?.day && b.mine.day[0] === day - 1 ? b.mine.day[1] : b.mine?.last ?? 0;
+    const ws = this.gather.minersOf(b.uid);
+    const rows = ws.map((w, i) => `<span class="mstat ${w.cls}">${i + 1}. ${w.text}</span>`).join('');
+    return `
+        <div class="bp-row"><span>광맥</span><span><b style="color:#${o.overlay.toString(16).padStart(6, '0')}">${o.icon}</b> ${o.name} 광맥 · ${veinBand(v.left, v.max)}</span></div>
+        <div class="bp-row"><span>남은 매장량</span><span>${Math.floor(v.left)} / ${v.max}</span></div>
+        <div class="bar"><i style="width:${(v.left / Math.max(1, v.max)) * 100}%"></i></div>
+        <div class="bp-row"><span>채광량</span><span>오늘 ${Math.floor(today)} · 어제 ${Math.floor(yday)}</span></div>
+        ${ws.length ? `<div class="bp-row"><span>광부</span><span class="mstats">${rows}</span></div>` : ''}
+        ${st === 'veinOut' ? '<div class="bp-sub bp-full">광맥 고갈 — 다시 생기지 않습니다. 광부를 풀어 다른 일에 쓰세요.</div>' : ''}`;
+  }
+
   private pitRows(b: BuildingState, st: GatherStatus) {
     const p = this.pits?.of(b);
     if (!p) return `
@@ -229,7 +251,7 @@ export class BuildingPanel {
     }).join('') || '<span class="muted">필요 없음</span>';
     const stage = c.stage(b);
     // 임시 저장 (채석장 헛간 등)
-    const buf = bufferOf(def);
+    const buf = bufferOf(def, b.variantId);
     let bufHtml = '';
     const g = gatherOf(def);
     if (buf) {
@@ -245,7 +267,7 @@ export class BuildingPanel {
         const job = this.labor.jobForBuilding(b);
         bufHtml += `
         ${job ? laborHtml(this.labor, job, this.pick.picking, `${WORK_NAME[g.output] ?? '채집'} 인원`) : ''}
-        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : g.node === 'game' ? this.huntRows(b, g, st) : g.node === 'fish' ? this.fishRows(b, st) : this.pitRows(b, st)}
+        ${g.node === 'tree' ? this.lumberRows(b, g, st) : g.node === 'soil' ? this.soilRows(b, g, st) : g.node === 'game' ? this.huntRows(b, g, st) : g.node === 'fish' ? this.fishRows(b, st) : g.node === 'ore' ? this.mineRows(b, st) : this.pitRows(b, st)}
         <div class="bp-row"><span>상태</span><span>${GATHER_STATUS(st, WORK_NAME[g.output] ?? '채집')}</span></div>`;
       }
       bufHtml += `

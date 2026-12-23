@@ -92,7 +92,7 @@ export class HaulSystem implements System {
     // 3) 임시 저장 비우기 → 이 창고
     for (const b of this.state.buildings) {
       if (b.status !== 'complete') continue;
-      const buf = bufferOf(Registry.building(b.defId));
+      const buf = bufferOf(Registry.building(b.defId), b.variantId);
       if (!buf) continue;
       const left = this.stock.bufferAvailable(b, buf.resource);
       if (left < 1) continue;

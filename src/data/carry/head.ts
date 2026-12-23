@@ -1,4 +1,5 @@
-import type { CarryLayout } from './types';
+import type { ResourceId } from '../resources';
+import type { CarryLayout, PieceKind } from './types';
 
 /**
  * 여성 운반: 머리에 똬리 + 함지(넓은 나무 그릇)/광주리를 이고 그 안에 담는다.
@@ -7,7 +8,21 @@ import type { CarryLayout } from './types';
  */
 const HEAD_BOUNDS = { min: [-0.3, 0, -0.3] as [number, number, number], max: [0.3, 0.42, 0.3] as [number, number, number] };
 
+/** 함지에 광석 (큰 덩이 아래, 작은 덩이 위) */
+const oreHead = (res: ResourceId, L: PieceKind, S: PieceKind): CarryLayout => ({
+  resource: res, container: 'hamji', pattern: 'pile', capacity: 3,
+  slots: [
+    { piece: L, pos: [-0.08, 0.12, 0.02] }, { piece: L, pos: [0.08, 0.12, -0.03] },
+    { piece: S, pos: [0.0, 0.13, 0.1] }, { piece: S, pos: [0.01, 0.21, -0.01] },
+  ],
+  bounds: HEAD_BOUNDS,
+  jitter: { scale: 0.12, rot: 3.14 },
+});
+
 export const HEAD_LAYOUTS: CarryLayout[] = [
+  oreHead('ore_copper', 'oreCuL', 'oreCuS'),
+  oreHead('ore_iron', 'oreFeL', 'oreFeS'),
+  oreHead('ore_gold', 'oreAuL', 'oreAuS'),
   {
     resource: 'stone', container: 'hamji', pattern: 'pile', capacity: 3,
     slots: [

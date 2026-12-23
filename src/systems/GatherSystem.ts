@@ -2,7 +2,11 @@ import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
-import { gatherOf, type GatherRole } from '../data/buildings/types';
+import { bufferOf, gatherOf, type GatherRole } from '../data/buildings/types';
+import { MINE } from '../data/mine';
+import { ORES, type OreId } from '../data/ores';
+import { localToWorld } from '../entities/BuildingLayout';
+import { mineSpots } from '../entities/MineGeom';
 import { FOREST } from '../data/forestry';
 import { PIT } from '../data/quarryPit';
 import { CLAY } from '../data/clayPit';
@@ -26,7 +30,7 @@ import type { Occupancy } from './Occupancy';
 import type { PitSpot, PitSystem } from './PitSystem';
 
 /** 채집 거점 상태 (패널 표시용) */
-export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil' | 'noGame' | 'noFish';
+export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil' | 'noGame' | 'noFish' | 'veinOut' | 'noVein';
 
 export { walk } from './Movement';
 import { walk } from './Movement';
@@ -38,7 +42,8 @@ type Act =
   | 'mine' | 'pick' | 'dig'          // (채석) 벽 깨기 / 돌 챙기기 / 구덩이 공사
   | 'shovel'                         // (흙채취) 삽질
   | 'search' | 'spot' | 'stalk' | 'aim' | 'shoot' | 'regroup' | 'dress' // (사냥)
-  | 'settle' | 'cast' | 'wait' | 'bite' | 'hook' | 'land' | 'droop';     // (낚시)
+  | 'settle' | 'cast' | 'wait' | 'bite' | 'hook' | 'land' | 'droop'      // (낚시)
+  | 'enter' | 'delve' | 'exit' | 'sort';                               // (광산) 갱도에 들어감 / 안에서 캠 / 나옴 / 선별대
 
 /**
  * 채집: 벌목장·채석장에 배정된 일꾼(성인 남자, LaborSystem)의 행동.
@@ -76,10 +81,27 @@ export class GatherSystem implements System {
   /** 사냥: 생태 (개체 수) · 사냥감 그리기 (main이 넣는다) */
   eco: EcologySystem | null = null;
   game: HuntView | null = null;
+  /** 광산: 갱구 먼지 (안에서 캐는 동안 가끔 — main이 Dust로 잇는다) */
+  mineDust: (b: BuildingState) => void = () => {};
   /** 낚시: 낚시터 부두 (main이 넣는다) */
   dockOf: (b: BuildingState) => Dock | null = () => null;
 
   constructor(private state: GameState, private bus: EventBus, private faction: FactionController) {}
+
+  /** 광맥 (패널) · 게임 시각 */
+  veinOf(id: number) { return this.state.vein(id); }
+  now() { return this.state.time; }
+
+  /** 광부마다 상태 (패널): 갱도 안 / 운반 중 / 대기: 가득 참 / 고갈 */
+  minersOf(uid: number): { text: string; cls: string }[] {
+    return this.state.units.filter((u) => u.role === 'gather' && u.home === uid).map((u) => {
+      if (u.tunnel !== undefined) return { text: u.tunnel >= 0.999 ? '갱도 안' : u.action === 'exit' ? '나오는 중' : '들어가는 중', cls: 'in' };
+      if (u.state === 'wait') return u.waitReason === 'full' ? { text: '대기: 가득 참', cls: 'full' } : { text: '고갈', cls: 'out' };
+      if (u.carry) return { text: '운반 중', cls: '' };
+      if (u.action === 'sort' || u.action === 'pick') return { text: '선별 중', cls: '' };
+      return { text: '갱구로 가는 중', cls: '' };
+    });
+  }
 
   statusOf(uid: number): GatherStatus {
     return this.status.get(uid) ?? 'none';
@@ -93,7 +115,8 @@ export class GatherSystem implements System {
     return this.faction.apply(`yield.${g.output}`, 1) * this.efficiency(uid);
   }
 
-  carry(g: GatherRole, u?: UnitStateData) {
+  carry(g: GatherRole, u?: UnitStateData, ore?: OreId) {
+    if (g.node === 'ore') return Math.max(1, Math.round(this.faction.apply(`carry.${g.output}`, ORES[ore ?? 'copper'].carry)));
     if (g.node === 'soil') return Math.max(1, Math.round(this.faction.apply('carry.clay', CLAY.carry[u?.sex === 'f' ? 'f' : 'm'])));
     if (g.node === 'game') return Math.max(1, Math.round(this.faction.apply('carry.meat', HUNT.carryMax)));
     if (g.node === 'fish') return Math.max(1, Math.round(this.faction.apply('carry.fish', FISH.carryMax)));
@@ -103,7 +126,10 @@ export class GatherSystem implements System {
   update(dt: number): void {
     const homes = new Map<number, { b: BuildingState; g: GatherRole }>();
     for (const b of this.state.buildings) {
-      const g = gatherOf(Registry.building(b.defId));
+      const def = Registry.building(b.defId);
+      let g = gatherOf(def);
+      // 변형마다 다른 저장 자원 (광산: 광맥 종류) — 이 건물의 값으로 바꿔 쓴다
+      if (g?.buffer.byVariant) { const buf = bufferOf(def, b.variantId)!; g = { ...g, output: buf.resource, buffer: buf }; }
       if (g && b.status === 'complete') homes.set(b.uid, { b, g });
     }
     // 나무 예약 (가는 중·일하는 중·싣는 중)
@@ -117,6 +143,7 @@ export class GatherSystem implements System {
       else if (h.g.node === 'soil') this.soil(u, h.b, h.g, dt);
       else if (h.g.node === 'game') this.hunt(u, h.b, h.g, dt);
       else if (h.g.node === 'fish') this.fish(u, h.b, h.g, dt);
+      else if (h.g.node === 'ore') this.ore(u, h.b, h.g, dt);
       else this.quarry(u, h.b, h.g, dt);
     }
     this.soilTick(dt);
@@ -126,6 +153,11 @@ export class GatherSystem implements System {
 
   private computeStatus(b: BuildingState, g: GatherRole): GatherStatus {
     const mine = this.state.units.filter((u) => u.role === 'gather' && u.home === b.uid);
+    if (g.node === 'ore') {
+      const v = b.mine ? this.state.vein(b.mine.vein) : undefined;
+      if (!v) return 'noVein';
+      if (v.left <= 1e-6 && !mine.some((u) => u.carry)) return 'veinOut';
+    }
     if (!mine.length) return g.node === 'rock' && !this.pitOf(b) ? 'noPit' : 'none';
     if (g.node === 'rock') {
       const p = this.pitOf(b);
@@ -1115,6 +1147,146 @@ export class GatherSystem implements System {
         this.deposit(u, b, g);
         u.state = u.carry ? 'wait' : 'idle';
         if (u.carry) u.waitReason = 'full';
+        return;
+      }
+      default:
+        u.state = 'idle';
+    }
+  }
+
+  // ── 광산 ───────────────────────────
+
+  /**
+   * 광부 한 사람 (data/mine · data/ores): 곡괭이를 꺼내 들고 빈 바지게를 진 채 갱구로 → 어둠 속으로 걸어 들어가 사라진다
+   * → 안에서 mineTime 동안 (가끔 갱구에서 먼지) → 광석을 지고 걸어 나온다 → 광석 더미에 내린다 → 가끔 선별대에 들른다 (꾸밈).
+   * 광맥이 다하면 멈추고, 더미가 가득 차면 마당에서 기다린다 (운반 일꾼이 창고로 나른다).
+   */
+  private ore(u: UnitStateData, b: BuildingState, g: GatherRole, dt: number) {
+    const S = mineSpots();
+    const W = (p: [number, number]) => localToWorld(p[0], p[1], b.x, b.z, b.rot);
+    const v = b.mine ? this.state.vein(b.mine.vein) : undefined;
+    const oreId = (ORES[b.variantId as OreId] ? b.variantId : 'copper') as OreId;
+    const ore = ORES[oreId];
+    const eff = this.effOf(u, b) * this.rate(g, b.uid);
+    const mouth = W(S.mouth), inside = W(S.inside);
+    const idleAt = (why: 'full' | 'noNode') => {
+      if (u.hold) { this.toolAct(u, 'holster'); return; }
+      const p = W(S.wait(u.id % 5));
+      u.state = 'wait'; u.waitReason = why; u.target = undefined; u.spot = undefined; u.action = undefined;
+      walk(u, p[0], p[1], dt);
+    };
+    // 예전 상태로 갱도 밖에 남은 어둠 표시 정리
+    if (u.tunnel !== undefined && !(u.state === 'work' && (u.action === 'enter' || u.action === 'delve' || u.action === 'exit'))) u.tunnel = undefined;
+    switch (u.state) {
+      case 'idle':
+      case 'wait': {
+        if (u.carry) { u.state = 'toHome'; return; }
+        if (!v || v.left <= 1e-6) { idleAt('noNode'); return; }
+        if (!this.room(b, g, this.carry(g, u, oreId))) { idleAt('full'); return; }
+        u.state = 'toNode'; u.action = 'mine'; u.waitReason = undefined;
+        return;
+      }
+      case 'toNode': {
+        if (u.action === 'sort') {
+          const t = W(S.table), at = W(S.tableAt);
+          u.fx = at[0]; u.fz = at[1];
+          if (!walk(u, t[0], t[1], dt)) return;
+          // 쪼그려 주섬주섬 / 서서 두드리기 (꾸밈)
+          const squat = Math.random() < 0.5;
+          this.beginWork(u, squat ? 'pick' : 'sort');
+          u.dur = MINE.sort.time[0] + Math.random() * (MINE.sort.time[1] - MINE.sort.time[0]);
+          return;
+        }
+        u.fx = inside[0]; u.fz = inside[1];
+        if (!walk(u, mouth[0], mouth[1], dt)) return;
+        if (!u.hold) { this.toolAct(u, 'draw', 'enter'); return; }
+        this.beginWork(u, 'enter');
+        return;
+      }
+      case 'work': {
+        if (u.action === 'draw' || u.action === 'holster') {
+          u.timer += dt;
+          if (u.timer < FOREST.draw) return;
+          u.hold = u.action === 'draw';
+          const next = (u.task ?? '') as Act | '';
+          u.task = undefined;
+          if (next === 'enter') { this.beginWork(u, 'enter'); return; }
+          u.state = 'idle';
+          return;
+        }
+        if (u.action === 'enter') {
+          // 갱구에서 안쪽 끝까지 곧장 걸으며 어둠 속으로
+          u.fx = inside[0]; u.fz = inside[1];
+          stepTo(u, inside[0], inside[1], MINE.tunnelSpeed * dt);
+          const d = Math.hypot(inside[0] - u.x, inside[1] - u.z);
+          u.tunnel = Math.max(0, Math.min(1, 1 - d / MINE.tunnelWalk));
+          if (d > 1e-3) return;
+          u.tunnel = 1;
+          u.action = 'delve'; u.timer = 0; u.dur = ore.mineTime * (1 - MINE.timeJitter + Math.random() * MINE.timeJitter * 2); u.spot = MINE.dust[0] + Math.random() * (MINE.dust[1] - MINE.dust[0]);
+          return;
+        }
+        if (u.action === 'delve') {
+          u.tunnel = 1;
+          if (!v || v.left <= 1e-6) { u.action = 'exit'; return; }
+          u.timer += dt * eff;
+          // 가끔 갱구에서 먼지
+          u.spot = (u.spot ?? 4) - dt;
+          if (u.spot <= 0) { this.mineDust(b); u.spot = MINE.dust[0] + Math.random() * (MINE.dust[1] - MINE.dust[0]); }
+          if (u.timer < (u.dur ?? ore.mineTime)) return;
+          const amt = Math.min(this.carry(g, u, oreId), v.left);
+          v.left = Math.max(0, v.left - amt);
+          if (v.left < 1e-6) v.left = 0;
+          // 곡괭이는 메고 (안에서) 광석을 지고 나온다
+          u.hold = false;
+          u.carry = { res: g.output, amt };
+          u.action = 'exit'; u.timer = 0; u.spot = undefined;
+          return;
+        }
+        if (u.action === 'exit') {
+          u.fx = mouth[0] + (mouth[0] - inside[0]) * 3; u.fz = mouth[1] + (mouth[1] - inside[1]) * 3;
+          stepTo(u, mouth[0], mouth[1], MINE.tunnelSpeed * dt);
+          const d = Math.hypot(mouth[0] - u.x, mouth[1] - u.z);
+          u.tunnel = Math.max(0, Math.min(1, d / MINE.tunnelWalk));
+          if (d > 1e-3) return;
+          u.tunnel = undefined;
+          u.action = undefined;
+          if (u.hold) u.hold = false;
+          u.state = u.carry ? 'toHome' : 'idle';
+          return;
+        }
+        if (u.action === 'pick' || u.action === 'sort') {
+          u.timer += dt;
+          if (u.timer < (u.dur ?? 4)) return;
+          this.drop(u);
+          return;
+        }
+        this.drop(u);
+        return;
+      }
+      case 'toHome': {
+        if (!u.carry) { u.state = 'idle'; return; }
+        const dp = W(S.dump), hp = W(S.heap);
+        u.fx = hp[0]; u.fz = hp[1];
+        if (!walk(u, dp[0], dp[1], dt)) return;
+        if (!this.tryUnload(u, b, g)) idleAt('full');
+        return;
+      }
+      case 'unload': {
+        if (!stepAct(u, dt)) return;
+        const had = u.carry?.amt ?? 0;
+        this.deposit(u, b, g);
+        const put = had - (u.carry?.amt ?? 0);
+        if (put > 0 && b.mine) {
+          // 최근 하루 채광량 (패널)
+          const day = Math.floor(this.state.time);
+          const rec = b.mine.day;
+          if (!rec || rec[0] !== day) { b.mine.last = rec && rec[0] === day - 1 ? rec[1] : rec ? 0 : b.mine.last; b.mine.day = [day, put]; }
+          else rec[1] += put;
+        }
+        if (u.carry) { u.state = 'wait'; u.waitReason = 'full'; return; }
+        // 가끔 선별대에 들른다 (꾸밈)
+        if (Math.random() < MINE.sort.chance) { u.state = 'toNode'; u.action = 'sort'; return; }
+        u.state = 'idle';
         return;
       }
       default:

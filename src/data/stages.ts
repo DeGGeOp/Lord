@@ -24,6 +24,12 @@ export const STAGES = [
   { id: 'well_post', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '기둥과 가로대',   desc: '우물 양옆에 기둥을 세우고 가로대를 건다' },
   { id: 'well_roof', labor: 'build_light', height: 'high' as WorkHeight, name: '지붕',   desc: '작은 맞배 지붕을 아래에서 위로 덮는다' },
   { id: 'well_bucket', labor: 'build_light', height: 'mid' as WorkHeight, name: '두레박 걸기',   desc: '두레박을 걸고 우물가를 정리한다. 물이 차오른다' },
+  // ── 광산 전용 단계 (data/buildings/mine) — 전부 무거운 건설 ──
+  { id: 'mine_mark', labor: 'build_heavy', height: 'low' as WorkHeight, name: '터 표시',   desc: '말뚝과 새끼줄로 마당과 갱구 자리를 표시한다' },
+  { id: 'mine_cut', labor: 'build_heavy', height: 'low' as WorkHeight, name: '산 깎기',   desc: '비탈을 몇 번에 나눠 깎아 평평한 마당을 내고, 파낸 흙은 산 아래로 버린다' },
+  { id: 'mine_dig', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '갱구 파기', desc: '깎인 바위벽에 어두운 입구를 판다. 조금씩 넓고 깊어진다' },
+  { id: 'mine_timber', labor: 'build_heavy', height: 'high' as WorkHeight, name: '갱목 세우기', desc: '입구 양옆에 기둥을 세우고 인방을 건 뒤 위에 짧은 통나무를 얹는다' },
+  { id: 'mine_hut', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '작업막',   desc: '마당 한쪽에 기둥을 세우고 볏짚 지붕을 덮은 작은 움막을 짓는다' },
   { id: 'complete', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '완공', desc: '비계를 걷고 건물을 가동한다' },
 ] as const;
 

@@ -350,3 +350,17 @@ html, body {
 .st-seg i.on { background: #8a6a3e; border-color: #7a5a30; }
 .st-row small { font-size: 11px; text-align: right; color: #5d4a35; }
 .st-row small.muted { color: #a8987e; }
+
+/* ── 광맥 · 광산 ── */
+.wslot { position: relative; }
+.wslot .wpick { position: absolute; right: -3px; top: -4px; font-style: normal; font-size: 11px; line-height: 1; filter: drop-shadow(0 0 1px #fff); pointer-events: none; }
+.wslot.tunnel .hd { fill: rgba(30,26,22,.85); stroke: #8a6440; }
+.mstats { display: flex; flex-wrap: wrap; gap: 3px 8px; justify-content: flex-end; }
+.mstat { font-size: 11px; white-space: nowrap; color: var(--ink-soft); }
+.mstat.in { color: #4d3a24; font-weight: bold; }
+.mstat.full { color: #b3362a; }
+.mstat.out { color: #8a8378; text-decoration: line-through; }
+.wlabel.vein-label { border-color: #8a7a5a; }
+.wlabel.vein-label.ore-copper { border-color: #3f8a6e; }
+.wlabel.vein-label.ore-iron { border-color: #9a5032; }
+.wlabel.vein-label.ore-gold { border-color: #c9a227; }

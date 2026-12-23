@@ -67,7 +67,7 @@ export class BuildingRenderer {
 
   private create(b: BuildingState): BuildingVisual {
     const def = Registry.building(b.defId);
-    const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: this.padDepth(b), variantId: b.variantId });
+    const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: def.structure === 'mine' ? 0 : this.padDepth(b), variantId: b.variantId, mineWall: b.mine?.wall });
     const v = new BuildingVisual(def, model);
     v.group.position.set(b.x, b.baseY, b.z);
     v.group.rotation.y = b.rot;
@@ -87,7 +87,7 @@ export class BuildingRenderer {
       const v = this.visuals.get(b.uid) ?? this.create(b);
       for (const [res, f] of this.stock) v.setStock(res, f);
       // 임시 저장이 있는 건물: 그 자원 더미는 이 건물의 저장량을 따른다 (비면 받침목만)
-      const buf = bufferOf(v.def);
+      const buf = bufferOf(v.def, b.variantId);
       if (buf) {
         const amt = b.buffer?.[buf.resource] ?? 0;
         v.setStock(buf.resource, amt / buf.capacity);

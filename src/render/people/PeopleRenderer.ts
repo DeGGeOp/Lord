@@ -25,7 +25,10 @@ export interface PersonView {
   carry?: CarryView;
   /** 물 그릇 (물 긷는 사람) */
   water?: WaterView;
+  /** 어둠 속으로 (광부가 갱도에 들어갈 때) 0~1 — 1이면 그리지 않는다 */
+  dark?: number;
 }
+const _dk = new THREE.Color();
 
 export type PersonColors = Record<PartSlot, THREE.Color>;
 
@@ -104,6 +107,7 @@ export class PeopleRenderer {
     const d2 = this.detailDist * this.detailDist;
     this.drawn = 0;
     for (const v of views) {
+      if ((v.dark ?? 0) >= 0.999) continue;
       this.sphere.center.set(v.x, v.y + 0.8, v.z);
       if (!this.frustum.intersectsSphere(this.sphere)) continue;
       this.drawn++;
@@ -115,11 +119,14 @@ export class PeopleRenderer {
       r.root.scale.setScalar(v.look.scale ?? 1);
       r.applyPose(v.pose);
       r.root.updateMatrixWorld(true);
+      // 갱도 어둠: 색을 어둡게 (짐까지)
+      const k = 1 - (v.dark ?? 0) * 0.92;
+      const push = k < 0.999 ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => this.inst.push(g, m, mx, _dk.copy(c).multiplyScalar(k)) : this.pushFn;
       for (const p of t.parts) {
         if (far && p.lod) continue;
-        this.inst.push(p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
+        push(p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
       }
-      if (v.carry) this.carry.add(v.carry, r, far, this.pushFn);
+      if (v.carry) this.carry.add(v.carry, r, far, push);
       if (v.water) drawWaterGear(v.water, r, far, this.pushFn);
     }
     // 사람이 아닌 같은 묶음 물건 (우물 수면·두레박·물독 — render/WaterRenderer)

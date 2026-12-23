@@ -370,7 +370,7 @@ export class ColliderSystem {
 
   /** 충돌 판정을 건너뛰는 사람: 앉은 사람, 자리 맞추는 마지막 걸음, 수레 */
   private skip(u: UnitStateData) {
-    return u.state === 'sit' || !!u.align || !!u.vehicle || u.role === 'cart' || u.role === 'test' || !!u.direct;
+    return u.state === 'sit' || !!u.align || !!u.vehicle || u.role === 'cart' || u.role === 'test' || !!u.direct || u.tunnel !== undefined;
   }
 
   private resolveAll(dt: number) {

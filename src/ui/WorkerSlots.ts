@@ -35,7 +35,9 @@ export function slotsHtml(labor: LaborSystem, state: GameState, job: Job, opts: 
       const hh = state.households.find((h) => h.id === s.u.household);
       const name = personName(s.u.id, s.u.sex, s.u.surname ?? hh?.surname, s.u.given);
       const tip = `${name} · ${hh ? hh.surname + HOUSEHOLD.nameSuffix : '-'} · ${s.u.sex === 'f' ? '여' : '남'} ${Math.floor(s.u.age ?? 0)}살${s.arriving ? ' · 일터로 오는 중' : ''}`;
-      icons.push(`<button class="wslot ${s.arriving ? 'arrive' : 'on'}${i >= prev ? ' pop' : ''}" data-wslot="${i + 1}" title="${tip}">${HEAD_SVG}</button>`);
+      // 광부가 갱도 안이면 머리 아이콘에 작은 곡괭이
+      const inT = s.u.tunnel !== undefined && s.u.tunnel >= 0.999;
+      icons.push(`<button class="wslot ${s.arriving ? 'arrive' : 'on'}${i >= prev ? ' pop' : ''}${inT ? ' tunnel' : ''}" data-wslot="${i + 1}" title="${tip}${inT ? ' · 갱도 안' : ''}">${HEAD_SVG}${inT ? '<i class="wpick">⛏</i>' : ''}</button>`);
     } else {
       icons.push(`<button class="wslot${why ? ' short' : ''}${i < job.want ? ' want' : ''}" data-wslot="${i + 1}" title="${why ?? `${i + 1}명으로`}">${HEAD_SVG}</button>`);
     }

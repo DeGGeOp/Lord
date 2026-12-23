@@ -258,7 +258,7 @@ export class Stockpile {
     if (ECONOMY.allowDirectPickup) {
       for (const b of this.state.buildings) {
         if (left <= 0) break;
-        const buf = bufferOf(Registry.building(b.defId));
+        const buf = bufferOf(Registry.building(b.defId), b.variantId);
         if (!buf || buf.resource !== res || b.status !== 'complete') continue;
         const t = Math.min(this.bufferAvailable(b, res), left);
         if (t > 0) { b.buffer![res] = (b.buffer![res] ?? 0) - t; left -= t; }
@@ -311,7 +311,7 @@ export class Stockpile {
     }
     if (left > 1e-9) {
       const home = this.state.building(u.home);
-      if (home && bufferOf(Registry.building(home.defId))) { home.buffer = { ...home.buffer, [c.res]: (home.buffer?.[c.res] ?? 0) + left }; left = 0; }
+      if (home && bufferOf(Registry.building(home.defId), home.variantId)) { home.buffer = { ...home.buffer, [c.res]: (home.buffer?.[c.res] ?? 0) + left }; left = 0; }
     }
     if (left > 1e-9) this.ledger.consume(c.res, left, u.home, '잃음');
     u.carry = undefined;

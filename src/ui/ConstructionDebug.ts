@@ -1,3 +1,4 @@
+import { VEIN } from '../data/ores';
 import { Registry } from '../core/Registry';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
@@ -92,6 +93,21 @@ export class ConstructionDebug {
   /** 고른 구역 */
   get ecoZone() { return Number(this.el.querySelector<HTMLSelectElement>('[data-ecoz]')?.value ?? -1); }
   /** 구역 고르기 목록·종 슬라이더 다시 */
+  /** 광맥: 생성 검사 (시드 여러 개) · 광산 장면 · 매장량 바로 정하기 · 즉시 고갈 */
+  onVeinCheck: () => string = () => '';
+  onMineScene: () => void = () => {};
+  onVeinSet: (id: number, left: number) => void = () => {};
+  veinList: () => { id: number; name: string; left: number; max: number }[] = () => [];
+  refreshVeins() {
+    const sel = this.el.querySelector<HTMLSelectElement>('[data-vein]')!;
+    const cur = sel.value;
+    const vs = this.veinList();
+    sel.innerHTML = vs.map((v) => `<option value="${v.id}">${v.name} ${Math.floor(v.left)}/${v.max}</option>`).join('');
+    if (vs.some((v) => String(v.id) === cur)) sel.value = cur;
+    const v = vs.find((q) => String(q.id) === sel.value);
+    const inp = this.el.querySelector<HTMLInputElement>('[data-veinl]')!;
+    if (v) { inp.max = String(v.max); inp.value = String(Math.floor(v.left)); this.el.querySelector<HTMLElement>('[data-veinlv]')!.textContent = `${Math.floor(v.left)}/${v.max}`; }
+  }
   refreshEco() {
     const sel = this.el.querySelector<HTMLSelectElement>('[data-ecoz]')!;
     const cur = sel.value;
@@ -166,6 +182,12 @@ export class ConstructionDebug {
       <div class="dbg-row"><span>물 쓰는 속도</span><span class="seg" data-g="wuse"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="50">×50</button></span></div>
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
+      <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
+      <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>
+      <div class="dbg-row" data-veinres></div>
+      <div class="dbg-row"><span>광맥</span><select data-vein></select></div>
+      <label class="dbg-slider"><span>남은 매장량</span><input type="range" min="0" max="1000" step="1" value="0" data-veinl><b data-veinlv>-</b></label>
+      <div class="dbg-grid"><button class="btn" data-act="veinout">이 광맥 즉시 고갈</button><button class="btn" data-act="veinfull">가득 채우기</button></div>
       <div class="dbg-sec">생태 <span class="muted">(서식 구역·개체 수)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="ecoscene">사냥 장면</button><button class="btn" data-act="fishscene">낚시 장면</button></div>
       <div class="dbg-grid"><button class="btn" data-act="ecorespawn">재등장 시계 건너뛰기</button></div>
@@ -244,6 +266,19 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="claytest"]')!.addEventListener('click', () => this.onClayTest());
     this.el.querySelector('[data-act="ecoscene"]')!.addEventListener('click', () => { this.onEcoScene(); this.refreshEco(); });
     this.el.querySelector('[data-act="fishscene"]')!.addEventListener('click', () => { this.onFishScene(); this.refreshEco(); });
+    this.el.querySelector('[data-act="veincheck"]')!.addEventListener('click', () => {
+      const box = this.el.querySelector<HTMLElement>('[data-veinres]')!;
+      box.textContent = '검사 중…';
+      setTimeout(() => { box.innerHTML = this.onVeinCheck(); }, 30);
+    });
+    this.el.querySelector('[data-act="minescene"]')!.addEventListener('click', () => { this.onMineScene(); this.refreshVeins(); });
+    const vsel = this.el.querySelector<HTMLSelectElement>('[data-vein]')!;
+    vsel.addEventListener('focus', () => this.refreshVeins());
+    vsel.addEventListener('change', () => this.refreshVeins());
+    const vin = this.el.querySelector<HTMLInputElement>('[data-veinl]')!;
+    vin.addEventListener('input', () => { this.onVeinSet(Number(vsel.value), Number(vin.value)); this.el.querySelector<HTMLElement>('[data-veinlv]')!.textContent = `${vin.value}/${vin.max}`; });
+    this.el.querySelector('[data-act="veinout"]')!.addEventListener('click', () => { this.onVeinSet(Number(vsel.value), 0); this.refreshVeins(); });
+    this.el.querySelector('[data-act="veinfull"]')!.addEventListener('click', () => { this.onVeinSet(Number(vsel.value), Infinity); this.refreshVeins(); });
     this.el.querySelector('[data-act="ecorespawn"]')!.addEventListener('click', () => { this.onEcoRespawn(); this.refreshEco(); });
     this.el.querySelector('[data-act="ecohunt"]')!.addEventListener('click', () => { this.onEcoHunt(this.ecoZone); this.refreshEco(); });
     this.el.querySelector('[data-act="ecoext"]')!.addEventListener('click', () => { this.onEcoExtinct(this.ecoZone); this.refreshEco(); });

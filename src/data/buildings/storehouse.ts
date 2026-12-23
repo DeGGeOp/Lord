@@ -39,7 +39,7 @@ const def: BuildingDef = {
   // 용량: 전체 300 + 자원별 상한(caps) — 넘치면 운반 일꾼이 더 가져오지 않는다
   role: {
     type: 'storage', capacity: 300, accepts: ['material'], bays: [...BAYS],
-    caps: { wood: 90, stone: 80, clay: 60, straw: 60, tile: 60, hide: 40, coin: 500 },
+    caps: { wood: 90, stone: 80, clay: 60, straw: 60, tile: 60, hide: 40, coin: 500, ore_copper: 60, ore_iron: 50, ore_gold: 30 },
     haulers: 2, haulCarry: 4, vehicles: { ox_cart: 1 },
   },
   // 트인 헛간: 문이 없어 마루도 없다 (문 앞 마루 규칙 대상 아님 — 출입구는 트인 정면 전체)

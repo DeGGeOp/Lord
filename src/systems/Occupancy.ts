@@ -4,7 +4,9 @@ import {
   bboxOf, boxUnion, distToEdges, pointInPoly, pointSegDist, polyCapsules, polyCircle, polysOverlap, samplesIn,
   type Box, type P2,
 } from '../core/geom';
-import { getLayout, polyToWorld, type Layout, type Rect } from '../entities/BuildingLayout';
+import { getLayout, localToWorld, polyToWorld, type Layout, type Rect } from '../entities/BuildingLayout';
+import { MINE } from '../data/mine';
+import { mineDims } from '../entities/MineGeom';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Terrain } from '../world/Terrain';
 import { ShapeIndex, type IndexedShape, type ShapeKind } from './ShapeIndex';
@@ -34,6 +36,8 @@ export interface Evaluation {
   reason: string;
   /** 어느 부분이 막혔는가 (고스트 색) */
   bad: { core: boolean[]; eave: boolean; clear: boolean };
+  /** (광산) 깎인 벽 높이 — 마당 바닥에서 벽 바로 뒤 원래 땅까지 (m) */
+  wall?: number;
 }
 
 const BLOCK_REASON: Record<ShapeKind, string> = {
@@ -170,6 +174,7 @@ export class Occupancy {
 
   /** 놓을 수 있는가: 맵 밖·물·경사 (몸채 안 샘플 점) + 다각형 겹침 (공간 해시 후보 → 정밀) */
   evaluate(fp: Footprint, ignoreUid = -1): Evaluation {
+    if (fp.layout.mine) return this.evaluateMine(fp, ignoreUid);
     const t = this.terrain;
     const R = OCCUPY_RULES;
     const bad = { core: fp.core.map(() => false), eave: false, clear: false };
@@ -199,6 +204,46 @@ export class Occupancy {
     if (sc) { bad.clear = true; fail('출입구가 막힘'); }
     for (const [x, z] of fp.clear) if (!t.inBounds(x, z, 2) || t.isWater(x, z)) { bad.clear = true; fail('출입구가 막힘'); break; }
     return { ok: !reason, baseY, reason, bad };
+  }
+
+  /**
+   * 광산: 경사 검사 대신 — 터 높이 = 마당 앞 가장자리 평균 (뒤쪽은 그 높이까지 깎는다).
+   * 벽 뒤 원래 땅이 minWall보다 낮으면 산비탈이 아님, 마당 안 깎을 높이가 maxCut을 넘으면 못 짓는다, 앞이 maxFill보다 꺼져도.
+   * (광맥 안인지는 PlacementTool.mineCheck — 광맥은 main이 안다)
+   */
+  private evaluateMine(fp: Footprint, ignoreUid: number): Evaluation {
+    const t = this.terrain, R = OCCUPY_RULES;
+    const bad = { core: fp.core.map(() => false), eave: false, clear: false };
+    let reason = '';
+    const fail = (why: string) => { reason ||= why; };
+    const { hw, hd, wallZ } = mineDims();
+    const W = (lx: number, lz: number) => localToWorld(lx, lz, fp.x, fp.z, fp.rot);
+    let s = 0, n = 0;
+    for (let x = -hw; x <= hw + 1e-6; x += 1) { const [wx, wz] = W(x, hd); s += t.heightAt(wx, wz); n++; }
+    const baseY = s / n;
+    let ws = 0, wn = 0;
+    for (let x = -hw + 1; x <= hw - 1 + 1e-6; x += 1) { const [wx, wz] = W(x, wallZ - 1); ws += t.heightAt(wx, wz) - baseY; wn++; }
+    const wall = ws / wn;
+    let maxCut = 0, maxFill = 0;
+    for (let lz = wallZ; lz <= hd + 1e-6; lz += 1) for (let lx = -hw; lx <= hw + 1e-6; lx += 1) {
+      const [x, z] = W(lx, lz);
+      if (!t.inBounds(x, z, R.edgeMargin)) { bad.core[0] = true; fail('맵 밖'); continue; }
+      if (t.isWater(x, z) || t.heightAt(x, z) < R.waterHeight) { bad.core[0] = true; fail('물가'); continue; }
+      const h = t.heightAt(x, z);
+      maxCut = Math.max(maxCut, h - baseY);
+      maxFill = Math.max(maxFill, baseY - h);
+    }
+    if (wall < MINE.minWall) { bad.core[0] = true; fail('광맥 위 산비탈에 지어야 합니다'); }
+    else if (maxCut > MINE.maxCut) { bad.core[0] = true; fail(`너무 가팔라 깎을 수 없음 (${maxCut.toFixed(1)}m > ${MINE.maxCut}m)`); }
+    if (maxFill > MINE.maxFill) { bad.core[0] = true; fail('마당 앞 땅이 꺼져 있음'); }
+    fp.core.forEach((p, i) => {
+      const sh = this.firstHit(p, R.blocks.core, ignoreUid);
+      if (sh) { bad.core[i] = true; fail(BLOCK_REASON[sh.kind]); }
+    });
+    const sc = this.firstHit(fp.clear, R.blocks.clear, ignoreUid);
+    if (sc) { bad.clear = true; fail('출입구가 막힘'); }
+    for (const [x, z] of fp.clear) if (!t.inBounds(x, z, 2) || t.isWater(x, z)) { bad.clear = true; fail('출입구가 막힘'); break; }
+    return { ok: !reason, baseY, reason, bad, wall: Math.max(MINE.minWall, Math.min(MINE.maxCut, wall)) };
   }
 
   /** 이 원 안에 남은 노드들 (고스트 미리보기·채집 구역 검사) */

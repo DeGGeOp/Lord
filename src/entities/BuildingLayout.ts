@@ -1,5 +1,6 @@
 import { mulberry32 } from '../core/rng';
 import { wellLayout } from './WellGeom';
+import { mineLayout } from './MineGeom';
 import { OCCUPY_RULES } from '../data/occupancy';
 import { ENTRY, KITCHEN_DOOR_BAY, PARTITION, defaultBayUses, type PartitionKind, type PartitionPlan, type RoomPlan, type RoomUse } from '../data/rooms';
 import {
@@ -161,6 +162,8 @@ export interface Layout {
   entries: Entry[];
   /** 우물 평면 (entities/WellGeom — 한옥 칸·벽·마루 없음) */
   well?: boolean;
+  /** 광산 평면 (entities/MineGeom — 깎은 마당 + 바위벽·갱구, 배치·지형 깎기가 다르다) */
+  mine?: boolean;
   /** 누마루 칸 (기단 위 height만큼 띄운 바닥 + 계자 난간, 밑은 기둥만) */
   numaru?: { cells: Rect[]; height: number };
   /** 대문간 칸 (대문 겸 사랑채 — 앞뒤로 트인 흙바닥 통로, 부지 문을 대신한다) */
@@ -405,7 +408,7 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
   const key = `${def.id}|${variant.id}|${seed}`;
   let l = cache.get(key);
   if (!l) {
-    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
+    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : def.structure === 'mine' ? mineLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
     if (cache.size > 400) cache.clear();
     cache.set(key, l);
   }
