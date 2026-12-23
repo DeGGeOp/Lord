@@ -143,6 +143,12 @@ export class Roof {
 
   private addFace(poly: THREE.Vector3[]) {
     if (poly.length < 3) return;
+    // 면 좌표의 u축은 반드시 처마선: 두 끝이 모두 가장 낮은 모서리(처마)에서 시작하게 돌린다.
+    // (맞배는 겹친 꼭짓점을 지우면서 첫 모서리가 박공 끝이 되어 u·s축이 뒤바뀌고 기와가 처마와 나란히 깔렸었다)
+    const yMin = Math.min(...poly.map((p) => p.y));
+    let k0 = poly.findIndex((p, i) => Math.abs(p.y - yMin) < 1e-4 && Math.abs(poly[(i + 1) % poly.length].y - yMin) < 1e-4);
+    if (k0 < 0) k0 = 0;
+    poly = [...poly.slice(k0), ...poly.slice(0, k0)];
     const origin = poly[0].clone();
     const lat = poly[1].clone().sub(poly[0]);
     const eaveLen = lat.length();

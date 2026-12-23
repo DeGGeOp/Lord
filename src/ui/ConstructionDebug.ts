@@ -57,6 +57,10 @@ export class ConstructionDebug {
   onColView: (on: boolean) => void = () => {};
   /** 충돌 테스트 장면 (초가 3 + 관아, 일꾼 10씩) · 주민 장면 · 시각 넘기기 · 하루 배속 */
   onColTest: () => void = () => {};
+  /** 기와 결 화살표: 지붕 면마다 물매 방향(파랑)과 실제 기와 줄 방향(빨강, 어긋나면 진홍) */
+  onGrainView: (on: boolean) => void = () => {};
+  /** 기와 결 검사: 모든 기와 건물·변형의 어긋난 면 수 (콘솔 표) */
+  onGrainCheck: () => void = () => {};
   onResTest: () => void = () => {};
   /** 벌목·채석 장면 (1 = 한 쌍, 3 = 성능: 벌목장 3 + 채석장 3) */
   onForestTest: (n: number) => void = () => {};
@@ -147,6 +151,8 @@ export class ConstructionDebug {
       <label class="dbg-row chk"><span>작업 지점 점 (선택 현장)</span><input type="checkbox" data-spots></label>
       <label class="dbg-row chk"><span>점프 검사 (콘솔 경고)</span><input type="checkbox" data-jump></label>
       <label class="dbg-row chk"><span>충돌체 보기 (막힘·디딤·문·쉬는 자리)</span><input type="checkbox" data-colview></label>
+      <label class="dbg-row chk"><span>기와 결 화살표 (파랑 물매 · 빨강 기와 줄)</span><input type="checkbox" data-grainview></label>
+      <div class="dbg-row"><button data-act="graincheck">기와 결 검사 (모든 기와 건물)</button></div>
       <div class="dbg-grid"><button class="btn" data-act="coltest">충돌 테스트 장면</button><button class="btn" data-act="restest">주민 장면 (완공)</button></div>
       <div class="dbg-grid"><button class="btn" data-act="foresttest">벌목·채석 장면</button><button class="btn" data-act="forestperf">벌목·채석 3+3</button></div>
       <label class="dbg-slider"><span>구덩이 깊이 단계</span><input type="range" min="-1" max="${PIT.deepen.steps}" value="-1" data-pitd><b data-pitdv>끔</b></label>
@@ -219,6 +225,8 @@ export class ConstructionDebug {
     this.el.querySelector<HTMLInputElement>('[data-spots]')!.addEventListener('change', (e) => this.onSpots((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-jump]')!.addEventListener('change', (e) => this.onJumpCheck((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-colview]')!.addEventListener('change', (e) => this.onColView((e.target as HTMLInputElement).checked));
+    this.el.querySelector<HTMLInputElement>('[data-grainview]')!.addEventListener('change', (e) => this.onGrainView((e.target as HTMLInputElement).checked));
+    this.el.querySelector('[data-act="graincheck"]')!.addEventListener('click', () => this.onGrainCheck());
     this.el.querySelector('[data-act="coltest"]')!.addEventListener('click', () => this.onColTest());
     this.el.querySelector('[data-act="restest"]')!.addEventListener('click', () => this.onResTest());
     this.el.querySelector('[data-act="foresttest"]')!.addEventListener('click', () => this.onForestTest(1));

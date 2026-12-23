@@ -21,6 +21,8 @@ import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
 import { accepts, bufferOf, gatherOf, pickVariant, storageOf, variantsOf } from './data/buildings/types';
+import { generateHanok } from './render/hanok/HanokGenerator';
+import type { RoofGrain } from './render/hanok/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
@@ -1520,6 +1522,51 @@ function wellRingFrame(dt: number) {
   wellRings.forEach((r, i) => { const b = ws[i]; if (b) r.show(b.x, b.z, waterSys.radius(b.defId), []); else r.hide(); });
 }
 dev.onColView = (on) => colView.set(on);
+// ── 디버그: 기와 결 ──
+/** 어긋난 면: 물매와 기와 줄 사이 각이 3도를 넘거나, 골짜기·추녀 너머로 넘어간 기와가 있는 면 */
+const GRAIN_TOL_DEG = 3;
+const grainBad = (g: RoofGrain) => g.angle > GRAIN_TOL_DEG || g.spill > 0;
+let grainOn = false;
+function grainView(on: boolean) {
+  grainOn = on;
+  for (const b of state.buildings) {
+    const v = buildings.visual(b.uid);
+    if (!v) continue;
+    v.group.getObjectByName('grainDbg')?.removeFromParent();
+    if (!on || !v.model.grain?.length) continue;
+    const g = new THREE.Group();
+    g.name = 'grainDbg';
+    for (const f of v.model.grain) {
+      const at = f.at.clone().add(new THREE.Vector3(0, 0.6, 0));
+      g.add(new THREE.ArrowHelper(f.slope, at, 2.2, 0x2f6fd8, 0.45, 0.28));
+      g.add(new THREE.ArrowHelper(f.tiles, at.clone().add(new THREE.Vector3(0, 0.12, 0)), 1.8, grainBad(f) ? 0xff00aa : 0xd83a2f, 0.4, 0.24));
+    }
+    g.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } o.renderOrder = 999; });
+    v.group.add(g);
+  }
+}
+dev.onGrainView = (on) => grainView(on);
+game.bus.on('building:placed', () => { if (grainOn) setTimeout(() => grainView(true), 0); });
+/** 모든 기와 건물·변형·시드에서 어긋난 면 수를 센다 (콘솔 표 + 반환) */
+function roofGrainCheck(seeds = [1, 7, 42]) {
+  const rows: { 건물: string; 변형: string; 면: number; 어긋난면: number; 최대각: number; 넘침: number }[] = [];
+  for (const def of Registry.buildings()) for (const v of variantsOf(def)) {
+    let faces = 0, bad = 0, maxA = 0, spill = 0, tile = false;
+    for (const seed of seeds) {
+      const m = generateHanok(def, { seed, padDepth: 0.3, variantId: v.id });
+      if (!m.grain?.length) continue;
+      tile = true;
+      for (const f of m.grain) { faces++; if (grainBad(f)) bad++; maxA = Math.max(maxA, f.angle); spill += f.spill; }
+    }
+    if (tile) rows.push({ 건물: def.name, 변형: v.name ?? v.id, 면: faces, 어긋난면: bad, 최대각: Math.round(maxA * 10) / 10, 넘침: spill });
+  }
+  console.table(rows);
+  return { rows, bad: rows.reduce((t, r) => t + r.어긋난면, 0) };
+}
+dev.onGrainCheck = () => {
+  const r = roofGrainCheck();
+  labels.flash(`<b>기와 결 검사</b><span>${r.rows.length}종 · 어긋난 면 ${r.bad}</span>`, r.bad ? 'warn' : 'info', cam.target.clone(), 3);
+};
 dev.onCrew = (b, n) => {
   if (construction.isComplete(b)) return;
   if (state.units.some((u) => u.debug && u.home === b.uid)) syncTestCrew(b, n);
@@ -2421,7 +2468,7 @@ loading.done();
 Object.assign(window as object, {
   buildingsView: buildings,
   buildTest,
-  labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
+  labor, buildCrew, roofGrainCheck, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {

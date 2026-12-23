@@ -88,4 +88,22 @@ export interface HanokModel {
   pileOrigin: THREE.Vector3;
   /** 정면 비율 확인용: 몸채(기단 위~처마 끝) / 지붕(처마 끝~용마루 꼭대기) 높이 (m) */
   heights: { body: number; roof: number };
+  /** 기와 결 검사 (기와 지붕만): 지붕 면마다 경사 방향과 실제로 깐 기와 줄 방향 */
+  grain?: RoofGrain[];
+}
+
+/** 지붕 면 하나의 기와 결 기록 (로컬 좌표) — 디버그 화살표·검사용 */
+export interface RoofGrain {
+  /** 화살표 놓을 자리 (면 위 기와가 깔린 곳의 가운데) */
+  at: THREE.Vector3;
+  /** 면의 물매 방향 (처마 → 용마루, 면의 법선에서 따로 계산) */
+  slope: THREE.Vector3;
+  /** 실제로 깐 기와(암·수키와)들의 평균 방향 (처마 → 용마루) */
+  tiles: THREE.Vector3;
+  /** 두 방향 사이 각 (도) */
+  angle: number;
+  /** 골짜기(다른 지붕 안)·추녀(면 밖)로 넘어간 기와 수 */
+  spill: number;
+  /** 이 면에 깐 기와 수 */
+  n: number;
 }
