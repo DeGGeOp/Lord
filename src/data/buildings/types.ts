@@ -145,6 +145,10 @@ export interface VariantDef {
   steps?: boolean;
   /** 이 변형만의 지붕 모양 (없으면 visual.roof) */
   roof?: RoofStyle;
+  /** 이 변형만의 날개채 지붕 바깥 끝 모양 (없으면 visual.wingRoof.end) — 맞배 몸채에 팔작 날개채 등 */
+  wingRoof?: { end?: RoofStyle };
+  /** 이 변형만의 맞배 박공 막음 (없으면 visual.gable) */
+  gable?: GableClose;
   /** 시드에 따라 기와 빛·기단 돌·나무 색을 조금씩 바꾼다 (기와집) */
   seedTint?: boolean;
   /** 칸 용도 (정면 칸 왼쪽부터, ㄱ자는 몸채 칸 뒤에 날개채 칸 — 없으면 data/rooms 기본 용도표) */
@@ -221,6 +225,12 @@ export interface HanokSpec {
    * - end: 날개채 바깥 끝 모양 (기본 = 몸채 지붕: 팔작이면 작은 합각, 'matbae'면 박공)
    */
   wingRoof?: { depth?: number; minDrop?: number; end?: RoofStyle };
+  /**
+   * 맞배 박공(지붕 끝 삼각형)을 막는 방법 (기와지붕). 기본 'pungpan':
+   * - pungpan 풍판: 박공 아래에 세로 널을 이어 댄 판 — 지붕 끝선에서 조금 안쪽에 달고 아래 끝은 가지런히
+   * - wall 박공벽: 기둥선 위 흰 회벽에 나무 틀
+   */
+  gable?: GableClose;
   pillarHeight?: number;
   pillarRadius?: number;
   foundation?: { height: number; margin: number; material: 'stone' | 'earth' };
@@ -330,7 +340,10 @@ export interface BuildingDef {
   inputs?: { water?: number };
 }
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings' | 'wingRoof'>> & {
+/** 맞배 박공 막음 */
+export type GableClose = 'pungpan' | 'wall';
+
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings' | 'wingRoof' | 'gable'>> & {
   raisedFloor: HanokSpec['raisedFloor'];
   wallBase: HanokSpec['wallBase'];
   stalls: HanokSpec['stalls'];

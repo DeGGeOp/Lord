@@ -98,7 +98,9 @@ const def: BuildingDef = {
       ],
     },
     {
-      id: 'giyeok_barn', name: 'ㄱ자 곳간형 안채', weight: 20, capacity: 8, roof: 'matbae', seedTint: true, costScale: 1.35,
+      // 다른 ㄱ자 기와집처럼 팔작 (2026-12-23 — 맞배였을 때 곳간 날개 끝이 박공으로 드러나 어울리지 않았고,
+      // 날개만 팔작으로 하면 맞배 몸채 끝이 곳간 지붕 위로 작은 박공으로 솟았다)
+      id: 'giyeok_barn', name: 'ㄱ자 곳간형 안채', weight: 20, capacity: 8, roof: 'paljak', seedTint: true, costScale: 1.35,
       plan: { shape: 'L', main: [4, 2], wing: [4, 1], wingSide: 'right' },
       bayWidths: { front: [2.85, 3.2, 3.2] },
       walls: {

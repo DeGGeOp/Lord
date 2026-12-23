@@ -68,6 +68,16 @@ export class Roof {
   readonly cx: number;
   readonly cz: number;
   readonly alongZ: boolean;
+  /**
+   * 귀마다 들림 배율 (지붕 로컬 [x+z+, x+z-, x-z+, x-z-]). 다른 지붕에 덮이거나 회첨 안쪽인 귀는 0 —
+   * 바깥 귀만 휘어 오르고, 안쪽 귀에서는 두 처마가 낮게 만난다 (RoofSet이 정함)
+   */
+  cornerW = [1, 1, 1, 1];
+  /** 덮개 곡선의 기준 높이 (여러 지붕이면 묶음 전체에서 같게 — 회첨·같은 면 이음에서 기와 높이가 맞는다) */
+  curveYe: number;
+  curveH: number;
+  /** 앞뒤 면 (용마루 양쪽) — 합각 안쪽(|x| ≤ rx)의 높이는 이 두 면만 따른다 */
+  private mainFaces: RoofFace[] = [];
 
   constructor(readonly p: RoofParams) {
     this.cx = p.cx ?? 0;
@@ -98,6 +108,8 @@ export class Roof {
       this.rx = Math.max(0.6, this.ex - (this.ez - zg));
     }
     this.Yg = p.style === 'matbae' ? this.Ye : this.Ye + (this.H - this.Ye) * (1 - this.zg / this.ez);
+    this.curveYe = this.Ye;
+    this.curveH = this.H;
 
     this.build();
   }
@@ -128,6 +140,7 @@ export class Roof {
 
     this.addFace(front);
     this.addFace(front.map(rot180));
+    this.mainFaces = this.faces.slice();
     if (this.p.style !== 'matbae') {
       this.addFace(right);
       this.addFace(right.map(rot180));
@@ -186,22 +199,68 @@ export class Roof {
     const L = this.p.lift;
     if (L <= 0) return v;
     this.toLocal(v);
-    const cx = Math.min(1.25, Math.abs(v.x) / this.ex);
-    const cz = Math.min(1.25, Math.abs(v.z) / this.ez);
-    const c = Math.min(1.6, cx ** 3 * cz ** 3);
+    const c = this.liftC(v.x, v.z);
+    if (c <= 0) return this.toWorld(v);
     v.y += L * c;
     v.x += Math.sign(v.x) * L * 0.45 * c;
     v.z += Math.sign(v.z) * L * 0.45 * c;
     return this.toWorld(v);
   }
 
+  /** 귀 들림 세기 (지붕 로컬 x·z) — 귀에서 1, 그 귀가 덮였으면 0 */
+  liftC(lx: number, lz: number): number {
+    const cx = Math.min(1.25, Math.abs(lx) / this.ex);
+    const cz = Math.min(1.25, Math.abs(lz) / this.ez);
+    return Math.min(1.6, cx ** 3 * cz ** 3) * this.cornerW[this.cornerIdx(lx, lz)];
+  }
+
+  /** 귀 번호 (cornerW 순서) */
+  cornerIdx(lx: number, lz: number): number {
+    return (lx >= 0 ? 0 : 2) + (lz >= 0 ? 0 : 1);
+  }
+
+  /** 처마 귀 (건물 좌표, 기준면) — cornerW 순서 */
+  corners(): THREE.Vector3[] {
+    return [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sz]) => this.toWorld(new THREE.Vector3(sx * this.ex, this.Ye, sz * this.ez)));
+  }
+
+  /** 귀 들림이 처마를 바깥으로 미는 양 (지붕 로컬 x·z에서, m — 축마다 같은 값) */
+  liftPush(lx: number, lz: number): number {
+    const L = this.p.lift;
+    if (L <= 0) return 0;
+    return L * 0.45 * this.liftC(lx, lz);
+  }
+
   /** 기준면 높이 (처마 밖이면 -Infinity) */
   heightAt(x: number, z: number): number {
+    const l = this.toLocal(new THREE.Vector3(x, 0, z));
+    if (Math.abs(l.x) > this.ex + 1e-4 || Math.abs(l.z) > this.ez + 1e-4) return -Infinity;
+    // 합각 안쪽(|x| ≤ rx)은 앞뒤 면만 — 옆 면(추녀 쪽 삼각·사다리꼴)은 합각 밖에만 있다.
+    // (모든 면의 최솟값을 쓰면 합각 아래 옆 면이 위로 이어진 것처럼 낮게 잡혀, 다른 지붕과 만나는 곳을 틀리게 잘랐다)
+    const fs = Math.abs(l.x) <= this.rx + 1e-4 ? this.mainFaces : this.faces;
+    let h = Infinity;
+    for (const f of fs) h = Math.min(h, planeY(f, x, z));
+    return h;
+  }
+
+  /**
+   * 마루 밑 채움·들뜸 검사용 높이: 모든 면의 최솟값 (합각 바깥 위로 내민 마루 끝·합각 내림마루 바깥 절반 밑에서도
+   * 끊기지 않고 이어지는 높이 — 채움 아랫면이 매끈하다). 다른 지붕과 만나는 곳·가림은 heightAt (합각 안쪽은 앞뒤 면만)을 쓴다.
+   */
+  heightExt(x: number, z: number): number {
     const l = this.toLocal(new THREE.Vector3(x, 0, z));
     if (Math.abs(l.x) > this.ex + 1e-4 || Math.abs(l.z) > this.ez + 1e-4) return -Infinity;
     let h = Infinity;
     for (const f of this.faces) h = Math.min(h, planeY(f, x, z));
     return h;
+  }
+
+  /** 귀 들림으로 기준면이 오르는 양 (건물 좌표) */
+  liftY(x: number, z: number): number {
+    const L = this.p.lift;
+    if (L <= 0) return 0;
+    const l = this.toLocal(new THREE.Vector3(x, 0, z));
+    return L * this.liftC(l.x, l.z);
   }
 
   /** 초가 볼록함: 기준면 위로 더하는 양 (h = 처마 0 ~ 용마루 1) */
@@ -234,8 +293,11 @@ export class Roof {
 
   /** 덮개층 곡선. baseY = 기준면 높이 */
   curveOffset(baseY: number): number {
+    if (this.p.style !== 'choga') {
+      const hc = THREE.MathUtils.clamp((baseY - this.curveYe) / (this.curveH - this.curveYe), 0, 1);
+      return this.p.curve * hc * hc;   // 기와: 마루 쪽으로 가파른 오목함 (묶음 전체 같은 기준)
+    }
     const h = THREE.MathUtils.clamp((baseY - this.Ye) / (this.H - this.Ye), 0, 1);
-    if (this.p.style !== 'choga') return this.p.curve * h * h;   // 기와: 마루 쪽으로 가파른 오목함
     // 초가: 볼록. 중턱 최고점을 넘으면 용마루까지 낮아지지 않고 둥글게 (기울기 0에서 시작해 0으로 끝남)
     const hp = this.peak();
     if (h <= hp) return this.chogaBulge(h);
@@ -265,6 +327,23 @@ export class Roof {
    */
   band(opts: BandOpts): THREE.BufferGeometry {
     return bandOf(this.faces.map((f) => ({ ...f, roof: this })), opts);
+  }
+
+  /**
+   * 지붕 밑 공간을 볼록 덩이로 (반평면 a·x + b·z + c > 0, 높이 차는 호출하는 쪽이 면마다 더한다):
+   * 처마 사각형 안 · 모든 면 아래 + (합각이 있으면) 합각 안쪽 · 앞뒤 면 아래. 덩이 하나는 [면들, 사각형 반평면들].
+   */
+  solids(): { faces: RoofFace[]; rect: HP[] }[] {
+    const rect = rectHPs(this);
+    if (this.p.style === 'matbae' || this.faces.length === this.mainFaces.length) return [{ faces: this.faces, rect }];
+    // 합각 안쪽 띠: 로컬 |x| ≤ rx
+    const o = this.toWorld(new THREE.Vector3(0, 0, 0));
+    const d = this.toWorld(new THREE.Vector3(1, 0, 0)).sub(o);
+    const band: HP[] = [
+      [-d.x, -d.z, this.rx + d.x * o.x + d.z * o.z],
+      [d.x, d.z, this.rx - d.x * o.x - d.z * o.z],
+    ];
+    return [{ faces: this.faces, rect }, { faces: this.mainFaces, rect: [...rect, ...band] }];
   }
 }
 
@@ -378,6 +457,29 @@ export class RoofSet {
   readonly pieces: RoofPiece[] = [];
 
   constructor(readonly roofs: Roof[], tol = 0.004) {
+    // 덮개 곡선 기준을 묶음 전체에서 같게 (가장 높은 지붕 기준)
+    if (roofs.length > 1) {
+      const Hmax = Math.max(...roofs.map((r) => r.H)), Ymin = Math.min(...roofs.map((r) => r.Ye));
+      for (const r of roofs) { r.curveH = Hmax; r.curveYe = Ymin; }
+    }
+    // 덮인 귀는 들지 않는다: 귀에서 두 처마를 따라 조금 들어간 자리가 다른 지붕 아래(같은 높이면 앞 지붕이 이김)면 덮인 귀
+    roofs.forEach((R, i) => {
+      R.corners().forEach((c, ci) => {
+        const l = R.toLocal(c.clone());
+        const sx = Math.sign(l.x), sz = Math.sign(l.z);
+        const probes = [[sx * (R.ex - 0.35), sz * (R.ez - 0.03)], [sx * (R.ex - 0.03), sz * (R.ez - 0.35)], [sx * (R.ex - 0.03), sz * (R.ez - 0.03)]];
+        const covered = probes.some(([px, pz]) => {
+          const w = R.toWorld(new THREE.Vector3(px, 0, pz));
+          const own = R.heightAt(w.x, w.z);
+          return roofs.some((S, j) => {
+            if (j === i) return false;
+            const hs = S.heightAt(w.x, w.z);
+            return hs > own + (j < i ? -tol : tol);
+          });
+        });
+        if (covered) R.cornerW[ci] = 0;
+      });
+    });
     roofs.forEach((R, i) => {
       for (const f of R.faces) {
         let parts: Q[][] = [f.poly.map((p) => [p.x, p.z] as Q)];
@@ -385,12 +487,14 @@ export class RoofSet {
           if (j === i) return;
           const e = j < i ? -tol : tol;
           const pf = planeCoef(f);
-          const hs: HP[] = S.faces.map((k) => {
-            const pk = planeCoef(k);
-            return [pk[0] - pf[0], pk[1] - pf[1], pk[2] - pf[2] - e];
-          });
-          hs.push(...rectHPs(S));
-          parts = parts.flatMap((p) => subtractConvex(p, hs));
+          for (const sol of S.solids()) {
+            const hs: HP[] = sol.faces.map((k) => {
+              const pk = planeCoef(k);
+              return [pk[0] - pf[0], pk[1] - pf[1], pk[2] - pf[2] - e];
+            });
+            hs.push(...sol.rect);
+            parts = parts.flatMap((p) => subtractConvex(p, hs));
+          }
         });
         for (const q of parts) {
           const poly = q.map(([x, z]) => new THREE.Vector3(x, planeY(f, x, z), z));

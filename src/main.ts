@@ -1742,25 +1742,39 @@ dev.onGrainView = (on) => grainView(on);
 game.bus.on('building:placed', () => { if (grainOn) setTimeout(() => grainView(true), 0); });
 /** 모든 기와 건물·변형·시드에서 어긋난 면 수를 센다 (콘솔 표 + 반환) */
 function roofGrainCheck(seeds = [1, 7, 42]) {
-  const rows: { 건물: string; 변형: string; 면: number; 어긋난면: number; 최대각: number; 넘침: number; 마루들뜸: number; 최대틈cm: number }[] = [];
+  type Row = { 건물: string; 변형: string; 면: number; 어긋난면: number; 최대각: number; 넘침: number; 마루들뜸: number; 최대틈cm: number; 튀어나온뼈대: number; 지붕뚫림: number; 회첨위마루: number; 교점넘은용마루: number; 열린박공: number; 박공단면: number };
+  const rows: Row[] = [];
+  const where: string[] = [];
   for (const def of Registry.buildings()) for (const v of variantsOf(def)) {
     let faces = 0, bad = 0, maxA = 0, spill = 0, tile = false, rOver = 0, rMax = -1;
+    const j = { frameOut: 0, frameThrough: 0, ridgeValley: 0, ridgePast: 0, gableOpen: 0, edgeOpen: 0 };
     for (const seed of seeds) {
       const m = generateHanok(def, { seed, padDepth: 0.3, variantId: v.id });
       if (!m.grain?.length) continue;
       tile = true;
       for (const f of m.grain) { faces++; if (grainBad(f)) bad++; maxA = Math.max(maxA, f.angle); spill += f.spill; }
       if (m.ridgeCheck) { rOver += m.ridgeCheck.over; rMax = Math.max(rMax, m.ridgeCheck.max); }
+      const c = m.roofCheck;
+      if (c) {
+        for (const k of Object.keys(j) as (keyof typeof j)[]) j[k] += c[k];
+        if (seed === seeds[0]) for (const w of c.where.slice(0, 4)) where.push(`${def.name} ${v.name ?? v.id}: ${w}`);
+      }
     }
     if (rOver) console.warn(`[마루 들뜸] ${def.name} ${v.name ?? v.id}: 마루 밑이 지붕에서 ${Math.round(RIDGE_GAP_TOL * 100)}cm 넘게 뜬 표본 ${rOver}곳 (가장 큰 틈 ${Math.round(rMax * 100)}cm)`);
-    if (tile) rows.push({ 건물: def.name, 변형: v.name ?? v.id, 면: faces, 어긋난면: bad, 최대각: Math.round(maxA * 10) / 10, 넘침: spill, 마루들뜸: rOver, 최대틈cm: Math.round(rMax * 100) });
+    if (tile) rows.push({
+      건물: def.name, 변형: v.name ?? v.id, 면: faces, 어긋난면: bad, 최대각: Math.round(maxA * 10) / 10, 넘침: spill, 마루들뜸: rOver, 최대틈cm: Math.round(rMax * 100),
+      튀어나온뼈대: j.frameOut, 지붕뚫림: j.frameThrough, 회첨위마루: j.ridgeValley, 교점넘은용마루: j.ridgePast, 열린박공: j.gableOpen, 박공단면: j.edgeOpen,
+    });
   }
   console.table(rows);
-  return { rows, bad: rows.reduce((t, r) => t + r.어긋난면, 0), ridgeOver: rows.reduce((t, r) => t + r.마루들뜸, 0) };
+  if (where.length) console.warn('[지붕 연결부 검사] 예시\n' + where.slice(0, 30).join('\n'));
+  const sum = (k: keyof Row) => rows.reduce((t, r) => t + (r[k] as number), 0);
+  const joint = sum('튀어나온뼈대') + sum('지붕뚫림') + sum('회첨위마루') + sum('교점넘은용마루') + sum('열린박공') + sum('박공단면');
+  return { rows, where, bad: sum('어긋난면'), ridgeOver: sum('마루들뜸'), joint };
 }
 dev.onGrainCheck = () => {
   const r = roofGrainCheck();
-  labels.flash(`<b>기와 결·마루 검사</b><span>${r.rows.length}종 · 어긋난 면 ${r.bad} · 마루 들뜸 ${r.ridgeOver}</span>`, r.bad || r.ridgeOver ? 'warn' : 'info', cam.target.clone(), 3);
+  labels.flash(`<b>기와 결·마루·연결부 검사</b><span>${r.rows.length}종 · 어긋난 면 ${r.bad} · 마루 들뜸 ${r.ridgeOver} · 연결부·박공 경고 ${r.joint}</span>`, r.bad || r.ridgeOver || r.joint ? 'warn' : 'info', cam.target.clone(), 3);
 };
 dev.onCrew = (b, n) => {
   if (construction.isComplete(b)) return;

@@ -94,6 +94,28 @@ export interface HanokModel {
   /** 지붕마다(0 = 몸채, 1~ = 날개채) 용마루 기준면 높이 - 처마 높이 (m) */
   roofTops?: number[];
   ridgeCheck?: { n: number; over: number; max: number; worst?: string; worstAt?: [number, number, number] };
+  /** 지붕 연결부·박공 검사 (기와 지붕만) — 항목별 경고 수와 예시 자리 */
+  roofCheck?: RoofCheck;
+  /** 지붕 골격 (디버그·검사용) */
+  roofs?: import('./roof').Roof[];
+}
+
+/** 지붕 연결부·박공 검사 결과 (기와 지붕만, HanokGenerator가 채움) */
+export interface RoofCheck {
+  /** 지붕 바깥 경계(처마선·박공선, 귀는 들림만큼)보다 FRAME_OUT_TOL 넘게 밖으로 나간 뼈대(도리·보·장여·서까래·추녀) 끝 */
+  frameOut: number;
+  /** 지붕 겉(기준면)을 뚫고 위로 나온 뼈대 표본 */
+  frameThrough: number;
+  /** 회첨(다른 지붕과 만나는 골)·다른 지붕 위·같은 면으로 이어진 곳에 놓인 마루 토막 (추녀·내림마루) */
+  ridgeValley: number;
+  /** 교점을 넘어 다른 지붕 위로 드러난 용마루 토막 */
+  ridgePast: number;
+  /** 풍판·박공벽으로 막지 않은 맞배 박공 */
+  gableOpen: number;
+  /** 박공널이 개판·서까래 단면을 가리지 못한 박공 끝 선 */
+  edgeOpen: number;
+  /** 예시 (첫 몇 개) */
+  where: string[];
 }
 
 /** 지붕 면 하나의 기와 결 기록 (로컬 좌표) — 디버그 화살표·검사용 */
