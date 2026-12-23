@@ -171,6 +171,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   const wingEnd = L.variant.wingRoof?.end ?? def.visual?.wingRoof?.end;
   /** 맞배 박공 막음 (데이터, 기본 풍판) */
   const gableClose = L.variant.gable ?? def.visual?.gable ?? 'pungpan';
+  /** 기와 처마 꾸밈 (데이터, 기본 홑처마·막새) */
+  const eaves = straw ? {} : (L.variant.eaves ?? def.visual?.eaves ?? {});
   const roofs = L.masses.map((m, mi) => {
     const alongZ = m.axis === 'z';
     const cx = (m.rect.x0 + m.rect.x1) / 2, cz = (m.rect.z0 + m.rect.z1) / 2;
@@ -678,6 +680,31 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         const planLen = Math.hypot(h[1].x - h[0].x, h[1].z - h[0].z);
         return h[0].clone().lerp(h[1], Math.min(0.9, (s.overhang * Math.SQRT2) / planLen));
       };
+      /** 겹처마: 서까래는 처마 끝에서 bS 안쪽에서 끝나고, 그 앞은 네모난 부연이 서까래 위에 겹쳐 내민다 */
+      const bS = eaves.buyeon ? TILE_ROOF_SHAPE.buyeonLen : 0;
+      const bLap = TILE_ROOF_SHAPE.buyeonLap, bSz = TILE_ROOF_SHAPE.buyeonSize;
+      /** 부연 한 개: 기준면 위 점 열(처마 끝 → 안쪽)을 따라 서까래 윗면 바로 아래에 네모 각재 */
+      const buyeon = (pts: THREE.Vector3[], f: RoofFace, order: number, tint: number) => {
+        const q = pts.map((p) => R.base(p.clone().addScaledVector(f.normal, -bSz / 2 - 0.003), 0));
+        for (let k = 0; k + 1 < q.length; k++) {
+          add({
+            stage: 'rafters', order, geom: 'box', mat: 'wood',
+            matrix: seg(q[k + 1], q[k], bSz, bSz, f.normal), tint: tint * 1.04,
+            appear: 'slide', slide: f.up.clone().multiplyScalar(0.6),
+          });
+        }
+      };
+      /** 면 좌표에서 경사 위치 sv의 가로 범위 [u0, u1] (추녀선에서 잘린 처마 띠) */
+      const uRange = (f: RoofFace, sv: number): [number, number] | null => {
+        const us: number[] = [];
+        const P = f.poly2;
+        for (let i = 0; i < P.length; i++) {
+          const [u0, s0] = P[i], [u1, s1] = P[(i + 1) % P.length];
+          if ((s0 - sv) * (s1 - sv) > 0 || s0 === s1) continue;
+          us.push(u0 + ((u1 - u0) * (sv - s0)) / (s1 - s0));
+        }
+        return us.length < 2 ? null : [Math.min(...us), Math.max(...us)];
+      };
       R.faces.forEach((f, fi) => {
         const n = Math.floor(f.eaveLen / sp);
         const start = (f.eaveLen - (n - 1) * sp) / 2;
@@ -696,8 +723,15 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             const B = R.point(f, u, 0), F = foci[fk]!;
             const out = B.clone().sub(F).normalize();
             const P = (t: number) => R.base(B.clone().lerp(F, t).addScaledVector(f.normal, -rr).addScaledVector(out, t <= 0 ? 0.06 : 0), 0);
-            const ts = [0, 0.25, 0.5, 0.82];
+            const D = B.distanceTo(F);
+            const tb = Math.min(0.5, bS / D);
+            const ts = [tb, tb + (0.82 - tb) * 0.3, tb + (0.82 - tb) * 0.62, 0.82];
             fanN[fk === 0 ? 'a' : 'b']++;
+            if (bS > 0) {
+              // 선자 부연: 선자연과 같은 방향으로 처마 끝까지
+              const lp = (t: number) => B.clone().lerp(F, t).addScaledVector(out, t <= 0 ? 0.04 : 0);
+              buyeon([lp(0), lp(tb * 0.5), lp(tb + bLap / D)], f, 10 + centerRank * 8 + fi + ri * 4, tint);
+            }
             for (let q = 0; q + 1 < ts.length; q++) {
               add({
                 stage: 'rafters', order: 10 + centerRank * 8 + fi + ri * 4, geom: 'cyl8', mat: 'wood',
@@ -720,7 +754,9 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           }
           const at = (sv: number) => R.base(R.point(f, u, sv).addScaledVector(f.normal, -rr).addScaledVector(f.up, sv <= 0 ? -0.06 : 0), 0);
           // 기와: 휜 단면(R.warp)·귀 들림을 따라 늘 몇 토막으로 (곧은 한 토막이면 가운데가 휜 면 위로 뚫고 나온다)
-          const ss = straw ? [sMax, 0] : [sMax, sMax * 0.6, sMax * 0.27, 0];
+          const s0 = Math.min(bS, sMax * 0.5);
+          const ss = straw ? [sMax, 0] : [sMax, s0 + (sMax - s0) * 0.6, s0 + (sMax - s0) * 0.27, s0];
+          if (s0 > 0) buyeon([R.point(f, u, 0).addScaledVector(f.up, -0.04), R.point(f, u, s0 * 0.5), R.point(f, u, s0 + bLap)], f, 10 + centerRank * 8 + fi + ri * 4, tint);
           for (let q = 0; q + 1 < ss.length; q++) {
             add({
               stage: 'rafters', order: 10 + centerRank * 8 + fi + ri * 4, geom: straw ? 'log' : 'cyl8', mat: 'wood',
@@ -743,6 +779,20 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
               stage: 'rafters', order: 900 + ri * 40 + fi * 8, geom: 'box', mat: 'wood',
               matrix: seg(at(u0), at(u1), pg, pg, f.normal), tint: 0.85, appear: 'fade',
             });
+          }
+          // 겹처마: 서까래 끝을 잇는 초매기 (부연 끝의 평고대는 위의 이매기)
+          const ur = bS > 0 ? uRange(f, bS) : null;
+          if (ur && ur[1] - ur[0] > 0.3) {
+            const N2 = Math.max(2, Math.ceil((ur[1] - ur[0]) / 0.5));
+            const at2 = (u: number) => R.base(R.point(f, u, bS).addScaledVector(f.up, 0.03).addScaledVector(f.normal, -pg / 2 - bSz - 0.006), 0);
+            for (let q = 0; q < N2; q++) {
+              const u0 = ur[0] + ((ur[1] - ur[0]) * q) / N2, u1 = ur[0] + ((ur[1] - ur[0]) * (q + 1)) / N2;
+              if (multi && roofSet.hidden(ri, R.point(f, (u0 + u1) / 2, bS + 0.05))) continue;
+              add({
+                stage: 'rafters', order: 920 + ri * 40 + fi * 8, geom: 'box', mat: 'wood',
+                matrix: seg(at2(u0), at2(u1), pg, pg, f.normal), tint: 0.82, appear: 'fade',
+              });
+            }
           }
         }
       });
@@ -1647,8 +1697,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
               stage: 'roof', order: atCut ? VALLEY + valleyN++ : rOff + 100 + course * 1000 + Math.min(998, amkOrder[course]++), geom: 'amkiwa', mat: 'tile',
               matrix: seg(a, b, sp + 0.05, 0.1, f.normal), tint: tTint(), appear: 'drop', dropH: 0.3, lod: 'detail',
             });
-            if (k === 0 && atEave) {
-              // 암막새: 처마 끝에서 아래로 드리운 넓적한 끝 기와
+            if (k === 0 && atEave && !eaves.wagutoh) {
+              // 암막새: 처마 끝에서 아래로 드리운 넓적한 끝 기와 (와구토 처마에는 없다)
               const p0 = a.clone().addScaledVector(out, 0.03);
               add({
                 stage: 'roof', order: oEndR++, geom: 'box', mat: 'tileDark',
@@ -1675,13 +1725,22 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
               matrix: seg(a, b, 0.16, 0.26, f.normal), tint: tTint(), appear: 'drop', dropH: 0.35, lod: 'detail',
             });
             if (k === 0 && atEave) {
-              // 수막새: 수키와 끝을 막는 둥근 기와
               const dir = b.clone().sub(a).normalize();
-              add({
-                stage: 'roof', order: oEndR++, geom: 'cyl8', mat: 'tileDark',
-                matrix: seg(a.clone().addScaledVector(dir, -0.035), a.clone().addScaledVector(dir, 0.015), 0.2, 0.2, f.normal),
-                tint: 0.9, appear: 'fade',
-              });
+              if (eaves.wagutoh) {
+                // 와구토: 수키와 끝 구멍을 흰 회로 막는다 (막새 없이, 끝에서 조금 들여)
+                add({
+                  stage: 'roof', order: oEndR++, geom: 'cyl8', mat: 'ridgePlaster',
+                  matrix: seg(a.clone().addScaledVector(dir, -0.005), a.clone().addScaledVector(dir, 0.04), 0.15, 0.15, f.normal),
+                  tint: 1, appear: 'fade',
+                });
+              } else {
+                // 수막새: 수키와 끝을 막는 둥근 기와
+                add({
+                  stage: 'roof', order: oEndR++, geom: 'cyl8', mat: 'tileDark',
+                  matrix: seg(a.clone().addScaledVector(dir, -0.035), a.clone().addScaledVector(dir, 0.015), 0.2, 0.2, f.normal),
+                  tint: 0.9, appear: 'fade',
+                });
+              }
             }
           });
         }

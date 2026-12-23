@@ -149,6 +149,8 @@ export interface VariantDef {
   wingRoof?: { end?: RoofStyle };
   /** 이 변형만의 맞배 박공 막음 (없으면 visual.gable) */
   gable?: GableClose;
+  /** 이 변형만의 처마 꾸밈 (없으면 visual.eaves) */
+  eaves?: EaveStyle;
   /** 시드에 따라 기와 빛·기단 돌·나무 색을 조금씩 바꾼다 (기와집) */
   seedTint?: boolean;
   /** 칸 용도 (정면 칸 왼쪽부터, ㄱ자는 몸채 칸 뒤에 날개채 칸 — 없으면 data/rooms 기본 용도표) */
@@ -231,6 +233,8 @@ export interface HanokSpec {
    * - wall 박공벽: 기둥선 위 흰 회벽에 나무 틀
    */
   gable?: GableClose;
+  /** 기와 처마 꾸밈 (없으면 홑처마·막새) — EaveStyle */
+  eaves?: EaveStyle;
   pillarHeight?: number;
   pillarRadius?: number;
   foundation?: { height: number; margin: number; material: 'stone' | 'earth' };
@@ -343,7 +347,7 @@ export interface BuildingDef {
 /** 맞배 박공 막음 */
 export type GableClose = 'pungpan' | 'wall';
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings' | 'wingRoof' | 'gable'>> & {
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings' | 'wingRoof' | 'gable' | 'eaves'>> & {
   raisedFloor: HanokSpec['raisedFloor'];
   wallBase: HanokSpec['wallBase'];
   stalls: HanokSpec['stalls'];
@@ -393,6 +397,7 @@ export const TILE_STYLE = {
  * - ridgeRise: 용마루 양 끝이 가운데보다 오르는 양 (m, 용마루곡) — 갈고리처럼 끝만 꺾지 않고 마루 전체를 따라
  * - fanReach: 선자연(부챗살 서까래) — 귀에서 처마를 따라 내민 길이 × 이 배율 안의 서까래가 추녀 뒤 한 점으로 모인다 (R11)
  * - pyeonggodae: 서까래 끝을 잇는 평고대 단면 (m)
+ * - buyeonLen·buyeonLap·buyeonSize: 겹처마 부연 (EaveStyle.buyeon)
  */
 export const TILE_ROOF_SHAPE = {
   eaveRatio: 0.65,
@@ -401,7 +406,21 @@ export const TILE_ROOF_SHAPE = {
   ridgeRise: 0.1,
   fanReach: 1.25,
   pyeonggodae: 0.09,
+  /** 겹처마: 부연이 처마 끝에서 경사를 따라 차지하는 길이 (m, 처마 내밂의 약 1/3) · 부연이 서까래 위로 겹치는 길이 · 부연 단면 */
+  buyeonLen: 0.42,
+  buyeonLap: 0.28,
+  buyeonSize: 0.1,
 };
+
+/**
+ * 기와 처마 꾸밈 (조사 R6·2-10)
+ * - buyeon: 겹처마 — 둥근 서까래 끝에 네모난 부연을 한 단 더 내밀고, 서까래 끝(초매기)·부연 끝(이매기)에 평고대
+ * - wagutoh: 처마 끝 수키와 구멍을 막새 대신 흰 와구토(회)로 막는다 (살림집에 흔함). 암막새도 없다
+ */
+export interface EaveStyle {
+  buyeon?: boolean;
+  wagutoh?: boolean;
+}
 
 /** 지붕 형식별 기본 외형 (sizeScale을 곱한 값) */
 export function resolveSpec(def: BuildingDef): ResolvedSpec {

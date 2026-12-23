@@ -33,6 +33,8 @@ const def: BuildingDef = {
   openingStyle: 'gentry',
   visual: {
     roof: 'matbae',
+    // 사랑채: 겹처마(부연)·와구토
+    eaves: { buyeon: true, wagutoh: true },
     // 칸 너비: 처음 [2.5, 2.9](측면 1칸)에서 정면 약 9% 넓게, 측면 1.5칸 (2.2 + 1.2 = 3.4m, 처음보다 약 17% 깊게)
     bay: [2.75, 2.2],
     bayWidths: { side: [2.2, 1.2] },

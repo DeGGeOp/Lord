@@ -27,6 +27,8 @@ jobs:
       - run: npm run build
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
+      # 지붕 조사·전후 비교 쪽 (docs/reference/compare.html)을 사이트의 /reference/에 함께 올린다
+      - run: cp -r docs/reference dist/reference
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

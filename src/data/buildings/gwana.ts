@@ -25,6 +25,8 @@ const def: BuildingDef = {
   openingStyle: 'gentry',
   visual: {
     roof: 'paljak',
+    // 관아: 겹처마(부연)에 막새
+    eaves: { buyeon: true },
     pillarHeight: 3.1,
     pillarRadius: 0.18,
     foundation: { height: 0.9, margin: 1.0, material: 'stone' },

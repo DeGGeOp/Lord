@@ -35,6 +35,8 @@ const def: BuildingDef = {
   openingStyle: 'gentry',
   visual: {
     roof: 'paljak',
+    // 안채: 겹처마(부연)·와구토 (살림집에 흔한 처마 — 조사 R6·2-10)
+    eaves: { buyeon: true, wagutoh: true },
     // 칸 너비: 처음 [2.6, 2.3]에서 약 9% 넓게. 대청 칸은 3.2로 더 넓다 (변형의 bayWidths.front)
     bay: [2.85, 2.5],
     // 측면 2칸 = 뒤 2.7 + 앞 2.4 (처음 2.3 + 2.3보다 약 11% 깊게)
