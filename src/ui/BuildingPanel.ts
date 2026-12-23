@@ -1,6 +1,6 @@
 import { Registry } from '../core/Registry';
 import { bufferOf, gatherOf, resolveVariant, storageOf } from '../data/buildings/types';
-import { CATEGORY_NAME, RESOURCES, type ResourceId } from '../data/resources';
+import { CATEGORY_NAME, PACKAGING, PACKAGING_ORDER, packagingOf, RES_BY_ID, RESOURCES, type ResourceId } from '../data/resources';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
@@ -77,6 +77,38 @@ export class BuildingPanel {
   /** 벌목 구역 설정 / 구덩이 놓기 버튼 */
   onEditArea: (uid: number) => void = () => {};
   onPlacePit: (uid: number) => void = () => {};
+
+  /**
+   * 창고 패널: 전체 사용량 큰 막대 + 자원마다 아이콘·이름·눈금 5칸 막대·"약 n" (10 단위 반올림, 10 미만은 "조금").
+   * 자재 창고는 포장 종류별로 묶는다 (포대·궤짝·묶음), 식량 창고는 그대로 나열. 정확한 수는 HUD 툴팁.
+   */
+  private storeGlance(b: BuildingState, sr: NonNullable<ReturnType<typeof storageOf>>, used: number): string {
+    const approx = (v: number) => (v < 0.5 ? '없음' : v < 10 ? '조금' : `약 ${Math.round(v / 10) * 10}`);
+    const row = (id: ResourceId) => {
+      const amt = b.store?.[id] ?? 0;
+      const cap = this.stock.capOf(b, id);
+      const f = cap > 0 ? amt / cap : 0;
+      const n = amt < 0.5 ? 0 : Math.max(1, Math.min(5, Math.round(f * 5)));
+      const seg = Array.from({ length: 5 }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
+      return `<div class="st-row"><span class="st-ic">${RES_BY_ID[id].icon}</span><span class="st-nm">${resName[id]}</span><span class="st-seg">${seg}</span><small class="${amt < 0.5 ? 'muted' : ''}">${approx(amt)}</small></div>`;
+    };
+    const pct = Math.round((used / sr.capacity) * 10) * 10;
+    const head = `
+      <div class="st-total"><span>전체 사용량</span><b>${used < 0.5 ? '비어 있음' : `전체의 약 ${Math.max(pct, 10)}%`}</b></div>
+      <div class="bar st-big"><i style="width:${Math.min(100, (used / sr.capacity) * 100)}%"></i></div>`;
+    const ids = (Object.keys(sr.caps ?? {}) as ResourceId[]).filter((id) => id !== 'coin' || (b.store?.coin ?? 0) >= 1);
+    let body = '';
+    if (sr.accepts?.includes('material')) {
+      for (const pk of PACKAGING_ORDER) {
+        const list = ids.filter((id) => packagingOf(id) === pk);
+        if (!list.length) continue;
+        body += `<div class="st-grp"><span>${PACKAGING[pk].name}</span><small>${PACKAGING[pk].desc}</small></div>${list.map(row).join('')}`;
+      }
+      const rest = ids.filter((id) => !packagingOf(id));
+      if (rest.length) body += rest.map(row).join('');
+    } else body = ids.map(row).join('');
+    return `${head}${sr.accepts ? `<div class="bp-sub">${sr.accepts.map((c) => CATEGORY_NAME[c]).join('·')}만 받는다 · 정확한 수는 화면 위 자원 줄 툴팁</div>` : ''}<div class="st-list">${body}</div>`;
+  }
 
   private lumberRows(b: BuildingState, g: NonNullable<ReturnType<typeof gatherOf>>, st: GatherStatus) {
     const wa = b.workArea ?? { center: [b.x, b.z], radius: g.workArea?.defaultRadius ?? 25 };
@@ -233,7 +265,10 @@ export class BuildingPanel {
       const items = Object.entries(b.store ?? {}).filter(([, v]) => (v ?? 0) >= 1);
       const used = items.reduce((t, [, v]) => t + (v ?? 0), 0);
       const temp = def.role.type !== 'storage';
-      bufHtml = `
+      // 진짜 창고(자재·식량): 한눈에 보는 대략적인 보관량 (정확한 수는 HUD 툴팁)
+      if (!temp) {
+        bufHtml = this.storeGlance(b, sr, used) + (() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '운반 일꾼') : ''; })();
+      } else bufHtml = `
         <div class="bp-row"><span>${temp ? '임시 창고' : '저장'}</span><span>${Math.floor(used)} / ${sr.capacity}</span></div>
         <div class="bar buf"><i style="width:${(used / sr.capacity) * 100}%"></i></div>
         ${temp ? `<div class="bp-sub">${(() => {

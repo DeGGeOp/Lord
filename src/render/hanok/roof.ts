@@ -266,6 +266,8 @@ export interface BandOpts {
   y0: number; y1: number;
   bottom: number; topLow: number; topHigh: number;
   coverTop: boolean; coverBottom: boolean; withBottom?: boolean;
+  /** 윗면에 면 좌표 uv (처마 방향 u / uvScale[0], 경사 방향 s / uvScale[1]) — 먼 기와 텍스처용 */
+  uvScale?: [number, number];
 }
 
 export type RoofPiece = RoofFace & { roof: Roof };
@@ -275,7 +277,7 @@ export type RoofPiece = RoofFace & { roof: Roof };
  * 위/아래 면은 수직 오프셋으로 띄워 추녀선에서 틈이 생기지 않는다.
  */
 function bandOf(faces: RoofPiece[], opts: BandOpts): THREE.BufferGeometry {
-  const pos: number[] = [];
+  const pos: number[] = [], uvs: number[] = [];
   const push = (...vs: THREE.Vector3[]) => vs.forEach((v) => pos.push(v.x, v.y, v.z));
   for (const f of faces) {
     const R = f.roof;
@@ -289,16 +291,25 @@ function bandOf(faces: RoofPiece[], opts: BandOpts): THREE.BufferGeometry {
       return opts.coverTop ? R.cover(v, off) : R.base(v, off);
     });
     const bot = poly.map((v) => (opts.coverBottom ? R.cover(v, opts.bottom) : R.base(v, opts.bottom)));
-    for (let i = 1; i < top.length - 1; i++) push(top[0], top[i], top[i + 1]);
-    if (opts.withBottom) for (let i = 1; i < bot.length - 1; i++) push(bot[0], bot[i + 1], bot[i]);
+    const UV = opts.uvScale;
+    const uvOf = (v: THREE.Vector3): [number, number] => {
+      const d = v.clone().sub(f.origin);
+      return [d.dot(f.lat) / UV![0], d.dot(f.up) / UV![1]];
+    };
+    const tuv = UV ? poly.map(uvOf) : null;
+    const pushUV = (...ks: ([number, number] | null)[]) => { if (UV) ks.forEach((k) => uvs.push(...(k ?? [0, 0]))); };
+    for (let i = 1; i < top.length - 1; i++) { push(top[0], top[i], top[i + 1]); pushUV(tuv?.[0] ?? null, tuv?.[i] ?? null, tuv?.[i + 1] ?? null); }
+    if (opts.withBottom) for (let i = 1; i < bot.length - 1; i++) { push(bot[0], bot[i + 1], bot[i]); pushUV(null, null, null); }
     for (let i = 0; i < top.length; i++) {
       const j = (i + 1) % top.length;
       push(bot[i], bot[j], top[j]);
       push(bot[i], top[j], top[i]);
+      pushUV(null, null, null, null, null, null);
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  if (opts.uvScale) g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.computeVertexNormals();
   return g;
 }

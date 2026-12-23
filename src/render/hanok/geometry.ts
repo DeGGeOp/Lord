@@ -13,8 +13,8 @@ function finalize(g: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 function halfPrism(): THREE.BufferGeometry {
-  // 수키와: 반육각 단면을 Y축으로 뽑은 형상, 둥근 면이 +Z
-  const seg = 4;
+  // 수키와: 반원 단면(6각)을 Y축으로 뽑은 형상, 둥근 면이 +Z. 아래쪽 끝(-Y)은 살짝 두툼하게(겹쳐 얹힌 느낌)
+  const seg = 6;
   const pts: [number, number][] = [];
   for (let i = 0; i <= seg; i++) {
     const a = (i / seg) * Math.PI;
@@ -22,21 +22,54 @@ function halfPrism(): THREE.BufferGeometry {
   }
   const pos: number[] = [];
   const v = (x: number, y: number, z: number) => pos.push(x, y, z);
+  const lo = 1.12; // 아래 끝 배율
   for (let i = 0; i < seg; i++) {
     const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
-    v(x0, -0.5, z0); v(x1, -0.5, z1); v(x1, 0.5, z1);
-    v(x0, -0.5, z0); v(x1, 0.5, z1); v(x0, 0.5, z0);
+    v(x0 * lo, -0.5, z0 * lo); v(x1 * lo, -0.5, z1 * lo); v(x1, 0.5, z1);
+    v(x0 * lo, -0.5, z0 * lo); v(x1, 0.5, z1); v(x0, 0.5, z0);
   }
   for (const y of [-0.5, 0.5]) {
+    const k = y < 0 ? lo : 1;
     for (let i = 0; i < seg; i++) {
       const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
-      if (y < 0) { v(0, y, 0); v(x1, y, z1); v(x0, y, z0); }
+      if (y < 0) { v(0, y, 0); v(x1 * k, y, z1 * k); v(x0 * k, y, z0 * k); }
       else { v(0, y, 0); v(x0, y, z0); v(x1, y, z1); }
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   return finalize(g);
+}
+
+/**
+ * 암키와: 넓고 오목한 기와 한 장. 단면 x∈[-0.5,0.5], 가장자리 z=0, 가운데 z=-0.5 (sz배).
+ * 정점 음영(shade)으로 골 바닥을 어둡게 — 그림자가 없어도 기왓골이 보인다.
+ */
+function troughTile(): THREE.BufferGeometry {
+  const seg = 6;
+  const xs = Array.from({ length: seg + 1 }, (_, i) => -0.5 + i / seg);
+  const zOf = (x: number) => (2 * x) ** 2 * 0.5 - 0.5;
+  const shOf = (x: number) => 0.58 + 0.42 * Math.abs(2 * x) ** 1.4;
+  const pos: number[] = [], sh: number[] = [];
+  const v = (x: number, y: number, z: number, s: number) => { pos.push(x, y, z); sh.push(s); };
+  for (let i = 0; i < seg; i++) {
+    const x0 = xs[i], x1 = xs[i + 1];
+    const z0 = zOf(x0), z1 = zOf(x1), s0 = shOf(x0), s1 = shOf(x1);
+    v(x0, -0.5, z0, s0); v(x1, 0.5, z1, s1); v(x1, -0.5, z1, s1);
+    v(x0, -0.5, z0, s0); v(x0, 0.5, z0, s0); v(x1, 0.5, z1, s1);
+  }
+  // 아래 끝 단면 (처마 쪽에서 두께가 보이게)
+  for (let i = 0; i < seg; i++) {
+    const x0 = xs[i], x1 = xs[i + 1];
+    const z0 = zOf(x0), z1 = zOf(x1);
+    v(x0, -0.5, z0, 0.7); v(x1, -0.5, z1, 0.7); v(x1, -0.5, z1 - 0.35, 0.7);
+    v(x0, -0.5, z0, 0.7); v(x1, -0.5, z1 - 0.35, 0.7); v(x0, -0.5, z0 - 0.35, 0.7);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('shade', new THREE.Float32BufferAttribute(sh, 1));
+  g.computeVertexNormals();
+  return g;
 }
 
 function plinthStone(): THREE.BufferGeometry {
@@ -51,6 +84,12 @@ function plinthStone(): THREE.BufferGeometry {
   return finalize(g);
 }
 
+/** 살 판: XY 평면 단위 사각형 (uv 0~1, 법선 +Z) — 살 무늬 텍스처를 입힌다 */
+function panelQuad(): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(1, 1).toNonIndexed();
+  return g;
+}
+
 let prims: Record<string, THREE.BufferGeometry> | null = null;
 
 export function primitives(): Record<string, THREE.BufferGeometry> {
@@ -62,6 +101,8 @@ export function primitives(): Record<string, THREE.BufferGeometry> {
     log: finalize(new THREE.CylinderGeometry(0.5, 0.45, 1, 7)),
     plinth: plinthStone(),
     sukiwa: halfPrism(),
+    amkiwa: troughTile(),
+    panel: panelQuad(),
     cone: finalize(new THREE.ConeGeometry(0.5, 1, 7)),
     // 둥근 봉우리 (흙 더미·낟가리): 바닥 y=0, 높이 0.5, 지름 1
     dome: finalize(new THREE.SphereGeometry(0.5, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2)),

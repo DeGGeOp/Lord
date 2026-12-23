@@ -1,6 +1,5 @@
 import type * as THREE from 'three';
 import type { MatKey } from '../../data/buildings/types';
-import type { ResourceId } from '../../data/resources';
 import type { Layout, Rect } from '../../entities/BuildingLayout';
 import type { StageId } from '../../data/stages';
 
@@ -41,10 +40,14 @@ export interface PartSpec {
   buried?: boolean;
   /** 특별 연출용 표식 */
   tag?: 'sangryang';
+  /** 기와 LOD: detail = 멀어지면 숨는 기와 한 장 한 장, slab = 멀어지면 기와 줄 텍스처를 입는 바탕 판(uv 있음) */
+  lod?: 'detail' | 'slab';
+  /** 살 무늬 판 (geom 'panel') — 무늬 재질을 입히고 병합 때도 무늬별로 따로 묶는다 */
+  pattern?: import('./materials').LatticePattern;
   /** timed 부재가 하나씩 등장하는 간격 (초) */
   stagger?: number;
   /** 이 자원의 재고에 따라 보이는 양이 달라지는 부재 (장작더미, 돌더미) */
-  stock?: ResourceId;
+  stock?: import('../../data/resources').StockKey;
   /** 재고가 찰 때 나타나는 순서 */
   stockRank?: number;
   /** 충돌체 id (entities/BuildingColliders) — 이 부재가 나타나면 그 충돌체가 켜진다 */

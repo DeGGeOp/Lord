@@ -35,7 +35,7 @@ export class DoorAnimator {
       const b = this.state.building(uid);
       if (!b || Math.hypot(b.x - cx, b.z - cz) > D.doorDist) continue;
       for (const e of this.colliders.entriesOf(uid)) {
-        if (!e.hinged) continue;
+        if (!e.hinged && !e.folding) continue;
         const dk = uid + ':' + e.idx;
         live.add(dk);
         let st = this.doors.get(dk);

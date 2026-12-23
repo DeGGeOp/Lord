@@ -21,6 +21,8 @@ const def: BuildingDef = {
   tempStore: START_CONDITIONS.gwanaStore,
   // 기와집은 데이터 수치에 1.1배 (메쉬 확대 아님)
   sizeScale: 1.1,
+  // 기와 건물: 고급 창호 (머름 위 쌍창, 띠살 분합, 대청 뒤 바라지문)
+  openingStyle: 'gentry',
   visual: {
     roof: 'paljak',
     pillarHeight: 3.1,

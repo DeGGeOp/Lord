@@ -112,6 +112,10 @@ export interface Entry {
   /** 여닫이 문 (열고 닫는 연출) — 아니면 트인 면·들어열개·분합문 */
   hinged: boolean;
   interior: boolean;
+  /** 접어 여는 분합문 (기와집 대청 정면, 닫힌 상태) — 사람이 오면 접혀 열린다 */
+  folding?: boolean;
+  /** 이 칸의 창호 종류 */
+  kind?: BayKind;
 }
 
 export interface Layout {
@@ -373,6 +377,7 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   woodStairs: (p) => [(p.w ?? 1.1) + 0.3, (p.h ?? 0.9) * 1.25 + 0.6],
   strawSheaves: (p) => [p.w ?? 1.5, p.d ?? 3],
   sackPile: () => [1.5, 1.0],
+  packStack: (p) => [p.w ?? 1.6, p.d ?? 1.6],
   sieve: () => [1.3, 0.8],
   mixPit: (p) => [(p.r ?? 0.9) * 2, (p.r ?? 0.9) * 2],
   shovels: () => [1.2, 0.5],
@@ -856,6 +861,16 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
 
   /* 11. 방·칸막이·드나드는 곳 */
   const { rooms, entries } = planRooms(def, variant, cells, masses, facades, maru, plan.shape === 'L' ? sx : 1, pr, entrance.p);
+  // 기와집 대청 정면의 트인 칸 = 닫힌 분합문 (누마루·대문간 제외, 들어 올려 둔 모습이면 그냥 트임)
+  if (def.openingStyle === 'gentry' && def.visual.walls?.finish !== 'plank' && def.visual.gentryOpenings?.bunhap !== 'lifted') {
+    const inR = (c: Rect, q: P2) => q[0] > c.x0 && q[0] < c.x1 && q[1] > c.z0 && q[1] < c.z1;
+    for (const en of entries) {
+      if (en.interior || en.kind !== 'open' || rooms[en.room]?.use !== 'hall') continue;
+      const q: P2 = [en.p[0] - en.n[0] * 0.45, en.p[1] - en.n[1] * 0.45];
+      if (numaruCells.some((c) => inR(c, q)) || (gateCell && inR(gateCell, q))) continue;
+      en.folding = true;
+    }
+  }
 
   const vary = {
     straw: 0.88 + rand() * 0.27,
@@ -1064,7 +1079,7 @@ function planRooms(def: BuildingDef, variant: VariantDef, cells: (Rect & { open:
       }
       const z = zoneAt(at(0.4));
       const outD = z ? Math.min(ENTRY.outDist, (z.n && Math.abs(z.n[0]) > 0.5 ? z.rect.x1 - z.rect.x0 : z.rect.z1 - z.rect.z0) * 0.5 + pr + 0.06) : ENTRY.outDist + 0.4;
-      entries.push({ facade: f.name, bay: i, p, n: f.n, width, out: at(outD), inn: at(-ENTRY.inDist), step: z?.step, room, hinged: k === 'door', interior: false });
+      entries.push({ facade: f.name, bay: i, p, n: f.n, width, out: at(outD), inn: at(-ENTRY.inDist), step: z?.step, room, hinged: k === 'door', interior: false, kind: k });
     });
   }
   return { rooms, entries };

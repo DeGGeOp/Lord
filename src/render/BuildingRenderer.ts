@@ -5,7 +5,7 @@ import { getLayout, polyToWorld } from '../entities/BuildingLayout';
 import { pointInPoly, samplesIn, unxform } from '../core/geom';
 import type { ResourceId } from '../data/resources';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
-import { categoryOf, RESOURCES } from '../data/resources';
+import { categoryOf, PACKAGING_ORDER, RESOURCES, resourcesOfPackaging } from '../data/resources';
 import { bufferOf, storageOf } from '../data/buildings/types';
 import type { WorldLabels } from '../ui/WorldLabels';
 import { Terrain } from '../world/Terrain';
@@ -16,6 +16,9 @@ import { Smoke } from './Smoke';
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<string, string>;
 
 /** 게임 상태의 건물 목록을 3D 장면과 맞춘다. */
+/** 이 거리(m)보다 멀면 기와 한 장씩을 숨기고 기와 줄 텍스처 판으로 바꾼다 */
+const TILE_LOD_DIST = 120;
+
 export class BuildingRenderer {
   readonly group = new THREE.Group();
   readonly smoke = new Smoke();
@@ -27,6 +30,9 @@ export class BuildingRenderer {
   /** 공사 중 부재 하나가 나타남 (월드 위치) — 옆 일꾼의 마무리 동작 */
   /** 이 자원을 받을 창고(맞는 분류의 창고·관아)에 자리가 하나도 없는가 (main이 Stockpile로 잇는다) */
   noStore: (res: ResourceId) => boolean = () => false;
+  /** 카메라 위치 (기와 LOD) — main이 넣는다 */
+  camPos: THREE.Vector3 | null = null;
+  tileLodDist = TILE_LOD_DIST;
   onPartShown: ((uid: number, p: THREE.Vector3, stage: import('../data/stages').StageId, dur: number) => void) | null = null;
 
   constructor(
@@ -98,9 +104,20 @@ export class BuildingRenderer {
       const role = storageOf(v.def);
       if (role && b.status === 'complete') {
         for (const r of RESOURCES) v.setStock(r.id, (b.store?.[r.id] ?? 0) / (role.caps?.[r.id] ?? role.capacity));
+        // 포장 구역 더미: 그 포장을 쓰는 자원들의 저장량 합 / 상한 합
+        for (const pk of PACKAGING_ORDER) {
+          let have = 0, cap = 0;
+          for (const id of resourcesOfPackaging(pk)) {
+            const c = role.caps?.[id];
+            if (c === undefined) continue;
+            have += b.store?.[id] ?? 0; cap += c;
+          }
+          if (cap > 0) v.setStock(`pack:${pk}`, have / cap);
+        }
       }
       v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
       v.frame(dt);
+      if (this.camPos) v.setLod(this.camPos.distanceTo(v.group.position) > this.tileLodDist);
       // 자재 부족 표시
       const key = `stall${b.uid}`;
       if (b.status === 'stalled') {

@@ -332,3 +332,21 @@ html, body {
 .eco-tip { pointer-events: none; min-width: 190px; }
 .eco-tip h4 small { font-weight: normal; color: var(--ink-soft); }
 .eco-tip .row.sub { font-size: 11px; color: var(--ink-soft); padding-left: 12px; }
+
+/* 창고 패널: 대략적인 보관량 (전체 큰 막대 + 자원별 눈금 5칸) */
+.st-total { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; }
+.st-total b { font-size: 15px; }
+.bar.st-big { height: 12px; border-radius: 6px; overflow: hidden; }
+.bar.st-big i { background: #8a6a3e; border-radius: 6px; }
+.st-list { margin: 4px 0 8px; }
+.st-grp { display: flex; gap: 6px; align-items: baseline; margin: 7px 0 2px; border-bottom: 1px dashed var(--border); padding-bottom: 2px; }
+.st-grp span { font-weight: 700; }
+.st-grp small { color: #8a7c66; font-size: 11px; }
+.st-row { display: grid; grid-template-columns: 22px 44px 1fr 46px; align-items: center; gap: 6px; padding: 2px 0; }
+.st-ic { display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 50%; background: rgba(156,47,38,.1); color: #9c2f26; font-size: 12px; font-weight: 700; }
+.st-nm { font-size: 13px; }
+.st-seg { display: flex; gap: 3px; }
+.st-seg i { flex: 1; height: 8px; border-radius: 4px; background: rgba(110,90,60,.15); border: 1px solid var(--border); }
+.st-seg i.on { background: #8a6a3e; border-color: #7a5a30; }
+.st-row small { font-size: 11px; text-align: right; color: #5d4a35; }
+.st-row small.muted { color: #a8987e; }

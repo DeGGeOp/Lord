@@ -34,8 +34,8 @@ export const START_CONDITIONS = {
   /** 관아가 창고 노릇 (창고가 완공되면 더 받지 않고, 있는 자원은 꺼내 쓴다) */
   gwanaStore: {
     type: 'storage' as const, capacity: 320, haulers: 1, haulCarry: 4,
-    caps: { wood: 80, stone: 50, clay: 50, straw: 60, tile: 20, rice: 80, fish: 30, meat: 30 } as Partial<Record<ResourceId, number>>,
+    caps: { wood: 80, stone: 50, clay: 50, straw: 60, tile: 24, rice: 80, fish: 30, meat: 30 } as Partial<Record<ResourceId, number>>,
   },
   /** 시작 자원 (관아 옆 더미) */
-  stock: { wood: 60, stone: 30, clay: 40, straw: 45, tile: 10, rice: 60, fish: 20, meat: 20 } as Partial<Record<ResourceId, number>>,
+  stock: { wood: 60, stone: 30, clay: 40, straw: 45, tile: 20, rice: 60, fish: 20, meat: 20 } as Partial<Record<ResourceId, number>>,
 };

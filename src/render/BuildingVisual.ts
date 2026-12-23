@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingDef, MatKey } from '../data/buildings/types';
-import type { ResourceId } from '../data/resources';
+import type { ResourceId, StockKey } from '../data/resources';
 import { STAGES, type StageId } from '../data/stages';
 import { primitives } from './hanok/geometry';
-import { BASE_COLORS, bakedMaterial, partMaterial } from './hanok/materials';
+import { BASE_COLORS, bakedMaterial, farTileMaterial, latticeMaterial, latticeUvScale, partMaterial, type LatticePattern } from './hanok/materials';
 import type { Appear, HanokModel, PartSpec } from './hanok/types';
 
 /** 지붕 감추기에서 함께 감추는 단계 (서까래 + 지붕) */
@@ -64,8 +64,8 @@ export class BuildingVisual {
   private bakeTimer = 0;
   private piles: MaterialPiles;
   /** 자원별 재고 연동 부재 수 */
-  private stockCount = new Map<ResourceId, number>();
-  private stockFrac = new Map<ResourceId, number>();
+  private stockCount = new Map<StockKey, number>();
+  private stockFrac = new Map<StockKey, number>();
   /** 상량(종도리) 부재가 올라가는 순간 호출 */
   onSangryang: (() => void) | null = null;
   /** 진행 중에 부재 하나가 나타날 때 (로컬 위치, 단계, 등장 시간) — 옆 일꾼의 마무리 동작 */
@@ -98,24 +98,26 @@ export class BuildingVisual {
     const groups = new Map<string, PartSpec[]>();
     for (const p of model.parts) {
       const color = palette[p.mat] ?? BASE_COLORS[p.mat];
-      const key = `${p.geom}|${color}|${p.stock ? 's' : ''}|${p.door ? 'd' : ''}`;
+      const key = `${p.geom}|${color}|${p.stock ? 's' : ''}|${p.door ? 'd' : ''}|${p.pattern ?? ''}`;
       if (p.stock) this.stockCount.set(p.stock, Math.max(this.stockCount.get(p.stock) ?? 0, (p.stockRank ?? 0) + 1));
       let g = groups.get(key);
       if (!g) groups.set(key, (g = []));
       g.push(p);
     }
     for (const [key, list] of groups) {
-      const [geomKey, colorStr, stockFlag, doorFlag] = key.split('|');
+      const [geomKey, colorStr, stockFlag, doorFlag, pat] = key.split('|');
       const src = model.geoms.get(geomKey) ?? prims[geomKey];
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', src.attributes.position);
       geo.setAttribute('normal', src.attributes.normal);
+      if (src.attributes.shade) geo.setAttribute('shade', src.attributes.shade);
+      if (pat && src.attributes.uv) geo.setAttribute('uv', src.attributes.uv);
       const fade = new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1);
       geo.setAttribute('instFade', fade);
       geo.boundingSphere = null;
       const color = Number(colorStr);
-      const mesh = new THREE.InstancedMesh(geo, partMaterial(color), list.length);
-      mesh.castShadow = true;
+      const mesh = new THREE.InstancedMesh(geo, pat ? latticeMaterial(pat as LatticePattern) : partMaterial(color, !!src.attributes.shade), list.length);
+      mesh.castShadow = !pat;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       const batch: Batch = { mesh, fade, color, geomKey, stock: stockFlag === 's', door: doorFlag === 'd' };
@@ -269,7 +271,7 @@ export class BuildingVisual {
   }
 
   /** 재고 비율 (0~1) — 장작더미·돌더미 양이 따라 변한다 */
-  setStock(res: ResourceId, frac: number) {
+  setStock(res: StockKey, frac: number) {
     if (!this.stockCount.has(res)) return;
     this.stockFrac.set(res, THREE.MathUtils.clamp(frac, 0, 1));
   }
@@ -318,10 +320,12 @@ export class BuildingVisual {
     fade.needsUpdate = true;
   }
 
-  /** 완공: 보이는 부재를 정점색으로 구워 메시 하나로 병합 (건물당 드로우콜 1) */
+  /** 완공: 보이는 부재를 정점색으로 구워 병합 (건물당 드로우콜 1~3: 몸체 · 기와 한 장씩 · 기와 바탕 판) */
   private bake() {
     const prims = primitives();
-    const list: THREE.BufferGeometry[] = [];
+    const lists: Record<'main' | 'detail' | 'slab', THREE.BufferGeometry[]> = { main: [], detail: [], slab: [] };
+    const pats = new Map<LatticePattern, THREE.BufferGeometry[]>();
+    const _s = new THREE.Vector3();
     const col = new THREE.Color();
     for (const p of this.parts) {
       if (p.target !== 1 || p.spec.buried || p.spec.stock || p.spec.door) continue;
@@ -329,27 +333,73 @@ export class BuildingVisual {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position.clone());
       g.setAttribute('normal', src.attributes.normal.clone());
+      if (p.spec.pattern && src.attributes.uv) {
+        // 살 판: 판 크기만큼 uv를 늘려 무늬 반복 크기를 지킨다
+        const uv = src.attributes.uv.clone();
+        const m = p.spec.matrix.elements;
+        _s.set(Math.hypot(m[0], m[1], m[2]), Math.hypot(m[4], m[5], m[6]), 0);
+        const [ku, kv] = latticeUvScale(p.spec.pattern, _s.x, _s.y);
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ku, uv.getY(i) * kv);
+        g.setAttribute('uv', uv);
+        g.applyMatrix4(p.spec.matrix);
+        let l = pats.get(p.spec.pattern);
+        if (!l) pats.set(p.spec.pattern, (l = []));
+        l.push(g);
+        continue;
+      }
+      const slab = p.spec.lod === 'slab' && !!src.attributes.uv;
+      if (slab) g.setAttribute('uv', src.attributes.uv.clone());
       g.applyMatrix4(p.spec.matrix);
       col.setHex(p.batch.color).multiplyScalar(p.spec.tint ?? 1);
       const n = g.attributes.position.count;
       const arr = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
+      const sh = src.attributes.shade;
+      for (let i = 0; i < n; i++) {
+        const k = sh ? sh.getX(i) : 1;
+        arr[i * 3] = col.r * k; arr[i * 3 + 1] = col.g * k; arr[i * 3 + 2] = col.b * k;
+      }
       g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      list.push(g);
+      lists[slab ? 'slab' : p.spec.lod === 'detail' ? 'detail' : 'main'].push(g);
     }
     const grp = new THREE.Group();
-    const merged = list.length ? mergeGeometries(list, false) : null;
-    list.forEach((g) => g.dispose());
-    if (merged) {
+    for (const key of ['main', 'detail', 'slab'] as const) {
+      const list = lists[key];
+      const merged = list.length ? mergeGeometries(list, false) : null;
+      list.forEach((g) => g.dispose());
+      if (!merged) continue;
       const mesh = new THREE.Mesh(merged, bakedMaterial());
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.name = key;
+      grp.add(mesh);
+    }
+    for (const [pat, list] of pats) {
+      const merged = mergeGeometries(list, false);
+      list.forEach((g) => g.dispose());
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, latticeMaterial(pat, true));
+      mesh.receiveShadow = true;
+      mesh.name = 'lattice';
       grp.add(mesh);
     }
     this.baked = grp;
     this.group.add(grp);
     for (const b of this.batches) b.mesh.visible = b.stock || b.door;
     this.piles.group.visible = false;
+    this.lodFar = !this.lodFar;
+    this.setLod(!this.lodFar);
+  }
+
+  /** 기와 LOD: 멀면 기와 한 장씩을 숨기고 바탕 판에 기와 줄 텍스처를 입힌다 (완공·병합 후에만) */
+  private lodFar = false;
+  setLod(far: boolean) {
+    if (far === this.lodFar) return;
+    this.lodFar = far;
+    if (!this.baked) return;
+    for (const m of this.baked.children as THREE.Mesh[]) {
+      if (m.name === 'detail') m.visible = !far;
+      if (m.name === 'slab') m.material = far ? farTileMaterial() : bakedMaterial();
+    }
   }
 
   private unbake() {

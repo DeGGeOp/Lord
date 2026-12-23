@@ -1,3 +1,4 @@
+import type { LatticePattern } from './materials';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import type { BayKind, BuildingDef, MatKey } from '../../data/buildings/types';
@@ -37,6 +38,18 @@ const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THR
  *
  * 좌표: 건물 로컬, 원점 = 몸채 중심의 지면(터 닦은 높이), +Z = 정면.
  */
+/** 기와집 창호 치수 (m, sizeScale 전) */
+const G_WIN = {
+  /** 창 아래 머름 높이 */
+  meoreum: 0.62,
+  /** 쌍창 높이 */
+  h: 0.9,
+  /** 방문 아래 머름 높이 */
+  doorMeoreum: 0.3,
+  /** 문 위 교창 높이 */
+  gyochang: 0.34,
+};
+
 export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string }): HanokModel {
   if (def.structure === 'well') return generateWell(def, opts);
   const L = getLayout(def, opts.variantId, opts.seed);
@@ -576,6 +589,19 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const at = (sd: Side, along: number, y: number, off = 0) =>
       sd.o.clone().addScaledVector(sd.t, along).addScaledVector(sd.n, off).setY(y);
 
+    // 기와집 창호 (openingStyle 'gentry'): 분합문·머름·살문·쌍창·교창·바라지문 — 살 무늬는 텍스처 판
+    const gentry = def.openingStyle === 'gentry' && !plank;
+    const gOpt = def.visual.gentryOpenings ?? {};
+    const doorPat: LatticePattern = gOpt.roomDoor ?? 'ttisal';
+    const inCells = (cs: { x0: number; x1: number; z0: number; z1: number }[], p: THREE.Vector3) =>
+      cs.some((c) => p.x > c.x0 && p.x < c.x1 && p.z > c.z0 && p.z < c.z1);
+    const useBehind = (sd: Side, along: number) => {
+      const p = at(sd, along, 0, -0.45);
+      return L.rooms.find((r) => r && inCells(r.cells, p))?.use;
+    };
+    const inNumaru = (sd: Side, along: number) => !!L.numaru && inCells(L.numaru.cells, at(sd, along, 0, -0.45));
+    let oMeo = 36000;
+
     for (const f of L.facades) {
       const len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]);
       const sd: Side = {
@@ -586,8 +612,20 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       };
       for (let i = 0; i < f.kinds.length; i++) {
         const kind = f.kinds[i];
-        if (kind === 'open') continue;
         const a0 = f.cuts[i] + pr * 0.9, a1 = f.cuts[i + 1] - pr * 0.9;
+        if (kind === 'open') {
+          // 대청 정면의 트인 칸: 기와집이면 네 짝 분합문 (닫힘 — 사람이 오면 접혀 열린다 / 데이터로 들어 올려 둔 모습)
+          const mid0 = (a0 + a1) / 2;
+          if (gentry && !f.interior && useBehind(sd, mid0) === 'hall' && !inNumaru(sd, mid0) && !(L.gate && inCells([L.gate], at(sd, mid0, 0, -0.45)))) {
+            add({
+              stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark',
+              matrix: boxBasis(at(sd, mid0, ySill + 0.06), sd.t, sd.n, a1 - a0, 0.12, 0.17), appear: 'drop', dropH: 0.6,
+            });
+            if (gOpt.bunhap === 'lifted') liftedDoors(sd, a0, a1);
+            else bunhap(sd, a0, a1, i);
+          }
+          continue;
+        }
         // 하방(문지방)
         add({
           stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark', collide: `w:${f.name}:${i}`,
@@ -599,7 +637,20 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         if (wb && (kind === 'wall' || kind === 'window')) rubbleWall(sd, a0, a1);
         let open: [number, number, number, number] | null = null;
         const mid = (a0 + a1) / 2;
-        if (kind === 'door') {
+        // 기와집: 대청 뒷벽은 두 짝 널판문(바라지문)
+        const baraji = gentry && !f.interior && f.name === 'back' && (kind === 'window' || kind === 'wall') && useBehind(sd, mid) === 'hall';
+        if (gentry && baraji) {
+          const w = Math.min(1.5, a1 - a0 - 0.5);
+          open = [mid - w / 2, mid + w / 2, y0, Math.min(y1 - 0.25, y0 + 1.85)];
+        } else if (gentry && kind === 'door') {
+          // 머름 + 두 짝 살문 + 문 위 교창 (문틀이 벽 위 끝까지)
+          const w = Math.min(1.6, a1 - a0 - 0.45);
+          open = [mid - w / 2, mid + w / 2, y0, y1 - 0.04];
+        } else if (gentry && kind === 'window') {
+          // 머름 위 작은 쌍창
+          const w = Math.min(1.3, a1 - a0 - 0.6);
+          open = [mid - w / 2, mid + w / 2, y0, Math.min(y1 - 0.3, y0 + G_WIN.meoreum + G_WIN.h)];
+        } else if (kind === 'door') {
           const w = Math.min(0.95, a1 - a0 - 0.4);
           open = [mid - w / 2, mid + w / 2, y0, y1 - 0.32];
         } else if (kind === 'window') {
@@ -652,7 +703,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             tint: 0.96 + jitter(0.04), appear: 'grow', growAxis: 'y', pivot: at(sd, (r0 + r1) / 2, h0),
           });
         }
-        if (open) addOpening(sd, open, kind);
+        if (open) { if (gentry && (baraji || kind === 'door' || kind === 'window')) gentryOpening(sd, open, baraji ? 'baraji' : kind, i); else addOpening(sd, open, kind); }
       }
       // 현판: 개방 칸 위 처마 밑
       if (f.name === 'front' && s.openBays?.signboard) {
@@ -681,6 +732,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       const zb = m.rect.z0 + pr + 0.05, zf = m.rect.z1 - (st.front ?? 0.3);
       const g0 = fH;
       m.lines.slice(1, -1).forEach((x, i) => {
+        if (st.at && !st.at.includes(i)) return;
         const id = `stall:${i}`;
         for (const z of [zf, (zb + zf) / 2]) {
           add({
@@ -858,6 +910,13 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       for (let Lf = 0; Lf < leaves; Lf++) {
         const l0 = i0 + Lf * lw, l1 = l0 + lw;
         if (Lf > 0) frame(l0 - 0.02, l0 + 0.02, pj0, j1);
+        if (gentry) {
+          add({
+            stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern: doorPat,
+            matrix: boxBasis(at(sd, (l0 + l1) / 2, (pj0 + j1) / 2, 0.03), sd.t, sd.n, l1 - l0 - 0.01, j1 - pj0, 1), appear: 'fade',
+          });
+          continue;
+        }
         const nV = Math.max(3, Math.round((l1 - l0) / s.lattice));
         for (let k = 1; k < nV; k++) {
           const al = l0 + (l1 - l0) * k / nV;
@@ -876,6 +935,159 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           });
         }
       }
+    }
+
+    /** 머름: 문·창 아래 낮은 나무 판벽 — 판 + 머름동자(짧은 세로 기둥) + 위 머름중방. 벽 바탕 다음, 창호 앞 */
+    function meoreum(sd: Side, p0: number, p1: number, h0: number, h: number) {
+      add({
+        stage: 'walls', order: oMeo++, geom: 'box', mat: 'wood',
+        matrix: boxBasis(at(sd, (p0 + p1) / 2, h0 + h / 2), sd.t, sd.n, p1 - p0, h, thick + 0.02), tint: 0.78, appear: 'rise', dropH: 0.2,
+      });
+      const n = Math.max(2, Math.round((p1 - p0) / 0.36));
+      for (let k = 1; k < n; k++) {
+        add({
+          stage: 'walls', order: oMeo++, geom: 'box', mat: 'woodDark',
+          matrix: boxBasis(at(sd, p0 + (p1 - p0) * k / n, h0 + h / 2), sd.t, sd.n, 0.06, h - 0.06, thick + 0.06), tint: 0.9, appear: 'fade',
+        });
+      }
+      add({
+        stage: 'walls', order: oMeo++, geom: 'box', mat: 'woodDark',
+        matrix: boxBasis(at(sd, (p0 + p1) / 2, h0 + h - 0.035), sd.t, sd.n, p1 - p0 + 0.02, 0.07, thick + 0.08), tint: 0.85, appear: 'fade',
+      });
+    }
+
+    /** 살문 한 짝: 울거미(테두리) + 뒤에 흰 창호지 + 바깥 살 무늬 판. 궁판이 있으면 아래 1/3은 나무 판 */
+    function salLeaf(sd: Side, c0: number, c1: number, h0: number, h1: number, pat: LatticePattern, gung = 0) {
+      const b = 0.045;
+      const cm = (c0 + c1) / 2;
+      const bar = (a: number, bb: number, ya: number, yb: number) => add({
+        stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
+        matrix: boxBasis(at(sd, (a + bb) / 2, (ya + yb) / 2, 0.01), sd.t, sd.n, bb - a, yb - ya, 0.06), tint: 0.82, appear: 'fade',
+      });
+      bar(c0, c0 + b, h0, h1); bar(c1 - b, c1, h0, h1); bar(c0, c1, h1 - b, h1); bar(c0, c1, h0, h0 + b);
+      let s0 = h0 + b;
+      if (gung > 0) {
+        const gy = h0 + (h1 - h0) * gung;
+        add({
+          stage: 'walls', order: oWin++, geom: 'box', mat: 'wood',
+          matrix: boxBasis(at(sd, cm, (s0 + gy) / 2), sd.t, sd.n, c1 - c0 - 2 * b, gy - s0, 0.035), tint: 0.75, appear: 'fade',
+        });
+        bar(c0, c1, gy - b / 2, gy + b / 2);
+        s0 = gy + b / 2;
+      }
+      add({
+        stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
+        matrix: boxBasis(at(sd, cm, (s0 + h1 - b) / 2, -0.012), sd.t, sd.n, c1 - c0 - 2 * b, h1 - b - s0, 0.012), appear: 'fade',
+      });
+      add({
+        stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern: pat,
+        matrix: boxBasis(at(sd, cm, (s0 + h1 - b) / 2, 0.012), sd.t, sd.n, c1 - c0 - 2 * b, h1 - b - s0, 1), appear: 'fade',
+      });
+    }
+
+    /** 문얼굴: 초가보다 굵고 짙게 길든 문틀 */
+    function gFrame(sd: Side, a: number, b: number, ya: number, yb: number) {
+      add({
+        stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
+        matrix: boxBasis(at(sd, (a + b) / 2, (ya + yb) / 2), sd.t, sd.n, b - a, yb - ya, thick + 0.07), tint: 0.78, appear: 'fade',
+      });
+    }
+
+    /** 문 번호와 경첩 (여닫이 — 바깥으로 열린다) */
+    function hinge(sd: Side, mid: number, at0: number, flip: boolean): PartSpec['door'] | undefined {
+      const c = at(sd, mid, 0);
+      const id = L.entries.findIndex((en) => en.facade === sd.f.name && Math.hypot(en.p[0] - c.x, en.p[1] - c.z) < 0.8);
+      if (id < 0) return undefined;
+      const h = at(sd, at0, 0);
+      const cross = sd.t.x * sd.n.z - sd.t.z * sd.n.x;
+      const sg = -Math.sign(cross || 1);
+      return { id, hx: h.x, hz: h.z, sign: flip ? -sg : sg };
+    }
+
+    /** 기와집 문·창 (머름 → 문틀 → 문짝·살 판 → 교창) */
+    function gentryOpening(sd: Side, o: [number, number, number, number], kind: BayKind | 'baraji', bay: number) {
+      const [p0, p1, q0, q1] = o;
+      const fw = 0.1;
+      const mid = (p0 + p1) / 2;
+      if (kind === 'door') {
+        // 머름 위 두 짝 여닫이 살문, 위에 문상방과 교창
+        const hM = G_WIN.doorMeoreum;
+        meoreum(sd, p0, p1, q0, hM);
+        const yTop = q1 - fw - G_WIN.gyochang - fw;
+        gFrame(sd, p0, p0 + fw, q0 + hM, q1); gFrame(sd, p1 - fw, p1, q0 + hM, q1);
+        gFrame(sd, p0, p1, yTop, yTop + fw); gFrame(sd, p0, p1, q1 - fw, q1);
+        // 교창: 가로로 긴 작은 살창 (빛이 든다)
+        add({
+          stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
+          matrix: boxBasis(at(sd, mid, yTop + fw + G_WIN.gyochang / 2, -0.012), sd.t, sd.n, p1 - p0 - 2 * fw, G_WIN.gyochang, 0.012), appear: 'fade',
+        });
+        add({
+          stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern: 'gyochang',
+          matrix: boxBasis(at(sd, mid, yTop + fw + G_WIN.gyochang / 2, 0.012), sd.t, sd.n, p1 - p0 - 2 * fw, G_WIN.gyochang, 1), appear: 'fade',
+        });
+        const i0 = p0 + fw, i1 = p1 - fw, h0 = q0 + hM + 0.02, h1 = yTop - 0.01;
+        const im = (i0 + i1) / 2;
+        doorTag = hinge(sd, mid, i0, false);
+        salLeaf(sd, i0, im - 0.005, h0, h1, doorPat);
+        doorTag = hinge(sd, mid, i1, true);
+        salLeaf(sd, im + 0.005, i1, h0, h1, doorPat);
+        doorTag = undefined;
+        return;
+      }
+      if (kind === 'window') {
+        // 머름 위 쌍창 (용자살)
+        const hM = G_WIN.meoreum;
+        meoreum(sd, p0, p1, q0, hM);
+        const w0 = q0 + hM;
+        gFrame(sd, p0, p0 + fw, w0, q1); gFrame(sd, p1 - fw, p1, w0, q1); gFrame(sd, p0, p1, q1 - fw, q1);
+        const i0 = p0 + fw, i1 = p1 - fw, im = (i0 + i1) / 2;
+        salLeaf(sd, i0, im - 0.005, w0 + 0.01, q1 - fw, 'yongja');
+        salLeaf(sd, im + 0.005, i1, w0 + 0.01, q1 - fw, 'yongja');
+        return;
+      }
+      // 바라지문: 대청 뒷벽 두 짝 널판문 (낮은 머름 위, 쇠고리 손잡이)
+      const hM = 0.32;
+      meoreum(sd, p0, p1, q0, hM);
+      gFrame(sd, p0, p0 + fw, q0 + hM, q1); gFrame(sd, p1 - fw, p1, q0 + hM, q1); gFrame(sd, p0, p1, q1 - fw, q1);
+      const i0 = p0 + fw, i1 = p1 - fw, im = (i0 + i1) / 2, h0 = q0 + hM, h1 = q1 - fw;
+      for (const [c0, c1] of [[i0, im], [im, i1]] as const) {
+        const n = 3;
+        for (let k = 0; k < n; k++) {
+          const a = c0 + (c1 - c0) * k / n, b = c0 + (c1 - c0) * (k + 1) / n;
+          add({
+            stage: 'walls', order: oWin++, geom: 'box', mat: 'wood',
+            matrix: boxBasis(at(sd, (a + b) / 2, (h0 + h1) / 2), sd.t, sd.n, b - a - 0.008, h1 - h0, 0.06), tint: 0.7 + jitter(0.06), appear: 'fade',
+          });
+        }
+        for (const f2 of [0.2, 0.8]) {
+          add({
+            stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
+            matrix: boxBasis(at(sd, (c0 + c1) / 2, h0 + (h1 - h0) * f2, 0.04), sd.t, sd.n, c1 - c0 - 0.04, 0.07, 0.03), appear: 'fade',
+          });
+        }
+        add({
+          stage: 'walls', order: oWin++, geom: 'cyl8', mat: 'iron',
+          matrix: seg(at(sd, c0 === i0 ? im - 0.1 : im + 0.1, h0 + (h1 - h0) * 0.5, 0.04), at(sd, c0 === i0 ? im - 0.1 : im + 0.1, h0 + (h1 - h0) * 0.5, 0.075), 0.09, 0.09),
+          appear: 'fade',
+        });
+      }
+      void bay;
+    }
+
+    /** 분합문 (닫힘): 네 짝 큰 문, 아래 1/3 궁판 + 위 촘촘한 정자살. 왼쪽 두 짝·오른쪽 두 짝이 각각 접혀 열린다 */
+    function bunhap(sd: Side, a0: number, a1: number, bay: number) {
+      const h0 = ySill + 0.12, h1 = y1;
+      const fw = 0.1;
+      gFrame(sd, a0, a1, h1 - 0.02, h1 + fw);
+      const lw = (a1 - a0) / 4;
+      const mid = (a0 + a1) / 2;
+      for (let k = 0; k < 4; k++) {
+        const c0 = a0 + k * lw + 0.006, c1 = c0 + lw - 0.012;
+        doorTag = hinge(sd, mid, k < 2 ? a0 : a1, k >= 2);
+        salLeaf(sd, c0, c1, h0, h1 - 0.02, 'jeongja', 0.33);
+      }
+      doorTag = undefined;
+      void bay;
     }
 
     /** 들어열개: 분합문을 접어 들쇠에 걸어 올린 모습 (칸이 활짝 열려 안쪽 대청이 보인다) */
@@ -1125,60 +1337,115 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   }
 
   /**
-   * 기와: 암키와(지붕 전체 줄 단위, 처마에서 마루로) → 수키와(골마다, 아래에서 위로) → 마구리·박공·추녀마루 → 용마루.
-   * 여러 지붕(ㄱ·ㄷ자)은 몸체마다 수키와·마루를 깔되 다른 지붕에 가려진 곳은 건너뛴다.
+   * 기와 (진단 결과에 따라 다시 짬 — docs 결정 기록 '기와지붕 뭉개짐'):
+   * 바탕 판(줄 단위, 처마에서 마루로 — 멀면 기와 줄 텍스처) → 암키와(골마다 오목한 기와 한 장씩, 골 바닥은 정점 음영으로 어둡게)
+   * → 수키와(골 사이 반원통, 아래에서 위로) → 처마 끝 암막새·수막새 → 내림·추녀마루 → 용마루(여러 켜, 양 끝 들림).
+   * 골 수·장 수는 지붕 길이에 맞춘 정수이고 남는 길이는 겹침으로 흡수한다(늘이지 않는다).
+   * 여러 지붕(ㄱ·ㄷ자)은 몸체마다 깔되 다른 지붕에 가려진 곳은 건너뛴다.
    */
   function tileRoof() {
-    const tl = 0.42;
+    const tl = 0.42;      // 기와 한 장 길이 (경사 방향)
+    const colSp = 0.3;    // 기와 골 간격 (처마 방향)
     const sinA = (H - Ye) / Math.hypot(H - Ye, roof0.ez - 0);
     const slopeLen = (H - Ye) / sinA;
     const courses = Math.ceil(slopeLen / tl);
     const dyC = (H - Ye) / courses;
     const tileOff = 0.17;
+    const fsl = slopeLen / (H - Ye);
+    const courseOf = (s0: number) => Math.min(courses - 1, Math.max(0, Math.floor(s0 / fsl / dyC + 1e-6)));
+    const tTint = () => 0.96 + jitter(0.04);
+    const amkOrder = new Array(courses).fill(1);
     for (let c = 0; c < courses; c++) {
       add({
-        stage: 'roof', order: 100 + c * 1000, geom: custom(roofSet.band({ y0: Ye + dyC * c, y1: Ye + dyC * (c + 1) + 0.01, bottom: 0.1, topLow: tileOff, topHigh: tileOff, coverTop: true, coverBottom: true })),
-        mat: 'tile', tint: 0.97 + jitter(0.03), appear: 'drop', dropH: 0.35,
+        stage: 'roof', order: 100 + c * 1000, geom: custom(roofSet.band({ y0: Ye + dyC * c, y1: Ye + dyC * (c + 1) + 0.01, bottom: 0.1, topLow: tileOff, topHigh: tileOff, coverTop: true, coverBottom: true, uvScale: [colSp, tl] })),
+        mat: 'tile', tint: 0.9, appear: 'drop', dropH: 0.35, lod: 'slab',
       });
     }
-    const colSp = 0.3;
+    /** 한 골의 경사 길이 sMax에 깔 기와 [s0, s1] — 정수 장, 길이는 그대로 두고 겹침으로 맞춘다 */
+    const along = (sMax: number): [number, number][] => {
+      if (sMax < tl * 0.35) return [];
+      const n = Math.max(1, Math.ceil(sMax / tl));
+      if (n === 1) return [[0, sMax]];
+      const step = (sMax - tl) / (n - 1);
+      return Array.from({ length: n }, (_, k) => [k * step, k * step + tl] as [number, number]);
+    };
     let oS = 30000, oEnd = 60000, o = 70000;
     roofs.forEach((roof, ri) => {
-    roof.faces.forEach((f: RoofFace) => {
-      const n = Math.floor(f.eaveLen / colSp);
-      const start = (f.eaveLen - (n - 1) * colSp) / 2;
-      for (let c = 0; c < n; c++) {
-        const u = start + c * colSp;
-        const r = roof.sRange(f, u);
-        if (!r) continue;
-        const sMax = r[1];
-        const fsl = slopeLen / (H - Ye);
-        for (let s0 = 0; s0 < sMax - tl * 0.35; s0 += tl) {
-          const s1 = Math.min(sMax, s0 + tl);
-          if (multi && roofSet.hidden(ri, roof.point(f, u, (s0 + s1) / 2))) continue;
-          const a = roof.cover(roof.point(f, u, s0), tileOff);
-          const b = roof.cover(roof.point(f, u, s1), tileOff);
-          const course = Math.min(courses - 1, Math.floor(s0 / fsl / dyC + 1e-6));
-          add({
-            stage: 'roof', order: oS + course * 400 + (c % 400), geom: 'sukiwa', mat: 'tileDark',
-            matrix: seg(a, b, 0.17, 0.2, f.normal), tint: 0.92 + jitter(0.08), appear: 'drop', dropH: 0.35,
-          });
-          if (s0 === 0) {
-            const dir = b.clone().sub(a).normalize();
+      roof.faces.forEach((f: RoofFace) => {
+        const n = Math.max(1, Math.floor(f.eaveLen / colSp));
+        const start = (f.eaveLen - (n - 1) * colSp) / 2;
+        const out = f.up.clone().setY(0).normalize().negate();
+        // 암키와: 수키와 골 사이(와 양 바깥)마다
+        for (let c = -1; c < n; c++) {
+          const u = start + (c + 0.5) * colSp;
+          if (u < 0.05 || u > f.eaveLen - 0.05) continue;
+          const r = roof.sRange(f, u);
+          if (!r) continue;
+          along(r[1]).forEach(([s0, s1], k) => {
+            const mid = roof.point(f, u, (s0 + s1) / 2);
+            if (multi && roofSet.hidden(ri, mid)) return;
+            const a = roof.cover(roof.point(f, u, s0), tileOff + 0.06);
+            const b = roof.cover(roof.point(f, u, s1), tileOff + 0.06);
+            const course = courseOf(s0);
             add({
-              stage: 'roof', order: oEnd++, geom: 'cyl8', mat: 'tileDark',
-              matrix: seg(a.clone().addScaledVector(dir, -0.03), a.clone().addScaledVector(dir, 0.02), 0.19, 0.19, f.normal),
-              appear: 'fade',
+              stage: 'roof', order: 100 + course * 1000 + Math.min(998, amkOrder[course]++), geom: 'amkiwa', mat: 'tile',
+              matrix: seg(a, b, colSp + 0.05, 0.1, f.normal), tint: tTint(), appear: 'drop', dropH: 0.3, lod: 'detail',
             });
-          }
+            if (k === 0) {
+              // 암막새: 처마 끝에서 아래로 드리운 넓적한 끝 기와
+              const p0 = a.clone().addScaledVector(out, 0.03);
+              add({
+                stage: 'roof', order: oEnd++, geom: 'box', mat: 'tileDark',
+                matrix: seg(p0.clone().add(V(0, 0.01, 0)), p0.clone().add(V(0, -0.12, 0)), colSp - 0.03, 0.045, out), tint: tTint(), appear: 'fade',
+              });
+            }
+          });
         }
-      }
+        // 수키와: 골 사이 반원통
+        for (let c = 0; c < n; c++) {
+          const u = start + c * colSp;
+          const r = roof.sRange(f, u);
+          if (!r) continue;
+          along(r[1]).forEach(([s0, s1], k) => {
+            if (multi && roofSet.hidden(ri, roof.point(f, u, (s0 + s1) / 2))) return;
+            const a = roof.cover(roof.point(f, u, s0), tileOff + 0.05);
+            const b = roof.cover(roof.point(f, u, s1), tileOff + 0.05);
+            add({
+              stage: 'roof', order: oS + courseOf(s0) * 400 + (c % 400), geom: 'sukiwa', mat: 'tileDark',
+              matrix: seg(a, b, 0.16, 0.26, f.normal), tint: tTint(), appear: 'drop', dropH: 0.35, lod: 'detail',
+            });
+            if (k === 0) {
+              // 수막새: 수키와 끝을 막는 둥근 기와
+              const dir = b.clone().sub(a).normalize();
+              add({
+                stage: 'roof', order: oEnd++, geom: 'cyl8', mat: 'tileDark',
+                matrix: seg(a.clone().addScaledVector(dir, -0.035), a.clone().addScaledVector(dir, 0.015), 0.2, 0.2, f.normal),
+                tint: 0.9, appear: 'fade',
+              });
+            }
+          });
+        }
+      });
+      oS += courses * 400 + 400;
     });
-    oS += courses * 400 + 400;
-    });
-    // 박공·추녀마루·용마루 (지붕마다 — 다른 지붕에 묻힌 곳은 건너뛴다)
+    /**
+     * 마루 한 줄: 양성(회 바름) 위에 적새(기와 켜)를 여러 겹, 맨 위 수키와 — pts는 지붕 위 선, mask는 구간별 보이기
+     */
+    const ridgeStack = (pts: THREE.Vector3[], mask: boolean[], w: number, layers: number, base: number) => {
+      const run = (dy: number, ww: number, hh: number, mat: MatKey, geom: 'box' | 'sukiwa', appear: 'rise' | 'drop') => {
+        for (let k = 0; k + 1 < pts.length; k++) {
+          if (!mask[k]) continue;
+          add({ stage: 'roof', order: o++ + base, geom, mat, matrix: seg(pts[k].clone().add(V(0, dy, 0)), pts[k + 1].clone().add(V(0, dy, 0)), ww, hh), tint: geom === 'box' && mat !== 'ridgePlaster' ? tTint() * 0.97 : 1, appear, dropH: 0.25 });
+        }
+      };
+      run(0.05, w * 1.15, 0.16, 'ridgePlaster', 'box', 'rise');
+      for (let k = 0; k < layers; k++) run(0.17 + k * 0.075, w * (1 - k * 0.04), 0.07, 'tileDark', 'box', 'drop');
+      run(0.15 + layers * 0.075, w * 0.62, 0.16, 'tileDark', 'sukiwa', 'drop');
+      return 0.15 + layers * 0.075;
+    };
     const hiddenAt = (ri: number, p: THREE.Vector3) => multi && roofSet.hidden(ri, p);
     roofs.forEach((roof, ri) => {
+      // 박공 + 내림마루 (맞배·팔작 합각)
       roof.gables.forEach((g) => {
         const gc = g[0].clone().add(g[1]).multiplyScalar(0.5);
         if (hiddenAt(ri, gc.clone().lerp(g[2], 0.3))) return;
@@ -1193,17 +1460,17 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           });
         }
         for (const p of [g[0], g[1]]) {
-          const a = roof.cover(g[2], tileOff + 0.12), b = roof.cover(p, tileOff + 0.12);
-          add({ stage: 'roof', order: o++ + 5000, geom: 'box', mat: 'tileDark', matrix: seg(a, b, 0.24, 0.18), appear: 'drop', dropH: 0.4 });
+          const N = 4;
+          const line = Array.from({ length: N + 1 }, (_, k) => roof.cover(g[2].clone().lerp(p, k / N), tileOff + 0.08));
+          ridgeStack(line, new Array(N).fill(true), 0.26, 2, 5000);
         }
       });
+      // 추녀마루 (팔작 아래 우진각 부분의 귀)
       roof.hips.forEach(([corner, top]) => {
-        const N = 4;
-        const pts = Array.from({ length: N + 1 }, (_, k) => roof.cover(top.clone().lerp(corner, k / N), tileOff + 0.1));
-        for (let k = 0; k < N; k++) {
-          if (hiddenAt(ri, top.clone().lerp(corner, (k + 0.5) / N))) continue;
-          add({ stage: 'roof', order: o++ + 5000, geom: 'box', mat: 'tileDark', matrix: seg(pts[k], pts[k + 1], 0.28, 0.2), appear: 'drop', dropH: 0.4 });
-        }
+        const N = 5;
+        const line = Array.from({ length: N + 1 }, (_, k) => roof.cover(top.clone().lerp(corner, k / N), tileOff + 0.08));
+        const mask = Array.from({ length: N }, (_, k) => !hiddenAt(ri, top.clone().lerp(corner, (k + 0.5) / N)));
+        ridgeStack(line, mask, 0.28, 3, 5000);
       });
       // 용마루: 양 끝(다른 지붕에 닿지 않는 끝)은 살짝 들어 올리고 망와를 세운다
       const yR = H + tileOff + roof.curveOffset(H);
@@ -1213,29 +1480,20 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         const meets = roofs.some((S, j) => j !== ri && S.heightAt(apex.x, apex.z) > roof.H - 0.02);
         return { sx, meets, L: meets ? roof.rx : roof.rx + 0.12 };
       });
-      const lift = 0.16, liftLen = Math.min(1.1, roof.rx * 0.35);
-      // 용마루 선: 가운데는 곧게, 끝 liftLen 구간은 위로 휜다 (닿는 끝은 곧게)
-      const ridgePts = (y: number): THREE.Vector3[] => {
-        const xs = [-ends[0].L, ...(ends[0].meets ? [] : [-ends[0].L + liftLen * 0.5, -ends[0].L + liftLen]), ...(ends[1].meets ? [] : [ends[1].L - liftLen, ends[1].L - liftLen * 0.5]), ends[1].L];
-        return xs.map((x) => {
-          const e = x < 0 ? ends[0] : ends[1];
-          const d = e.meets ? 0 : Math.max(0, 1 - (e.L - Math.abs(x)) / liftLen);
-          return RW(x, y + lift * d * d);
-        });
-      };
-      const layer = (y: number, w: number, h: number, mat: MatKey, geom: 'box' | 'sukiwa', appear: 'rise' | 'drop') => {
-        const pts = ridgePts(y);
-        for (let k = 0; k + 1 < pts.length; k++) add({ stage: 'roof', order: o++ + 20000, geom, mat, matrix: seg(pts[k], pts[k + 1], w, h), appear, dropH: 0.25 });
-      };
-      layer(yR + 0.08, 0.4, 0.2, 'ridgePlaster', 'box', 'rise');
-      for (let k = 0; k < 3; k++) layer(yR + 0.24 + k * 0.08, 0.34 - k * 0.02, 0.08, 'tileDark', 'box', 'drop');
-      const yCap = yR + 0.2 + 3 * 0.08;
-      layer(yCap, 0.22, 0.16, 'tileDark', 'sukiwa', 'drop');
+      const lift = 0.2, liftLen = Math.min(1.2, roof.rx * 0.35);
+      const xs = [-ends[0].L, ...(ends[0].meets ? [] : [-ends[0].L + liftLen * 0.33, -ends[0].L + liftLen * 0.66, -ends[0].L + liftLen]),
+        ...(ends[1].meets ? [] : [ends[1].L - liftLen, ends[1].L - liftLen * 0.66, ends[1].L - liftLen * 0.33]), ends[1].L];
+      const ridgeLine = xs.map((x) => {
+        const e = x < 0 ? ends[0] : ends[1];
+        const d = e.meets ? 0 : Math.max(0, 1 - (e.L - Math.abs(x)) / liftLen);
+        return RW(x, yR + lift * d * d);
+      });
+      const top = ridgeStack(ridgeLine, new Array(xs.length - 1).fill(true), 0.42, 5, 20000);
       for (const e of ends) {
         if (e.meets) continue;
-        const p = RW(e.sx * (e.L + 0.02), yCap + lift + 0.14);
+        const p = RW(e.sx * (e.L + 0.02), yR + top + lift + 0.12);
         const m = new THREE.Matrix4().makeRotationY(roof.alongZ ? Math.PI / 2 : 0).multiply(new THREE.Matrix4().makeRotationZ(e.sx * -0.5));
-        m.scale(V(0.12, 0.46, 0.38));
+        m.scale(V(0.12, 0.5, 0.42));
         m.setPosition(p);
         add({ stage: 'roof', order: o++ + 20000, geom: 'box', mat: 'tileDark', matrix: m, appear: 'drop', dropH: 0.5 });
       }
@@ -1311,7 +1569,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     ridge: roof0.toWorld(V(0, roof0.H + 0.4, 0)),
     heights: {
       body: Ye - fH,
-      roof: H + (straw ? 0.1 + 0.33 * L.vary.straw * s.thatch + roof0.curveOffset(H) + 0.25 : 0.35) - Ye,
+      roof: H + (straw ? 0.1 + 0.33 * L.vary.straw * s.thatch + roof0.curveOffset(H) + 0.25 : 0.7) - Ye,
     },
     site,
     layout: L,

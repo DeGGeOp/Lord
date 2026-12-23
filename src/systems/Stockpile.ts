@@ -2,7 +2,7 @@ import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { accepts, bufferOf, storageOf } from '../data/buildings/types';
 import { ECONOMY } from '../data/economy';
-import { categoryOf, RESOURCES, type ResourceCategory, type ResourceId } from '../data/resources';
+import { categoryOf, packagingOf, RESOURCES, type ResourceCategory, type ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { getLayout, localToWorld } from '../entities/BuildingLayout';
@@ -343,7 +343,14 @@ const CATEGORIES = [...new Set(RESOURCES.map((r) => r.category))] as ResourceCat
  */
 export function storePoint(b: BuildingState, res: ResourceId | undefined, out = 1.6): [number, number] {
   const def = Registry.building(b.defId);
-  const k = res ? storageOf(def)?.bays?.indexOf(res) ?? -1 : -1;
+  const bays = res ? storageOf(def)?.bays : undefined;
+  let k = bays && res ? bays.indexOf(res) : -1;
+  // 포장 구역 창고: 그 자원의 포장 구역 칸 (구역이 여러 칸이면 가운데 쪽 칸)
+  const pk = res ? packagingOf(res) : undefined;
+  if (k < 0 && bays && pk) {
+    const ks = bays.map((b, i) => (b === pk ? i : -1)).filter((i) => i >= 0);
+    if (ks.length) k = ks[Math.floor((ks.length - 1) / 2 + (ks.length > 1 ? 0.5 : 0))];
+  }
   // 문 앞 계단이 있는 창고(식량 창고)는 계단 아래 디딤돌 앞에서
   if (k < 0) return doorPoint(b, def.doorStep ? out + 1.3 : out);
   const l = getLayout(def, b.variantId, b.seed ?? b.uid);

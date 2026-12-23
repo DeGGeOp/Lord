@@ -278,6 +278,7 @@ rig.scene.add(vehicles.group);
 
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
+buildings.camPos = cam.camera.position;
 buildings.noStore = (res) => !stock.anySpace(res);
 rig.scene.add(buildings.group);
 // 건설 일꾼: 비계 높이·다음 부재 자리는 렌더 모델에서, 부재가 나타나면 옆 일꾼이 마무리
@@ -1818,6 +1819,26 @@ function loadGame(raw: unknown): string | null {
   wallView.changed();
   return null;
 }
+/** 예전 세이브의 집이 새 크기(안채·사랑채 확대 등)로 다시 지어져 부지를 넘으면 건물 위에 '부지보다 큼' 경고 (오류 없이 불러온다) */
+const oversize = new Set<number>();
+function checkOversize(b: BuildingState): boolean {
+  const fp = occupancy.footprintOf(b.uid);
+  const p = plots.plot(b.plot);
+  const over = !!(fp && p && !fp.core.every((c) => polyInside(c, p.poly, 0)));
+  if (over) {
+    const pos = new THREE.Vector3(b.x, b.baseY + 9, b.z);
+    labels.set(`oversize${b.uid}`, '<b>부지보다 큼</b><span>부지를 넓히거나 다시 지으세요</span>', 'warn', () => pos);
+    oversize.add(b.uid);
+  } else if (oversize.delete(b.uid)) labels.remove(`oversize${b.uid}`);
+  return over;
+}
+// 부지를 넓히거나 건물을 헐면 경고를 다시 본다
+game.bus.on('plots:changed', () => {
+  for (const uid of [...oversize]) {
+    const b = state.buildings.find((x) => x.uid === uid);
+    if (b) checkOversize(b); else { oversize.delete(uid); labels.remove(`oversize${uid}`); }
+  }
+});
 /** 불러온 뒤 겹침 검사 — 예전 세이브를 바꾼 결과가 겹쳐도 오류 없이 불러오고 콘솔 경고만 */
 function warnOverlaps() {
   const bs = state.buildings;
@@ -1827,7 +1848,7 @@ function warnOverlaps() {
     const hit = fp.core.map((c) => occupancy.firstHit(c, ['core'], b.uid)).find((h) => h && h.owner > b.uid);
     if (hit) console.warn(`[불러오기] 건물 #${b.uid}(${b.defId})와 #${hit.owner}의 몸채가 겹침`);
     const p = plots.plot(b.plot);
-    if (p && !fp.core.every((c) => polyInside(c, p.poly, 0))) console.warn(`[불러오기] 건물 #${b.uid}가 부지 #${p.id} 경계를 넘음`);
+    if (checkOversize(b)) console.warn(`[불러오기] 건물 #${b.uid}(${b.defId})가 부지 #${p!.id} 경계를 넘음 — 새 크기가 부지보다 큼`);
   }
   const ps = plots.plots;
   for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++)
@@ -2398,6 +2419,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  buildingsView: buildings,
   buildTest,
   labor, buildCrew, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

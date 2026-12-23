@@ -1,3 +1,4 @@
+import { PACKAGING_MARK, resourcesOfPackaging, type ResourceId } from '../../data/resources';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import type { MatKey, PropKind } from '../../data/buildings/types';
@@ -54,6 +55,9 @@ const lump = (c: PropCtx, p: THREE.Vector3, s: number, i: number, mat: MatKey = 
 /** 각진 돌 블록 (깎인 면) — 기울기 rz(옆으로), ry(돌림) */
 const block = (c: PropCtx, x: number, y0: number, z: number, w: number, h: number, d: number, ry = 0, extra: Partial<PartInput> = {}) =>
   c.part({ geom: 'box', mat: 'rock', matrix: boxAt(x, y0 + h / 2, z, w, h, d, ry), tint: 0.84 + c.jitter(0.08), appear: 'rise', dropH: 0.5, ...extra });
+
+/** 포장 표식 색 (PACKAGING_MARK를 켰을 때 자원마다) */
+const MARK_MAT: Partial<Record<ResourceId, MatKey>> = { wood: 'wood', stone: 'stone', clay: 'clay', straw: 'thatch', tile: 'tileDark', hide: 'hide' };
 
 const GENS: Record<PropKind, PropGen> = {
   /** 덕: 네 귀 말뚝 안에 통나무를 우물 정 자 모양으로 엇갈려 쌓아 말린다 */
@@ -425,6 +429,73 @@ const GENS: Record<PropKind, PropGen> = {
         m.scale(V(0.33, 0.3, 0.24));
         m.setPosition(x + 0.15, G + 0.24, z);
         c.part({ geom: 'sukiwa', mat: 'tile', matrix: m.multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)), tint: 0.9 + c.jitter(0.08), appear: 'drop', dropH: 0.3, stockRank: rank++ });
+      }
+    }
+  },
+
+  /**
+   * 자재 창고 포장 더미 (params.pack: 0 포대 · 1 궤짝 · 2 묶음) — 자원 구분 없이 같은 포장 모양으로 차곡차곡.
+   * 포대는 눕혀 쌓고, 궤짝은 벽돌처럼 엇갈려 쌓고, 묶음은 가로로 쌓아 올린다. 한 개 = 재고 한 칸 (아래 켜부터 찬다).
+   * params: w·d (구역 크기), layers (켜 수)
+   */
+  packStack(c) {
+    const pk = c.params.pack ?? 0;
+    const w = c.params.w ?? 1.6, d = c.params.d ?? 1.6, layers = c.params.layers ?? 3;
+    let rank = 0;
+    const mark = (x: number, y: number, z: number, sx: number, sz: number, along: 'x' | 'z') => {
+      if (!PACKAGING_MARK) return;
+      const res = resourcesOfPackaging((['sack', 'crate', 'bundle'] as const)[pk]);
+      const mat = MARK_MAT[res[rank % res.length]] ?? 'rope';
+      const m = along === 'x' ? boxAt(x, y, z, 0.06, sx, sz) : boxAt(x, y, z, sz, sx, 0.06);
+      c.part({ geom: 'box', mat, matrix: m, appear: 'fade', stockRank: rank });
+    };
+    if (pk === 0) {
+      // 포대: 가마니 자루를 눕혀 (긴 쪽이 깊이 방향), 켜마다 반 칸씩 엇갈려
+      const ux = 0.47, uz = 0.68, h = 0.25;
+      const nx = Math.max(1, Math.floor(w / ux)), nz = Math.max(1, Math.floor(d / uz));
+      for (let L = 0; L < layers; L++) {
+        const off = L % 2 ? ux / 2 : 0, cnt = nx - (L % 2);
+        for (let j = 0; j < nz; j++) for (let i = 0; i < cnt; i++) {
+          const x = -w / 2 + ux / 2 + off + i * ux + c.jitter(0.02), z = -d / 2 + uz / 2 + j * uz, y = G + h / 2 + L * (h - 0.03);
+          c.part({ geom: 'cyl8', mat: 'thatch', matrix: seg(V(x, y, z - uz / 2 + 0.04), V(x, y, z + uz / 2 - 0.04), ux - 0.03, h), tint: 0.8 + c.jitter(0.07), appear: 'drop', dropH: 0.4, stockRank: rank });
+          mark(x, y + h * 0.3, z, 0.04, ux * 0.6, 'z');
+          rank++;
+        }
+      }
+      return;
+    }
+    if (pk === 1) {
+      // 궤짝: 나무 상자를 벽돌처럼 (켜마다 반 개씩 어긋나게)
+      const ux = 0.54, uz = 0.42, h = 0.38;
+      const nx = Math.max(1, Math.floor(w / ux)), nz = Math.max(1, Math.floor(d / uz));
+      for (let L = 0; L < layers; L++) {
+        const off = L % 2 ? ux / 2 : 0, cnt = nx - (L % 2);
+        for (let j = 0; j < nz; j++) for (let i = 0; i < cnt; i++) {
+          const x = -w / 2 + ux / 2 + off + i * ux, z = -d / 2 + uz / 2 + j * uz, y = G + h / 2 + L * h;
+          c.part({ geom: 'box', mat: 'rawWood', matrix: boxAt(x, y, z, ux - 0.05, h - 0.04, uz - 0.05, c.jitter(0.03)), tint: 1.05 + c.jitter(0.08), appear: 'drop', dropH: 0.35, stockRank: rank });
+          // 두른 띠 두 줄 (짙은 나무) — 상자 모양이 읽히게
+          for (const k of [-0.28, 0.28]) {
+            c.part({ geom: 'box', mat: 'woodDark', matrix: boxAt(x + k * ux, y, z, 0.045, h - 0.02, uz - 0.03), tint: 0.9, appear: 'fade', stockRank: rank });
+          }
+          mark(x, y, z + uz / 2 - 0.01, 0.08, ux * 0.5, 'x');
+          rank++;
+        }
+      }
+      return;
+    }
+    // 묶음: 새끼줄로 두 군데 묶은 다발을 가로로 눕혀 쌓아 올린다 (켜마다 반 칸씩 얹혀 둥글게)
+    const len = Math.min(w - 0.1, 1.45), dia = 0.32;
+    const nx = Math.max(1, Math.floor(w / (len + 0.1))), nz = Math.max(1, Math.floor(d / dia));
+    for (let L = 0; L < layers; L++) {
+      const off = L % 2 ? dia / 2 : 0, cnt = nz - (L % 2);
+      for (let i = 0; i < nx; i++) for (let j = 0; j < cnt; j++) {
+        const x = -w / 2 + (len + 0.1) * (i + 0.5), z = -d / 2 + dia / 2 + off + j * dia, y = G + dia / 2 + L * dia * 0.86;
+        c.part({ geom: 'cyl8', mat: 'lath', matrix: seg(V(x - len / 2, y, z), V(x + len / 2, y, z), dia - 0.02, dia - 0.02), tint: 0.86 + c.jitter(0.08), appear: 'drop', dropH: 0.35, stockRank: rank });
+        for (const k of [-0.3, 0.3]) {
+          c.part({ geom: 'cyl8', mat: 'rope', matrix: seg(V(x + k * len - 0.04, y, z), V(x + k * len + 0.04, y, z), dia + 0.03, dia + 0.03), tint: 0.55, appear: 'fade', stockRank: rank });
+        }
+        mark(x, y + dia * 0.45, z, 0.03, len * 0.15, 'z');
+        rank++;
       }
     }
   },

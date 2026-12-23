@@ -21,7 +21,7 @@ export interface WEntry {
   uid: number;
   idx: number;
   p: P2; n: P2; out: P2; inn: P2; step?: P2;
-  room: number; room2?: number; hinged: boolean; interior: boolean; width: number;
+  room: number; room2?: number; hinged: boolean; folding?: boolean; interior: boolean; width: number;
 }
 
 /** 월드 쉬는 자리 */
@@ -179,7 +179,7 @@ export class ColliderSystem {
     }
     const entries: WEntry[] = L.entries.map((en: Entry, idx) => ({
       uid: b.uid, idx, p: W(en.p[0], en.p[1]), n: rotN(en.n, b.rot), out: W(en.out[0], en.out[1]), inn: W(en.inn[0], en.inn[1]),
-      step: en.step && W(en.step[0], en.step[1]), room: en.room, room2: en.room2, hinged: en.hinged, interior: en.interior, width: en.width,
+      step: en.step && W(en.step[0], en.step[1]), room: en.room, room2: en.room2, hinged: en.hinged, folding: en.folding, interior: en.interior, width: en.width,
     }));
     const rests: WRest[] = [];
     C.rests.forEach((r, i) => {

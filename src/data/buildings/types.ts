@@ -170,7 +170,7 @@ export interface PropDef {
   /** 같은 단계 안의 순서 */
   order?: number;
   /** 이 자원 재고에 따라 양이 늘고 준다 (건물 역할에 buffer가 있으면 그 건물의 저장량을 따른다) */
-  stock?: ResourceId;
+  stock?: import('../resources').StockKey;
   /** 건물 안 소품: 기단 윗면(흙바닥)에 놓는다 */
   onFloor?: boolean;
   /**
@@ -189,6 +189,8 @@ export type PropKind =
   | 'strawStack' | 'clayMound' | 'tileStack' | 'sackPile'
   // 자재 창고 칸: 세워 쌓은 볏단
   | 'strawSheaves'
+  // 자재 창고 포장 구역: 포대·궤짝·묶음 더미 (params.pack)
+  | 'packStack'
   // 식량 창고: 문 앞 짧은 나무 계단 + 디딤돌
   | 'woodStairs'
   // 흙채취장
@@ -206,6 +208,8 @@ export interface HanokSpec {
   bay?: [number, number];
   /** 칸별 너비 (m). 정면은 왼쪽부터, 측면은 뒤에서 앞으로. 생략하면 bay 값 */
   bayWidths?: { front?: number[]; side?: number[]; wing?: number[] };
+  /** 기와집 창호 선택 (openingStyle 'gentry'): 방문 살 무늬 · 대청 분합문 상태 (기본 닫힘) */
+  gentryOpenings?: { roomDoor?: 'ttisal' | 'ajasal'; bunhap?: 'closed' | 'lifted' };
   pillarHeight?: number;
   pillarRadius?: number;
   foundation?: { height: number; margin: number; material: 'stone' | 'earth' };
@@ -238,7 +242,7 @@ export interface HanokSpec {
   /** 낮은 흙벽(BayKind 'low') 높이 (m, 하방 위) 기본 1.1 */
   lowWall?: number;
   /** 칸막이: 정면 칸 경계마다 앞뒤로 낮은 나무 칸막이 (자재 창고 칸 나누기) — 벽 단계 */
-  stalls?: { height: number; /** 정면 쪽에서 비우는 거리 (m) */ front?: number };
+  stalls?: { height: number; /** 정면 쪽에서 비우는 거리 (m) */ front?: number; /** 칸막이를 둘 안쪽 기둥선 번호 (0 = 첫 칸|둘째 칸). 없으면 모든 칸 경계 */ at?: number[] };
   /** 정면에서 개방할 칸. style: open(벽 없음) | liftedDoors(들어열개를 들어 올림) */
   openBays?: { front: number[]; style?: 'open' | 'liftedDoors'; signboard?: boolean };
   chimney?: boolean;
@@ -253,7 +257,7 @@ export interface StorageRole {
     /** 받는 자원 분류 (data/resources category). 없으면 모두 받는다 (관아 임시 창고) */
     accepts?: ResourceCategory[];
     /** 칸마다 둘 자원 (정면 칸 왼쪽부터) — 운반 일꾼이 그 칸 앞에 내려놓고 꺼낸다 (Stockpile.storePoint). 없으면 출입구 앞 */
-    bays?: ResourceId[];
+    bays?: (ResourceId | import('../resources').Packaging)[];
     /** 자원별 상한 (없으면 전체 용량까지) */
     caps?: Partial<Record<ResourceId, number>>;
     /** 이 창고에 딸린 운반 일꾼 수 (임시 저장 건물에서 창고로 나른다) */
@@ -304,6 +308,8 @@ export interface BuildingDef {
   needsWater?: boolean;
   /** 강가 건물: 출입구 앞으로 부두가 물까지 뻗어야 한다 (entities/DockGeom — 낚시터) */
   riverside?: boolean;
+  /** 창호 양식: commoner = 초가집처럼 단순 (기본), gentry = 기와집 고급 창호 (분합문·머름·살문·쌍창·교창·바라지문) */
+  openingStyle?: 'commoner' | 'gentry';
   /**
    * 문 앞 마루 대신 계단 단 (식량 창고 — 바닥이 높아 마루를 두지 않는다).
    * 문 앞 마루 검증(validateDoorMaru)에서 빠진다
@@ -313,7 +319,7 @@ export interface BuildingDef {
   inputs?: { water?: number };
 }
 
-export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor'>> & {
+export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings'>> & {
   raisedFloor: HanokSpec['raisedFloor'];
   wallBase: HanokSpec['wallBase'];
   stalls: HanokSpec['stalls'];
