@@ -76,7 +76,13 @@ export class RegionSelect {
       p.addEventListener('click', () => this.pick(r.id));
       land.appendChild(p);
       this.paths.set(r.id, p);
-      labels.appendChild(this.tag(r, sh.label));
+      // 이름표가 지역 위를 덮으므로 이름표를 눌러도 그 지역을 고른다 (전에는 클릭을 삼켰다)
+      const tag = this.tag(r, sh.label);
+      tag.style.cursor = 'pointer';
+      tag.addEventListener('mouseenter', () => this.hover(r.id, true));
+      tag.addEventListener('mouseleave', () => this.hover(r.id, false));
+      tag.addEventListener('click', () => this.pick(r.id));
+      labels.appendChild(tag);
     }
     svg.append(land, labels);
     return svg;

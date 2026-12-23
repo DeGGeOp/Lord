@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "node scripts/check-hanja.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "npm run build && node scripts/e2e.cjs"
   },
   "dependencies": {
     "three": "^0.187.0"
@@ -15,6 +16,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
+    "playwright": "^1.63.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   }

@@ -30,6 +30,8 @@ export class Game {
   private running = false;
 
   addSystem(s: System) { this.systems.push(s); }
+  /** 시스템·프레임 갱신이 실패했을 때 (main: 화면 경고). 한 시스템이 실패해도 다른 시스템·입력은 계속 돈다 */
+  onError: (name: string, err: unknown) => void = (n, e) => console.error(n, e);
   addFrameUpdater(f: FrameUpdatable) { this.frameUpdaters.push(f); }
 
   start() {
@@ -49,13 +51,13 @@ export class Game {
     this.acc += frameDt * this.speed;
     let guard = 0;
     while (this.acc >= step && guard++ < 30) {
-      for (const s of this.systems) s.update(step);
+      for (const s of this.systems) { try { s.update(step); } catch (e) { this.onError(s.name, e); } }
       this.tick++;
       this.bus.emit('game:tick', { dt: step, tick: this.tick });
       this.acc -= step;
     }
     const alpha = this.acc / step;
-    for (const f of this.frameUpdaters) f.frame(frameDt, alpha);
+    for (const f of this.frameUpdaters) { try { f.frame(frameDt, alpha); } catch (e) { this.onError('화면 갱신', e); } }
     requestAnimationFrame(this.loop);
   };
 }

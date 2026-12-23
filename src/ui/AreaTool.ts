@@ -93,6 +93,9 @@ export class AreaTool {
     this.end();
   }
 
+  /** 구역 편집 끝 (Esc · 입력 모드 초기화) */
+  cancel() { if (this.active) this.end(); }
+
   private end() {
     this.active = false;
     this.drag = null;

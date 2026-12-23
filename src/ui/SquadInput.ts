@@ -4,6 +4,7 @@ import type { CameraController } from '../render/CameraController';
 import type { FactionController } from '../systems/FactionController';
 import type { MilitarySystem } from '../systems/MilitarySystem';
 import { unitDef } from '../data/units';
+import { passthrough, setShown } from './visibility';
 
 /**
  * 부대 조작 (이전 프로젝트 DeGGeOp 방식을 옮김 — docs/PORTING_NOTES):
@@ -29,9 +30,11 @@ export class SquadInput {
     private cam: CameraController, private heightAt: (x: number, z: number) => number, scene: THREE.Scene) {
     this.layer = document.createElement('div');
     this.layer.className = 'squad-layer';
+    passthrough(this.layer);
     root.appendChild(this.layer);
     this.box = document.createElement('div');
     this.box.className = 'squad-box';
+    passthrough(this.box);
     this.box.style.display = 'none';
     root.appendChild(this.box);
     this.bar = document.createElement('div');
@@ -63,6 +66,15 @@ export class SquadInput {
   }
 
   get active() { return this.selected.size > 0; }
+  /** 끌기 중인가 (상자 고르기 / 오른쪽 끌기 지시) */
+  get dragging() { return !!this.boxFrom || !!this.rFrom; }
+
+  /** 입력 모드 초기화: 고르기·끌기를 모두 푼다 */
+  cancel() {
+    this.selected.clear();
+    this.boxFrom = null; this.rFrom = null;
+    this.box.style.display = 'none';
+  }
 
   private screen(x: number, y: number, z: number): [number, number, boolean] {
     this.v.set(x, y, z).project(this.cam.camera);
@@ -164,7 +176,7 @@ export class SquadInput {
     }
     for (const [id, f] of this.flags) if (!seen.has(id)) { f.remove(); this.flags.delete(id); this.selected.delete(id); }
     // 고른 부대 명령 줄
-    this.bar.classList.toggle('hidden', !this.selected.size);
+    setShown(this.bar, this.selected.size > 0);
     if (this.selected.size) {
       const ss = this.state.squads.filter((s) => this.selected.has(s.id));
       const html = `<b>부대 ${ss.length}개 · ${ss.reduce((a, s) => a + s.members.length, 0)}명</b>

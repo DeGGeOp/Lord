@@ -21,6 +21,14 @@ html, body {
 #app canvas { display: block; }
 #ui { position: fixed; inset: 0; pointer-events: none; }
 #ui > * { pointer-events: auto; }
+/*
+ * 공통 규칙 (클릭 가로채기 막기):
+ * - 화면 전체를 덮는 표시층(라벨·깃발·알림 등)은 .passthrough — 층 자체는 클릭을 지나보내고, 누를 수 있는 자식만 pointer-events: auto.
+ *   #ui > * 규칙은 id 선택자라 클래스 규칙보다 세므로, 여기서 같은 세기로 덮어쓴다.
+ * - 닫힌 UI는 .hidden (display: none) — 투명도만 0으로 숨기지 않는다. 열기·닫기는 ui/visibility.ts setShown 한 곳에서.
+ */
+#ui > .passthrough, .passthrough { pointer-events: none !important; }
+
 
 .hanji {
   background-color: var(--paper);
@@ -426,3 +434,4 @@ html, body {
 .squad-bar.hidden { display: none; }
 .squad-bar .btn, .bp-list .btn { white-space: nowrap; }
 .bp-list .btn.sm, .bp-row .btn.sm { padding: 1px 6px; font-size: 11px; }
+.err-banner { position: fixed; right: 12px; bottom: 12px; z-index: 90; max-width: 420px; padding: 8px 12px; font-size: 12px; background: #f6e3dc; color: #6d1d12; border: 1.5px solid #a5372a; border-radius: 6px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }

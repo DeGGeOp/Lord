@@ -1,4 +1,5 @@
 import { CATEGORIES, ERAS, type TreeId } from '../data/research/types';
+import { isShown, setShown } from './visibility';
 import { effectLive, TREES, TREE_NAME, type ResearchSystem } from '../systems/ResearchSystem';
 
 const COL = 196, ROW = 92, CARD_W = 172, CARD_H = 78, ERA_GAP = 44, TOP = 34;
@@ -84,8 +85,8 @@ export class ResearchPanel {
     root.appendChild(this.el);
   }
 
-  get open() { return !this.el.classList.contains('hidden'); }
-  toggle(on = !this.open) { this.el.classList.toggle('hidden', !on); if (on) this.render(true); }
+  get open() { return isShown(this.el); }
+  toggle(on = !this.open) { setShown(this.el, on); if (on) this.render(true); }
 
   private applyT() { this.inner.style.transform = `translate(${this.pan.x}px, ${this.pan.y}px) scale(${this.zoom})`; }
 

@@ -16,7 +16,7 @@ export class WorldLabels {
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
-    this.root.className = 'world-labels';
+    this.root.className = 'world-labels passthrough';
     parent.appendChild(this.root);
     // 누를 수 있는 라벨 (data-open = 건물 uid → 패널)
     this.root.addEventListener('pointerdown', (e) => {

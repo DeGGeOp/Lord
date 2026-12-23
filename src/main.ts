@@ -125,6 +125,7 @@ import { CombatSystem } from './systems/CombatSystem';
 import { ResearchPanel } from './ui/ResearchPanel';
 import { SquadInput } from './ui/SquadInput';
 import { DutyPanels } from './ui/DutyPanels';
+import { reportFailure, safe, watchGlobalErrors } from './ui/ErrorBanner';
 import { HUD } from './ui/HUD';
 import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
@@ -144,6 +145,7 @@ import { isLegacyShape, subPerimeter } from './entities/Plot';
 import { CATEGORY_NAME, categoryOf, RESOURCES, RES_BY_ID } from './data/resources';
 
 /** 로비: 고정 시드·작은 맵의 배경 마을 (data/lobby) — 메뉴에서 새 게임·불러오기를 고르면 다시 세운다 */
+watchGlobalErrors();
 const IN_LOBBY = isLobby();
 if (IN_LOBBY) document.body.classList.add('in-lobby');
 const SEED = IN_LOBBY ? LOBBY.seed : (bootParams().seed || 20261219);
@@ -801,7 +803,8 @@ game.addSystem(research);
 game.addSystem(military);
 const combat = new CombatSystem(state, game.bus, faction);
 game.addSystem(combat);
-research.rebuild();
+game.onError = reportFailure;
+safe('발전표', () => research.rebuild());
 // 관아 산하 (연무장): 관아에서 정한 거리 안 · 관아 하나에 정한 수까지
 function parentOf(defId: string, x: number, z: number): BuildingState | undefined {
   const nb = Registry.building(defId).nearBuilding;
@@ -824,7 +827,7 @@ researchPanel.onClose = () => researchPanel.toggle(false);
 hud.onResearch = () => researchPanel.toggle();
 function toast(html: string, sec = 3.2) {
   const el = document.createElement('div');
-  el.className = 'toast hanji';
+  el.className = 'toast hanji passthrough';
   el.innerHTML = html;
   ui.appendChild(el);
   setTimeout(() => { el.style.opacity = '0'; }, sec * 1000);
@@ -2206,10 +2209,11 @@ function loadGame(raw: unknown): string | null {
   state.research = d.research ?? emptyResearch();
   state.squads = (d.squads ?? []).map((q) => ({ ...q, members: q.members.filter((id) => state.units.some((u) => u.id === id)) })).filter((q) => q.members.length);
   state.nextSquadId = Math.max(d.nextSquadId ?? 1, ...state.squads.map((q) => q.id + 1), 1);
-  research.rebuild();
-  school.cleanLoaded();
-  military.cleanLoaded();
-  squadUi.selected.clear();
+  // 새 시스템 보정은 하나가 실패해도 나머지 불러오기와 입력은 계속된다 (화면에 실패한 시스템 이름)
+  safe('발전표', () => research.rebuild());
+  safe('서당', () => school.cleanLoaded());
+  safe('연무장', () => military.cleanLoaded());
+  squadUi.cancel();
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
   if (d.habitats) state.habitats = d.habitats;
@@ -2552,6 +2556,36 @@ dev.onCouple = () => {
 };
 
 // ── 입력 ─────────────────────────────
+/**
+ * 입력 모드 (한 곳에서 판정): 도구·편집·끌기·창이 켜져 있으면 그 모드가 클릭을 받는다.
+ * 기본 모드 = 건물·부지 고르기와 카메라. Esc → resetInput()으로 어떤 모드든 기본으로.
+ * 디버그(F3) '입력' 줄에 지금 모드가 보인다.
+ */
+type InputMode = 'default' | 'place' | 'road' | 'plot' | 'pit' | 'area' | 'gate' | 'plotEdit' | 'squad' | 'squadDrag' | 'research' | 'menu';
+function inputMode(): InputMode {
+  if (pause.isOpen || dialogOpen()) return 'menu';
+  if (researchPanel.open) return 'research';
+  if (placer.active) return 'place';
+  if (roadTool.active) return 'road';
+  if (plotTool.active) return 'plot';
+  if (pitTool.active) return 'pit';
+  if (areaTool.active) return 'area';
+  if (gatePlot != null || gateDrag) return 'gate';
+  if (plotEdit.dragging) return 'plotEdit';
+  if (squadUi.dragging) return 'squadDrag';
+  if (squadUi.active) return 'squad';
+  return 'default';
+}
+function resetInput() {
+  placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); areaTool.cancel();
+  plotEdit.release();
+  if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
+  gateDrag = false;
+  squadUi.cancel();
+  researchPanel.toggle(false);
+  down = null; rdown = null;
+}
+
 const setSpeed = (s: number) => { game.speed = s; hud.setSpeed(s); };
 hud.onSpeed = setSpeed;
 let lastSpeed = 1;
@@ -2577,8 +2611,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'F3') { e.preventDefault(); debug.el.classList.toggle('hidden'); }
   if (e.code === 'F4') { e.preventDefault(); dev.el.classList.toggle('hidden'); }
   if (e.code === 'Escape') {
-    if (researchPanel.open) researchPanel.toggle(false);
-    else if (squadUi.active) squadUi.selected.clear();
+    // 어떤 입력 모드든 Esc 한 번이면 기본 모드로 (그다음 Esc: 선택 풀기 → 멈춤 메뉴)
+    if (inputMode() !== 'default') resetInput();
     else if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
     else if (buildings.selected != null || plotPanel.shown != null) { select(null); selectPlot(null); }
     else pause.toggle();
@@ -2849,6 +2883,7 @@ game.addFrameUpdater({
     const info = renderer.info.render;
     const st = buildings.stats();
     debug.update(dt, {
+      '입력': inputMode(),
       '드로우콜': info.calls,
       '삼각형': info.triangles.toLocaleString(),
       '건물': `${st.count}채 · 부재 ${st.parts.toLocaleString()} · 병합 ${st.baked}`,
@@ -2881,7 +2916,7 @@ loading.done();
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildingsView: buildings,
-  school, research, military, combat, squadUi, researchPanel, gentryTest,
+  school, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode,
   buildTest,
   labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
