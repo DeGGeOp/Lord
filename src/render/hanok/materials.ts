@@ -50,6 +50,11 @@ export const BASE_COLORS: Record<MatKey, number> = {
   lamp: 0xffd890,        // 등불 (완공 — 밤에 은은히)
   oreBig: 0x6f6a60,      // 광석 큰 덩이 (광맥 종류 색은 생성기 palette)
   oreSmall: 0x8a8478,    // 광석 작은 덩이
+  leaf: 0x6f8a52,        // 마당 나무 잎
+  lacquer: 0x9e3328,     // 붉은 칠 (당파 자루·창 걸이)
+  drumSkin: 0xd9c49a,    // 북 가죽
+  target: 0xe8e0c8,      // 과녁 바탕
+  yard: 0x9c8562,        // 다진 흙 마당
 };
 
 const cache = new Map<string, THREE.Material>();

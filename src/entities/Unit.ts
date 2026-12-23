@@ -158,6 +158,16 @@ export interface UnitStateData {
   rest?: 'edge' | 'cross' | 'wall' | 'lean';
   /** 지금 들어가 있는 건물 (실내) */
   inside?: number;
+  /** 지금 이 사람을 맡아 움직이는 시설 시스템 (서당 school · 연무장 military) — 마을 생활·노동에서 빠진다 */
+  duty?: 'school' | 'military';
+  /** 학업: 서당에서 공부한 날수 누적 (나중에 과거·관직) */
+  study?: number;
+  /** 병종 (포졸 등 — data/units). 있으면 그 병종 외형으로 그리고 일반 노동에서 빠진다 */
+  unitType?: string;
+  /** 병사 상태: 부대·사기·체력 */
+  soldier?: { squad: number; morale: number; hp: number };
+  /** 훈련 진행 (날) — 훈련생일 때만 */
+  trained?: number;
   /** (물 긷기) 진행 */
   water?: WaterTrip;
   /** (낚시) 다래끼: 잡은 마리 수·생선 양 · 지금 걸린 종 (없으면 빈 바늘) · 부두 위에 있다 */

@@ -10,20 +10,20 @@ export type Sex = 'm' | 'f';
 /** 웃옷: 저고리(긴 것/짧은 것), 타바드(병사 비교용) */
 export type TopKind = 'jeogori' | 'jeogoriShort' | 'tabard';
 /** 덧옷: 배자(조끼) */
-export type OuterKind = 'baeja';
+export type OuterKind = 'baeja' | 'kwaeja';
 /** 아래옷: 대님 맨 바지, 긴 치마, 짧은 치마(어린이), 바지(병사) */
 export type BottomKind = 'baji' | 'chima' | 'chimaShort' | 'trousers';
 export type ShoesKind = 'jipsin' | 'boots';
 /** 머리: 상투+머리띠, 쪽머리+비녀, 댕기머리(남/녀), 투구 */
-export type HairKind = 'sangtu' | 'jjok' | 'braid' | 'braidPart' | 'helmet';
+export type HairKind = 'sangtu' | 'jjok' | 'braid' | 'braidPart' | 'helmet' | 'jeollip';
 /** 작은 장식 (멀리서 생략) */
-export type ExtraKind = 'goreum' | 'collar';
+export type ExtraKind = 'goreum' | 'collar' | 'sash' | 'haengjeon' | 'emblem';
 
 /**
  * 색 슬롯. 슬롯마다 후보 색을 두고 사람마다 시드로 고른다.
  * skin·hair·top·outer·bottom·shoes·band(머리띠·대님)·ribbon(고름·댕기)·pin(비녀)·metal(투구)
  */
-export type ColorSlot = 'skin' | 'hair' | 'top' | 'outer' | 'bottom' | 'shoes' | 'band' | 'ribbon' | 'pin' | 'metal';
+export type ColorSlot = 'skin' | 'hair' | 'top' | 'outer' | 'bottom' | 'shoes' | 'band' | 'ribbon' | 'pin' | 'metal' | 'hat' | 'sash' | 'wrap' | 'emblem';
 
 export interface AppearanceDef {
   id: string;
@@ -68,4 +68,8 @@ export const COMMON_COLORS: Record<ColorSlot, number[]> = {
   ribbon: [CLOTH.indigoDeep],
   pin: [0xb8975a],
   metal: [0x9a9ea4],
+  hat: [0x1f1d1c],
+  sash: [0xa8322a],
+  wrap: [CLOTH.white],
+  emblem: [0xb8322a],
 };

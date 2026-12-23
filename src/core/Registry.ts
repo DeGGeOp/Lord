@@ -37,6 +37,9 @@ export const Registry = {
     if (!a) throw new Error(`알 수 없는 외형: ${id}`);
     return a;
   },
+  appearanceMaybe(id: string): AppearanceDef | undefined {
+    return appearances.get(id);
+  },
   appearances(): AppearanceDef[] {
     return [...appearances.values()];
   },

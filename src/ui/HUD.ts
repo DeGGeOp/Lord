@@ -34,6 +34,8 @@ export class HUD {
       <span class="hud-title">상량</span>
       <span class="hud-res">${res}</span>
       <span class="hud-sep"></span>
+      <span class="r know" data-know title="학식 (서당에서 생긴다 — 발전표 연구에만 쓴다)"><span class="ic">학</span><span class="v" data-kv>0</span><span class="d up" data-kd></span></span>
+      <span class="hud-sep"></span>
       <span class="r">인구 <b data-pop>0</b></span>
       <span class="hud-sep"></span>
       <span class="hud-date" data-date>1년 봄 1일</span>
@@ -47,6 +49,7 @@ export class HUD {
       <button class="btn" data-eco="land" title="동물 서식 구역 · 개체 수 (오버레이)">동물</button>
       <button class="btn" data-eco="water" title="물고기 서식 구역 · 개체 수 (오버레이)">물고기</button>
       <button class="btn" data-vein title="광맥 영역 · 매장량 (오버레이)">광맥</button>
+      <button class="btn" data-research title="발전표 (T)">발전표</button>
       <button class="btn hud-set" data-settings title="설정">설정</button>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
@@ -70,6 +73,16 @@ export class HUD {
       this.onEco(b.dataset.eco as 'land' | 'water', b.classList.contains('on'));
     }));
     this.bindVein();
+    this.el.querySelector('[data-research]')!.addEventListener('click', () => this.onResearch());
+  }
+
+  /** 발전표 단추 */
+  onResearch: () => void = () => {};
+  /** 학식: 쌓인 양 · 하루 증가 */
+  setKnowledge(v: number, perDay: number) {
+    const a = this.el.querySelector<HTMLElement>('[data-kv]'), d = this.el.querySelector<HTMLElement>('[data-kd]');
+    if (a) a.textContent = String(Math.floor(v));
+    if (d) d.textContent = perDay > 0.05 ? `+${perDay.toFixed(perDay < 10 ? 1 : 0)}/일` : '';
   }
 
   private bindVein() {

@@ -9,7 +9,7 @@ import { speedMult, type Pathfinder, type Pt } from './Pathfinder';
 import type { RoadNetwork } from './RoadNetwork';
 import type { ColliderSystem } from './ColliderSystem';
 
-interface PathState { gx: number; gz: number; pts: Pt[]; i: number; ver: number; stale: boolean }
+interface PathState { gx: number; gz: number; pts: Pt[]; i: number; ver: number; stale: boolean; sx?: number; sz?: number; st?: number }
 
 let mover: Mover | null = null;
 
@@ -134,6 +134,14 @@ export class Mover implements System {
         // 예산이 없으면 이번 틱은 곧장 — 막혔으면 제자리 (다음 틱에 경로를 찾는다)
         return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) : false;
       }
+    }
+    // 붙박임: 경로를 따라 걷는데 충돌체에 밀려 제자리면 가장 가까운 빈 자리로 비켜 서서 경로를 다시 찾는다
+    if (p.sx === undefined || Math.hypot(u.x - p.sx, u.z - (p.sz ?? 0)) > MOVEMENT.stuck.dist) { p.sx = u.x; p.sz = u.z; p.st = 0; }
+    else if ((p.st = (p.st ?? 0) + dt) > MOVEMENT.stuck.time && this.colliders) {
+      const [fx, fz] = this.colliders.freePoint(u.x, u.z, undefined, u);
+      u.x = fx; u.z = fz;
+      p.st = 0; p.stale = true; p.sx = undefined;
+      if (p.i < p.pts.length - 1) p.i++;
     }
     // 경로 따라가기 (한 틱에 여러 꼭짓점을 넘을 수 있다)
     const pts = p.pts;

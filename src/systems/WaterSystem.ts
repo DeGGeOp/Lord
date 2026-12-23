@@ -262,7 +262,7 @@ export class WaterSystem implements System {
     let best: UnitStateData | undefined, bs = Infinity;
     for (const id of h.members) {
       const u = this.state.units.find((x) => x.id === id);
-      if (!u || (u.role !== 'villager' && u.role !== 'child') || u.debug || u.inside != null || u.state === 'sit') continue;
+      if (!u || (u.role !== 'villager' && u.role !== 'child') || u.debug || u.duty != null || u.unitType || u.inside != null || u.state === 'sit') continue;
       if ((u.age ?? 30) < WATER.minAge || !this.labor.can(u, 'fetch_water')) continue;
       const g = isChild(u) ? 'child' : 'adult', sex = u.sex ?? 'm';
       const rank = who.findIndex((r) => (!r.age || r.age === g) && (!r.sex || r.sex === sex));

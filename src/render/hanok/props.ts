@@ -699,6 +699,124 @@ const GENS: Record<PropKind, PropGen> = {
     }
   },
 
+
+  /** 서안: 낮은 앉은뱅이 책상 (펼친 책 한 권) + 앉는 쪽에 방석 */
+  seoan(c) {
+    const seat = c.params.seat ?? 1, teacher = !!c.params.teacher;
+    const w = teacher ? 1.0 : 0.82, d = teacher ? 0.46 : 0.38, h = 0.3;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      c.part({ geom: 'box', mat: 'woodDark', matrix: boxAt(sx * (w / 2 - 0.05), G + h / 2, sz * (d / 2 - 0.05), 0.045, h, 0.045), appear: 'drop', dropH: 0.3 });
+    }
+    c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0, G + h + 0.02, 0, w, 0.04, d), appear: 'drop', dropH: 0.3 });
+    // 펼친 책 (두 쪽) — 앉는 사람 쪽으로 펼친다
+    for (const k of [-1, 1]) c.part({ geom: 'box', mat: 'paper', matrix: boxAt(k * 0.1, G + h + 0.05, seat * 0.02, 0.19, 0.012, 0.26, k * 0.06), appear: 'fade' });
+    // 벼루·붓 (훈장 서안은 책 한 권 더)
+    c.part({ geom: 'box', mat: 'hearth', matrix: boxAt(w / 2 - 0.13, G + h + 0.055, -seat * 0.08, 0.12, 0.03, 0.16), appear: 'fade' });
+    c.part({ geom: 'cyl6', mat: 'woodDark', matrix: seg(V(-w / 2 + 0.08, G + h + 0.05, -seat * 0.1), V(-w / 2 + 0.3, G + h + 0.05, -seat * 0.08), 0.015, 0.015), appear: 'fade' });
+    if (teacher) c.part({ geom: 'box', mat: 'jangpan', matrix: boxAt(-w / 2 + 0.2, G + h + 0.07, -seat * 0.02, 0.2, 0.05, 0.28), appear: 'fade' });
+    // 방석
+    c.part({ geom: 'box', mat: teacher ? 'flag' : 'mat', matrix: boxAt(0, G + 0.03, seat * (d / 2 + 0.33), 0.5, 0.05, 0.5), appear: 'fade' });
+  },
+
+  /** 벽에 건 회초리: 못 하나에 가는 싸리 회초리 묶음 */
+  hoechori(c) {
+    const y = G + 1.35;
+    c.part({ geom: 'cyl6', mat: 'iron', matrix: seg(V(0, y, -0.02), V(0, y, 0.06), 0.02, 0.02), appear: 'fade' });
+    for (let i = 0; i < 3; i++) {
+      const a = V(0, y, 0.05), b = V(-0.08 + i * 0.08 + c.jitter(0.02), y - 0.62, 0.06);
+      c.part({ geom: 'cyl6', mat: 'lath', matrix: seg(a, b, 0.014, 0.014), appear: 'fade' });
+    }
+  },
+
+  /** 책장: 두 칸 선반에 쌓은 책 */
+  bookshelf(c) {
+    const w = 1.3, d = 0.34, h = 1.2;
+    c.part({ geom: 'box', mat: 'woodDark', matrix: boxAt(0, G + h / 2, -d / 2 + 0.02, w, h, 0.03), appear: 'drop', dropH: 0.4 });
+    for (const sx of [-1, 1]) c.part({ geom: 'box', mat: 'woodDark', matrix: boxAt(sx * w / 2, G + h / 2, 0, 0.04, h, d), appear: 'drop', dropH: 0.4 });
+    for (let k = 0; k < 3; k++) {
+      const y = G + 0.05 + k * 0.55;
+      c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0, y, 0, w, 0.03, d), appear: 'drop', dropH: 0.3 });
+      if (k === 2) break;
+      let x = -w / 2 + 0.08;
+      while (x < w / 2 - 0.12) {
+        const n = 2 + Math.floor(c.rand() * 5), bw = 0.18 + c.rand() * 0.08;
+        c.part({ geom: 'box', mat: c.rand() < 0.5 ? 'jangpan' : 'paper', matrix: boxAt(x + bw / 2, y + 0.015 + n * 0.012, 0, bw, n * 0.024, 0.26), appear: 'fade', stagger: 0.03 });
+        x += bw + 0.05;
+      }
+    }
+  },
+
+  /** 마당 나무: 굵은 줄기 + 동글동글한 잎 덩이 몇 개 */
+  yardTree(c) {
+    const H = c.params.h ?? 5;
+    const top = V(c.jitter(0.25), G + H * 0.55, c.jitter(0.25));
+    c.part({ geom: 'log', mat: 'rawWood', matrix: seg(V(0, G, 0), top, 0.42, 0.42), appear: 'rise', dropH: 1 });
+    c.part({ geom: 'log', mat: 'rawWood', matrix: seg(top, V(top.x + 0.9, G + H * 0.75, top.z + 0.3), 0.2, 0.2), appear: 'rise', dropH: 1 });
+    for (let i = 0; i < 6; i++) {
+      const a = i * 1.1 + c.rand(), r = i === 0 ? 0 : 1.1 + c.rand() * 0.6;
+      const s = (i === 0 ? 3.2 : 2.1 + c.rand() * 0.8);
+      const m = new THREE.Matrix4().makeScale(s, s * 0.78, s);
+      m.setPosition(top.x + Math.cos(a) * r, G + H * (i === 0 ? 0.86 : 0.68 + c.rand() * 0.16), top.z + Math.sin(a) * r);
+      c.part({ geom: 'dome', mat: 'leaf', matrix: m.multiply(new THREE.Matrix4().makeTranslation(0, -0.18, 0)), tint: 0.86 + c.jitter(0.12), appear: 'fade', stagger: 0.05 });
+    }
+  },
+
+  /** 짚 허수아비: 말뚝 + 가로 팔 + 볏짚 몸통·머리 (찌르기 연습) */
+  scarecrow(c) {
+    c.part({ geom: 'cyl6', mat: 'stake', matrix: seg(V(0, G - 0.1, 0), V(0, G + 1.75, 0), 0.09, 0.09), appear: 'rise', dropH: 0.8 });
+    c.part({ geom: 'cyl6', mat: 'stake', matrix: seg(V(-0.55, G + 1.35, 0), V(0.55, G + 1.35, 0), 0.06, 0.06), appear: 'drop', dropH: 0.5 });
+    const body = new THREE.Matrix4().makeScale(0.46, 0.8, 0.36); body.setPosition(0, G + 1.05, 0);
+    c.part({ geom: 'cyl8', mat: 'thatch', matrix: body, tint: 0.95 + c.jitter(0.06), appear: 'drop', dropH: 0.5 });
+    const head = new THREE.Matrix4().makeScale(0.34, 0.3, 0.32); head.setPosition(0, G + 1.62, 0);
+    c.part({ geom: 'dome', mat: 'thatch', matrix: head, appear: 'drop', dropH: 0.5 });
+    // 허리 새끼 띠
+    c.part({ geom: 'cyl8', mat: 'rope', matrix: boxAt(0, G + 0.95, 0, 0.5, 0.05, 0.4), appear: 'fade' });
+  },
+
+  /** 창 걸이: 두 기둥 사이 가로대에 붉은 자루 당파를 세워 둔다 */
+  spearRack(c) {
+    const len = c.params.len ?? 2.2, n = c.params.n ?? 5;
+    for (const sx of [-1, 1]) c.part({ geom: 'box', mat: 'wood', matrix: boxAt(sx * len / 2, G + 0.75, 0, 0.1, 1.5, 0.1), appear: 'rise', dropH: 0.6 });
+    for (const y of [0.25, 1.3]) c.part({ geom: 'box', mat: 'wood', matrix: boxAt(0, G + y, 0, len + 0.1, 0.07, 0.08), appear: 'drop', dropH: 0.4 });
+    for (let i = 0; i < n; i++) {
+      const x = -len / 2 + 0.25 + (i * (len - 0.5)) / Math.max(1, n - 1);
+      const lean = 0.12;
+      const a = V(x, G + 0.05, -0.08), b = V(x, G + 3.1, -0.08 - lean);
+      c.part({ geom: 'cyl6', mat: 'lacquer', matrix: seg(a, b, 0.045, 0.045), appear: 'drop', dropH: 0.6, stagger: 0.06 });
+      // 세 갈래 날
+      for (const k of [-1, 0, 1]) c.part({ geom: 'cone', mat: 'iron', matrix: seg(V(x + k * 0.1, G + 3.1, -0.08 - lean), V(x + k * 0.13, G + 3.45 - Math.abs(k) * 0.12, -0.08 - lean * 1.1), 0.04, 0.04), appear: 'fade' });
+      c.part({ geom: 'box', mat: 'iron', matrix: boxAt(x, G + 3.1, -0.08 - lean, 0.26, 0.03, 0.03), appear: 'fade' });
+      // 날 밑 붉은 술
+      const t = new THREE.Matrix4().makeScale(0.12, 0.16, 0.12); t.setPosition(x, G + 2.95, -0.08 - lean);
+      c.part({ geom: 'dome', mat: 'flag', matrix: t, appear: 'fade' });
+    }
+  },
+
+  /** 북 받침대: 네 다리 틀 위에 큰 북을 비스듬히 + 북채 둘 */
+  drum(c) {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) c.part({ geom: 'box', mat: 'lacquer', matrix: boxAt(sx * 0.55, G + 0.55, sz * 0.4, 0.09, 1.1, 0.09), appear: 'rise', dropH: 0.5 });
+    for (const sz of [-1, 1]) c.part({ geom: 'box', mat: 'lacquer', matrix: boxAt(0, G + 1.05, sz * 0.4, 1.2, 0.08, 0.08), appear: 'drop', dropH: 0.4 });
+    const body = new THREE.Matrix4().makeRotationX(Math.PI / 2 - 0.35);
+    body.scale(V(1.0, 0.62, 1.0)); body.setPosition(0, G + 1.45, 0);
+    c.part({ geom: 'cyl8', mat: 'lacquer', matrix: body, appear: 'drop', dropH: 0.6 });
+    for (const k of [-1, 1]) {
+      const m = new THREE.Matrix4().makeRotationX(Math.PI / 2 - 0.35);
+      m.scale(V(0.94, 0.02, 0.94));
+      m.setPosition(0, G + 1.45 + k * Math.cos(0.35) * 0.31 * -Math.sin(0.35) * 0 + k * 0.1, k * 0.3);
+      c.part({ geom: 'cyl8', mat: 'drumSkin', matrix: m, appear: 'fade' });
+    }
+    for (const sx of [-0.2, 0.2]) c.part({ geom: 'cyl6', mat: 'wood', matrix: seg(V(sx, G + 1.0, 0.45), V(sx + 0.08, G + 1.02, 0.95), 0.035, 0.035), appear: 'fade' });
+  },
+
+  /** 활쏘기 과녁: 두 다리 위 널판 과녁 (가운데 붉은 동그라미) */
+  archeryTarget(c) {
+    for (const sx of [-1, 1]) c.part({ geom: 'box', mat: 'wood', matrix: boxAt(sx * 0.6, G + 0.9, -0.12, 0.08, 1.8, 0.08), appear: 'rise', dropH: 0.6 });
+    const board = new THREE.Matrix4().makeRotationX(-0.12); board.scale(V(1.4, 1.5, 0.05)); board.setPosition(0, G + 1.1, 0);
+    c.part({ geom: 'box', mat: 'target', matrix: board, appear: 'drop', dropH: 0.5 });
+    const ring = new THREE.Matrix4().makeRotationX(Math.PI / 2 - 0.12); ring.scale(V(0.55, 0.02, 0.55)); ring.setPosition(0, G + 1.15, 0.035);
+    c.part({ geom: 'cyl8', mat: 'flag', matrix: ring, appear: 'fade' });
+  },
+
 };
 
 const UPV = V(0, 1, 0);

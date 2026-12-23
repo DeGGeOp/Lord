@@ -538,6 +538,8 @@ export class ColliderSystem {
       const w = (this.waitT.get(u.id) ?? 0) + dt;
       this.waitT.set(u.id, w);
       if (w < C.doorWaitMax) return true;
+      // 충분히 기다렸다: 문 근처를 벗어날 때까지 기다림 시간을 지우지 않는다 (지우면 다시 처음부터 기다려 문 앞에 붙박인다)
+      return false;
     }
     this.waitT.delete(u.id);
     void ox; void oz;

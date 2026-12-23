@@ -89,7 +89,7 @@ export class VillagerSystem implements System {
     }
   }
 
-  private resident(u: UnitStateData) { return u.role === 'child' || u.role === 'villager'; }
+  private resident(u: UnitStateData) { return (u.role === 'child' || u.role === 'villager') && u.duty == null; }
 
   private release(id: number, u?: UnitStateData) {
     const k = this.mine.get(id);

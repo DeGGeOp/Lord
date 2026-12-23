@@ -52,6 +52,28 @@ function build() {
     tabard: lathe([[0.26, -0.215], [0.25, -0.12], [0.241, -0.03], [0.243, 0.06], [0.237, 0.15], [0.219, 0.25], [0.197, 0.33], [0.166, 0.41], [0.124, 0.468], [0.075, 0.5], [0, 0.514]], 16),
     /** 배자: 저고리 위 소매 없는 조끼, 앞이 트였다 */
     baeja: lathe(grow(JEOGORI, 0.022, -0.17, 0.48), 14, 0.88, 0.34, Math.PI * 2 - 0.68),
+    /** 쾌자: 소매 없는 긴 겉옷 — 몸판(앞이 트임) + 허리 아래로 무릎 밑까지 퍼지는 자락 (골반에 붙는다) */
+    kwaejaBody: lathe(grow(JEOGORI, 0.03, -0.2, 0.49), 14, 0.9, 0.22, Math.PI * 2 - 0.44),
+    kwaejaSkirt: lathe([[0.25, 0.02], [0.262, -0.1], [0.28, -0.3], [0.3, -0.5], [0.318, -0.66]], 16, 0.9, 0.2, Math.PI * 2 - 0.4),
+    /** 붉은 허리띠: 허리에 두른 띠 + 앞에 늘어진 두 자락 */
+    sash: new THREE.TorusGeometry(0.262, 0.035, 6, 22).rotateX(Math.PI / 2).scale(1, 1.4, 0.9),
+    sashTails: mergeGeometries([
+      new THREE.BoxGeometry(0.06, 0.34, 0.012).translate(-0.035, -0.17, 0).rotateZ(0.05),
+      new THREE.BoxGeometry(0.06, 0.28, 0.012).translate(0.035, -0.14, 0.004).rotateZ(-0.07),
+    ])!,
+    /** 행전: 정강이를 감싼 흰 천 */
+    haengjeon: new THREE.CylinderGeometry(0.1, 0.09, 0.22, 10).translate(0, -0.17, 0),
+    /** 가슴 문양: 둥근 바탕 + 테 (글자 없이) */
+    emblem: mergeGeometries([new THREE.CylinderGeometry(0.075, 0.075, 0.012, 16).rotateX(Math.PI / 2), new THREE.TorusGeometry(0.075, 0.01, 4, 16)])!,
+    /** 전립: 둥근 넓은 챙 + 낮은 모자 꼭대기 + 챙 밑 쪽빛 띠 + 꼭대기 붉은 상모 */
+    jeollipBrim: new THREE.CylinderGeometry(0.3, 0.31, 0.022, 22),
+    jeollipCrown: lathe([[0.135, 0], [0.14, 0.04], [0.13, 0.1], [0.1, 0.14], [0.04, 0.16], [0, 0.162]], 16, 1),
+    jeollipBand: new THREE.TorusGeometry(0.14, 0.022, 5, 20).rotateX(Math.PI / 2),
+    sangmo: mergeGeometries([
+      new THREE.CylinderGeometry(0.014, 0.014, 0.05, 6).translate(0, 0.025, 0),
+      new THREE.SphereGeometry(0.06, 9, 7).scale(1, 0.7, 1).translate(0, 0.075, 0),
+      ...[0, 1, 2, 3, 4, 5].map((i) => new THREE.ConeGeometry(0.025, 0.13, 4).rotateZ(Math.PI).translate(0, -0.03, 0.05).rotateY((i / 6) * Math.PI * 2).translate(0, 0.06, 0)),
+    ])!,
     /** 저고리 소매: 어깨 · 위팔 · 넓어지는 배래 */
     sleeveCap: new THREE.SphereGeometry(ARM * 1.55, 10, 7),
     sleeveUpper: limb(ARM * 1.5, ARM * 1.55, B.UPPER_ARM, 10),
@@ -152,8 +174,33 @@ function build() {
     // 크기는 data/fidget MALLET.scale (머리 가운데 = 손에서 0.2 × scale — anim MALLET_REACH와 같게)
     handMalletHandle: new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6).translate(0, -0.09, 0).scale(MALLET.scale, MALLET.scale, MALLET.scale),
     handMalletHead: new THREE.CapsuleGeometry(0.036, 0.07, 3, 8).rotateX(Math.PI / 2).translate(0, -0.2, 0).scale(MALLET.scale, MALLET.scale, MALLET.scale),
+    // 책 (펼친 두 쪽 — 왼손에 받쳐 든다) · 붓
+    book: new THREE.BoxGeometry(0.2, 0.012, 0.15).translate(0, -0.05, 0.06),
+    bookCover: new THREE.BoxGeometry(0.21, 0.006, 0.155).translate(0, -0.058, 0.06),
+    brush: new THREE.CylinderGeometry(0.006, 0.008, 0.2, 5).translate(0, -0.06, 0),
+    brushTip: new THREE.ConeGeometry(0.01, 0.04, 5).rotateX(Math.PI).translate(0, -0.18, 0),
+    // 당파 (세 갈래 창): 손 좌표 +Y로 날 — 자루 3.0m (손 아래 0.8m · 위 2.2m), 날 밑 붉은 술
+    dangpaShaft: new THREE.CylinderGeometry(0.019, 0.022, 3.0, 6).translate(0, 0.7, 0),
+    dangpaHead: dangpaHeadGeo(),
+    dangpaTassel: new THREE.SphereGeometry(0.075, 7, 5).scale(1, 1.5, 1).translate(0, 2.1, 0),
+    // 북채
+    drumstick: new THREE.CylinderGeometry(0.014, 0.018, 0.38, 5).translate(0, -0.15, 0),
     // 톱: 손잡이 + 얇은 날 / 자귀: 짧은 자루 + 몸 쪽으로 꺾인 날 / 빗자루: 긴 자루 + 싸리 다발
   };
+}
+
+/** 당파 날: 가로대 + 가운데 긴 날 + 양옆으로 휘어 올라가는 짧은 날 (손 좌표 y 2.2에서 위로) */
+function dangpaHeadGeo() {
+  const y = 2.2;
+  const side = (k: number) => [
+    new THREE.CylinderGeometry(0.012, 0.014, 0.16, 4).rotateZ(k * 1.25).translate(k * 0.07, y + 0.03, 0),
+    new THREE.ConeGeometry(0.018, 0.2, 4).translate(k * 0.135, y + 0.14, 0),
+  ];
+  return mergeGeometries([
+    new THREE.BoxGeometry(0.06, 0.05, 0.05).translate(0, y, 0),
+    new THREE.ConeGeometry(0.024, 0.38, 5).translate(0, y + 0.21, 0),
+    ...side(-1), ...side(1),
+  ])!;
 }
 
 /** 활대: 원호를 줌통이 원점에 오게 옮기고, 끝이 +Y(사람 쪽)로 휘게 돌린다 */
@@ -251,6 +298,16 @@ function addHair(r: Rig, kind: HairKind, cloth: Mat, smooth: Mat) {
     r.add(g.helm, smooth, r.head, 'metal', { pos: [0, H * 0.05, -0.005], rot: [-0.12, 0, 0] });
     return;
   }
+  if (kind === 'jeollip') {
+    // 전립: 정수리 머리카락 위에 얹는다 (챙은 이마 위, 뒤로 조금 젖혀)
+    r.add(g.hairCap, smooth, r.head, 'hair', { rot: [-0.3, 0, 0] });
+    const o = { pos: [0, H * 0.62, -0.01] as [number, number, number], rot: [-0.1, 0, 0] as [number, number, number] };
+    r.add(g.jeollipBrim, smooth, r.head, 'hat', o);
+    r.add(g.jeollipCrown, smooth, r.head, 'hat', o);
+    r.add(g.jeollipBand, cloth, r.head, 'band', { pos: [0, H * 0.62 - 0.012, -0.01], rot: [-0.1, 0, 0] });
+    r.add(g.sangmo, cloth, r.head, 'ribbon', { pos: [0, H * 0.62 + 0.16, -0.027], rot: [-0.1, 0, 0] });
+    return;
+  }
   // 머리카락: 상투는 정수리만, 쪽머리·댕기머리는 뒤통수까지 덮는다
   const back = kind !== 'sangtu';
   r.add(back ? g.hairBack : g.hairCap, smooth, r.head, 'hair', { rot: [back ? -0.62 : -0.3, 0, 0] });
@@ -277,6 +334,10 @@ export function dress(r: Rig, look: AppearanceDef) {
   for (const p of r.pairs()) r.add(g.hand, smooth, p.hand, 'skin');
   addTop(r, look.top, cloth, smooth);
   if (look.outer === 'baeja') r.add(g.baeja, cloth, r.torsoBody, 'outer');
+  if (look.outer === 'kwaeja') {
+    r.add(g.kwaejaBody, cloth, r.torsoBody, 'outer');
+    r.add(g.kwaejaSkirt, cloth, r.pelvis, 'outer');
+  }
   addBottom(r, look.bottom, cloth);
   addShoes(r, look.shoes, cloth, smooth);
   addHair(r, look.hair, cloth, smooth);
@@ -285,6 +346,14 @@ export function dress(r: Rig, look: AppearanceDef) {
       // 왼쪽 여밈: 목 오른쪽에서 가슴 왼쪽 아래로
       const y = 0.37;
       r.add(g.collar, cloth, r.torsoBody, 'band', { pos: [0.035, y, frontZ(y) + 0.008], rot: [-0.32, 0, 0.62], lod: true });
+    } else if (e === 'sash') {
+      r.add(g.sash, cloth, r.torsoBody, 'sash', { pos: [0, -0.02, 0] });
+      r.add(g.sashTails, cloth, r.torsoBody, 'sash', { pos: [0.06, -0.05, frontZ(-0.05) + 0.05], rot: [-0.05, 0, 0], lod: true });
+    } else if (e === 'haengjeon') {
+      for (const p of r.pairs()) r.add(g.haengjeon, cloth, p.knee, 'wrap');
+    } else if (e === 'emblem') {
+      const y = 0.25;
+      r.add(g.emblem, smooth, r.torsoBody, 'emblem', { pos: [0, y, frontZ(y) + 0.045], rot: [-0.15, 0, 0], lod: true });
     } else if (e === 'goreum') {
       const y = 0.26;
       r.add(g.goreum, cloth, r.torsoBody, 'ribbon', { pos: [0.07, y, frontZ(y) + 0.02], rot: [-0.12, 0, 0], lod: true });
@@ -332,6 +401,31 @@ export function addTool(r: Rig, tool: ToolKind) {
       r.add(g.bow, smooth, r.torsoBody, 'woodDark', o);
       r.add(g.bowString, smooth, r.torsoBody, 'string', { ...o, lod: true });
     }
+    return;
+  }
+  if (tool === 'book') {
+    r.add(g.book, smooth, r.handL, 'paper');
+    r.add(g.bookCover, smooth, r.handL, 'ink');
+    return;
+  }
+  if (tool === 'brush') {
+    r.add(g.brush, smooth, r.handR, 'woodDark');
+    r.add(g.brushTip, smooth, r.handR, 'ink');
+    return;
+  }
+  if (tool === 'drumsticks') {
+    r.add(g.drumstick, smooth, r.handR, 'lacquer');
+    r.add(g.drumstick, smooth, r.handL, 'lacquer');
+    return;
+  }
+  if (tool === 'dangpa' || tool === 'dangpaThrust' || tool === 'dangpaShoulder') {
+    // 세워 들기: 오른손에 날이 위로 / 찌르기: 날이 팔 방향(앞)으로 / 메기: 오른 어깨에 비스듬히 (날이 뒤 위로)
+    const parent = tool === 'dangpaShoulder' ? r.torsoBody : r.handR;
+    const o = tool === 'dangpaShoulder' ? { pos: [-0.2, 0.32, 0.05] as [number, number, number], rot: [-0.62, 0, 0.1] as [number, number, number] }
+      : tool === 'dangpaThrust' ? { rot: [Math.PI, 0, 0] as [number, number, number] } : {};
+    r.add(g.dangpaShaft, smooth, parent, 'lacquer', o);
+    r.add(g.dangpaHead, smooth, parent, 'iron', o);
+    r.add(g.dangpaTassel, smooth, parent, 'tassel', { ...o, lod: true });
     return;
   }
   if (tool === 'axeBack' || tool === 'pickBack') {

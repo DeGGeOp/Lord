@@ -67,6 +67,8 @@ export class PlacementTool {
   mineVariant: ((x: number, z: number, fp: Footprint) => string | null) | null = null;
   /** 광산: 광맥 안·광맥당 광산 수 (안 되면 까닭) */
   mineCheck: ((fp: Footprint) => string) | null = null;
+  /** 건물별 추가 조건 (관아 가까이 · 관아당 개수 등 — main) → 안 되면 까닭 */
+  extraCheck: ((def: BuildingDef, fp: Footprint) => string | null) | null = null;
   /** 자동 생산 부지 미리보기 */
   onFit: (fit: PlotFit | null) => void = () => {};
   onPlace: (p: Placement) => void = () => {};
@@ -298,6 +300,19 @@ export class PlacementTool {
       const why = this.mineCheck(fp);
       if (why) ev = { ...ev, ok: false, reason: why };
     }
+    if (ev.ok && this.extraCheck) {
+      const why = this.extraCheck(this.def, fp);
+      if (why) ev = { ...ev, ok: false, reason: why };
+    }
+    // 길 연결이 꼭 있어야 하는 건물 (def.roadMandatory — 서당·연무장)
+    if (ev.ok && this.def.roadMandatory && this.linkProbe) {
+      const e = fp.layout.entrance;
+      const [dx, dz] = RoadLink.front(
+        localToWorld(e.p[0] + e.n[0], e.p[1] + e.n[1], fp.x, fp.z, fp.rot),
+        localToWorld(e.p[0] + e.n[0] * 2, e.p[1] + e.n[1] * 2, fp.x, fp.z, fp.rot),
+        (x, z) => fp.core.some((p) => pointInPoly(x, z, p)));
+      if (!this.linkProbe(dx, dz).connected) ev = { ...ev, ok: false, reason: '길과 연결해야 지을 수 있음' };
+    }
     if (this.def.riverside && this.riverCheck) {
       const why = this.riverCheck(fp, ev.ok);
       if (why && ev.ok) ev = { ...ev, ok: false, reason: why };
@@ -322,7 +337,7 @@ export class PlacementTool {
     const html = `<b>${mine ? v.name : this.def.name}${many ? ` · ${v.name}` : ''}</b>`
       + (this.suggestNote ? `<span class="suggest">${this.suggestNote}</span>` : '')
       + this.costLine() + vlist
-      + `<span>${ev.ok ? (fit?.auto ? '클릭해서 짓기 · 생산 부지 자동' : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
+      + `<span>${ev.ok ? (fit?.auto ? `클릭해서 짓기 · ${fit.autoType === 'public' ? '공공' : '생산'} 부지 자동` : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
       + (this.hint ? this.hint(fp, fit) : '')
       + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : this.ctx[0] === 'w' ? ' · 물 쪽' : this.ctx[0] === 'm' ? ' · 산 아래 쪽' : ' · 길 정렬') : ''}</span>`;
     const pos = new THREE.Vector3(fp.x, ev.baseY + 6, fp.z);

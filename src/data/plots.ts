@@ -5,8 +5,8 @@ import type { LaborKind } from './labor';
  * 건축 부지.
  * 길을 따라 부지를 잡고 그 안에 건물을 짓는다. 넓이 단위는 ㎡(= 칸).
  */
-export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy' | 'camp';
-export type WallId = 'none' | 'fence' | 'stonewall';
+export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy' | 'camp' | 'public';
+export type WallId = 'none' | 'fence' | 'lowstone' | 'stonewall';
 
 export interface PlotType {
   id: PlotTypeId;
@@ -33,6 +33,8 @@ export const PLOT_TYPES: PlotType[] = [
   { id: 'work', name: '생산 부지', minArea: 0, minWall: 'none', residential: false, color: 0x70a8d8 },
   { id: 'dryfield', name: '밭', minArea: 60, minWall: 'none', residential: false, color: 0xb08a50, field: 'furrow', labor: 'farming' },
   { id: 'paddy', name: '논', minArea: 120, minWall: 'none', residential: false, color: 0x6fb0a8, field: 'paddy', labor: 'farming' },
+  // 공공 부지: 서당·연무장(나중에 향교·서원·관청). 담장 없음 허용 — 건물이 plotWall로 정한다
+  { id: 'public', name: '공공 부지', minArea: 150, minWall: 'none', residential: false, color: 0xd08a5a },
   { id: 'camp', name: '임시 거처', minArea: 0, minWall: 'none', residential: true, color: 0xc8a878, temporary: true },
 ];
 /** 부지 도구·패널에서 고를 수 있는 종류 (임시 거처 제외) */
@@ -40,7 +42,7 @@ export const PICKABLE_PLOTS = PLOT_TYPES.filter((t) => !t.temporary);
 export const plotType = (id: PlotTypeId) => PLOT_TYPES.find((t) => t.id === id) ?? PLOT_TYPES[0];
 
 /** 담장 등급 순서 (뒤로 갈수록 높다) */
-export const WALL_ORDER: WallId[] = ['none', 'fence', 'stonewall'];
+export const WALL_ORDER: WallId[] = ['none', 'fence', 'lowstone', 'stonewall'];
 export const wallRank = (w: WallId) => WALL_ORDER.indexOf(w);
 
 export const PLOT_RULES = {
@@ -121,7 +123,7 @@ export interface WallDef {
   segLen: number;
   stages: WallStage[];
   /** 문: 폭 (m), 노동·자재, 이름 */
-  gate: { name: string; width: number; work: number; materials: Partial<Record<ResourceId, number>> };
+  gate: { name: string; width: number; work: number; materials: Partial<Record<ResourceId, number>>; /** 기와지붕을 높이 올린 솟을대문 */ sosul?: boolean };
   /** 높이 (m), 두께 (m), 경계에서 안쪽으로 들인 거리 (m) */
   height: number;
   thickness: number;
@@ -138,6 +140,18 @@ export const WALLS: WallDef[] = [
       { id: 'weave', name: '싸리 엮기', workPerM: 1.2, materialsPerM: { wood: 0.1 } },
     ],
     gate: { name: '사립문', width: 1.6, work: 4, materials: { wood: 1 } },
+  },
+  {
+    // 낮은 돌담: 관청 시설(연무장) 둘레 — 대문은 기와지붕 솟을대문
+    id: 'lowstone', name: '낮은 돌담', segLen: 3, height: 1.15, thickness: 0.5, inset: 0.45,
+    stages: [
+      { id: 'base', name: '기초 다지기', workPerM: 0.8, materialsPerM: {} },
+      { id: 'course1', name: '돌 쌓기 (1켜)', workPerM: 1.1, materialsPerM: { stone: 0.35 } },
+      { id: 'course2', name: '돌 쌓기 (2켜)', workPerM: 1.1, materialsPerM: { stone: 0.35 } },
+      { id: 'course3', name: '돌 쌓기 (3켜)', workPerM: 1.1, materialsPerM: { stone: 0.3 } },
+      { id: 'cap', name: '담 지붕 얹기', workPerM: 0.9, materialsPerM: { tile: 0.3 } },
+    ],
+    gate: { name: '솟을대문', width: 3.2, work: 30, materials: { wood: 8, tile: 10 }, sosul: true },
   },
   {
     id: 'stonewall', name: '돌담', segLen: 3, height: 1.6, thickness: 0.55, inset: 0.45,
@@ -162,7 +176,7 @@ export const WALL_RULES = {
 
 export const WALL_LOOK = {
   /** 담 지붕: 양반가는 기와, 그 밖은 이엉(볏짚) */
-  capByPlot: { dryfield: 'thatch', paddy: 'thatch', gentry: 'tile', commoner: 'thatch', work: 'thatch' } as Record<PlotTypeId, 'tile' | 'thatch'>,
+  capByPlot: { dryfield: 'thatch', paddy: 'thatch', gentry: 'tile', commoner: 'thatch', work: 'thatch', public: 'tile', camp: 'thatch' } as Record<PlotTypeId, 'tile' | 'thatch'>,
   /** 울타리 말뚝 간격 (m), 돌 크기 (m) */
   postGap: 1,
   stone: 0.32,

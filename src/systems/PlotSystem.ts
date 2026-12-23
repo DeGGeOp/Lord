@@ -29,6 +29,8 @@ export interface PlotFit {
   plot?: PlotState;
   /** 부지 없이 놓은 생산 건물: 자동으로 만들 부지 */
   auto?: PlotShape;
+  /** 자동 부지 종류 (기본 생산 부지, 서당·연무장은 공공 부지 — def.autoPlot) */
+  autoType?: PlotTypeId;
 }
 
 /** 편집 핸들: 꼭짓점(v). (m = 변 가운데 — 지금은 쓰지 않음, dragged는 받아 준다) */
@@ -543,11 +545,12 @@ export class PlotSystem {
     if (touch.length > 1) return { ok: false, reason: '부지 경계를 넘음' };
     // 부지 밖: 공용 공간 건물(우물)은 그대로, 생산 건물은 자동 생산 부지
     if (fp.def.publicSpace) return { ok: true, reason: '' };
-    if (!allowed.includes('work')) return { ok: false, reason: `${names} 안에만 지을 수 있음` };
+    const autoType: PlotTypeId | undefined = fp.def.autoPlot ?? (allowed.includes('work') ? 'work' : undefined);
+    if (!autoType || !allowed.includes(autoType)) return { ok: false, reason: `${names} 안에만 지을 수 있음` };
     const auto = this.autoShape(fp);
-    const ev = this.evaluate(auto.poly, 'work', { allow: new Set([ignoreUid]) });
-    if (!ev.ok) return { ok: false, reason: `자동 생산 부지: ${ev.reason}` };
-    return { ok: true, reason: '', auto };
+    const ev = this.evaluate(auto.poly, autoType, { allow: new Set([ignoreUid]) });
+    if (!ev.ok) return { ok: false, reason: `자동 ${plotType(autoType).name}: ${ev.reason}` };
+    return { ok: true, reason: '', auto, autoType };
   }
 
   /**
@@ -562,6 +565,16 @@ export class PlotSystem {
     const coreB = bboxOf([...L.core.flat(), ...L.eave]);
     const all = bboxOf([...L.core.flat(), ...L.eave, ...L.clearPoly]);
     const bb = { x0: all.x0 - m, z0: all.z0 - m, x1: all.x1 + m, z1: all.z1 + m };
+    // 마당 여유 (def.plotYard — 서당 앞마당 등): 정면·옆·뒤로 더 넓힌다
+    const Y = fp.def.plotYard;
+    if (Y) {
+      const fr = Y.front ?? 0, sd = Y.side ?? 0, bk = Y.back ?? 0;
+      const ext: Record<string, number> = { x0: sd, x1: sd, z0: sd, z1: sd };
+      const back = front[0] + (front.endsWith('1') ? '0' : '1');
+      ext[front] = fr; ext[back] = bk;
+      if (front[0] === 'x') { ext.z0 = sd; ext.z1 = sd; } else { ext.x0 = sd; ext.x1 = sd; }
+      bb.x0 -= ext.x0; bb.z0 -= ext.z0; bb.x1 += ext.x1; bb.z1 += ext.z1;
+    }
     const sgn = front.endsWith('1') ? 1 : -1;
     const base = coreB[front as keyof typeof coreB];
     const w = (x: number, z: number) => localToWorld(x, z, fp.x, fp.z, fp.rot);
@@ -571,7 +584,7 @@ export class PlotSystem {
     // 건물 끝에서 길 쪽으로: 길 가장자리 frontGap 앞까지 — 길이 없으면 출입로 + 여유까지
     let edge = bb[front as keyof typeof bb];
     for (let d = 0; d <= m + PLOT_RULES.autoReach; d += 0.25) {
-      if (this.net.nearest(mx + ux * d, mz + uz * d, 0)) { edge = base + sgn * Math.max(0, d - PLOT_RULES.frontGap); break; }
+      if (this.net.nearest(mx + ux * d, mz + uz * d, 0)) { edge = base + sgn * Math.max(Y?.front ?? 0, d - PLOT_RULES.frontGap); break; }
     }
     bb[front as keyof typeof bb] = edge;
     const { x0, x1, z0, z1 } = bb;

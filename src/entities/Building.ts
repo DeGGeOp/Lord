@@ -57,6 +57,12 @@ export interface BuildingState {
   fishZone?: number;
   /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
   mine?: { vein: number; wall: number; day?: [number, number]; last?: number };
+  /** (서당) 훈장 · 학생 · 패널에서 뺀 사람(자동 입학 제외) · 자동 입학 끄기 */
+  school?: { teacher?: number; students: number[]; out?: number[]; manual?: boolean };
+  /** (부속 건물) 딸린 본 건물 uid (연무장의 지휘청·무기고·대기소) */
+  parent?: number;
+  /** (연무장) 훈련생 · 교관 · 부속 건물 uid (data annexes 순서) */
+  camp?: { trainees: number[]; instructor?: number; annexes: number[] };
 }
 
 export type HaulPriority = 'high' | 'normal' | 'low';

@@ -27,6 +27,10 @@ export const PROP_COLLIDE: Record<string, 'box' | 'circle' | 'none'> = {
   canopy: 'none',     // 차양 지붕은 높이 떠 있다
   flagPole: 'circle',
   woodStairs: 'none', // 식량 창고 문 앞 계단 (밟고 오른다)
+  seoan: 'none',      // 서안: 학생·훈장이 바로 앞에 앉는다 (자리 맞추기 걸음)
+  hoechori: 'none',
+  yardTree: 'circle',
+  scarecrow: 'circle',
 };
 
 export const COLLIDE = {

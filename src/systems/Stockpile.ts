@@ -163,6 +163,9 @@ export class Stockpile {
     return t;
   }
 
+  /** 창고 용량 배율 (수정자 storage.capacity.<분류> — main이 잇는다, 예: 사창 식량 창고 +25%) */
+  capScale: (b: BuildingState) => number = () => 1;
+
   private role(b: BuildingState) {
     return storageOf(Registry.building(b.defId)) ?? null;
   }
@@ -190,10 +193,10 @@ export class Stockpile {
     if (!role) return 0;
     if (res ? !this.takes(b, res) : this.isTemp(b) && this.hasRealStore()) return 0;
     const used = Object.values(b.store ?? {}).reduce((a, v) => a + (v ?? 0), 0);
-    let s = role.capacity - used - this.resv.incoming(b.uid, undefined, except);
+    let s = role.capacity * this.capScale(b) - used - this.resv.incoming(b.uid, undefined, except);
     if (res) {
       const cap = role.caps?.[res];
-      if (cap !== undefined) s = Math.min(s, cap - (b.store?.[res] ?? 0) - this.resv.incoming(b.uid, res, except));
+      if (cap !== undefined) s = Math.min(s, cap * this.capScale(b) - (b.store?.[res] ?? 0) - this.resv.incoming(b.uid, res, except));
     }
     return Math.max(0, s);
   }
@@ -201,7 +204,7 @@ export class Stockpile {
   /** 자원별 상한 (없으면 전체 용량) */
   capOf(b: BuildingState, res: ResourceId): number {
     const role = this.role(b);
-    return role ? role.caps?.[res] ?? role.capacity : 0;
+    return role ? (role.caps?.[res] ?? role.capacity) * this.capScale(b) : 0;
   }
 
   /** 어느 창고에든 이 자원을 더 넣을 자리가 있는가 */

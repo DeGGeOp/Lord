@@ -26,7 +26,11 @@ export type BuildingRole =
   | GatherRole
   /** 우물: 사용 반경 안 가구가 물을 길어 간다 (data/water — 반경은 수정자 'well.radius') */
   | { type: 'well'; radius: number }
-  | { type: 'military'; trains: string };
+  | { type: 'military'; trains: string }
+  /** 교육 건물 (서당): 훈장과 학생 — systems/SchoolSystem */
+  | { type: 'school' }
+  /** 부속 건물 (연무장 지휘청·무기고·대기소) — 쓰임은 거느린 건물(annexOf)이 정한다 */
+  | { type: 'annex' };
 
 /**
  * 채집 거점: 배정된 일꾼이 채집 구역(workArea) 안의 자원 노드로 걸어가 캐서 돌아와 buffer에 쌓는다.
@@ -81,7 +85,8 @@ export type MatKey =
   | 'wellDark' | 'wet'
   | 'hwangto' | 'mud' | 'mat'
   | 'meat' | 'hide' | 'fish' | 'net'
-  | 'rockCut' | 'mineDark' | 'lamp' | 'oreBig' | 'oreSmall';
+  | 'rockCut' | 'mineDark' | 'lamp' | 'oreBig' | 'oreSmall'
+  | 'leaf' | 'lacquer' | 'drumSkin' | 'target' | 'yard';
 
 /**
  * 마루.
@@ -182,6 +187,8 @@ export interface PropDef {
   stock?: import('../resources').StockKey;
   /** 건물 안 소품: 기단 윗면(흙바닥)에 놓는다 */
   onFloor?: boolean;
+  /** 대청 소품: 마루 윗면에 놓는다 (서당 서안) */
+  onMaru?: boolean;
   /**
    * 재고 채우는 순서: 'after'면 앞에 적은 같은 자원 소품이 다 찬 뒤에 찬다 (자재 창고 칸 → 앞마당 넘친 더미).
    * 없으면 같은 자원 소품끼리 함께 늘고 준다.
@@ -206,7 +213,11 @@ export type PropKind =
   | 'sieve' | 'mixPit' | 'shovels' | 'baskets'
   // 사냥막
   | 'meatRack' | 'hideFrame' | 'bowRack'
-  | 'fishRack' | 'netHang' | 'rodLean' | 'fishTrap' | 'basket';
+  | 'fishRack' | 'netHang' | 'rodLean' | 'fishTrap' | 'basket'
+  // 서당: 서안(앉은뱅이 책상)·방석·벽에 건 회초리·책장·마당 나무
+  | 'seoan' | 'hoechori' | 'bookshelf' | 'yardTree'
+  // 연무장: 짚 허수아비·창 걸이·북 받침대·활쏘기 과녁
+  | 'scarecrow' | 'spearRack' | 'drum' | 'archeryTarget';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -319,14 +330,38 @@ export interface BuildingDef {
   buildable?: boolean;
   /** 길과 연결되어야 제대로 돌아가는가 (기본 true, 논·밭 등만 false) */
   requiresRoad?: boolean;
+  /** 길과 이어지지 않으면 아예 못 짓는다 (서당·연무장) */
+  roadMandatory?: boolean;
   /** 창고가 없을 때 임시 창고 노릇 (관아 — data/startConditions gwanaStore). 진짜 창고가 완공되면 더 받지 않는다 */
   tempStore?: StorageRole;
   /** 지을 수 있는 부지 종류 (없으면 부지 밖에만 — 관아 같은 특수 건물) */
   allowedPlots?: PlotTypeId[];
   /** 완공 뒤 이 건물 일의 노동 종류 (data/labor — 자격 있는 사람만 배정된다) */
   labor?: LaborKind;
-  /** 모양 생성기: hanok(기본, 한옥 평면) / well(둥근 돌 우물 — entities/WellGeom, render/hanok/well) */
-  structure?: 'hanok' | 'well' | 'mine';
+  /** 모양 생성기: hanok(기본, 한옥 평면) / well(둥근 돌 우물 — entities/WellGeom, render/hanok/well) / yard(넓은 마당 — entities/YardGeom, 부속 건물을 거느린다) */
+  structure?: 'hanok' | 'well' | 'mine' | 'yard';
+  /** 건설 메뉴 분류 태그 (data/buildingTags) — 예: education 교육, military 군사 */
+  tags?: string[];
+  /** 교육 건물: 학생 수강 자격·정원·수강 반경 (systems/SchoolSystem — 자격은 수정자 school.attend.<신분>.<나이대>.<성별>) */
+  attendance?: AttendanceSpec;
+  /** 교육 건물: 훈장 자격 (자리 1) */
+  teacher?: { eligible: ClassRule[] };
+  /** 부지 없이 놓을 때 자동으로 만드는 부지 종류 (기본 work) */
+  autoPlot?: PlotTypeId;
+  /** 자동 부지에 세울 담장 (기본 없음) — afterAnnexes면 부속 건물이 다 지어진 뒤 */
+  plotWall?: { type: import('../plots').WallId; afterAnnexes?: boolean };
+  /** 자동 부지를 건물 둘레보다 넓게: 앞마당 깊이·옆 여유 (m) */
+  plotYard?: { front?: number; side?: number; back?: number };
+  /** 이 건물 가까이에만 지을 수 있다 (관아 산하 시설): 거리·관아 하나당 개수 */
+  nearBuilding?: { defId: string; maxDist: number; perParent: number; label: string };
+  /** 부속 건물 (한 부지 안의 여러 동): 차례로 한옥 9단계를 거쳐 지어진다 (systems/AnnexSystem) */
+  annexes?: AnnexSpec[];
+  /** 이 건물은 다른 건물의 부속 건물 (건설 메뉴에 없음) */
+  annexOf?: string;
+  /** 군사 훈련 시설 (systems/MilitarySystem — data/military) */
+  training?: { unit: string; maxTrainees: number };
+  /** 마당 구조(yard)의 크기 [가로, 세로] (m) */
+  yardSize?: [number, number];
   /** 부지 밖 마을 공용 공간에도 지을 수 있다 (자동 생산 부지를 만들지 않는다) */
   publicSpace?: boolean;
   /** 배치할 때 물이 나오는 자리여야 한다 (world/waterSource.hasWater — 지금은 늘 참, 나중에 수맥) */
@@ -343,6 +378,20 @@ export interface BuildingDef {
   /** 이 건물이 돌아가는 데 드는 자원 (나중: 기와가마 물 등 — 지금은 구조만, 가구 물만 구현) */
   inputs?: { water?: number };
 }
+
+/** 신분·나이대·성별 조건 (빈 칸은 아무나) — data/classes */
+export interface ClassRule { class?: string; age?: 'child' | 'adult'; sex?: 'm' | 'f' }
+
+/** 교육 건물 수강 */
+export interface AttendanceSpec {
+  eligible: ClassRule[];
+  maxStudents: number;
+  /** 이 거리(m) 안에 사는 자격 있는 아이가 자동으로 다닌다 */
+  radius: number;
+}
+
+/** 부속 건물 한 동: 건물 정의 id와 마당 로컬 자리 (x, z m · rot 도 — 0이면 정면이 +Z) */
+export interface AnnexSpec { defId: string; x: number; z: number; rot: number; variantId?: string }
 
 /** 맞배 박공 막음 */
 export type GableClose = 'pungpan' | 'wall';

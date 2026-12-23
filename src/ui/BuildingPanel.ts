@@ -65,6 +65,8 @@ export class BuildingPanel {
       const pr = (e.target as HTMLElement).closest<HTMLElement>('[data-prio]')?.dataset.prio;
       const pb = this.uid >= 0 ? this.construction.building(this.uid) : undefined;
       if (pr && pb) { pb.priority = pr === 'normal' ? undefined : pr as 'high' | 'low'; this.acc = 1; }
+      const xe = (e.target as HTMLElement).closest<HTMLElement>('[data-x-act]');
+      if (xe && this.onExtra) { this.onExtra(xe.dataset, this.uid); this.acc = 1; }
     });
     root.appendChild(this.el);
   }
@@ -74,6 +76,10 @@ export class BuildingPanel {
     this.el.classList.toggle('hidden', !b);
     this.acc = 1;
   }
+
+  /** 시설별 덧붙임 칸 (서당 훈장·학생, 연무장 훈련생 — main이 잇는다) · 그 안 단추 (data-x-act) */
+  extra: ((b: BuildingState) => string) | null = null;
+  onExtra: ((d: DOMStringMap, uid: number) => void) | null = null;
 
   /** 채석 구덩이 (main이 넣는다) */
   pits: PitSystem | null = null;
@@ -321,6 +327,7 @@ export class BuildingPanel {
         ${this.prioRow(b)}
         ${(() => { const job = this.labor.jobForBuilding(b); return job ? laborHtml(this.labor, job, this.pick.picking, '현장 인원') : ''; })()}` : `<div class="bp-sub">공사가 끝나 가동 중이다.</div>`}
       ${b.status === 'complete' ? bufHtml : ''}
+      ${this.extra ? this.extra(b) : ''}
     `;
     // 바뀐 게 있을 때만 다시 그린다 (버튼이 계속 갈아 끼워지면 누르기·hover가 끊긴다)
     if (html !== this.lastHtml) { this.body.innerHTML = html; this.lastHtml = html; }

@@ -1,3 +1,4 @@
+import { dutyVis } from './dutyPoses';
 import * as THREE from 'three';
 import { HUNT } from '../../data/hunting';
 import { rodPitch } from '../../data/fishing';
@@ -380,6 +381,11 @@ export class PeopleView {
         const spot = this.fishSpot?.(hb, u.spot);
         const sit = !!spot?.sit, t = Math.max(0, v.wT), act = gAct;
         hunt = { key: sit ? 'fishSit' : 'fishStand', pose: (p) => fishPose(p, this.t, v.seed, sit, rodPitch(act, t), act, t) };
+      }
+      // 서당·연무장이 맡은 사람 (공부·가르치기·훈련·포졸)
+      if ((u.duty || u.unitType) && !wat) {
+        const d = dutyVis(u, this.t + u.id * 0.37, v.seed, moving, v.phase);
+        if (d) { if (d.custom) hunt = d.custom; if (d.tool !== undefined) v.tool = d.tool ?? undefined; }
       }
       v.water = wat?.view;
       if (wat) { v.wAct = undefined; v.tool = undefined; }

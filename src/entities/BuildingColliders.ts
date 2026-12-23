@@ -125,6 +125,23 @@ export function buildingColliders(L: Layout): ColliderSet {
     return set;
   }
 
+  // 마당 (연무장 연병장): 소품과 자재 더미만 막는다 — 건물 동은 부속 건물이 따로
+  if (L.yard) {
+    L.props.forEach((p, i) => {
+      const mode = PROP_COLLIDE[p.def.kind] ?? 'box';
+      if (mode === 'none') return;
+      if (mode === 'circle') { shapes.push({ id: `prop:${i}`, k: 'circle', x: p.x, z: p.z, r: 0.25 }); return; }
+      const [w, d] = propSize(p.def);
+      const c = Math.cos(p.rot), sn = Math.sin(p.rot), hw = w / 2, hd = d / 2;
+      shapes.push({ id: `prop:${i}`, k: 'poly', pts: ([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as P2[]).map(([x, z]) => [p.x + x * c + z * sn, p.z - x * sn + z * c] as P2) });
+    });
+    const [px, pz] = siteGeom(L).pile;
+    shapes.push({ id: 'pile', k: 'seg', a: [px, pz + 0.3], b: [px, pz - 4 * 1.15 - 0.3], hw: C.pileHalf });
+    const set = { shapes, floors, portals, rests };
+    cache.set(L, set);
+    return set;
+  }
+
   // 광산: 깎인 바위벽(갱구 틈) · 갱도 양옆 · 옆 바위 · 작업막 기둥·벽 · 광석 더미 · 선별대 — 갱도 안 사람은 충돌을 끈다
   if (L.mine) {
     const { hw, hd, wallZ, sideX } = mineDims();

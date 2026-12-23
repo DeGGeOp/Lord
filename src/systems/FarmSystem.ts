@@ -17,6 +17,8 @@ export class FarmSystem implements System {
   plots: () => PlotState[] = () => [];
 
   constructor(private state: GameState, private labor: LaborSystem) {}
+  /** 농사일 속도 배율 (수정자 farm.speed — main이 잇는다) */
+  speed: () => number = () => 1;
 
   private pts(p: PlotState): [number, number][] {
     const key = p.poly.map((q) => q.join(',')).join(';');
@@ -42,7 +44,7 @@ export class FarmSystem implements System {
           }
           break;
         case 'work':
-          u.timer += dt * (ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) : 1);
+          u.timer += dt * (ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) * this.speed() : 1);
           if (u.timer < (u.dur ?? 5)) break;
           if (u.action === 'hoe_field' && Math.random() < F.restChance) {
             u.action = 'rest';

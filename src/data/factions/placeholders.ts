@@ -12,6 +12,13 @@ export const PLACEHOLDER_FACTIONS: FactionDef[] = [
   empty('gyeonggi', '경기'),
   empty('gwandong', '관동'),
   empty('hoseo', '호서'),
-  empty('yeongnam', '영남'),
+  {
+    id: 'yeongnam', name: '영남',
+    description: '농민병 전투력 +30%, 훈련 시간 −25% (포졸에 적용)',
+    modifiers: [
+      { key: 'unit.podol.attack', op: 'mul', value: 1.3 },
+      { key: 'military.trainTime.podol', op: 'mul', value: 0.75 },
+    ],
+  },
   empty('jeju', '제주'),
 ];

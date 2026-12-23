@@ -12,6 +12,15 @@ export interface GameEvents {
   'construction:stageCompleted': { uid: number; stage: string };
   'construction:stalled': { uid: number; missing: Partial<Record<string, number>> };
   'construction:completed': { uid: number; defId: string };
+  'school:graduated': { uid: number; unit: number };
+  'research:completed': { tree: 'tech' | 'civic'; id: string; name: string };
+  'military:trained': { uid: number; unit: number };
+  'military:disbanded': { unit: number };
+  'combat:started': { a: number; b: number };
+  'combat:damage': { target: number; amount: number };
+  'combat:morale': { squad: number; delta: number };
+  'combat:routed': { squad: number };
+  'combat:ended': { a: number; b: number; winner?: number };
   'construction:skipped': { uid: number; stageIndex: number };
   'workArea:changed': { uid: number; center: [number, number]; radius: number };
   /** 노드 남은 양이 바뀜 (채집) */

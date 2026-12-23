@@ -1,3 +1,4 @@
+import { className } from '../data/classes';
 import { GENTRY } from '../data/gentry';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
@@ -73,7 +74,7 @@ export class HouseholdSystem implements System {
   get(id: number | undefined) { return id == null ? undefined : this.list.find((h) => h.id === id); }
   ofPlot(plotId: number) { return this.list.find((h) => h.plot === plotId); }
   name_(h: Household) { return h.surname + (h.class === 'gentry' ? GENTRY.nameSuffix : HOUSEHOLD.nameSuffix); }
-  className(h: Household) { return GENTRY.className[h.class ?? 'commoner']; }
+  className(h: Household) { return className(h.class); }
 
   /** 부지 안의 완공된 집 */
   houses(p: PlotState): BuildingState[] {
@@ -146,7 +147,7 @@ export class HouseholdSystem implements System {
   // ── 가구 만들기·옮기기 ─────────────────
 
   create(plot: PlotState, surname: string): Household {
-    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [] };
+    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [], class: plot.type === 'gentry' ? 'gentry' : 'unassigned' };
     this.list.push(h);
     this.changed(plot.id);
     return h;

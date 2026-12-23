@@ -1,4 +1,9 @@
 import { FOOD } from '../data/food';
+import { LEGACY_MILITARY } from '../data/military';
+import { UNITS } from '../data/units';
+import { migrateResearch } from '../systems/ResearchSystem';
+import type { ResearchState } from '../entities/Research';
+import type { SquadState } from '../entities/Squad';
 import type { BuildingState } from '../entities/Building';
 import type { Household } from '../entities/Household';
 import type { PlotState } from '../entities/Plot';
@@ -45,7 +50,13 @@ import { WATER, WELL } from '../data/water';
  * v15: + 광맥(veins: 종류·영역·처음·남은 매장량), 광산 건물(b.mine: 광맥 id·깎은 벽 높이 — 깎은 지형은 건설 진행도로 다시 깎는다),
  *    갱도 안 인부(u.mine: 단계·남은 시간). 예전 세이브: 같은 시드로 광맥을 새로 만든다 (보장 규칙 포함).
  */
-export const SAVE_VERSION = 15;
+/**
+ * v16: + 발전표(research: 쌓인 학식·나눔 비율·연구 중·진행·마친 것), 부대(squads · nextSquadId),
+ *    서당(b.school)·연무장(b.camp)·부속 건물(b.parent), 사람의 학업(u.study)·병종(u.unitType)·병사 상태(u.soldier)·훈련(u.trained),
+ *    가구 신분(h.class — 평민은 'unassigned'). 예전 세이브: 학식 0 · 발전표 빈 칸.
+ *    예전 이름 훈련장 → 연무장, 농민병 → 포졸 (data/military LEGACY_MILITARY). 바꿀 수 없으면 마을 사람으로 (콘솔에 적음).
+ */
+export const SAVE_VERSION = 16;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
@@ -85,6 +96,10 @@ export interface SaveData {
   habitats?: HabitatZone[];
   /** 광맥 (v15 전: 없음 → 불러오는 쪽이 같은 시드로 새로 만든다) */
   veins?: VeinState[];
+  /** 발전표 (v16 전: 없음 → 빈 발전표 · 학식 0) */
+  research?: ResearchState;
+  squads?: SquadState[];
+  nextSquadId?: number;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -122,6 +137,9 @@ export function serialize(state: GameState): SaveData {
     startGiven: state.startGiven,
     habitats: copy(state.habitats),
     veins: copy(state.veins),
+    research: copy(state.research),
+    squads: copy(state.squads),
+    nextSquadId: state.nextSquadId,
   };
 }
 
@@ -134,6 +152,12 @@ export function migrateSave(raw: unknown): SaveData | null {
   const old = (r.version ?? 1) < 6;
   const units = (Array.isArray(r.units) ? r.units : []).map((u) => {
     const v = { ...u, align: undefined, rest: undefined, inside: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined };
+    // 예전 병종 이름 → 지금 병종 (data/military). 모르는 병종이면 마을 사람으로
+    if (v.unitType) {
+      const to = LEGACY_MILITARY.units[v.unitType] ?? v.unitType;
+      if (UNITS[to]) v.unitType = to;
+      else { console.warn(`[불러오기] 알 수 없는 병종 ${v.unitType} → 마을 사람으로`, v.id); v.unitType = undefined; v.soldier = undefined; v.duty = undefined; }
+    }
     // v6 전 채집 일꾼: 바위·나무 노드를 바로 캐던 흐름 → 처음부터 (들고 있던 짐은 그대로 헛간으로)
     if (old && u.role === 'gather') Object.assign(v, { state: v.carry ? 'toHome' : 'idle', target: undefined, spot: undefined, action: undefined, act: undefined, task: undefined, hold: undefined });
     // v8 전 물 긷기: 옹기 동이 → 나무 양동이, 없어진 물 긷는 자리(1번 뒤)를 쓰던 사람은 줄로 / 길었으면 집으로
@@ -159,7 +183,8 @@ export function migrateSave(raw: unknown): SaveData | null {
     region: typeof r.region === 'string' ? r.region : undefined,
     startVersion: typeof r.startVersion === 'number' ? r.startVersion : undefined,
     // v3 전: rot 0~3 (90° 단위) → 라디안
-    buildings: (r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings,
+    buildings: ((r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings)
+      .map((b) => (LEGACY_MILITARY.buildings[b.defId] ? { ...b, defId: LEGACY_MILITARY.buildings[b.defId], camp: b.camp ?? { trainees: [], annexes: [] } } : b)),
     units,
     nodes: Array.isArray(r.nodes) ? r.nodes : [],
     pits: (r.version ?? 1) >= 6 && Array.isArray(r.pits) ? r.pits : [],
@@ -172,6 +197,9 @@ export function migrateSave(raw: unknown): SaveData | null {
     rules: { buildLabor: buildRuleOf(r.rules?.buildLabor) },
     time: typeof r.time === 'number' ? r.time : DAY.start,
     startGiven: typeof r.startGiven === 'boolean' ? r.startGiven : undefined,
+    research: migrateResearch(r.research),
+    squads: Array.isArray(r.squads) ? r.squads : [],
+    nextSquadId: typeof r.nextSquadId === 'number' ? r.nextSquadId : 1,
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,
     foodGrace: (r.version ?? 1) < 11 ? (typeof r.time === 'number' ? r.time : DAY.start) + FOOD.graceDays : (typeof r.foodGrace === 'number' ? r.foodGrace : 0),

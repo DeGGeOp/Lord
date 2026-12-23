@@ -21,6 +21,8 @@ export class CartSystem implements System {
   enabled = true;
 
   constructor(private state: GameState, private stock: Stockpile) {}
+  /** 수레 짐 배율 (수정자 cart.capacity — main이 잇는다) */
+  capMul: () => number = () => 1;
 
   update(dt: number): void {
     const homes = new Map<number, { b: BuildingState; want: [string, number][] }>();
@@ -52,7 +54,7 @@ export class CartSystem implements System {
 
   private step(u: UnitStateData, home: BuildingState, dt: number) {
     const R = this.stock.resv;
-    const cap = vehicle(u.vehicle!).capacity;
+    const cap = Math.round(vehicle(u.vehicle!).capacity * this.capMul());
     switch (u.state) {
       case 'idle':
       case 'wait': {

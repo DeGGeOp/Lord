@@ -9,6 +9,7 @@ export const MOVEMENT: {
   speed: Record<TravelMode, Record<Surface, number>>;
   slopeBlock: number;
   slopePenalty: number;
+  stuck: { dist: number; time: number };
   path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number; coarseDist: number; coarse: number; coarseBlock: number; leg: number };
 } = {
   speed: {
@@ -19,6 +20,8 @@ export const MOVEMENT: {
   slopeBlock: 0.85,
   /** 경사 비용 가산 (비용 × (1 + 경사 × 값)) */
   slopePenalty: 1.2,
+  /** 붙박임: 경로를 따라가는데 이 시간(초) 동안 이 거리(m)도 못 가면 빈 자리로 비켜 서서 경로를 다시 찾는다 */
+  stuck: { dist: 0.15, time: 2.5 },
   path: {
     /** 이보다 가까운 목표는 길찾기 없이 곧장 (m) */
     direct: 4,

@@ -6,6 +6,9 @@ import {
 } from '../core/geom';
 import { getLayout, localToWorld, polyToWorld, type Layout, type Rect } from '../entities/BuildingLayout';
 import { MINE } from '../data/mine';
+import { MILITARY } from '../data/military';
+/** 넓은 마당(연무장)은 터 닦기에서 고르게 깎고 메운다 → 높이 차이를 더 받는다 */
+const YARD_MAX_DIFF = Math.min(MILITARY.yardGrade.maxCut, MILITARY.yardGrade.maxFill + 0.5);
 import { mineDims } from '../entities/MineGeom';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Terrain } from '../world/Terrain';
@@ -189,7 +192,7 @@ export class Occupancy {
       for (const [x, z] of i === 0 ? pts : samplesIn(p, R.sampleStep)) {
         if (!t.inBounds(x, z, R.edgeMargin)) { bad.core[i] = true; fail('맵 밖'); return; }
         if (t.isWater(x, z) || t.heightAt(x, z) < R.waterHeight) { bad.core[i] = true; fail('물가'); return; }
-        if (t.slopeAt(x, z) > R.maxSlope || Math.abs(t.heightAt(x, z) - baseY) > R.maxHeightDiff) { bad.core[i] = true; fail('경사가 급함'); return; }
+        if (t.slopeAt(x, z) > R.maxSlope || Math.abs(t.heightAt(x, z) - baseY) > (fp.layout.yard ? YARD_MAX_DIFF : R.maxHeightDiff)) { bad.core[i] = true; fail('경사가 급함'); return; }
       }
     });
     // 겹침

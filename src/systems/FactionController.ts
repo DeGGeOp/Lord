@@ -1,7 +1,7 @@
 import { FOREST } from '../data/forestry';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
-import type { FactionDef } from '../data/factions/types';
+import type { FactionDef, Modifier } from '../data/factions/types';
 import haeseo from '../data/factions/haeseo';
 import honam from '../data/factions/honam';
 import laborTest from '../data/factions/labor_test';
@@ -17,6 +17,23 @@ export const FACTIONS: FactionDef[] = [haeseo, honam, ...PLACEHOLDER_FACTIONS, l
 export class FactionController {
   constructor(private state: GameState, private bus: EventBus) {}
 
+  /** 세력 밖의 영구 수정자 (발전표에서 마친 연구 — systems/ResearchSystem이 잇는다) */
+  extra: () => Modifier[] = () => [];
+
+  /**
+   * 군사 명령 (플레이어 입력과 나중의 AI가 같은 길을 쓴다 — systems/MilitarySystem이 잇는다)
+   * recruit: 훈련생 배정 · disband: 해산 · moveSquad: 부대 이동 · setFormation: 진형 · hold: 제자리 · returnHome: 연무장으로
+   */
+  military: MilitaryCommands | null = null;
+  recruit(campUid: number, unitId: number) { return this.military ? this.military.recruit(campUid, unitId) : '군사 시스템 없음'; }
+  dismissTrainee(campUid: number, unitId: number) { this.military?.dismissTrainee(campUid, unitId); }
+  setInstructor(campUid: number, unitId: number | undefined) { this.military?.setInstructor(campUid, unitId); }
+  disband(unitId: number) { this.military?.disband(unitId); }
+  moveSquad(squad: number, x: number, z: number, dirX?: number, dirZ?: number, width?: number) { this.military?.moveSquad(squad, x, z, dirX, dirZ, width); }
+  setFormation(squad: number, kind: 'line' | 'square') { this.military?.setFormation(squad, kind); }
+  holdSquad(squad: number) { this.military?.hold(squad); }
+  returnSquad(squad: number) { this.military?.returnHome(squad); }
+
   get faction(): FactionDef | undefined {
     return FACTIONS.find((f) => f.id === this.state.faction);
   }
@@ -31,7 +48,9 @@ export class FactionController {
    * 수정자 key의 마디가 '*'이면 아무 값과 맞는다 (예: 'labor.*.child.*' = 모든 일 · 아이 · 남녀).
    */
   apply(key: string, base: number): number {
-    const mods = this.faction?.modifiers.filter((m) => keyMatch(m.key, key)) ?? [];
+    const extra = this.extra();
+    const all = extra.length ? [...(this.faction?.modifiers ?? []), ...extra] : this.faction?.modifiers ?? [];
+    const mods = all.filter((m) => keyMatch(m.key, key));
     let v = base;
     for (const m of mods) if (m.op === 'add') v += m.value;
     for (const m of mods) if (m.op === 'mul') v *= m.value;
@@ -53,4 +72,15 @@ export function keyMatch(pattern: string, key: string): boolean {
   if (!pattern.includes('*')) return false;
   const a = pattern.split('.'), b = key.split('.');
   return a.length === b.length && a.every((x, i) => x === '*' || x === b[i]);
+}
+
+export interface MilitaryCommands {
+  recruit(campUid: number, unitId: number): string | null;
+  dismissTrainee(campUid: number, unitId: number): void;
+  setInstructor(campUid: number, unitId: number | undefined): void;
+  disband(unitId: number): void;
+  moveSquad(squad: number, x: number, z: number, dirX?: number, dirZ?: number, width?: number): void;
+  setFormation(squad: number, kind: 'line' | 'square'): void;
+  hold(squad: number): void;
+  returnHome(squad: number): void;
 }

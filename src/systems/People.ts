@@ -26,5 +26,7 @@ export const isChild = (u: UnitStateData) => (u.age ?? 30) < POPULATION.adultAge
 /** 나이·성별에 맞는 외형 — 어린이가 자라면 성인 외형으로 바뀐다 */
 export function lookOf(u: UnitStateData): AppearanceDef {
   const L = POPULATION.looks;
+  // 병사 (포졸 등): 병종 외형 파일 (data/appearance/<병종>.ts) — 없으면 일반 외형
+  if (u.unitType) { const a = Registry.appearanceMaybe(u.unitType); if (a) return a; }
   return Registry.appearance(isChild(u) ? L.child[u.sex ?? 'm'] : L.adult[u.sex ?? 'm']);
 }

@@ -74,6 +74,9 @@ export class BuildCrewSystem implements System {
   /** 지금 보이는 부재 상자 (건물 로컬, y는 기단 바닥 기준) — 망치로 칠 면 */
   partBoxes: (b: BuildingState) => Box[] = () => [];
 
+  /** 건설 속도 배율 (수정자 build.speed — main이 잇는다) */
+  speed: (b: BuildingState) => number = () => 1;
+
   constructor(
     private state: GameState,
     private construction: ConstructionSystem,
@@ -172,7 +175,7 @@ export class BuildCrewSystem implements System {
           if (u.task === 'work' && u.state === 'work' && PIECE_IDS.has(u.action ?? '')) work += this.labor.efficiency(u, kind!) * LABOR.build.workRate;
         } else this.stepHaul(u, b, site, dt);
       }
-      this.construction.applyWork(b, work * k, dt);
+      this.construction.applyWork(b, work * k * this.speed(b), dt);
     }
     // 없어진 현장
     for (const uid of this.sites.keys()) if (!this.state.building(uid)) this.sites.delete(uid);

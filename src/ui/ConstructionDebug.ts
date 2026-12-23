@@ -1,5 +1,6 @@
 import { VEIN } from '../data/ores';
 import { Registry } from '../core/Registry';
+import { BUILDING_TAGS, menuTag } from '../data/buildingTags';
 import { STAGE_INFO } from '../data/stages';
 import type { BuildingState } from '../entities/Building';
 import type { ConstructionSystem } from '../systems/ConstructionSystem';
@@ -30,6 +31,8 @@ export class ConstructionDebug {
   onRadius: (uid: number, r: number) => void = () => {};
   /** 백성 갤러리 켜기/끄기 */
   onPeople: () => void = () => {};
+  /** 서당·발전표·군사 디버그 단추 (main) */
+  onExtra: (id: string, on: boolean) => void = () => {};
   onMotion: (m: string) => void = () => {};
   onAge: (years: number) => void = () => {};
   onCrowd: (n: number) => void = () => {};
@@ -145,7 +148,10 @@ export class ConstructionDebug {
       <label class="dbg-row chk"><span>자원 장부 검사 (콘솔 경고)</span><input type="checkbox" id="dbg-ledger"></label>
       <label class="dbg-row"><span>세력 (수정자)</span><select data-faction><option value="">없음</option>${FACTIONS.map((f) => `<option value="${f.id}">${f.name}</option>`).join('')}</select></label>
       <div class="dbg-sec">건물 짓기</div>
-      <div class="dbg-grid">${defs.map((d) => `<button class="btn" data-spawn="${d.id}">${d.name}</button>`).join('')}</div>
+      ${BUILDING_TAGS.map((t) => {
+        const ds = defs.filter((d) => !d.annexOf && menuTag(d).id === t.id);
+        return ds.length ? `<div class="dbg-cat">${t.name}</div><div class="dbg-grid">${ds.map((d) => `<button class="btn" data-spawn="${d.id}">${d.name}</button>`).join('')}</div>` : '';
+      }).join('')}
       <div class="dbg-hint">클릭 짓기 · R 회전 · Tab 변형 · Shift+클릭 계속 짓기 · Esc 취소</div>
       <div class="dbg-sec">건물 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
@@ -155,6 +161,18 @@ export class ConstructionDebug {
       <div class="dbg-sec">백성 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="people">남·여·아이·병사 세우기</button></div>
       <label class="dbg-row"><span>동작</span><select data-motion>${MOTIONS.map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select></label>
+      <div class="dbg-sec">서당 · 발전표</div>
+      <div class="dbg-grid">
+        <button class="btn" data-xd="know100">학식 +100</button><button class="btn" data-xd="know1000">학식 +1000</button>
+        <button class="btn" data-xd="finishCur">연구 중 항목 마치기</button><button class="btn" data-xd="finishAll">모두 마치기</button>
+        <button class="btn" data-xd="resetRes">발전표 초기화</button><button class="btn" data-xd="gentry">양반 가구 넣기</button>
+      </div>
+      <div class="dbg-sec">군사</div>
+      <div class="dbg-grid">
+        <button class="btn" data-xd="podol5">포졸 5명</button><button class="btn" data-xd="podol20">포졸 20명</button>
+        <button class="btn" data-xd="trainDone">훈련 즉시 끝</button><button class="btn" data-xd="squadPaths">부대 이동 경로 보기</button>
+        <button class="btn" data-xd="podolGallery">포졸 동작 갤러리</button>
+      </div>
       <div class="dbg-sec">짐 보기 <span class="muted">(동작: 나르기·싣기·내리기)</span></div>
       <label class="dbg-row"><span>자원</span><select data-cres>${RESOURCES.filter((r) => r.id !== 'coin').map((r) => `<option value="${r.id}"${r.id === 'stone' ? ' selected' : ''}>${r.name}</option>`).join('')}</select></label>
       <label class="dbg-slider"><span>나르는 양</span><input type="range" min="0" max="100" value="100" data-camt><b data-camtv>최대</b></label>
@@ -307,6 +325,8 @@ export class ConstructionDebug {
     this.el.querySelector<HTMLInputElement>('#dbg-supply')!.addEventListener('change', (e) => {
       crew.autoSupply = (e.target as HTMLInputElement).checked;
     });
+    this.el.querySelectorAll<HTMLButtonElement>('[data-xd]').forEach((b) =>
+      b.addEventListener('click', () => { b.classList.toggle('on'); this.onExtra(b.dataset.xd!, b.classList.contains('on')); }));
     this.el.querySelectorAll<HTMLButtonElement>('[data-spawn]').forEach((b) =>
       b.addEventListener('click', () => this.onSpawn(b.dataset.spawn!)));
     this.el.querySelector('[data-act="restart"]')!.addEventListener('click', () => {

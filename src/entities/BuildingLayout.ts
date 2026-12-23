@@ -1,6 +1,7 @@
 import { mulberry32 } from '../core/rng';
 import { wellLayout } from './WellGeom';
 import { mineLayout } from './MineGeom';
+import { yardLayout } from './YardGeom';
 import { OCCUPY_RULES } from '../data/occupancy';
 import { ENTRY, KITCHEN_DOOR_BAY, PARTITION, defaultBayUses, type PartitionKind, type PartitionPlan, type RoomPlan, type RoomUse } from '../data/rooms';
 import {
@@ -164,6 +165,8 @@ export interface Layout {
   well?: boolean;
   /** 광산 평면 (entities/MineGeom — 깎은 마당 + 바위벽·갱구, 배치·지형 깎기가 다르다) */
   mine?: boolean;
+  /** 넓은 마당 평면 (entities/YardGeom — 연무장 연병장, 부속 건물은 따로) */
+  yard?: boolean;
   /** 누마루 칸 (기단 위 height만큼 띄운 바닥 + 계자 난간, 밑은 기둥만) */
   numaru?: { cells: Rect[]; height: number };
   /** 대문간 칸 (대문 겸 사랑채 — 앞뒤로 트인 흙바닥 통로, 부지 문을 대신한다) */
@@ -387,6 +390,14 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   baskets: () => [1.1, 0.8],
   meatRack: (p) => [(p.len ?? 2) + 0.3, 0.5],
   hideFrame: (p) => [(p.w ?? 1.1) + 0.2, 1.0],
+  seoan: () => [0.9, 0.42],
+  hoechori: () => [0.5, 0.1],
+  bookshelf: () => [1.4, 0.4],
+  yardTree: (p) => [(p.r ?? 1.6) * 0.5, (p.r ?? 1.6) * 0.5],
+  scarecrow: () => [0.6, 0.6],
+  spearRack: (p) => [p.len ?? 2.2, 0.6],
+  drum: () => [1.5, 1.2],
+  archeryTarget: () => [1.6, 0.6],
   bowRack: () => [1.3, 0.6],
   fishRack: (p) => [(p.len ?? 2) + 0.3, 0.5],
   netHang: () => [1.4, 0.5],
@@ -408,7 +419,7 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
   const key = `${def.id}|${variant.id}|${seed}`;
   let l = cache.get(key);
   if (!l) {
-    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : def.structure === 'mine' ? mineLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
+    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : def.structure === 'mine' ? mineLayout(def, variant.id, seed) : def.structure === 'yard' ? yardLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
     if (cache.size > 400) cache.clear();
     cache.set(key, l);
   }
@@ -792,7 +803,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const [w, d] = propSize(p);
     const c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
     const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
-    return { def: p, x, y: p.onFloor ? spec.foundation.height + (spec.raisedFloor ? 0.22 + spec.raisedFloor.height : 0) : 0, z, rot, rect: { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd } };
+    return { def: p, x, y: p.onMaru ? spec.foundation.height + maruHeight : p.onFloor ? spec.foundation.height + (spec.raisedFloor ? 0.22 + spec.raisedFloor.height : 0) : 0, z, rot, rect: { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd } };
   });
 
   /* 8. 출입구 */

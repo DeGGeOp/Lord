@@ -245,14 +245,15 @@ export class WallRenderer {
   }
 
   private stoneWall(p: PlotState, g: WallSeg) {
-    const def = wallDef('stonewall'), H = def.height, T = def.thickness, L = WALL_LOOK;
-    const cap = L.capByPlot[p.type];
+    const def = wallDef(p.wall.type), H = def.height, T = def.thickness, L = WALL_LOOK;
+    const cap = def.gate.sosul ? 'tile' : L.capByPlot[p.type];
     const capH = 0.24, courseH = (H - capH) / 3;
     if (g.gate) {
       // 대문 겸 사랑채가 문을 맡으면 담장 문은 세우지 않는다 (건물의 대문간이 문)
       if (g.stage < 1 || p.wall.gateBy != null) return;
       const a = this.walls.at(p, g.s0), b = this.walls.at(p, g.s1);
       const yaw = Math.atan2(-(b.z - a.z), b.x - a.x), w = Math.hypot(b.x - a.x, b.z - a.z);
+      if (def.gate.sosul) { this.sosul(a, b, yaw, w, T); return; }
       for (const e of [a, b]) this.put('gate', e.x, this.h(e.x, e.z), e.z, yaw, 0.24, H + 0.45, 0.24);
       const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, y = this.h(mx, mz);
       // 두 짝 문
@@ -299,5 +300,30 @@ export class WallRenderer {
       this.ribbon(cap, p, g.s0, g.s0 + len * fCap, y, capH, T + 0.32);
       if (cap === 'tile') this.ribbon('tile', p, g.s0, g.s0 + len * fCap, y + capH + L.capLift, 0.08, 0.14);
     }
+  }
+
+  /** 솟을대문: 담보다 훨씬 높은 기둥 넷 + 두 짝 널문 + 가운데가 솟은 기와지붕 (관청 시설) */
+  private sosul(a: { x: number; z: number }, b: { x: number; z: number }, yaw: number, w: number, T: number) {
+    const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, y = this.h(mx, mz);
+    const H = 3.3, ux = Math.cos(yaw), uz = -Math.sin(yaw), nx = Math.sin(yaw), nz = Math.cos(yaw);
+    const dep = Math.max(1.6, T + 1.1);
+    for (const s of [-1, 1]) for (const f of [-1, 1]) {
+      const x = mx + ux * s * (w / 2) + nx * f * dep / 2, z = mz + uz * s * (w / 2) + nz * f * dep / 2;
+      this.put('gate', x, this.h(x, z) - 0.05, z, yaw, 0.26, H + 0.1, 0.26);
+      // 주춧돌
+      this.put('stone', x, this.h(x, z) - 0.05, z, yaw, 0.42, 0.18, 0.42);
+    }
+    // 문짝 두 장 (가운데 기둥줄)
+    for (const s of [-1, 1]) this.put('gate', mx + ux * s * w * 0.24, y + 0.08, mz + uz * s * w * 0.24, yaw, w * 0.46, H - 0.6, 0.08);
+    // 문 위 인방·창방
+    this.put('gate', mx, y + H - 0.45, mz, yaw, w + 0.4, 0.22, 0.2);
+    for (const f of [-1, 1]) this.put('gate', mx + nx * f * dep / 2, y + H - 0.15, mz + nz * f * dep / 2, yaw, w + 0.5, 0.24, 0.22);
+    // 기와지붕: 앞뒤 두 물매 판 + 용마루 (처마를 넉넉히)
+    const span = w + 1.8, half = dep / 2 + 0.85;
+    for (const f of [-1, 1]) {
+      const cx = mx + nx * f * half * 0.5, cz = mz + nz * f * half * 0.5;
+      this.put('tile', cx, y + H + 0.25, cz, yaw, span, 0.16, half + 0.15, f * 0.42);
+    }
+    this.put('tile', mx, y + H + 0.62, mz, yaw, span + 0.3, 0.24, 0.32);
   }
 }

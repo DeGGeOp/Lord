@@ -12,6 +12,7 @@ import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
 import { generateMaru } from './maru';
 import { generateProps } from './props';
 import { generateMine } from './mine';
+import { generateYard } from './yard';
 import { generateWell } from './well';
 import { Roof, RoofSet, type EndStyle, type RoofFace } from './roof';
 import type { GenCtx, HanokModel, PartInput, PartSpec, RoofCheck, RoofGrain } from './types';
@@ -109,6 +110,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   const rcNote = (s: string) => { if (rc.where.length < 12) rc.where.push(s); };
   if (def.structure === 'well') return generateWell(def, opts);
   if (def.structure === 'mine') return generateMine(def, opts);
+  if (def.structure === 'yard') return generateYard(def, opts);
   const L = getLayout(def, opts.variantId, opts.seed);
   const s = L.spec;
   const rand = mulberry32(opts.seed * 7919 + 101);

@@ -118,6 +118,13 @@ import { Ghost } from './render/Ghost';
 import type { Placement } from './ui/PlacementTool';
 import { PlacementTool } from './ui/PlacementTool';
 import { mulberry32 } from './core/rng';
+import { SchoolSystem } from './systems/SchoolSystem';
+import { ResearchSystem, emptyResearch } from './systems/ResearchSystem';
+import { MilitarySystem } from './systems/MilitarySystem';
+import { CombatSystem } from './systems/CombatSystem';
+import { ResearchPanel } from './ui/ResearchPanel';
+import { SquadInput } from './ui/SquadInput';
+import { DutyPanels } from './ui/DutyPanels';
 import { HUD } from './ui/HUD';
 import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
@@ -763,6 +770,99 @@ panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.e
 const dev = new ConstructionDebug(ui, construction, crew);
 panel.pits = pits;
 
+// ── 서당 · 학식 · 발전표 / 연무장 · 포졸 · 부대 ───────────
+const school = new SchoolSystem(state, game.bus, faction);
+const research = new ResearchSystem(state, game.bus, faction);
+const military = new MilitarySystem(state, game.bus, faction, stock);
+school.onKnowledge = (k) => research.gain(k);
+research.daily = () => school.dailyEstimate();
+school.busyElsewhere = (u) => military.reserved(u);
+military.busyElsewhere = (u) => school.enrolled(u.id);
+labor.reserved = (u) => military.reserved(u);
+school.blocked = military.blocked = (u) => colliders.blockedAt(u.x, u.z, 0.3);
+military.onRelease = (u) => { labor.release(u); };
+// 부속 건물 (지휘청 → 무기고 → 대기소): 마당 위 자리에 차례로 현장을 연다
+military.spawn = (defId, x, z, rot, baseY) => {
+  const def = Registry.building(defId);
+  const seed = (Math.random() * 1e9) | 0;
+  const variantId = pickVariant(def, mulberry32(seed)()).id;
+  const fp = occupancy.footprint(def, variantId, seed, x, z, rot);
+  return build(defId, variantId, seed, fp, baseY);
+};
+military.wall = (id, type) => { const p = plots.plot(id); if (p) setWall(p, type as import('./data/plots').WallId); };
+military.demolish = (uid) => construction.remove(uid);
+// 발전표 수정자가 닿는 곳
+buildCrew.speed = (b) => { const st = construction.stage(b)?.id; return faction.apply('build.speed', 1) * (st ? faction.apply(`build.speed.${st}`, 1) : 1); };
+farms.speed = () => faction.apply('farm.speed', 1);
+stock.capScale = (b) => { const r = storageOf(Registry.building(b.defId)); return r?.accepts?.length === 1 && r.accepts[0] === 'food' ? faction.apply('storage.capacity.food', 1) : 1; };
+carts.capMul = () => faction.apply('cart.capacity', 1);
+game.addSystem(school);
+game.addSystem(research);
+game.addSystem(military);
+const combat = new CombatSystem(state, game.bus, faction);
+game.addSystem(combat);
+research.rebuild();
+// 관아 산하 (연무장): 관아에서 정한 거리 안 · 관아 하나에 정한 수까지
+function parentOf(defId: string, x: number, z: number): BuildingState | undefined {
+  const nb = Registry.building(defId).nearBuilding;
+  if (!nb) return undefined;
+  return state.buildings.filter((b) => b.defId === nb.defId && Math.hypot(b.x - x, b.z - z) <= nb.maxDist)
+    .sort((a, c) => Math.hypot(a.x - x, a.z - z) - Math.hypot(c.x - x, c.z - z))[0];
+}
+placer.extraCheck = (def, fp) => {
+  const nb = def.nearBuilding;
+  if (!nb) return null;
+  if (!state.buildings.some((b) => b.defId === nb.defId)) return `${nb.label}을 먼저 지어야 함`;
+  const near = state.buildings.filter((b) => b.defId === nb.defId && Math.hypot(b.x - fp.x, b.z - fp.z) <= nb.maxDist);
+  if (!near.length) return `${nb.label}에서 ${nb.maxDist}m 안에 지어야 함`;
+  const used = (pu: number) => state.buildings.filter((b) => b.defId === def.id && parentOf(def.id, b.x, b.z)?.uid === pu).length;
+  if (!near.some((p) => used(p.uid) < nb.perParent)) return `${nb.label} 하나에 ${def.name} ${nb.perParent}곳까지`;
+  return null;
+};
+const researchPanel = new ResearchPanel(ui, research);
+researchPanel.onClose = () => researchPanel.toggle(false);
+hud.onResearch = () => researchPanel.toggle();
+function toast(html: string, sec = 3.2) {
+  const el = document.createElement('div');
+  el.className = 'toast hanji';
+  el.innerHTML = html;
+  ui.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; }, sec * 1000);
+  setTimeout(() => el.remove(), sec * 1000 + 500);
+}
+game.bus.on('research:completed', ({ name }) => toast(`<b>${name}</b> 연구를 마쳤습니다`));
+game.bus.on('military:trained', () => toast('훈련을 마친 장정이 <b>포졸</b>이 되었습니다', 2.4));
+game.bus.on('school:graduated', () => toast('어른이 된 학생이 서당을 마쳤습니다', 2.4));
+const dutyPanels = new DutyPanels(state, school, military, (b) => construction.progress(b));
+panel.extra = (b) => dutyPanels.html(b);
+panel.onExtra = (d, uid) => {
+  const b = state.building(uid);
+  if (!b) return;
+  const id = d.xId != null ? Number(d.xId) : undefined;
+  const say = (why: string | null) => { if (why) labels.flash(`<b>${why}</b>`, 'warn', new THREE.Vector3(b.x, terrain.heightAt(b.x, b.z) + 4, b.z), 1.8); };
+  switch (d.xAct) {
+    case 'teacher': school.setTeacher(b, id); break;
+    case 'unteacher': school.setTeacher(b, undefined); (b.school!.out ??= []).push(...(b.school!.teacher != null ? [b.school!.teacher] : [])); break;
+    case 'student': if (id != null) school.addStudent(b, id); break;
+    case 'unstudent': if (id != null) school.removeStudent(b, id); break;
+    case 'automode': b.school ??= { students: [] }; b.school.manual = !b.school.manual; break;
+    case 'train': if (id != null) say(faction.recruit(b.uid, id)); break;
+    case 'untrain': if (id != null) faction.dismissTrainee(b.uid, id); break;
+    case 'instructor': faction.setInstructor(b.uid, id); break;
+    case 'uninstructor': faction.setInstructor(b.uid, undefined); break;
+    case 'disband': if (id != null) faction.disband(id); break;
+  }
+};
+const squadUi = new SquadInput(ui, state, military, faction, cam, (x, z) => terrain.heightAt(x, z), rig.scene);
+cam.rightHook = () => squadUi.active;
+let knowAcc = 0;
+function dutyFrame(dt: number) {
+  squadUi.update();
+  researchPanel.update(dt);
+  knowAcc -= dt;
+  if (knowAcc <= 0) { knowAcc = 0.5; hud.setKnowledge(state.research.pool, school.yesterday || school.dailyEstimate()); }
+}
+
 // ── 벌목 구역 설정 · 채석 구덩이 놓기 ──
 const areaTool: AreaTool = new AreaTool(terrain, nature, labels, rig.scene);
 areaTool.highlight = (list) => natureMesh.highlight(list);
@@ -919,7 +1019,7 @@ game.bus.on('household:moved', ({ from }) => {
 });
 // 자동으로 만든 생산 부지는 마지막 건물이 헐리면 함께 없어진다
 game.bus.on('building:removed', () => {
-  for (const p of [...plots.plots]) if (p.auto && p.type === 'work' && !plots.buildingsIn(p.id).length) plots.remove(p.id);
+  for (const p of [...plots.plots]) if (p.auto && (p.type === 'work' || p.type === 'public') && !plots.buildingsIn(p.id).length) plots.remove(p.id);
 });
 
 /** 터 안의 나무·바위를 치운다 — 그루터기는 터 닦기가 끝날 때 (stumps: true면 같이) */
@@ -999,7 +1099,10 @@ function placeBuilding(p: Placement): BuildingState {
   }
   // 부지: 들어간 부지 / 부지 없이 놓은 생산 건물은 자동 생산 부지
   if (p.fit?.plot) b.plot = p.fit.plot.id;
-  else if (p.fit?.auto) b.plot = plots.create('work', p.fit.auto, true).id;
+  else if (p.fit?.auto) b.plot = plots.create(p.fit.autoType ?? 'work', p.fit.auto, true).id;
+  // 부지 담장 (서당 싸리 울타리 등 — 연무장은 부속 건물이 다 지어진 뒤: systems/AnnexSystem)
+  const pw = Registry.building(p.defId).plotWall;
+  if (pw && b.plot && !pw.afterAnnexes) { const pp = plots.plot(b.plot); if (pp && pp.wall.type === 'none') setWall(pp, pw.type); }
   // 대문 겸 사랑채: 부지 문을 이 건물의 대문간으로
   if (p.fp.layout.gate && p.fit?.plot) { const g = gateFront(p.fp); walls.adoptGate(p.fit.plot, b.uid, g.x, g.z, g.w); }
   if (b.plot) game.bus.emit('plots:changed', { id: b.plot });
@@ -1090,6 +1193,53 @@ dev.onPeople = () => {
   });
 };
 dev.onMotion = (m) => { people.motion = m as Motion; };
+// 서당·발전표·군사 디버그
+let dutyGallery: number[] = [];
+dev.onExtra = (id, on) => {
+  const at = cam.target.clone();
+  const say = (t: string) => labels.flash(`<b>${t}</b>`, 'info', new THREE.Vector3(at.x, terrain.heightAt(at.x, at.z) + 3, at.z), 1.8);
+  switch (id) {
+    case 'know100': research.gain(100); say('학식 +100'); break;
+    case 'know1000': research.gain(1000); say('학식 +1000'); break;
+    case 'finishCur': { const c = state.research.cur; const ids = [c.tech, c.civic].filter((x): x is string => !!x); ids.forEach((x) => research.complete(x)); if (!ids.length) say('연구 중인 항목이 없음'); break; }
+    case 'finishAll': research.completeAll(); say('준비된 항목을 모두 마침'); break;
+    case 'resetRes': research.reset(); say('발전표 초기화'); break;
+    case 'gentry': {
+      const p = homes.vacant(false, 'gentry')[0];
+      if (!p) { say('빈 양반가 부지(안채가 선 부지)가 없음'); break; }
+      const h = homes.settle(p, true);
+      say(`${homes.name_(h)} 이주`);
+      break;
+    }
+    case 'podol5': case 'podol20': {
+      const n = military.spawnSoldiers(id === 'podol5' ? 5 : 20);
+      say(n ? `포졸 ${n}명` : '연무장이 없거나 성인 남자가 없음');
+      break;
+    }
+    case 'trainDone': military.finishTraining(); military.instant = on; say('훈련생 모두 훈련 마침'); break;
+    case 'squadPaths': squadUi.showPaths = on; break;
+    case 'podolGallery': {
+      state.units = state.units.filter((u) => !dutyGallery.includes(u.id));
+      dutyGallery = [];
+      if (!on) break;
+      const poses: [('school' | 'military'), string, boolean][] = [
+        ['military', 'attention', true], ['military', 'march', true], ['military', 'thrust', true], ['military', 'dummy', true],
+        ['military', 'receive', false], ['military', 'drum', false], ['military', 'command', false],
+        ['school', 'read', false], ['school', 'write', false], ['school', 'look', false], ['school', 'recite', false],
+      ];
+      poses.forEach(([duty, action, podol], i) => {
+        const x = at.x + (i - (poses.length - 1) / 2) * 1.6, z = at.z;
+        const uid = state.nextUnitId++;
+        state.units.push({ id: uid, role: 'villager', home: -1, x, z, cx: x, cz: z, state: 'work', timer: 1e9, sex: 'm', age: duty === 'school' && action !== 'recite' ? 10 : 28,
+          duty, action, align: true, fx: 0, fz: 1, debug: true, unitType: podol ? 'podol' : undefined });
+        dutyGallery.push(uid);
+        labels.flash(`<b>${action}</b>`, 'ghost', new THREE.Vector3(x, terrain.heightAt(x, z) + 2.2, z), 6);
+      });
+      cam.setView({ distance: 11, pitch: 0.22, yaw: Math.PI }, false);
+      break;
+    }
+  }
+};
 dev.onCarryView = ({ res, amt, yaw, spin }) => {
   people.showRes = res as ResourceId;
   people.showAmt = Math.round(amt * showMaxAmt(people.showRes));
@@ -2023,6 +2173,7 @@ function loadGame(raw: unknown): string | null {
   forest.invalidate();
   roadNet.load(d.roads);
   for (const raw of d.buildings) {
+    if (!Registry.buildings().some((x) => x.id === raw.defId)) { console.warn(`[불러오기] 알 수 없는 건물 ${raw.defId} — 건너뜀`, raw.uid); continue; }
     const b = migrateBuilding(raw);
     state.buildings.push(b);
     occupancy.occupy(b.uid, occupancy.footprint(Registry.building(b.defId), b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot));
@@ -2051,6 +2202,14 @@ function loadGame(raw: unknown): string | null {
   state.time = d.time ?? state.time;
   savedAt = state.time;
   state.waterGrace = d.waterGrace ?? 0;
+  // 발전표·부대: 수정자는 마친 항목에서 다시 만든다. 서당·연무장의 걷던 길은 저장하지 않으므로 비운다
+  state.research = d.research ?? emptyResearch();
+  state.squads = (d.squads ?? []).map((q) => ({ ...q, members: q.members.filter((id) => state.units.some((u) => u.id === id)) })).filter((q) => q.members.length);
+  state.nextSquadId = Math.max(d.nextSquadId ?? 1, ...state.squads.map((q) => q.id + 1), 1);
+  research.rebuild();
+  school.cleanLoaded();
+  military.cleanLoaded();
+  squadUi.selected.clear();
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
   if (d.habitats) state.habitats = d.habitats;
@@ -2111,7 +2270,7 @@ function warnOverlaps() {
   for (const b of bs) {
     const fp = occupancy.footprintOf(b.uid);
     if (!fp) continue;
-    const hit = fp.core.map((c) => occupancy.firstHit(c, ['core'], b.uid)).find((h) => h && h.owner > b.uid);
+    const hit = fp.core.map((c) => occupancy.firstHit(c, ['core'], b.uid)).find((h) => h && h.owner > b.uid && state.building(h.owner)?.parent !== b.uid && b.parent !== h.owner);
     if (hit) console.warn(`[불러오기] 건물 #${b.uid}(${b.defId})와 #${hit.owner}의 몸채가 겹침`);
     const p = plots.plot(b.plot);
     if (checkOversize(b)) console.warn(`[불러오기] 건물 #${b.uid}(${b.defId})가 부지 #${p!.id} 경계를 넘음 — 새 크기가 부지보다 큼`);
@@ -2413,10 +2572,14 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit2') setSpeed(2);
   if (e.code === 'Digit3') setSpeed(3);
   if (e.code === 'KeyH') help.classList.toggle('hidden');
+  if (e.code === 'KeyT') researchPanel.toggle();
+  if (e.code === 'KeyA' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); squadUi.selectAll(); return; }
   if (e.code === 'F3') { e.preventDefault(); debug.el.classList.toggle('hidden'); }
   if (e.code === 'F4') { e.preventDefault(); dev.el.classList.toggle('hidden'); }
   if (e.code === 'Escape') {
-    if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
+    if (researchPanel.open) researchPanel.toggle(false);
+    else if (squadUi.active) squadUi.selected.clear();
+    else if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
     else if (buildings.selected != null || plotPanel.shown != null) { select(null); selectPlot(null); }
     else pause.toggle();
   }
@@ -2452,6 +2615,8 @@ renderer.domElement.addEventListener('mousedown', (e) => {
     const g = cam.pickGround(e.clientX, e.clientY);
     if (g && plotEdit.press(plotPanel.shown, g.x, g.z)) down = null;
   }
+  // 부대 상자 고르기 (도구가 없을 때)
+  if (down && !placer.active && !roadTool.active && !plotTool.active && !pitTool.active && !areaTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
 });
 function dragGate(cx: number, cy: number, start: boolean): boolean {
   const p = gatePlot != null ? plots.plot(gatePlot) : undefined;
@@ -2465,8 +2630,11 @@ function dragGate(cx: number, cy: number, start: boolean): boolean {
 }
 window.addEventListener('mouseup', (e) => { if (e.button === 0) { pitTool.release(); areaTool.release(); roadTool.release(); plotTool.release(); plotEdit.release(); gateDrag = false; } });
 let rdown: { x: number; y: number } | null = null;
-renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) rdown = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) { rdown = { x: e.clientX, y: e.clientY }; squadUi.rightDown(e.clientX, e.clientY); } });
 renderer.domElement.addEventListener('mouseup', (e) => {
+  // 고른 부대: 오른쪽 클릭 = 이동 · 끌기 = 앞줄 폭·방향
+  if (e.button === 2 && squadUi.rightUp(e.clientX, e.clientY)) { rdown = null; return; }
+  if (e.button === 0 && squadUi.boxEnd(e.clientX, e.clientY, e.shiftKey)) { down = null; return; }
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
     if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !plotTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
@@ -2485,6 +2653,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   }
   if (roadTool.active) { roadTool.click(); return; }
   if (placer.active) { placer.click(e.shiftKey); return; }
+  if (squadUi.active && !e.shiftKey) squadUi.selected.clear();
   const p = cam.pickGround(e.clientX, e.clientY);
   const uid = p ? buildings.pick(p.x, p.z, state.buildings) : null;
   select(uid);
@@ -2513,6 +2682,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   ecoView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   veinView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
+  if (e.buttons & 1) squadUi.boxMove(e.clientX, e.clientY);
   if (plotEdit.dragging && p) plotEdit.move(p.x, p.z, e.altKey);
   hover = p
     ? `${p.x.toFixed(1)}, ${p.z.toFixed(1)} · 높이 ${terrain.heightAt(p.x, p.z).toFixed(1)} · 경사 ${terrain.slopeAt(p.x, p.z).toFixed(2)}${terrain.isWater(p.x, p.z) ? ' · 물' : ''}`
@@ -2672,6 +2842,7 @@ game.addFrameUpdater({
     if (nodeDirty) { nodeDirty = false; showSelArea(); }
     plotPanel.update(dt);
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
+    dutyFrame(dt);
     renderer.render(rig.scene, cam.camera);
     badges.update(dt);
     labels.update(dt, cam.camera, window.innerWidth, window.innerHeight);
@@ -2710,6 +2881,7 @@ loading.done();
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildingsView: buildings,
+  school, research, military, combat, squadUi, researchPanel, gentryTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

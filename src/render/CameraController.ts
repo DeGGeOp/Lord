@@ -62,6 +62,8 @@ export class CameraController {
       if (!this.input) return;
       if (e.button === 1 || e.button === 2) {
         e.preventDefault();
+        // 부대를 골라 둔 동안 오른쪽 단추는 이동·진형 명령 (main SquadInput)
+        if (e.button === 2 && this.rightHook?.()) return;
         this.drag = { button: e.button, x: e.clientX, y: e.clientY };
       }
     });
@@ -89,6 +91,9 @@ export class CameraController {
       this.goal.distance = clamp(this.goal.distance * f, this.limits.minDistance, this.limits.maxDistance);
     }, { passive: false });
   }
+
+  /** 오른쪽 단추를 다른 데 쓰는가 (참이면 화면 옮기기 안 함) */
+  rightHook: (() => boolean) | null = null;
 
   /** 카메라 기준(화면 좌우/앞뒤)으로 목표를 이동 */
   private panLocal(right: number, forward: number) {

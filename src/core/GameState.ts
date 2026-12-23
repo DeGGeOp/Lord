@@ -1,3 +1,5 @@
+import { emptyResearch, type ResearchState } from '../entities/Research';
+import type { SquadState } from '../entities/Squad';
 import type { VeinState } from '../entities/Vein';
 import type { BuildingState } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
@@ -56,6 +58,11 @@ export class GameState {
   startGiven = false;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
   rules: GameRules = { buildLabor: LABOR.build.defaultRule };
+  /** 발전표 (systems/ResearchSystem) */
+  research: ResearchState = emptyResearch();
+  /** 부대 (systems/MilitarySystem) */
+  squads: SquadState[] = [];
+  nextSquadId = 1;
 
   constructor(seed: number) {
     this.seed = seed;

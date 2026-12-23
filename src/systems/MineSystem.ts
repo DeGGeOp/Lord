@@ -3,6 +3,8 @@ import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { MINE } from '../data/mine';
+import { MILITARY } from '../data/military';
+import { yardHalf } from '../entities/YardGeom';
 import { localToWorld } from '../entities/BuildingLayout';
 import type { BuildingState } from '../entities/Building';
 import { cutsLocal, mineDims } from '../entities/MineGeom';
@@ -39,7 +41,14 @@ export class MineSystem implements System {
   update() {
     const alive = new Set<number>();
     for (const b of this.state.buildings) {
-      if (Registry.building(b.defId).structure !== 'mine') continue;
+      const st = Registry.building(b.defId).structure;
+      if (st === 'yard') {
+        alive.add(b.uid);
+        const lv = this.yardLevel(b);
+        if (this.applied.get(b.uid) !== lv) { this.applyYard(b, lv); this.applied.set(b.uid, lv); }
+        continue;
+      }
+      if (st !== 'mine') continue;
       alive.add(b.uid);
       const lv = this.level(b);
       if (this.applied.get(b.uid) === lv) continue;
@@ -81,6 +90,40 @@ export class MineSystem implements System {
       t.setDug(k, depth);
       t.soil[k] = Math.max(t.soil[k] * (lv > 0 ? 1 : 0), lv > 0 ? 0.55 : 0);
       const [x, z] = t.vertexPos(k);
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+    }
+    if (x0 <= x1) this.bus.emit('terrain:changed', { x0: x0 - 2, z0: z0 - 2, x1: x1 + 2, z1: z1 + 2 });
+  }
+
+  // ── 마당 다지기 (연무장 연병장 — yard 구조) ──
+
+  /** 터 닦기 진행에 맞춰 (MILITARY.yardGrade.steps 번에 나눠) 0~1 */
+  yardLevel(b: BuildingState): number {
+    if (b.status === 'complete' || b.stageIndex > 0) return 1;
+    const n = MILITARY.yardGrade.steps;
+    return Math.floor(this.construction.stageFraction(b) * n + 1e-6) / n;
+  }
+
+  private applyYard(b: BuildingState, lv: number) {
+    const t = this.terrain, Y = MILITARY.yardGrade;
+    const [hw, hd] = yardHalf(Registry.building(b.defId));
+    const corners = [[-hw - 1, -hd - 1], [hw + 1, -hd - 1], [hw + 1, hd + 1], [-hw - 1, hd + 1]].map(([x, z]) => localToWorld(x, z, b.x, b.z, b.rot));
+    const xs = corners.map((c) => c[0]), zs = corners.map((c) => c[1]);
+    const c = t.cell, h = t.half;
+    const i0 = Math.max(0, Math.floor((Math.min(...xs) + h) / c)), i1 = Math.min(t.res - 1, Math.ceil((Math.max(...xs) + h) / c));
+    const j0 = Math.max(0, Math.floor((Math.min(...zs) + h) / c)), j1 = Math.min(t.res - 1, Math.ceil((Math.max(...zs) + h) / c));
+    const cs = Math.cos(b.rot), sn = Math.sin(b.rot);
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = i * c - h, z = j * c - h;
+      const dx = x - b.x, dz = z - b.z;
+      const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+      if (Math.abs(lx) > hw + 0.5 || Math.abs(lz) > hd + 0.5) continue;
+      const k = j * t.res + i;
+      const orig = t.heights[k] + t.dug[k];
+      const depth = Math.max(-Y.maxFill, Math.min(Y.maxCut, (orig - b.baseY) * lv));
+      t.setDug(k, depth);
+      t.soil[k] = lv > 0 ? Math.max(t.soil[k], Y.soil * lv) : 0;
       x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
     }
     if (x0 <= x1) this.bus.emit('terrain:changed', { x0: x0 - 2, z0: z0 - 2, x1: x1 + 2, z1: z1 + 2 });

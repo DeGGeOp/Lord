@@ -216,8 +216,11 @@ export class LaborSystem implements System {
 
   // ── 배정·해제 ─────────────────────────
 
+  /** 다른 시설이 맡아 일반 노동에서 뺀 사람 (연무장 훈련생 등 — main이 잇는다) */
+  reserved: (u: UnitStateData) => boolean = () => false;
+
   isFree(u: UnitStateData) {
-    return u.household != null && !u.debug && (u.role === 'villager' || u.role === 'child');
+    return u.household != null && !u.debug && (u.role === 'villager' || u.role === 'child') && u.duty == null && !u.unitType && !this.reserved(u);
   }
 
   private loads(): Map<number, { n: number; cap: number; ratio: number }> {
