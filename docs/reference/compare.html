@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>기와지붕 고치기 전·후 비교</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f2ee; color: #222; }
+  header { position: sticky; top: 0; background: #2f3337; color: #fff; padding: 10px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  header label { font-size: 13px; }
+  select, button { font-size: 13px; padding: 3px 6px; }
+  main { padding: 12px 16px 40px; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  .row { display: grid; grid-template-columns: 70px 1fr 1fr; gap: 6px; align-items: start; margin-bottom: 6px; }
+  .row .v { font-size: 12px; color: #555; padding-top: 4px; }
+  figure { margin: 0; position: relative; }
+  figure img { width: 100%; display: block; border: 1px solid #ccc; background: #ddd; }
+  figcaption { position: absolute; left: 6px; top: 4px; font-size: 11px; background: rgba(0,0,0,.55); color: #fff; padding: 1px 5px; border-radius: 3px; }
+  .note { font-size: 13px; color: #444; max-width: 900px; }
+  .swipe img { cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>기와지붕 고치기 전·후</h1>
+  <label>건물 <select id="bld"><option value="">전부</option></select></label>
+  <label>각도 <select id="view"><option value="">전부</option></select></label>
+  <span style="font-size:12px;opacity:.8">사진을 누르면 전·후가 서로 바뀐다 (같은 자리에서 깜빡여 보기)</span>
+</header>
+<main>
+  <p class="note">
+    같은 각도(<code>screens/views.json</code>)로 <code>scripts/roof-shots.cjs</code>가 찍은 사진.
+    왼쪽 = 고치기 전(04dd796), 오른쪽 = 안 B(지붕 면 기반) 뒤. 대조표와 남은 문제는 <code>giwa_roof_audit.md</code> 5장.
+    저장소를 받아 이 파일을 브라우저로 바로 열면 된다 (서버 필요 없음).
+  </p>
+  <div id="list"></div>
+</main>
+<script>
+const NAMES = {
+  anchae_ilja: '안채 일자 (팔작)', anchae_giyeok: '안채 ㄱ자 (팔작)', anchae_digeut: '안채 ㄷ자 (팔작)', anchae_giyeok_barn: '안채 ㄱ자 곳간형 (팔작)',
+  sarangchae_ilja3: '사랑채 일자 3칸 (맞배)', sarangchae_numaru4: '사랑채 누마루 (팔작)', sarangchae_giyeok: '사랑채 ㄱ자 (팔작)', sarangchae_gate: '대문 겸 사랑채 (맞배)',
+  granary_base: '식량 창고 (맞배)', storehouse_base: '자재 창고 (맞배)', gwana_base: '관아 (팔작)',
+};
+const VIEWS = { top: '위', front: '정면', side: '측면', inner: '안쪽 귀·회첨', under: '처마 밑' };
+const bSel = document.getElementById('bld'), vSel = document.getElementById('view');
+for (const [k, n] of Object.entries(NAMES)) bSel.add(new Option(n, k));
+for (const [k, n] of Object.entries(VIEWS)) vSel.add(new Option(n, k));
+function render() {
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  for (const [k, n] of Object.entries(NAMES)) {
+    if (bSel.value && bSel.value !== k) continue;
+    const sec = document.createElement('section');
+    sec.innerHTML = `<h2>${n}</h2>`;
+    for (const [v, vn] of Object.entries(VIEWS)) {
+      if (vSel.value && vSel.value !== v) continue;
+      const f = `${k}_${v}.jpg`;
+      const row = document.createElement('div');
+      row.className = 'row swipe';
+      row.innerHTML = `<div class="v">${vn}</div>
+        <figure><img loading="lazy" src="screens/before/${f}" alt="전 ${n} ${vn}"><figcaption>전</figcaption></figure>
+        <figure><img loading="lazy" src="screens/after/${f}" alt="후 ${n} ${vn}"><figcaption>후</figcaption></figure>`;
+      row.querySelectorAll('img').forEach((img) => img.addEventListener('click', () => {
+        row.querySelectorAll('figure').forEach((fg) => {
+          const im = fg.querySelector('img'), cap = fg.querySelector('figcaption');
+          const toAfter = im.src.includes('/before/');
+          im.src = im.src.replace(toAfter ? '/before/' : '/after/', toAfter ? '/after/' : '/before/');
+          cap.textContent = toAfter ? '후' : '전';
+        });
+      }));
+      sec.appendChild(row);
+    }
+    list.appendChild(sec);
+  }
+}
+bSel.onchange = vSel.onchange = render;
+render();
+</script>
+</body>
+</html>

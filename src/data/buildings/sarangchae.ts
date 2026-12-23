@@ -47,7 +47,6 @@ const def: BuildingDef = {
     // 바깥주인 거처: 방문은 아자살
     gentryOpenings: { roomDoor: 'ajasal', bunhap: 'closed' },
     // ㄱ자 누마루 날개: 몸채가 얕아(1.5칸) 0.6m 낮추면 날개가 1.8m로 너무 좁아진다 → 0.45m
-    wingRoof: { minDrop: 0.45 },
   },
   variants: [
     {

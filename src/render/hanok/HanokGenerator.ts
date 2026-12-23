@@ -1,7 +1,7 @@
 import type { LatticePattern } from './materials';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
-import type { BayKind, BuildingDef, MatKey } from '../../data/buildings/types';
+import { TILE_ROOF_SHAPE, type BayKind, type BuildingDef, type MatKey } from '../../data/buildings/types';
 import type { StageId } from '../../data/stages';
 import { getLayout, isConvex, offsetPolygon, type Facade, type P2 } from '../../entities/BuildingLayout';
 import { siteGeom } from '../../entities/SiteGeom';
@@ -13,7 +13,7 @@ import { generateMaru } from './maru';
 import { generateProps } from './props';
 import { generateMine } from './mine';
 import { generateWell } from './well';
-import { Roof, RoofSet, type RoofFace } from './roof';
+import { Roof, RoofSet, type EndStyle, type RoofFace } from './roof';
 import type { GenCtx, HanokModel, PartInput, PartSpec, RoofCheck, RoofGrain } from './types';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -28,6 +28,14 @@ function xformPart(p: PartInput, xf: THREE.Matrix4): PartInput {
     axis: p.axis?.clone().applyMatrix4(rot).normalize(),
     slide: p.slide?.clone().applyMatrix4(rot),
   };
+}
+
+/** 평면(xz)에서 점 p와 선분 a-b 사이 거리 */
+function distToSeg(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const L2 = dx * dx + dz * dz;
+  const t = L2 < 1e-9 ? 0 : THREE.MathUtils.clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / L2, 0, 1);
+  return Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t);
 }
 
 const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
@@ -84,8 +92,6 @@ function freeRun(blocked: (x: number) => boolean, a: number, b: number): [number
 export const RIDGE_GAP_TOL = 0.03;
 /** 지붕 검사: 뼈대가 지붕 바깥 경계보다 이만큼(m) 넘게 나가면 경고 */
 export const FRAME_OUT_TOL = 0.15;
-/** 마루(추녀·내림마루)는 다른 지붕 겉면이 제 지붕 겉면보다 이만큼(m) 넘게 낮은 곳에만 놓인다 — 회첨·같은 면 위 마루 없음 */
-export const RIDGE_CLEAR = 0.25;
 /** 날개채 용마루는 교점에서 끝난다: 끝 밑면이 다른 지붕 기준면 아래로 이만큼(m)만 묻힘 — 검사도 이보다 더 묻힌 토막을 '교점 넘음'으로 센다 */
 export const RIDGE_PAST_TOL = 0.06;
 /** 풍판은 맞배 지붕 끝선에서 이만큼(m) 안쪽에 단다 */
@@ -99,7 +105,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   /** 마루 들뜸 검사 (기와 지붕만) */
   let ridgeCheck: HanokModel['ridgeCheck'];
   /** 지붕 연결부·박공 검사 (기와 지붕만) */
-  const rc: RoofCheck = { frameOut: 0, frameThrough: 0, ridgeValley: 0, ridgePast: 0, gableOpen: 0, edgeOpen: 0, where: [] };
+  const rc: RoofCheck = { frameOut: 0, frameThrough: 0, ridgeValley: 0, ridgePast: 0, gableOpen: 0, edgeOpen: 0, fanCorners: 0, fanMissing: 0, coveredGable: 0, slopeEave: 0, slopeRidge: 0, slopeBad: 0, valleyN: 0, valleyAngleBad: 0, where: [] };
   const rcNote = (s: string) => { if (rc.where.length < 12) rc.where.push(s); };
   if (def.structure === 'well') return generateWell(def, opts);
   if (def.structure === 'mine') return generateMine(def, opts);
@@ -170,11 +176,20 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const cx = (m.rect.x0 + m.rect.x1) / 2, cz = (m.rect.z0 + m.rect.z1) / 2;
     const W = alongZ ? m.rect.z1 - m.rect.z0 : m.rect.x1 - m.rect.x0;
     const D = alongZ ? m.rect.x1 - m.rect.x0 : m.rect.z1 - m.rect.z0;
+    const style = mi > 0 && wingEnd ? wingEnd : s.roof;
+    // 끝마다 모양: 다른 몸체 안으로 들어가는 끝(덮인 끝)은 우진각 — 합각도 박공도 없이 그 몸체 지붕면과 한 면으로 이어진다.
+    // 덮이지 않은 끝만 팔작(합각)·맞배. 초가는 예전 그대로
+    const inOther = (lx: number) => {
+      const w = alongZ ? [cx, cz + lx] : [cx + lx, cz];
+      return L.masses.some((o, j) => j !== mi && w[0] > o.rect.x0 + 1e-3 && w[0] < o.rect.x1 - 1e-3 && w[1] > o.rect.z0 + 1e-3 && w[1] < o.rect.z1 - 1e-3);
+    };
+    const ends = ([-1, 1] as const).map((sx) => (!straw && multi && inOther(sx * (W / 2 - 0.3)) ? 'hip' : style)) as [EndStyle, EndStyle];
     return new Roof({
       // 날개채 바깥 끝 모양은 데이터로 (기본 = 몸채와 같은 지붕 — 팔작이면 날개채 폭에 맞는 작은 합각)
-      style: mi > 0 && wingEnd ? wingEnd : s.roof, W, D, Ypp, pitch: s.pitch, overhang: s.overhang,
-      lift: s.lift, curve: s.curve, beamXs: multi ? [] : m.lines.map((x) => Math.abs(x - cx)),
+      style, ends, W, D, Ypp, pitch: s.pitch, overhang: s.overhang,
+      lift: style === 'matbae' && !straw ? s.lift * TILE_ROOF_SHAPE.matbaeLift : s.lift, curve: s.curve, beamXs: multi ? [] : m.lines.map((x) => Math.abs(x - cx)),
       cx, cz, alongZ,
+      eaveRatio: straw ? 1 : TILE_ROOF_SHAPE.eaveRatio, liftReach: TILE_ROOF_SHAPE.liftReach,
     });
   });
   const roofSet = new RoofSet(roofs);
@@ -443,7 +458,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   }
 
   // ─────────────────────────── 5. 가구 ───────────────────────────
-  const yDori = (R: Roof, zLocal: number) => Ypp + s.pitch * (R.ez - s.overhang - Math.abs(zLocal)) - 2 * rr - rd;
+  /** 도리 중심 높이: 휜 서까래 밑 (기준면 높이를 R.warp로 — 서까래·개판이 같은 곡선을 따른다) */
+  const yDori = (R: Roof, zLocal: number) => R.warp(Ypp + s.pitch * (R.ez - s.overhang - Math.abs(zLocal))) - 2 * rr - rd;
   {
     // 창방: 외곽을 따라 기둥머리를 잇는다
     const ring: P2[] = [];
@@ -518,7 +534,6 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           stage: 'frame', order: base + order, geom: straw ? 'log' : 'cyl8', mat: 'wood',
           matrix: seg(a, b, rd * 2, rd * 2), tint: 0.97 + jitter(0.04), appear: 'drop', dropH: 1.5, tag,
         });
-      const rStyle = R.p.style;
       /**
        * 이 몸체의 도리가 다른 지붕(그 자리에서 이 지붕보다 위에 있는 지붕 — 날개채에게는 몸채) 서까래 밑에 닿는가.
        * 날개채 도리·대공은 닿기 전까지만 놓고, 끝은 몸채 서까래 밑에 걸친다.
@@ -533,18 +548,24 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           return hs > own + 0.01 && hs - 2 * rr < y + rd;
         });
       };
-      /** 도리 한 줄을 [-Lmax, Lmax]에서 막히지 않는 가장 긴 구간으로 (끝은 몸채 쪽으로 0.12m 걸침) */
-      const doriRun = (y: number, z: number, Lmax: number): [number, number] => {
-        const r = freeRun((x) => blockedAt(x, y, z), -Lmax, Lmax);
+      /** 도리 한 줄을 [-Lneg, Lpos]에서 막히지 않는 가장 긴 구간으로 (끝은 몸채 쪽으로 0.12m 걸침) */
+      const doriRun = (y: number, z: number, Lmax: number | [number, number]): [number, number] => {
+        const [Ln, Lp] = typeof Lmax === 'number' ? [Lmax, Lmax] : Lmax;
+        const r = freeRun((x) => blockedAt(x, y, z), -Ln, Lp);
         if (!r) return [0, 0];
-        return [r[0] > -Lmax + 1e-3 ? r[0] - 0.12 : r[0], r[1] < Lmax - 1e-3 ? r[1] + 0.12 : r[1]];
+        return [r[0] > -Ln + 1e-3 ? r[0] - 0.12 : r[0], r[1] < Lp - 1e-3 ? r[1] + 0.12 : r[1]];
       };
-      const hipX = (z: number) => {
+      /** 끝 sx 쪽에서 추녀선이 높이 z에 있는 x (절댓값) */
+      const hipX = (z: number, sx: number) => {
         const az = Math.abs(z);
-        if (rStyle === 'matbae') return R.ex;
-        if (az <= R.zg) return R.rx;
-        return R.rx + (R.ex - R.rx) * (az - R.zg) / (R.ez - R.zg);
+        if (R.endAt(sx) === 'matbae') return R.ex;
+        const rx = R.rxAt(sx), zg = R.zgAt(sx);
+        if (az <= zg) return rx;
+        return rx + (R.ex - rx) * (az - zg) / (R.ez - zg);
       };
+      /** 끝 sx 쪽 도리 끝 한계: 맞배는 풍판 밖으로 조금, 팔작·우진각은 추녀선 안 */
+      const endLim = (sx: number, z: number) =>
+        R.endAt(sx) === 'matbae' ? R.ex - (straw ? 0 : GABLE_INSET - DORI_PEEK) : Math.min(hipX(z, sx) - 0.25, W / 2 + 0.2);
 
       // 대들보
       const beamY = Yt + bh / 2;
@@ -556,10 +577,9 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         });
       });
       // 대공·동자주·종보가 설 자리 (보가 없는 마루 끝에는 충량을 건다)
-      const ridgeHalf = R.rx;
-      const supports: { x: number }[] = xs.filter((x) => Math.abs(x) <= ridgeHalf + 0.05).map((x) => ({ x }));
+      const supports: { x: number }[] = xs.filter((x) => Math.abs(x) <= R.rxAt(x) + 0.05).map((x) => ({ x }));
       for (const sx of [-1, 1]) {
-        const x = sx * Math.min(ridgeHalf, W / 2);
+        const x = sx * Math.min(R.rxAt(sx), W / 2);
         if (!supports.some((p) => Math.abs(p.x - x) < 0.3)) {
           supports.push({ x });
           addL({
@@ -594,8 +614,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           });
         });
         for (const sz of [1, -1]) {
-          const lim = Math.min(hipX(zm) - 0.25, rStyle === 'matbae' ? R.ex - (straw ? 0 : GABLE_INSET - DORI_PEEK) : W / 2 + 0.2);
-          const [x0, x1] = doriRun(yM, sz * zm, lim);
+          const [x0, x1] = doriRun(yM, sz * zm, [endLim(-1, zm), endLim(1, zm)]);
           if (x1 - x0 > 0.3) dori(V(x0, yM, sz * zm), V(x1, yM, sz * zm), 500 + (sz > 0 ? 0 : 1));
         }
         kingBase = jongTop;
@@ -612,8 +631,11 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       });
       // 종도리 — 몸채의 것을 올리는 순간이 '상량'
       // 종도리 끝: 맞배는 풍판 밖으로 조금, 팔작은 합각 판 안에서 끝난다 (초가는 이엉이 덮어 그대로)
-      const rL = rStyle === 'matbae' ? R.ex - (straw ? 0 : GABLE_INSET - DORI_PEEK) : straw ? Math.max(ridgeHalf, 0.4) + 0.12 : Math.max(ridgeHalf - 0.1, 0.3);
-      const [r0, r1] = doriRun(yRidge, 0, rL);
+      const rLof = (sx: number) => {
+        const rh = R.rxAt(sx);
+        return R.endAt(sx) === 'matbae' ? R.ex - (straw ? 0 : GABLE_INSET - DORI_PEEK) : straw ? Math.max(rh, 0.4) + 0.12 : Math.max(rh - 0.1, 0.3);
+      };
+      const [r0, r1] = doriRun(yRidge, 0, [rLof(-1), rLof(1)]);
       if (r1 - r0 > 0.3) dori(V(r0, yRidge, 0), V(r1, yRidge, 0), 900 - mi * 0.5, mi === 0 ? 'sangryang' : undefined);
     });
   }
@@ -640,14 +662,51 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         }
       });
       const sp = straw ? 0.48 : 0.36;
+      /**
+       * 선자연 (조사 R11): 들린 바깥 귀 가까이의 서까래는 나란하지 않고 추녀 뒤 한 점(귀 기둥 위 추녀 자리)으로 모인다.
+       * 귀에서 처마를 따라 내민 길이 × fanReach 안쪽 서까래가 대상. 초가는 나란히 그대로
+       */
+      const fanLen = s.overhang * TILE_ROOF_SHAPE.fanReach;
+      const multiHiddenCorner = (i: number, p: THREE.Vector3) => multi && roofSet.hidden(i, p);
+      const fanFocus = (f: RoofFace, u: number): THREE.Vector3 | null => {
+        if (straw) return null;
+        const c = R.point(f, u, 0);
+        const h = R.hips.find(([corner]) => corner.distanceTo(c) < 0.05);
+        if (!h) return null;
+        const lc = R.toLocal(h[0].clone());
+        if (R.cornerW[R.cornerIdx(lc.x, lc.z)] === 0) return null;
+        const planLen = Math.hypot(h[1].x - h[0].x, h[1].z - h[0].z);
+        return h[0].clone().lerp(h[1], Math.min(0.9, (s.overhang * Math.SQRT2) / planLen));
+      };
       R.faces.forEach((f, fi) => {
         const n = Math.floor(f.eaveLen / sp);
         const start = (f.eaveLen - (n - 1) * sp) / 2;
+        const foci = [fanFocus(f, 0), fanFocus(f, f.eaveLen)];
+        const fanN = { a: 0, b: 0 };
         for (let c = 0; c < n; c++) {
           const u = start + c * sp;
           const r = R.sRange(f, u);
           if (!r || r[1] < 0.3) continue;
           if (roofSet.hidden(ri, R.point(f, u, 0.05))) continue;
+          const centerRank = Math.round(Math.abs(u - f.eaveLen / 2) / sp);
+          const tint = 0.92 + jitter(0.08);
+          const fk = u < fanLen && foci[0] ? 0 : f.eaveLen - u < fanLen && foci[1] ? 1 : -1;
+          if (fk >= 0) {
+            // 선자연: 처마 점 → 추녀 뒤 초점 (끝은 초점 조금 앞에서 멈춰 겹치지 않게). 두 점 다 이 면 위라 선분도 면 위
+            const B = R.point(f, u, 0), F = foci[fk]!;
+            const out = B.clone().sub(F).normalize();
+            const P = (t: number) => R.base(B.clone().lerp(F, t).addScaledVector(f.normal, -rr).addScaledVector(out, t <= 0 ? 0.06 : 0), 0);
+            const ts = [0, 0.25, 0.5, 0.82];
+            fanN[fk === 0 ? 'a' : 'b']++;
+            for (let q = 0; q + 1 < ts.length; q++) {
+              add({
+                stage: 'rafters', order: 10 + centerRank * 8 + fi + ri * 4, geom: 'cyl8', mat: 'wood',
+                matrix: seg(P(ts[q + 1]), P(ts[q]), rr * 2, rr * 2, f.normal), tint,
+                appear: 'slide', slide: f.up.clone().multiplyScalar(1.1),
+              });
+            }
+            continue;
+          }
           // 다른 지붕 밑으로 들어가는 곳에서 끊는다
           let sMax = r[1] - 0.03;
           if (multi && roofSet.hidden(ri, R.point(f, u, sMax))) {
@@ -660,17 +719,29 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             if (sMax < 0.3) continue;
           }
           const at = (sv: number) => R.base(R.point(f, u, sv).addScaledVector(f.normal, -rr).addScaledVector(f.up, sv <= 0 ? -0.06 : 0), 0);
-          const top = at(sMax), bot = at(0);
-          const centerRank = Math.round(Math.abs(u - f.eaveLen / 2) / sp);
-          const tint = 0.92 + jitter(0.08);
-          // 귀 가까이 들림이 큰 서까래는 들린 처마를 따라 몇 토막으로 (곧으면 가운데가 처마 면 위로 뚫고 나옴)
-          const liftBot = straw ? 0 : R.liftY(bot.x, bot.z);
-          const ss = liftBot > 0.02 ? [sMax, sMax * 0.5, sMax * 0.22, 0] : [sMax, 0];
+          // 기와: 휜 단면(R.warp)·귀 들림을 따라 늘 몇 토막으로 (곧은 한 토막이면 가운데가 휜 면 위로 뚫고 나온다)
+          const ss = straw ? [sMax, 0] : [sMax, sMax * 0.6, sMax * 0.27, 0];
           for (let q = 0; q + 1 < ss.length; q++) {
             add({
               stage: 'rafters', order: 10 + centerRank * 8 + fi + ri * 4, geom: straw ? 'log' : 'cyl8', mat: 'wood',
-              matrix: seg(q === 0 ? top : at(ss[q]), q + 2 === ss.length ? bot : at(ss[q + 1]), rr * 2, rr * 2, f.normal), tint,
+              matrix: seg(at(ss[q]), at(ss[q + 1]), rr * 2, rr * 2, f.normal), tint,
               appear: 'slide', slide: f.up.clone().multiplyScalar(1.1),
+            });
+          }
+        }
+        // 검사: 들린 귀마다 선자연이 적어도 2개
+        for (const [k, key] of [[0, 'a'], [1, 'b']] as const) if (foci[k] && !multiHiddenCorner(ri, foci[k]!)) { rc.fanCorners++; if (fanN[key] < 2) { rc.fanMissing++; rcNote(`선자연 없음 ${ri}`); } }
+        // 평고대 (조사 R6): 서까래 끝을 처마를 따라 잇는 각재 — 들린 귀까지 휘어 오른다. 다른 지붕에 덮인 곳은 없다
+        if (!straw) {
+          const pg = TILE_ROOF_SHAPE.pyeonggodae;
+          const N = Math.max(2, Math.ceil(f.eaveLen / 0.5));
+          const at = (u: number) => R.base(R.point(f, u, 0).addScaledVector(f.up, -0.035).addScaledVector(f.normal, -pg / 2 - 0.005), 0);
+          for (let q = 0; q < N; q++) {
+            const u0 = (f.eaveLen * q) / N, u1 = (f.eaveLen * (q + 1)) / N;
+            if (multi && roofSet.hidden(ri, R.point(f, (u0 + u1) / 2, 0.05))) continue;
+            add({
+              stage: 'rafters', order: 900 + ri * 40 + fi * 8, geom: 'box', mat: 'wood',
+              matrix: seg(at(u0), at(u1), pg, pg, f.normal), tint: 0.85, appear: 'fade',
             });
           }
         }
@@ -1636,8 +1707,18 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           const reach = Math.hypot(A.ex, A.ez) + Math.hypot(B.ex, B.ez) + Math.hypot(A.cx - B.cx, A.cz - B.cz);
           const tc = (A.cx - p0x) * dx + (A.cz - p0z) * dz;
           let run: THREE.Vector3[] = [];
+          // 회첨골은 오목한 꺾임: 골 양옆 합친 지붕 높이의 평균이 골보다 높다 (한 면으로 이어진 곳·볼록한 곳은 골이 아님)
+          const U = (x: number, z: number) => Math.max(...roofs.map((S) => S.heightAt(x, z)));
+          const concave = (x: number, z: number, y: number) => {
+            const e = 0.15, ya = U(x - dz * e, z + dx * e), yb = U(x + dz * e, z - dx * e);
+            return ya > -Infinity && yb > -Infinity && ya + yb - 2 * y > 0.02;
+          };
           const flush = () => {
             if (run.length >= 6) {
+              rc.valleyN++;
+              // 평면에서 처마와 45도 (조사 R10)
+              const ang = THREE.MathUtils.radToDeg(Math.atan2(Math.abs(dz), Math.abs(dx)));
+              if (Math.abs(ang - 45) > 6) { rc.valleyAngleBad++; rcNote(`회첨골 ${i}-${j} 각 ${ang.toFixed(0)}도`); }
               const nrm = f.normal.clone().add(g.normal).normalize();
               const nSeg = Math.max(1, Math.round((run.length - 1) * vStep / 0.4));
               for (let q = 0; q < nSeg; q++) {
@@ -1660,7 +1741,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             const ha = A.heightAt(x, z), hb = B.heightAt(x, z);
             const yf = pf[0] * x + pf[1] * z + pf[2], yg = pg[0] * x + pg[1] * z + pg[2];
             const ok = ha > -Infinity && hb > -Infinity && Math.abs(ha - yf) < 2e-3 && Math.abs(hb - yg) < 2e-3
-              && !roofs.some((S, k) => k !== i && k !== j && S.heightAt(x, z) > ha + 0.004);
+              && !roofs.some((S, k) => k !== i && k !== j && S.heightAt(x, z) > ha + 0.004) && concave(x, z, ha);
             if (ok) run.push(V(x, ha, z));
             else flush();
           }
@@ -1699,6 +1780,37 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         bx += x - c.x; bz += z - c.z;
       }
       return y;
+    };
+    /**
+     * 합친 지붕 겉면(몸체 지붕마다의 높이 중 가장 높은 것)에서 지붕 ri가 점 q를 덮는가 (같은 높이 = 한 면으로 이어짐도 덮음).
+     * 어느 지붕 사각형에도 없는 곳(처마 밖)도 참.
+     */
+    const ownTop = (ri: number, q: THREE.Vector3) => {
+      const h = roofs[ri].heightAt(q.x, q.z);
+      const u = Math.max(...roofs.map((S) => S.heightAt(q.x, q.z)));
+      if (h === -Infinity) return u === -Infinity;
+      return u <= h + 0.004;
+    };
+    /** 기준면 선분 a-b가 지붕 ri의 볼록한 꺾임인가: 선 양쪽 조금 옆이 모두 지붕 ri 차지 (골·다른 지붕 아래가 아님) */
+    const realCrease = (ri: number, a: THREE.Vector3, b: THREE.Vector3) => {
+      if (!multi) return true;
+      const m = a.clone().lerp(b, 0.5);
+      const d = b.clone().sub(a).setY(0);
+      if (d.lengthSq() < 1e-8) return true;
+      d.normalize();
+      const n = V(-d.z, 0, d.x);
+      return [1, -1].every((sg) => ownTop(ri, m.clone().addScaledVector(n, 0.15 * sg)));
+    };
+    /** 마루를 놓을 토막: 볼록한 꺾임이고, 앞 지붕이 같은 꺾임을 이미 놓지 않았을 때 (두 지붕이 한 면으로 이어지는 바깥 귀 추녀마루는 한 번만) */
+    const crease = (ri: number, a: THREE.Vector3, b: THREE.Vector3) => {
+      if (!realCrease(ri, a, b)) return false;
+      const m = a.clone().lerp(b, 0.5);
+      const own = roofs[ri].heightAt(m.x, m.z);
+      for (let j = 0; j < ri; j++) {
+        const hj = roofs[j].heightAt(m.x, m.z);
+        if (Math.abs(hj - own) < 0.004 && realCrease(j, a, b) && roofs[j].hips.some(([c, t]) => distToSeg(m, c, t) < 0.05)) return false;
+      }
+      return true;
     };
     /** 마루 들뜸 검사 표본: 마루 밑면(채움 아랫면) - 지붕 겉면 (m). 양수면 떠 있다 */
     const ridgeGaps: number[] = [];
@@ -1763,32 +1875,27 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     /**
      * 마루 한 줄: 채움(착고·부고) 위에 양성(회 바름), 적새(암키와 켜)를 여러 겹, 맨 위 수키와 — pts는 마루 밑면 선, mask는 구간별 보이기
      */
-    const ridgeStack = (R: Roof, pts: THREE.Vector3[], mask: boolean[], w: number, layers: number, base: number, kind: 'ridge' | 'hip' | 'gable' = 'hip') => {
-      // 검사: 놓인 토막마다 다른 지붕과의 관계
+    const ridgeStack = (R: Roof, pts: THREE.Vector3[], mask: boolean[], w: number, layers: number, base: number, kind: 'ridge' | 'hip' | 'gable' = 'hip', basePts?: THREE.Vector3[]) => {
+      // 검사: 놓인 토막마다 다른 지붕과의 관계 (기준면 점이 있으면 그것으로 — 덮개 점은 들림으로 바깥에 밀려 있다)
       const ri = roofs.indexOf(R);
       const stackTop = 0.15 + layers * 0.075 + 0.16;
-      // 추녀·내림마루: 다른 지붕 겉면이 RIDGE_CLEAR 안으로 가까운 토막(회첨 선, 다른 지붕 위, 두 지붕이 같은 면으로 이어진 곳)은 놓지 않는다
-      if (multi && kind !== 'ridge') {
-        mask = mask.map((on, k) => {
-          if (!on) return false;
-          const m = pts[k].clone().lerp(pts[k + 1], 0.5);
-          const own = R.heightAt(m.x, m.z);
-          if (own === -Infinity) return true;
-          return !roofs.some((S, j) => j !== ri && S.heightAt(m.x, m.z) > own - RIDGE_CLEAR);
-        });
-      }
+      const ref = basePts ?? pts;
       for (let k = 0; k + 1 < pts.length; k++) {
         if (!mask[k] || !multi) continue;
-        const m = pts[k].clone().lerp(pts[k + 1], 0.5);
+        const m = ref[k].clone().lerp(ref[k + 1], 0.5);
         const own = R.heightAt(m.x, m.z);
         if (own === -Infinity) continue;
-        for (let j = 0; j < roofs.length; j++) {
-          if (j === ri) continue;
-          const hj = roofs[j].heightAt(m.x, m.z);
-          if (hj === -Infinity) continue;
-          if (kind === 'ridge') {
-            if (hj > own + RIDGE_PAST_TOL && m.y + stackTop > roofs[j].cover(V(m.x, hj, m.z), tileOff + 0.06).y) { rc.ridgePast++; rcNote(`용마루 ${ri} (${m.x.toFixed(1)}, ${m.z.toFixed(1)})`); break; }
-          } else if (hj > own - RIDGE_CLEAR) { rc.ridgeValley++; rcNote(`${kind === 'hip' ? '추녀마루' : '내림마루'} ${ri} (${m.x.toFixed(1)}, ${m.z.toFixed(1)}) 다른 지붕과 ${(own - hj).toFixed(2)}m`); break; }
+        if (kind === 'ridge') {
+          for (let j = 0; j < roofs.length; j++) {
+            if (j === ri) continue;
+            const hj = roofs[j].heightAt(m.x, m.z);
+            if (hj === -Infinity) continue;
+            const mc = pts[k].clone().lerp(pts[k + 1], 0.5);
+            if (hj > own + RIDGE_PAST_TOL && mc.y + stackTop > roofs[j].cover(V(m.x, hj, m.z), tileOff + 0.06).y) { rc.ridgePast++; rcNote(`용마루 ${ri} (${m.x.toFixed(1)}, ${m.z.toFixed(1)})`); break; }
+          }
+        } else if (!realCrease(ri, ref[k], ref[k + 1])) {
+          // 회첨 위·다른 지붕 아래·두 지붕이 한 면으로 이어진 곳(볼록한 꺾임이 아닌 곳)의 마루
+          rc.ridgeValley++; rcNote(`${kind === 'hip' ? '추녀마루' : '내림마루'} ${ri} (${m.x.toFixed(1)}, ${m.z.toFixed(1)})`);
         }
       }
       const seat = seatGeom(R, pts, mask, w * 0.6);
@@ -1807,19 +1914,26 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const hiddenAt = (ri: number, p: THREE.Vector3) => multi && roofSet.hidden(ri, p);
     roofs.forEach((roof, ri) => {
       const rOff = ri * ROOF_SPAN;
-      // 박공 + 내림마루 (맞배·팔작 합각)
+      // 박공 + 내림마루 (맞배·팔작 합각) — 덮이지 않은 끝에만 있다 (덮인 끝은 우진각)
       roof.gables.forEach((g) => {
         const gc = g[0].clone().add(g[1]).multiplyScalar(0.5);
         if (hiddenAt(ri, gc.clone().lerp(g[2], 0.3))) return;
+        const gcl = gc.clone().lerp(g[2], 0.3);
+        if (L.masses.some((o, j) => j !== ri && gcl.x > o.rect.x0 && gcl.x < o.rect.x1 && gcl.z > o.rect.z0 && gcl.z < o.rect.z1)) { rc.coveredGable++; rcNote(`덮인 끝 합각 ${ri}`); }
         const gn = roof.alongZ ? V(0, 0, Math.sign(g[0].z - roof.cz)) : V(Math.sign(g[0].x - roof.cx), 0, 0);
         // 팔작 합각 판 (맞배 박공은 아래에서 박공널 + 풍판/박공벽으로 따로 — 갈색 삼각 면을 두지 않는다)
         if (roof.p.style !== 'matbae') {
-          const pts = g.map((p) => roof.cover(p, tileOff).addScaledVector(gn, -0.08));
+          // 합각 판: 위 두 변은 휜 지붕을 따라 (곧은 삼각이면 오목한 면 아래로 파묻히거나 뜬다)
+          const NG = 6;
+          const side = (a: THREE.Vector3, b: THREE.Vector3) => Array.from({ length: NG + 1 }, (_, q) => roof.cover(a.clone().lerp(b, q / NG), tileOff).addScaledVector(gn, -0.08));
+          const up0 = side(g[0], g[2]), up1 = side(g[2], g[1]);
+          const pts = [...up0, ...up1.slice(1)];
           add({ stage: 'roof', order: rOff + o++, geom: custom(extrudePolygon(pts, gn, 0.1)), mat: 'woodDark', appear: 'fade' });
-          for (const [p, q] of [[pts[0], pts[2]], [pts[1], pts[2]]] as const) {
+          // 박공널 (합각 위 두 변) — 휜 선을 따라 토막으로
+          for (const line of [up0, up1]) for (let q = 0; q < NG; q++) {
             add({
               stage: 'roof', order: rOff + o++, geom: 'box', mat: 'woodDark',
-              matrix: seg(p.clone().addScaledVector(gn, 0.1).add(V(0, 0.12, 0)), q.clone().addScaledVector(gn, 0.1).add(V(0, 0.12, 0)), 0.06, 0.32, gn),
+              matrix: seg(line[q].clone().addScaledVector(gn, 0.1).add(V(0, 0.12, 0)), line[q + 1].clone().addScaledVector(gn, 0.1).add(V(0, 0.12, 0)), 0.06, 0.32, gn),
               appear: 'fade',
             });
           }
@@ -1827,54 +1941,58 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         for (const p of [g[0], g[1]]) {
           // 처마 끝(귀)으로 갈수록 들림이 급해 촘촘히 — 마루 밑이 굽은 지붕 겉면에서 뜨지 않게
           const N = 10;
-          const line = Array.from({ length: N + 1 }, (_, k) => roof.cover(g[2].clone().lerp(p, 1 - (1 - k / N) ** 2), tileOff));
-          ridgeTag = 'gable'; ridgeStack(roof, line, new Array(N).fill(true), 0.26, 2, rOff + 5000, 'gable');
+          const bl = Array.from({ length: N + 1 }, (_, k) => g[2].clone().lerp(p, 1 - (1 - k / N) ** 2));
+          const line = bl.map((b) => roof.cover(b, tileOff));
+          const mask = bl.slice(0, -1).map((b, k) => crease(ri, b, bl[k + 1]));
+          ridgeTag = 'gable'; ridgeStack(roof, line, mask, 0.26, 2, rOff + 5000, 'gable', bl);
         }
       });
-      // 추녀마루 (팔작 아래 우진각 부분의 귀) — 들림이 큰 귀 쪽은 촘촘히
+      // 추녀마루 (팔작 아래 우진각 부분의 귀, 덮인 끝의 우진각 귀) — 합친 지붕 겉면이 볼록하게 꺾이는 곳에만.
+      // 들림이 큰 귀 쪽은 촘촘히
       roof.hips.forEach(([corner, top]) => {
         const N = 10;
         const ts = Array.from({ length: N + 1 }, (_, k) => 1 - (1 - k / N) ** 2);
-        const line = ts.map((t) => roof.cover(top.clone().lerp(corner, t), tileOff));
-        const mask = ts.slice(0, -1).map((t, k) => !hiddenAt(ri, top.clone().lerp(corner, (t + ts[k + 1]) / 2)));
-        ridgeTag = 'hip'; ridgeStack(roof, line, mask, 0.28, 3, rOff + 5000);
+        const bl = ts.map((t) => top.clone().lerp(corner, t));
+        const line = bl.map((b) => roof.cover(b, tileOff));
+        const mask = bl.slice(0, -1).map((b, k) => !hiddenAt(ri, b.clone().lerp(bl[k + 1], 0.5)) && crease(ri, b, bl[k + 1]));
+        ridgeTag = 'hip'; ridgeStack(roof, line, mask, 0.28, 3, rOff + 5000, 'hip', bl);
       });
-      // 용마루: 이 지붕 자신의 꼭대기 높이(roof.H)에서. 다른 지붕(몸채) 경사면에 닿는 끝은 교점에서 끝나 경사면에 묻히고,
-      // 닿지 않는 끝은 살짝 들어 올리고 망와를 세운다
-      const yR = roof.H + tileOff + roof.curveOffset(roof.H);
+      // 용마루: 이 지붕 자신의 꼭대기에서. 우진각 끝(덮인 끝)은 추녀마루가 모이는 점에서 끝나고,
+      // 다른 지붕 경사면에 닿는 끝은 교점에서 끝나 경사면에 묻힌다. 합각·박공 끝만 조금 내밀고 용마루곡으로 오르며 망와를 세운다 (조사 R7)
       const RW = (x: number, y: number) => roof.toWorld(V(x, y, 0));
-      const full = roof.rx + 0.12;
       const k = roof.p.pitch;
+      const fullOf = (i: 0 | 1) => roof.rxE[i] + (roof.endE[i] === 'hip' ? 0 : 0.12);
+      const full0 = fullOf(0), full1 = fullOf(1);
       const run = multi
-        ? freeRun((x) => { const p = RW(x, roof.H); return roofs.some((S, j) => j !== ri && S.heightAt(p.x, p.z) > roof.H + 0.005); }, -full, full)
-        : ([-full, full] as [number, number]);
+        ? freeRun((x) => { const p = RW(x, roof.H); return roofs.some((S, j) => j !== ri && S.heightAt(p.x, p.z) > roof.H + 0.005); }, -full0, full1)
+        : ([-full0, full1] as [number, number]);
       if (!run) return;
-      const ends = [0, 1].map((i) => {
+      const ends = ([0, 1] as const).map((i) => {
         const sx = i === 0 ? -1 : 1;
+        const full = i === 0 ? full0 : full1;
         const edge = Math.abs(run[i]);
         const meets = edge < full - 1e-3;
-        // 교점에서 끝난다 — 끝 밑면만 몸채 기준면 아래로 조금(RIDGE_PAST_TOL의 절반) 묻어 틈이 없게. 그 너머 몸채 경사면 위에는 마루가 없다
-        return { sx, meets, L: meets ? edge + (RIDGE_PAST_TOL * 0.5) / k : full };
+        // 교점에서 끝난다 — 끝 밑면만 몸채 기준면 아래로 조금(RIDGE_PAST_TOL의 절반) 묻어 틈이 없게
+        return { sx, meets, free: !meets && roof.endE[i] !== 'hip', L: meets ? edge + (RIDGE_PAST_TOL * 0.5) / k : full };
       });
-      const lift = 0.2, liftLen = Math.min(1.2, roof.rx * 0.35);
-      const xs: number[] = [];
+      const rise = TILE_ROOF_SHAPE.ridgeRise;
       const x0 = ends[0].sx * ends[0].L, x1 = ends[1].sx * ends[1].L;
-      const nSeg = Math.max(4, Math.ceil((x1 - x0) / 1.2));
-      for (let i = 0; i <= nSeg; i++) xs.push(x0 + ((x1 - x0) * i) / nSeg);
-      for (const e of ends) if (!e.meets) for (const t of [0.33, 0.66, 1]) xs.push(e.sx * (e.L - liftLen * t));
-      xs.sort((a, b) => a - b);
-      const ux = xs.filter((x, i) => i === 0 || x - xs[i - 1] > 0.05);
-      const ridgeLine = ux.map((x) => {
+      const nSeg = Math.max(6, Math.ceil((x1 - x0) / 0.6));
+      const xs = Array.from({ length: nSeg + 1 }, (_, i) => x0 + ((x1 - x0) * i) / nSeg);
+      const riseAt = (x: number) => {
         const e = x < 0 ? ends[0] : ends[1];
-        const d = e.meets ? 0 : Math.max(0, 1 - (e.L - Math.abs(x)) / liftLen);
-        return RW(x, yR + lift * d * d);
-      });
-      ridgeTag = 'ridge'; const top = ridgeStack(roof, ridgeLine, new Array(ux.length - 1).fill(true), 0.42, 5, rOff + 20000, 'ridge');
+        return e.free ? rise * (Math.abs(x) / e.L) ** 2 : 0;
+      };
+      const ridgeLine = xs.map((x) => roof.cover(RW(x, roof.H), tileOff).add(V(0, riseAt(x), 0)));
+      ridgeTag = 'ridge'; const top = ridgeStack(roof, ridgeLine, new Array(xs.length - 1).fill(true), 0.42, 5, rOff + 20000, 'ridge', xs.map((x) => RW(x, roof.H)));
       for (const e of ends) {
-        if (e.meets) continue;
-        const p = RW(e.sx * (e.L + 0.02), yR + top + lift + 0.12);
-        const m = new THREE.Matrix4().makeRotationY(roof.alongZ ? Math.PI / 2 : 0).multiply(new THREE.Matrix4().makeRotationZ(e.sx * -0.5));
-        m.scale(V(0.12, 0.5, 0.42));
+        if (!e.free) continue;
+        // 망와: 용마루 끝에 거의 곧게 세운 막새 (바깥으로 조금 기움)
+        const end = ridgeLine[e.sx < 0 ? 0 : ridgeLine.length - 1];
+        const out = RW(e.sx, 0).sub(RW(0, 0)).normalize();
+        const p = end.clone().addScaledVector(out, 0.04).add(V(0, top + 0.12, 0));
+        const m = new THREE.Matrix4().makeRotationY(roof.alongZ ? Math.PI / 2 : 0).multiply(new THREE.Matrix4().makeRotationZ(e.sx * -0.14));
+        m.scale(V(0.1, 0.44, 0.46));
         m.setPosition(p);
         add({ stage: 'roof', order: rOff + o++ + 20000, geom: 'box', mat: 'tileDark', matrix: m, appear: 'drop', dropH: 0.5 });
       }
@@ -1933,8 +2051,12 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         const yBot = Math.min(roof.Ye, Yt - 0.15);
         if (gableClose === 'wall') {
           const xw = sx * (roof.p.W / 2), zw = roof.p.D / 2;
-          const under = (z: number) => roof.H - k * Math.abs(z) - 0.05;
-          const pts = [RWl(xw, Yt, -zw), RWl(xw, Yt, zw), RWl(xw, under(zw), zw), RWl(xw, under(0) - 0.06, 0), RWl(xw, under(zw), -zw)];
+          const under = (z: number) => roof.warp(roof.H - k * Math.abs(z)) - 0.05;
+          // 위 두 변은 휜 지붕 밑을 따라 (곧은 선이면 오목한 지붕을 뚫는다)
+          const NW = 6;
+          const topL = Array.from({ length: NW + 1 }, (_, q) => { const z = zw * (1 - q / NW); return RWl(xw, under(z) - (q === NW ? 0.06 : 0), z); });
+          const topR = Array.from({ length: NW }, (_, q) => { const z = -zw * ((q + 1) / NW); return RWl(xw, under(z), z); });
+          const pts = [RWl(xw, Yt, -zw), RWl(xw, Yt, zw), ...topL, ...topR];
           add({ stage: 'roof', order: ri * ROOF_SPAN + o++ + 20000, geom: custom(extrudePolygon(pts, outN, 0.12)), mat: 'plaster', appear: 'fade' });
           const fo = outN.clone().multiplyScalar(0.07);
           const frame = (a: THREE.Vector3, b: THREE.Vector3) => add({ stage: 'roof', order: ri * ROOF_SPAN + o++ + 20000, geom: 'box', mat: 'beam', matrix: seg(a.clone().add(fo), b.clone().add(fo), 0.13, 0.04, outN), appear: 'fade' });
@@ -1951,7 +2073,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           let zSpan = 0, any = false;
           for (let c = 0; c < n; c++) {
             const zc = -zMax + (c + 0.5) * w;
-            const top = roof.H - k * (Math.abs(zc) + w / 2) - 0.07;
+            const top = roof.warp(roof.H - k * (Math.abs(zc) + w / 2)) - 0.07;
             const at = RWl(xi, top, zc);
             const bottom = Math.max(yBot + ((c * 7) % 3) * 0.004, otherTop(at) + 0.02);
             if (top - bottom < 0.12) continue;
@@ -2042,22 +2164,28 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       }
       for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
         const p = a.clone().lerp(b, t);
-        const top = Math.max(...roofs.map((R) => R.heightAt(p.x, p.z) + R.liftY(p.x, p.z)));
+        const top = Math.max(...roofs.map((R) => R.surfaceY(p.x, p.z)));
         if (top > -Infinity && p.y > top + 0.03) { rc.frameThrough++; rcNote(`뼈대 ${q.stage}/${q.order} 지붕 뚫음 (${p.x.toFixed(1)}, ${p.z.toFixed(1)}) ${(p.y - top).toFixed(2)}m`); break; }
       }
     }
+    // 단면 물매 (조사 R1): 몸채 앞면 가운데, 처마 끝과 용마루 바로 밑
+    const k0 = s.pitch, d = 0.05;
+    rc.slopeEave = (k0 * (roof0.warp(roof0.Ye + d) - roof0.warp(roof0.Ye))) / d;
+    rc.slopeRidge = (k0 * (roof0.warp(roof0.H) - roof0.warp(roof0.H - d))) / d;
+    if (rc.slopeEave > 0.45 || rc.slopeEave < 0.33 || rc.slopeRidge < 0.7) { rc.slopeBad = 1; rcNote(`단면 물매 처마 ${rc.slopeEave.toFixed(2)} 마루 ${rc.slopeRidge.toFixed(2)}`); }
   }
 
+  const Htop = roof0.warp(H);
   const site = L.site;
   return {
     parts,
     geoms,
     smoke,
-    top: V(L.center[0], H + 1.6, L.center[1]),
-    ridge: roof0.toWorld(V(0, roof0.H + 0.4, 0)),
+    top: V(L.center[0], Htop + 1.6, L.center[1]),
+    ridge: roof0.toWorld(V(0, Htop + 0.4, 0)),
     heights: {
       body: Ye - fH,
-      roof: H + (straw ? 0.1 + 0.33 * L.vary.straw * s.thatch + roof0.curveOffset(H) + 0.25 : 0.7) - Ye,
+      roof: Htop + (straw ? 0.1 + 0.33 * L.vary.straw * s.thatch + roof0.curveOffset(H) + 0.25 : 0.7) - Ye,
     },
     site,
     layout: L,
@@ -2068,7 +2196,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     ridgeCheck,
     roofCheck: straw ? undefined : rc,
     roofs,
-    roofTops: roofs.map((r) => r.H - Ye),
+    roofTops: roofs.map((r) => r.warp(r.H) - Ye),
   };
 }
 

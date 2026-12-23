@@ -21,7 +21,8 @@ const def: BuildingDef = {
     chimney: true,
     // ㄱ자·ㄴ자집 날개채: 몸채(측면 1칸 3.0m)와 폭이 같아 용마름이 같은 높이로 맞붙었다 →
     // 날개채를 좁혀 용마름이 0.3m 낮고 몸채 지붕 경사면에서 끝나게 (0.6m면 날개채가 1m로 너무 좁다)
-    wingRoof: { minDrop: 0.3 },
+    // 초가는 예전 그대로 (날개채가 좁고 조금 낮다)
+    wingRoof: { depth: 0.82, minDrop: 0.3 },
   },
   // 배치할 때 weight 비율로 무작위 선택 (Tab으로 직접 바꿀 수 있다)
   // 비율(칸 폭·기둥 높이·물매·처마·볏짚 두께)은 types.ts의 CHOGA_STYLE에서 조정

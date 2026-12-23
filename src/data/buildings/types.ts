@@ -381,7 +381,26 @@ export const TILE_STYLE = {
   pitch: 0.62,
   overhang: 1.15,
   eaveCover: 0.32,
-  curve: 0.35,
+  /** 보토 두께가 마루 쪽으로 더해지는 양 (단면 오목함은 TILE_ROOF_SHAPE.eaveRatio가 맡는다) */
+  curve: 0.12,
+};
+
+/**
+ * 기와지붕 모양 (조사 docs/reference/giwa_roof.md 규칙 R1~R11에 맞춘 값)
+ * - eaveRatio: 단면 오목함 — 처마 쪽 물매 / 평균 물매 (마루 쪽은 2 - 이 값). 0.65 × 0.62 ≈ 0.40 / 0.84 (R1)
+ * - liftReach: 귀 들림(앙곡)이 처마 반길이의 이 비율 안쪽에서 오르기 시작 (R2)
+ * - matbaeLift: 맞배 지붕의 들림 배율 (맞배는 귀가 거의 들리지 않는다)
+ * - ridgeRise: 용마루 양 끝이 가운데보다 오르는 양 (m, 용마루곡) — 갈고리처럼 끝만 꺾지 않고 마루 전체를 따라
+ * - fanReach: 선자연(부챗살 서까래) — 귀에서 처마를 따라 내민 길이 × 이 배율 안의 서까래가 추녀 뒤 한 점으로 모인다 (R11)
+ * - pyeonggodae: 서까래 끝을 잇는 평고대 단면 (m)
+ */
+export const TILE_ROOF_SHAPE = {
+  eaveRatio: 0.65,
+  liftReach: 0.4,
+  matbaeLift: 0.35,
+  ridgeRise: 0.1,
+  fanReach: 1.25,
+  pyeonggodae: 0.09,
 };
 
 /** 지붕 형식별 기본 외형 (sizeScale을 곱한 값) */

@@ -19,7 +19,18 @@ export interface RoofParams {
   cz?: number;
   /** true면 용마루가 Z 방향 (날개채) */
   alongZ?: boolean;
+  /**
+   * 지붕 로컬 x 양 끝(-x, +x)의 모양. 없으면 둘 다 style.
+   * 'hip' = 우진각 끝(합각 없음, 끝 면도 같은 물매) — 다른 몸체 처마 안으로 들어가 덮이는 끝 (ㄱ·ㄷ자 이음)
+   */
+  ends?: [EndStyle, EndStyle];
+  /** 기와 단면 오목함: 처마 쪽 물매 / 평균 물매 (1이면 평면). 마루 쪽은 2 - 이 값 */
+  eaveRatio?: number;
+  /** 귀 들림이 처마를 따라 오르기 시작하는 곳: 끝에서 처마 반길이의 이 비율 안쪽 */
+  liftReach?: number;
 }
+
+export type EndStyle = RoofStyle | 'hip';
 
 /** 경사 지붕면 하나. 볼록 다각형이며 첫 변이 처마선이다. */
 export interface RoofFace {
@@ -48,17 +59,26 @@ const dedupe = (pts: THREE.Vector3[]) =>
  *   · 맞배: rx = 처마 끝, zg = 처마 끝 → 측면 경사면 없음
  *   · 우진각(초가): zg = 0 → 측면은 삼각형
  *   · 팔작: 0 < zg < ez → 아래는 우진각, 위는 합각
- * - 기준면(서까래 윗면)은 평면이고, 곡선(앙곡·오목함·초가의 볼록함)은
- *   덮개층에만 '높이의 함수'로 더해 모든 면이 이음매 없이 맞물린다.
+ * - 끝마다 모양이 다를 수 있다(ends): 다른 몸체 처마 안으로 들어간 끝은 우진각('hip') — ㄱ·ㄷ자에서
+ *   몸체 지붕들의 높이 중 가장 높은 것(RoofSet)이 그대로 한 지붕이 되어 바깥 귀 추녀·안쪽 45도 회첨·같은 높이 용마루가 나온다.
+ * - 평면·교선·자르기는 평면 기준면에서 계산하고, 높이만 단조 함수 warp(단면 오목함, 조사 R1)로 휜다 —
+ *   서까래·개판·보토·기와가 모두 같은 곡면을 따르고, 면이 만나는 선은 그대로 맞물린다.
+ *   귀 들림(앙곡·안허리)은 위치의 함수로 그 위에 더한다. 초가의 볼록함은 덮개층에만 (curveOffset).
  */
 export class Roof {
   readonly H: number;
   readonly Ye: number;
   readonly ex: number;
   readonly ez: number;
+  /** 용마루 반길이 (두 끝 중 큰 쪽) — 끝마다는 rxAt */
   readonly rx: number;
   readonly zg: number;
   readonly Yg: number;
+  /** 끝마다 [-x, +x]: 용마루 끝 위치(절댓값)·합각 반너비·합각 아래 높이·모양 */
+  readonly rxE: [number, number];
+  readonly zgE: [number, number];
+  readonly YgE: [number, number];
+  readonly endE: [EndStyle, EndStyle];
   readonly faces: RoofFace[] = [];
   /** 박공 삼각형 (x = ±rx) */
   readonly gables: THREE.Vector3[][] = [];
@@ -88,26 +108,34 @@ export class Roof {
     this.ez = p.D / 2 + ov;
     this.H = p.Ypp + k * (p.D / 2);
     this.Ye = p.Ypp - k * ov;
-    const ovSide = p.style === 'matbae' ? ov * 0.6 : ov;
+    this.endE = p.ends ?? [p.style, p.style];
+    const allMatbae = this.endE.every((e) => e === 'matbae');
+    const ovSide = allMatbae ? ov * 0.6 : ov;
     this.ex = p.W / 2 + ovSide;
 
-    if (p.style === 'matbae') {
-      this.rx = this.ex;
-      this.zg = this.ez;
-    } else if (p.style === 'choga') {
-      let rx = Math.max(0.5, this.ex - this.ez);
-      if (this.ex - this.ez < 0.5) rx = Math.max(0.05, this.ex - this.ez);
-      // 마루 끝을 가까운 보 위에 맞춰 구조가 자연스럽게
-      const near = p.beamXs.filter((x) => x > 0.3).sort((a, b) => Math.abs(a - rx) - Math.abs(b - rx))[0];
-      if (near !== undefined && Math.abs(near - rx) < 0.7 && near < this.ex - 0.8) rx = near;
-      this.rx = rx;
-      this.zg = 0;
-    } else {
+    const endOf = (e: EndStyle): [number, number] => {
+      if (e === 'matbae') return [this.ex, this.ez];
+      if (e === 'choga') {
+        let rx = Math.max(0.5, this.ex - this.ez);
+        if (this.ex - this.ez < 0.5) rx = Math.max(0.05, this.ex - this.ez);
+        // 마루 끝을 가까운 보 위에 맞춰 구조가 자연스럽게
+        const near = p.beamXs.filter((x) => x > 0.3).sort((a, b) => Math.abs(a - rx) - Math.abs(b - rx))[0];
+        if (near !== undefined && Math.abs(near - rx) < 0.7 && near < this.ex - 0.8) rx = near;
+        return [rx, 0];
+      }
+      // 우진각 끝(덮인 끝): 끝 면도 앞뒤 면과 같은 물매 — 다른 몸체의 같은 쪽 면과 한 평면으로 이어진다
+      if (e === 'hip') return [Math.max(0.05, this.ex - this.ez), 0];
       const zg = this.ez * 0.42;
-      this.zg = zg;
-      this.rx = Math.max(0.6, this.ex - (this.ez - zg));
-    }
-    this.Yg = p.style === 'matbae' ? this.Ye : this.Ye + (this.H - this.Ye) * (1 - this.zg / this.ez);
+      return [Math.max(0.6, this.ex - (this.ez - zg)), zg];
+    };
+    const e0 = endOf(this.endE[0]), e1 = endOf(this.endE[1]);
+    this.rxE = [e0[0], e1[0]];
+    this.zgE = [e0[1], e1[1]];
+    const ygOf = (e: EndStyle, zg: number) => (e === 'matbae' ? this.Ye : this.Ye + (this.H - this.Ye) * (1 - zg / this.ez));
+    this.YgE = [ygOf(this.endE[0], e0[1]), ygOf(this.endE[1], e1[1])];
+    this.rx = Math.max(...this.rxE);
+    this.zg = Math.max(...this.zgE);
+    this.Yg = Math.min(...this.YgE);
     this.curveYe = this.Ye;
     this.curveH = this.H;
 
@@ -127,30 +155,39 @@ export class Roof {
     return v.set(dx, v.y, dz);
   }
 
-  private build() {
-    const { ex, ez, rx, zg, Ye, Yg, H } = this;
-    const V = (x: number, y: number, z: number) => this.toWorld(new THREE.Vector3(x, y, z));
-    const rot180 = (v: THREE.Vector3) => {
-      const l = this.toLocal(v.clone());
-      return V(-l.x, l.y, -l.z);
-    };
+  /** 끝 번호: 로컬 x < 0 → 0, 아니면 1 */
+  endIdx(lx: number): 0 | 1 { return lx < 0 ? 0 : 1; }
+  /** 로컬 x 쪽 끝의 용마루 끝 위치(절댓값) */
+  rxAt(lx: number): number { return this.rxE[this.endIdx(lx)]; }
+  /** 로컬 x 쪽 끝의 합각 반너비 (우진각·덮인 끝은 0) */
+  zgAt(lx: number): number { return this.zgE[this.endIdx(lx)]; }
+  /** 로컬 x 쪽 끝 모양 */
+  endAt(lx: number): EndStyle { return this.endE[this.endIdx(lx)]; }
 
-    const front = dedupe([V(-ex, Ye, ez), V(ex, Ye, ez), V(rx, Yg, zg), V(rx, H, 0), V(-rx, H, 0), V(-rx, Yg, zg)]);
-    const right = dedupe([V(ex, Ye, ez), V(ex, Ye, -ez), V(rx, Yg, -zg), V(rx, Yg, zg)]);
+  private build() {
+    const { ex, ez, Ye, H } = this;
+    const V = (x: number, y: number, z: number) => this.toWorld(new THREE.Vector3(x, y, z));
+    const [rN, rP] = this.rxE, [gN, gP] = this.zgE, [yN, yP] = this.YgE;
+
+    const front = dedupe([V(-ex, Ye, ez), V(ex, Ye, ez), V(rP, yP, gP), V(rP, H, 0), V(-rN, H, 0), V(-rN, yN, gN)]);
+    const back = dedupe([V(ex, Ye, -ez), V(-ex, Ye, -ez), V(-rN, yN, -gN), V(-rN, H, 0), V(rP, H, 0), V(rP, yP, -gP)]);
 
     this.addFace(front);
-    this.addFace(front.map(rot180));
+    this.addFace(back);
     this.mainFaces = this.faces.slice();
-    if (this.p.style !== 'matbae') {
-      this.addFace(right);
-      this.addFace(right.map(rot180));
-      for (const sx of [1, -1]) for (const sz of [1, -1]) {
-        this.hips.push([V(sx * ex, Ye, sz * ez), V(sx * rx, Yg, sz * zg)]);
-      }
+    for (const sx of [1, -1] as const) {
+      const i = sx > 0 ? 1 : 0;
+      if (this.endE[i] === 'matbae') continue;
+      const rx = this.rxE[i], zg = this.zgE[i], Yg = this.YgE[i];
+      this.addFace(dedupe(sx > 0
+        ? [V(ex, Ye, ez), V(ex, Ye, -ez), V(rx, Yg, -zg), V(rx, Yg, zg)]
+        : [V(-ex, Ye, -ez), V(-ex, Ye, ez), V(-rx, Yg, zg), V(-rx, Yg, -zg)]));
+      for (const sz of [1, -1]) this.hips.push([V(sx * ex, Ye, sz * ez), V(sx * rx, Yg, sz * zg)]);
     }
-    if (zg > 0.05) {
-      const g = [V(rx, Yg, zg), V(rx, Yg, -zg), V(rx, H, 0)];
-      this.gables.push(g, g.map(rot180));
+    for (const sx of [1, -1] as const) {
+      const i = sx > 0 ? 1 : 0;
+      const rx = this.rxE[i], zg = this.zgE[i], Yg = this.YgE[i];
+      if (zg > 0.05) this.gables.push(sx > 0 ? [V(rx, Yg, zg), V(rx, Yg, -zg), V(rx, H, 0)] : [V(-rx, Yg, -zg), V(-rx, Yg, zg), V(-rx, H, 0)]);
     }
   }
 
@@ -209,9 +246,18 @@ export class Roof {
 
   /** 귀 들림 세기 (지붕 로컬 x·z) — 귀에서 1, 그 귀가 덮였으면 0 */
   liftC(lx: number, lz: number): number {
-    const cx = Math.min(1.25, Math.abs(lx) / this.ex);
-    const cz = Math.min(1.25, Math.abs(lz) / this.ez);
-    return Math.min(1.6, cx ** 3 * cz ** 3) * this.cornerW[this.cornerIdx(lx, lz)];
+    if (this.p.style === 'choga') {
+      const cx = Math.min(1.25, Math.abs(lx) / this.ex);
+      const cz = Math.min(1.25, Math.abs(lz) / this.ez);
+      return Math.min(1.6, cx ** 3 * cz ** 3) * this.cornerW[this.cornerIdx(lx, lz)];
+    }
+    // 기와: 처마 끝에서 반길이의 liftReach 안쪽부터 제곱으로 (가운데 처마는 곧고 귀로 갈수록 가파르게 오른다 — 조사 R2)
+    const reach = this.p.liftReach ?? 0.4;
+    const f = (a: number) => {
+      const t = THREE.MathUtils.clamp((a - (1 - reach)) / reach, 0, 1.25);
+      return t * t;
+    };
+    return Math.min(1.6, f(Math.abs(lx) / this.ex) * f(Math.abs(lz) / this.ez)) * this.cornerW[this.cornerIdx(lx, lz)];
   }
 
   /** 귀 번호 (cornerW 순서) */
@@ -237,7 +283,7 @@ export class Roof {
     if (Math.abs(l.x) > this.ex + 1e-4 || Math.abs(l.z) > this.ez + 1e-4) return -Infinity;
     // 합각 안쪽(|x| ≤ rx)은 앞뒤 면만 — 옆 면(추녀 쪽 삼각·사다리꼴)은 합각 밖에만 있다.
     // (모든 면의 최솟값을 쓰면 합각 아래 옆 면이 위로 이어진 것처럼 낮게 잡혀, 다른 지붕과 만나는 곳을 틀리게 잘랐다)
-    const fs = Math.abs(l.x) <= this.rx + 1e-4 ? this.mainFaces : this.faces;
+    const fs = Math.abs(l.x) <= this.rxAt(l.x) + 1e-4 ? this.mainFaces : this.faces;
     let h = Infinity;
     for (const f of fs) h = Math.min(h, planeY(f, x, z));
     return h;
@@ -307,18 +353,38 @@ export class Roof {
     return this.chogaTop + rise * Math.sin((Math.PI / 2) * t) ** 2 - h * R;
   }
 
-  /** 기준면 점 → 덮개층 점 (vertical offset + 곡선 + 들림) */
+  /**
+   * 단면 오목함 (조사 R1): 평면 기준면 높이 y → 휜 높이. 모든 면·모든 지붕(묶음 전체 같은 기준)에 같은 단조 함수라
+   * 면이 만나는 선(마루·골·추녀)은 그대로 맞물린다. 처마 쪽 물매 = 평균 × eaveRatio, 마루 쪽 = 평균 × (2 - eaveRatio).
+   * 주심(기둥선) 높이 Ypp는 그대로 둔다 (벽·기둥·주심도리와 맞음). 초가는 휘지 않는다 (curveOffset의 볼록함).
+   */
+  warp(y: number): number {
+    const a = this.p.eaveRatio ?? 1;
+    if (this.p.style === 'choga' || Math.abs(a - 1) < 1e-6) return y;
+    const S = this.curveH - this.curveYe;
+    const Q = (t: number) => (t <= 0 ? a * t : t >= 1 ? 1 + (2 - a) * (t - 1) : a * t + (1 - a) * t * t);
+    const tp = (this.p.Ypp - this.curveYe) / S;
+    return this.p.Ypp + S * (Q((y - this.curveYe) / S) - Q(tp));
+  }
+
+  /** 기준면 점 → 덮개층 점 (휨 + vertical offset + 보토 두께 곡선 + 들림) */
   cover(v: THREE.Vector3, offset: number): THREE.Vector3 {
     const out = v.clone();
-    out.y += offset + this.curveOffset(v.y);
+    out.y = this.warp(v.y) + offset + this.curveOffset(v.y);
     return this.lift(out);
   }
 
-  /** 기준면 점 → 서까래·개판 층 점 (들림만) */
+  /** 기준면 점 → 서까래·개판 층 점 (휨 + 들림) */
   base(v: THREE.Vector3, offset: number): THREE.Vector3 {
     const out = v.clone();
-    out.y += offset;
+    out.y = this.warp(v.y) + offset;
     return this.lift(out);
+  }
+
+  /** (x, z)에서 서까래 윗면(기준면을 휘고 들림을 더한) 높이. 지붕 밖이면 -Infinity */
+  surfaceY(x: number, z: number): number {
+    const h = this.heightAt(x, z);
+    return h === -Infinity ? h : this.warp(h) + this.liftY(x, z);
   }
 
   /**
@@ -335,13 +401,13 @@ export class Roof {
    */
   solids(): { faces: RoofFace[]; rect: HP[] }[] {
     const rect = rectHPs(this);
-    if (this.p.style === 'matbae' || this.faces.length === this.mainFaces.length) return [{ faces: this.faces, rect }];
+    if (this.faces.length === this.mainFaces.length || this.zg < 0.05) return [{ faces: this.faces, rect }];
     // 합각 안쪽 띠: 로컬 |x| ≤ rx
     const o = this.toWorld(new THREE.Vector3(0, 0, 0));
     const d = this.toWorld(new THREE.Vector3(1, 0, 0)).sub(o);
     const band: HP[] = [
-      [-d.x, -d.z, this.rx + d.x * o.x + d.z * o.z],
-      [d.x, d.z, this.rx - d.x * o.x - d.z * o.z],
+      [-d.x, -d.z, this.rxE[1] + d.x * o.x + d.z * o.z],
+      [d.x, d.z, this.rxE[0] - d.x * o.x - d.z * o.z],
     ];
     return [{ faces: this.faces, rect }, { faces: this.mainFaces, rect: [...rect, ...band] }];
   }

@@ -415,8 +415,11 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
   return l;
 }
 
-/** 날개채 기본: 몸채 깊이의 82%, 용마루가 몸채보다 0.6m 이상 낮게 */
-export const WING_ROOF = { depth: 0.82, minDrop: 0.6 };
+/**
+ * 날개채 기본: 몸채와 같은 깊이 — 두 지붕 용마루가 같은 높이에서 만나 꺾이고, 바깥 귀는 추녀, 안쪽 귀는 45도 회첨 (조사 R10·R14).
+ * (예전 82%·0.6m 낮춤은 지붕을 따로 얹은 모양이 되어 T자 이음·ㄷ자 상자를 만들었다 — docs 결정 기록)
+ */
+export const WING_ROOF = { depth: 1, minDrop: 0 };
 /**
  * 날개채 폭(깊이, m). 같은 물매라 용마루 높이 차 = (몸채 깊이 - 날개채 폭) / 2 × 물매.
  * 폭 비율만으로 minDrop이 안 나오면 폭을 더 줄인다 (처마 높이는 몸채와 같다).

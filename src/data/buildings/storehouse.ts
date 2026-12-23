@@ -49,8 +49,8 @@ const def: BuildingDef = {
     bay: [BAY_W, 2.2],
     pillarHeight: 2.6,
     pillarRadius: 0.17,
-    // 낮고 넓게: 물매를 눕히고 처마는 짧게
-    pitch: 0.5,
+    // 낮고 넓게: 처마는 짧게 (물매는 조사 R1의 단면 범위 — 처마 쪽 0.36·마루 쪽 0.75가 되게)
+    pitch: 0.56,
     overhang: 0.95,
     lift: 0.25,
     // 다진 흙바닥

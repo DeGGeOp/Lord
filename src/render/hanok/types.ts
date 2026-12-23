@@ -114,6 +114,20 @@ export interface RoofCheck {
   gableOpen: number;
   /** 박공널이 개판·서까래 단면을 가리지 못한 박공 끝 선 */
   edgeOpen: number;
+  /** 들린 바깥 귀 (선자연을 놓을 곳) 수 */
+  fanCorners: number;
+  /** 선자연(부챗살 서까래)이 2개 미만인 들린 귀 (조사 R11) */
+  fanMissing: number;
+  /** 다른 몸체 처마 안(덮인 끝)에 놓인 합각·박공 (조사 R14 — 덮인 끝은 우진각으로 이어진다) */
+  coveredGable: number;
+  /** 몸채 앞면 단면 물매: 처마 쪽 / 마루 쪽 (조사 R1: 0.35~0.45 / 0.7 이상) */
+  slopeEave: number;
+  slopeRidge: number;
+  /** 단면 물매가 R1 범위 밖이면 1 */
+  slopeBad: number;
+  /** 회첨골 수와, 평면에서 처마와 45도(±6도)가 아닌 회첨골 (조사 R10) */
+  valleyN: number;
+  valleyAngleBad: number;
   /** 예시 (첫 몇 개) */
   where: string[];
 }
