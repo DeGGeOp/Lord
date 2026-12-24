@@ -1,4 +1,4 @@
-import type { BanditState } from './GameState';
+import type { BanditState, WaeguState } from './GameState';
 import { FOOD } from '../data/food';
 import { LEGACY_MILITARY } from '../data/military';
 import { UNITS } from '../data/units';
@@ -73,8 +73,9 @@ import { WATER, WELL } from '../data/water';
 /*
  * v20: 경보(alarm: 울린 때·적을 본 때), 부대 loot(약탈한 자원), 사람 civHp(백성 체력)·carry(약탈 짐은 기존 carry 칸). 예전 저장은 경보 없음.
  * v21: 도적 세력(bandits: 산채 uid·도적 수·약탈품·습격/지키는 무리·다음 습격). 예전 저장은 새로 시작 (첫 산채는 firstDay 뒤).
+ * v22: 왜구(waegu: 다음 습격·온 횟수·빼앗긴 것·와 있는 배), 지역 위협 켜기/끄기(threats). 예전 저장은 왜구 없음으로 시작 (첫 습격 firstDay 뒤), 위협은 둘 다 켬.
  */
-export const SAVE_VERSION = 21;
+export const SAVE_VERSION = 22;
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
@@ -129,6 +130,9 @@ export interface SaveData {
   alarm?: { since: number; seen: number } | null;
   /** v21: 도적 (산채·도적 수·약탈품·습격 무리) */
   bandits?: BanditState;
+  /** v22: 왜구 · 지역 위협 켜기/끄기 */
+  waegu?: WaeguState;
+  threats?: { bandits: boolean; waegu: boolean };
 }
 
 export function serialize(state: GameState): SaveData {
@@ -176,6 +180,8 @@ export function serialize(state: GameState): SaveData {
     immigration: copy(state.immigration),
     alarm: state.alarm ? { ...state.alarm } : null,
     bandits: state.bandits ? copy(state.bandits) : undefined,
+    waegu: state.waegu ? copy(state.waegu) : undefined,
+    threats: { ...state.threats },
   };
 }
 
@@ -245,6 +251,8 @@ export function migrateSave(raw: unknown): SaveData | null {
     immigration: (r.version ?? 1) >= 18 && Array.isArray(r.immigration) ? r.immigration : undefined,
     alarm: r.alarm && typeof r.alarm === 'object' ? { ...r.alarm } : null,
     bandits: r.bandits && typeof r.bandits === 'object' ? r.bandits : undefined,
+    waegu: r.waegu && typeof r.waegu === 'object' ? r.waegu : undefined,
+    threats: { bandits: r.threats?.bandits !== false, waegu: r.threats?.waegu !== false },
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

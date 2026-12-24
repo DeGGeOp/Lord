@@ -45,7 +45,7 @@ export class BanditSystem implements System {
   denBuilding() { const d = this.B.den; return d ? this.state.building(d.uid) : undefined; }
 
   update(dt: number): void {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.state.threats.bandits) return;
     this.acc += dt;
     if (this.acc < BANDITS.think) return;
     const step = this.acc; this.acc = 0;

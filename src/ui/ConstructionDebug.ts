@@ -106,6 +106,10 @@ export class ConstructionDebug {
   /** 서당·잡과·관직: 학업 올리기 · 지금 수료 · 지금 잡과 · 모두 합격 · 향리 가문 지금 */
   /** 전투 (systems/CombatSystem) */
   onWar: (act: string) => void = () => {};
+  /** AI 칸: 지금 상태 글 (1초마다) · 위협 켜기/끄기 */
+  aiInfo: () => string = () => '';
+  threats: () => { bandits: boolean; waegu: boolean } = () => ({ bandits: true, waegu: true });
+  onThreat: (k: 'bandits' | 'waegu', on: boolean) => void = () => {};
   onEdu: (act: 'study' | 'graduate' | 'exam' | 'pass' | 'hyangri', on?: boolean) => void = () => {};
   onClassForce: (to: 'cheonmin' | 'sangmin' | 'gentry') => void = () => {};
   onVeinSet: (id: number, left: number) => void = () => {};
@@ -226,6 +230,12 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-war="bstat">도적 상태</button><button class="btn" data-war="waegu">왜구 (칼·창 8 + 활 6) 대 포졸 10</button></div>
       <div class="dbg-grid"><button class="btn" data-war="hp30">고른 건물 내구도 30%</button><button class="btn" data-war="hp0">고른 건물 무너뜨리기</button></div>
       <div class="dbg-grid"><button class="btn" data-war="clear">적 모두 지우기</button><button class="btn" data-war="morale">적 사기 바닥 (패주)</button></div>
+      <div class="dbg-sec">AI <span class="muted">(지역 위협 — 도적·왜구 · 외교 대상 아님)</span></div>
+      <div class="dbg-ai" data-aiinfo></div>
+      <label class="dbg-row chk"><span>도적 켜기</span><input type="checkbox" data-threat="bandits"></label>
+      <label class="dbg-row chk"><span>왜구 켜기 (바다가 닿는 지역만)</span><input type="checkbox" data-threat="waegu"></label>
+      <div class="dbg-grid"><button class="btn" data-war="wraid">왜구 습격 (지금)</button><button class="btn" data-war="wgo">왜선 보기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="wbye">왜구 돌려보내기</button><button class="btn" data-war="braid">도적 습격 (지금)</button></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>
       <div class="dbg-row" data-veinres></div>
@@ -320,6 +330,14 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="classcheck"]')!.addEventListener('click', () => this.onClassCheck());
     this.el.querySelector('[data-act="classskip"]')!.addEventListener('click', () => this.onClassSkip());
     this.el.querySelectorAll<HTMLElement>('[data-war]').forEach((b) => b.addEventListener('click', () => this.onWar(b.dataset.war!)));
+    this.el.querySelectorAll<HTMLInputElement>('[data-threat]').forEach((c) => c.addEventListener('change', () => this.onThreat(c.dataset.threat as 'bandits' | 'waegu', c.checked)));
+    const aiBox = this.el.querySelector<HTMLElement>('[data-aiinfo]');
+    setInterval(() => {
+      if (!aiBox || !aiBox.offsetParent) return;
+      aiBox.innerHTML = this.aiInfo();
+      const t = this.threats();
+      this.el.querySelectorAll<HTMLInputElement>('[data-threat]').forEach((c) => { c.checked = t[c.dataset.threat as 'bandits' | 'waegu']; });
+    }, 1000);
     this.el.querySelectorAll<HTMLElement>('[data-edu]').forEach((b) => b.addEventListener('click', () => this.onEdu(b.dataset.edu as 'study')));
     this.el.querySelector<HTMLInputElement>('[data-edupass]')!.addEventListener('change', (e) => this.onEdu('pass', (e.target as HTMLInputElement).checked));
     this.el.querySelectorAll<HTMLButtonElement>('[data-cls]').forEach((b) => b.addEventListener('click', () => this.onClassForce(b.dataset.cls as 'cheonmin' | 'sangmin' | 'gentry')));

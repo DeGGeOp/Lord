@@ -80,6 +80,10 @@ export class GameState {
   alarm: { since: number; seen: number } | null = null;
   /** 도적 무리 (systems/BanditSystem) — 없으면 아직 시작 전 */
   bandits?: BanditState;
+  /** 왜구 (systems/WaeguSystem) — 없으면 아직 시작 전 */
+  waegu?: WaeguState;
+  /** 지역 위협 켜기/끄기 (data/ai/waegu THREATS_DEFAULT) */
+  threats = { bandits: true, waegu: true };
   /** 발전표 (systems/ResearchSystem) */
   research: ResearchState = emptyResearch();
   /** 부대 (systems/MilitarySystem) */
@@ -120,6 +124,32 @@ export class GameState {
   newUid(): number {
     return this.nextUid++;
   }
+}
+
+/** 왜구 상태 (data/ai/waegu) */
+export interface WaeguState {
+  /** 다음 습격 (게임 날) · 자리 고르기 난수 · 지금까지 온 횟수 · 빼앗아 간 것 합계 */
+  next: number;
+  seed: number;
+  count: number;
+  taken: Partial<Record<import('../data/resources').ResourceId, number>>;
+  /** 지난 판단 (개발자 도구) */
+  note?: string;
+  /** 지금 와 있는 배 */
+  raid?: {
+    /** 배가 머무는 바다 자리 · 내린 뭍 자리 · 바다에서 뭍 쪽 방향 */
+    sx: number; sz: number; lx: number; lz: number; dx: number; dz: number;
+    /** arrive(들어옴) → landed(내려 싸움) → leave(떠남) · 그 단계에서 흐른 초 */
+    phase: 'arrive' | 'landed' | 'leave';
+    t: number;
+    /** 내린 무리 · 목표 건물 · 이번에 실은 것 · 처음 내린 수 */
+    squads: number[];
+    target?: number;
+    loot: Partial<Record<import('../data/resources').ResourceId, number>>;
+    men: number;
+    /** 배로 살아 돌아간 수 */
+    back?: number;
+  };
 }
 
 /** 도적 세력 상태 (data/ai/bandits) */

@@ -33,6 +33,9 @@ export interface GameEvents {
   'bandit:raid': { squad: number; target: number; count: number };
   'bandit:returned': { squad: number; loot: Partial<Record<string, number>> };
   'bandit:destroyed': { back: Partial<Record<string, number>> };
+  'waegu:arrive': { men: number; x: number; z: number };
+  'waegu:landed': { squads: number[]; target?: number };
+  'waegu:left': { loot: Partial<Record<string, number>>; men: number; back: number };
   'combat:plunder': { squad: number; building: number; res: string; amount: number };
   'combat:morale': { squad: number; delta: number };
   'combat:routed': { squad: number };

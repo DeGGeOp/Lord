@@ -9,6 +9,8 @@ export const BANDITS = {
   /** 세력 id (data/combat hostile — 플레이어와 다른 세력은 모두 적) · 이름 */
   faction: 'bandit',
   name: '도적',
+  /** 지역 위협일 뿐 세력이 아니다 — 외교(관계·전쟁·화친) 대상이 아니고, 땅을 차지하지 않는다 */
+  diplomacy: false,
   /** 병종 (data/units) */
   unit: 'dojeok',
   /** 생각하는 주기 (초) */

@@ -137,6 +137,9 @@ import { DamageView } from './render/DamageView';
 import { AlarmSystem } from './systems/AlarmSystem';
 import { BanditSystem } from './systems/BanditSystem';
 import { BANDITS } from './data/ai/bandits';
+import { WaeguSystem } from './systems/WaeguSystem';
+import { WAEGU, THREATS_DEFAULT } from './data/ai/waegu';
+import { WaeguShipFx } from './render/WaeguShipFx';
 import { COMBAT, hostile } from './data/combat';
 import { CombatSystem } from './systems/CombatSystem';
 import { ClassSystem } from './systems/ClassSystem';
@@ -327,6 +330,8 @@ sound.setVolume(userSettings.sfxVolume, userSettings.sfxMute);
 onSettings(() => sound.setVolume(userSettings.sfxVolume, userSettings.sfxMute));
 const arrowFx = new ArrowFx();
 rig.scene.add(arrowFx.mesh);
+const waeguShip = new WaeguShipFx();
+rig.scene.add(waeguShip.group);
 const combatSounds = new CombatSounds(state, game.bus, sound, arrowFx, (x, z) => terrain.heightAt(x, z));
 cam.setMaxDistance(terrain.size * MAP.camera.maxDistanceK);
 cam.panSpeed = MAP.camera.panSpeed;
@@ -956,6 +961,27 @@ panel.denInfo = (b) => {
     <div class="bp-sub">부대를 고르고 Ctrl+오른쪽 클릭으로 산채를 치면 부술 수 있다. 부수면 약탈품의 ${Math.round(BANDITS.den.returnFrac * 100)}%를 되찾는다.</div>`;
 };
 game.addSystem(bandits);
+// 왜구: 바다가 닿는 지역에만 (data/land sea · island)
+const waegu = new WaeguSystem(state, game.bus, faction);
+waegu.enabled = !IN_LOBBY;
+waegu.coastal = !!(terrain.land?.sea || terrain.land?.island);
+waegu.mapHalf = terrain.half;
+waegu.seaDepth = (x, z) => terrain.seaDepth(x, z);
+waegu.isWater = (x, z) => terrain.isWater(x, z);
+waegu.soldierCount = bandits.soldierCount;
+waegu.engaged = bandits.engaged;
+waegu.centroid = bandits.centroid;
+waegu.notify = (msg, sec) => toast(msg, sec ?? 4);
+game.bus.on('combat:looted', ({ squad }) => { waegu.board(squad); });
+game.bus.on('waegu:landed', ({ target }) => {
+  const b = target != null ? state.building(target) : undefined;
+  toast(`<b>왜구</b>가 뭍에 올랐습니다${b ? ` — ${Registry.building(b.defId).name} 쪽으로` : ''}`, 4);
+});
+game.bus.on('waegu:left', ({ loot, men, back }) => {
+  const t = lootText(loot as Partial<Record<ResourceId, number>>);
+  toast(`<div class="toast-big">왜선이 물러갔습니다</div>${t ? `실어 간 것: ${t} · ` : '빼앗긴 것 없음 · '}돌아간 왜구 ${back}/${men}명`, 6);
+});
+game.addSystem(waegu);
 const alarmBar = document.createElement('div');
 alarmBar.className = 'alarm-bar';
 ui.appendChild(alarmBar);
@@ -2520,6 +2546,8 @@ function startVillage(): BuildingState | null {
   state.immigration = [];
   state.alarm = null;
   state.bandits = undefined;
+  state.waegu = undefined;
+  state.threats = { ...THREATS_DEFAULT };
   offices.schedule();
   return g;
 }
@@ -2653,6 +2681,8 @@ function loadGame(raw: unknown): string | null {
   state.immigration = (d.immigration ?? []).map((e) => ({ ...e }));
   state.alarm = d.alarm ?? null;
   state.bandits = d.bandits ? structuredClone(d.bandits) : undefined;
+  state.waegu = d.waegu ? structuredClone(d.waegu) : undefined;
+  state.threats = { bandits: d.threats?.bandits !== false, waegu: d.threats?.waegu !== false };
   // 관직 명단에 없는 사람의 office 표시는 지운다
   for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
@@ -2964,6 +2994,21 @@ dev.onLandScene = () => { landTest(); };
 dev.onClassCheck = () => { classes.checkAll(); toast('신분 판정을 지금 돌렸다', 2.5); };
 dev.onClassSkip = () => { classes.skipWaits(); toast('승급 대기·유예를 건너뛰었다', 2.5); };
 // 전투 시험 (F4 → 전투): 가구 없는 무리(spawnBand)로 바로 맞붙인다 — 플레이어 쪽도 같은 포졸 능력치
+const days = (d: number) => d >= 1 ? `${d.toFixed(1)}일` : `${(d * 24).toFixed(1)}시간`;
+dev.aiInfo = () => {
+  const d = bandits.den, B = state.bandits, W = state.waegu, r = waegu.raid;
+  const bl = !state.threats.bandits ? '꺼짐'
+    : d ? `산채 도적 ${d.men.toFixed(1)}명 (한도 ${bandits.cap().toFixed(1)}) · 습격 나감 ${d.raids.length}무리 · 다음 습격 ${days(d.nextRaid - state.time)} 뒤 · 한 번에 ${bandits.raidSize()}명<br>지난 판단: ${d.note ?? '-'} · 쌓인 약탈품: ${lootText(d.loot) || '없음'}`
+    : `산채 없음 · ${B ? days(Math.max(0, B.next - state.time)) + ' 뒤 세움' : '시작 전'}`;
+  const phase: Record<string, string> = { arrive: '다가오는 중', landed: '뭍에 내림', leave: '떠나는 중' };
+  const wl = !waegu.coastal ? '바다가 닿지 않는 지역 — 오지 않음' : !state.threats.waegu ? '꺼짐'
+    : r ? `왜선 ${phase[r.phase]} · ${r.men}명 · 무리 ${r.squads.length} · 실은 것: ${lootText(r.loot) || '없음'}<br>지난 판단: ${W?.note ?? '-'}`
+    : `다음 습격 ${W ? days(Math.max(0, W.next - state.time)) + ' 뒤' : `${WAEGU.firstDay}일 뒤 (시작 전)`} · 간격 ${days(waegu.interval())} · 한 번에 ${waegu.raidSize()}명 · 철 ${['봄', '여름', '가을', '겨울'][waegu.seasonOf(state.time)]}${W?.note ? `<br>지난 판단: ${W.note}` : ''}`;
+  const wt = W ? `<br>지금까지 ${W.count}번 · 빼앗긴 것: ${lootText(W.taken) || '없음'}` : '';
+  return `<div class="dbg-hint"><b>도적</b> ${bl}</div><div class="dbg-hint"><b>왜구</b> ${wl}${wt}</div>`;
+};
+dev.threats = () => state.threats;
+dev.onThreat = (k, on) => { state.threats[k] = on; toast(`${k === 'bandits' ? '도적' : '왜구'} ${on ? '켬' : '끔'}`, 2); };
 dev.onWar = (act) => {
   const c = cam.target, band = (n: number, x: number, z: number, f: string) => military.spawnBand(n, x, z, f, 'podol', () => ({ ...newPerson('migrant'), sex: 'm' as const }));
   const face = (id: number, dx: number, dz: number) => { const s = state.squads.find((q) => q.id === id); if (s) { s.dirX = dx; s.dirZ = dz; } };
@@ -3028,6 +3073,19 @@ dev.onWar = (act) => {
         : `산채 없음 · ${B ? ((B.next - state.time) * 24).toFixed(1) + '시간 뒤 세움' : '시작 전'}`, 7);
       break;
     }
+    case 'wraid': {
+      if (!waegu.coastal) { toast('이 지역은 바다가 닿지 않아 왜구가 오지 않는다', 3); break; }
+      if (!state.threats.waegu) { toast('왜구가 꺼져 있다 (AI 칸에서 켠다)', 3); break; }
+      toast(`왜구: ${waegu.tryRaid(true)}`, 4);
+      break;
+    }
+    case 'wgo': {
+      const p = waegu.shipPose();
+      if (!p) { toast('와 있는 왜선이 없다', 2.5); break; }
+      cam.lookAt(p[0], p[1]); cam.setView({ distance: 70 }, true);
+      break;
+    }
+    case 'wbye': waegu.dismiss(); toast('왜구를 거두었다', 2); break;
     case 'hp30': case 'hp0':
       if (!sel || sel.status !== 'complete') { toast('다 지은 건물을 먼저 고른다', 2.5); break; }
       combat.setHp(sel, act === 'hp30' ? 0.3 : 0);
@@ -3507,6 +3565,7 @@ game.addFrameUpdater({
     sound.frame(dt, cam.camera, cam.distance);
     combatSounds.frame(dt);
     arrowFx.frame(dt);
+    waeguShip.update(dt, waegu.shipPose(), waegu.raid?.dx ?? 0, waegu.raid?.dz ?? 1);
     if (weaponGallery.on) {
       weaponGallery.tick(dt);
       if (weaponGallery.step !== galleryStep) {
@@ -3582,7 +3641,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  alarm, bandits, weaponCheck, weaponGallery, sound, arrowFx,
+  alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
