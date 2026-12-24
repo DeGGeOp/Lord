@@ -143,19 +143,27 @@ export class MilitarySystem implements System, MilitaryCommands {
     const d = Math.hypot(dx, dz);
     if (d > 1e-3) { s.dirX = dx / d; s.dirZ = dz / d; } else { dx = s.dirX; dz = s.dirZ; }
     if (width) s.width = Math.max(MILITARY.squad.minWidth, Math.min(MILITARY.squad.maxWidth, width));
-    s.x = x; s.z = z; s.ordered = true;
+    s.x = x; s.z = z; s.ordered = true; s.target = undefined;
+  }
+  attack(id: number, kind: 'squad' | 'building', target: number) {
+    const s = this.state.squads.find((q) => q.id === id);
+    if (s && !s.rout) { s.target = { kind, id: target }; s.ordered = true; }
+  }
+  setFlag(id: number, flag: 'hold' | 'noPursuit', on: boolean) {
+    const s = this.state.squads.find((q) => q.id === id);
+    if (s) s[flag] = on || undefined;
   }
   setFormation(id: number, kind: 'line' | 'square') { const s = this.state.squads.find((q) => q.id === id); if (s) s.formation = kind; }
   hold(id: number) {
     const s = this.state.squads.find((q) => q.id === id);
     if (!s) return;
     const c = this.centroid(s);
-    s.x = c[0]; s.z = c[1]; s.ordered = true;
+    s.x = c[0]; s.z = c[1]; s.ordered = true; s.target = undefined;
   }
   returnHome(id: number) {
     const s = this.state.squads.find((q) => q.id === id);
     if (!s) return;
-    s.ordered = false;
+    s.ordered = false; s.target = undefined;
     const w = this.waitSpot(s);
     if (w) { s.x = w.x; s.z = w.z; s.dirX = w.dx; s.dirZ = w.dz; }
   }
@@ -247,7 +255,7 @@ export class MilitarySystem implements System, MilitaryCommands {
     this.state.squads = this.state.squads.filter((s) => s.members.length);
     // 부대에 없는 포졸은 부대에 넣는다
     for (const u of this.state.units) {
-      if (!u.unitType || this.state.squads.some((s) => s.members.includes(u.id))) continue;
+      if (!u.unitType || u.wounded != null || u.fallen || this.state.squads.some((s) => s.members.includes(u.id))) continue;
       const camp = this.camps()[0];
       if (camp) this.joinSquad(u, camp, u.unitType);
     }
@@ -280,9 +288,10 @@ export class MilitarySystem implements System, MilitaryCommands {
       s.members.forEach((id, i) => {
         const u = this.unit(id);
         if (!u) return;
+        if (this.combatControls(u)) return;
         const t = this.trips.get(id);
         if (t?.phase === 'issue') { this.issue(u, t, dt); return; }
-        const on = s.ordered || day;
+        const on = s.ordered || day || u.role === 'warrior';
         if (!on) { if (u.duty === 'military') this.free(u); return; }
         if (u.duty !== 'military') { if (!this.available(u)) return; u.duty = 'military'; }
         const [sx, sz] = slots[i];
@@ -300,6 +309,8 @@ export class MilitarySystem implements System, MilitaryCommands {
 
   /** 마을 생활 중이고 집 밖이라 데려갈 수 있는가 */
   private available(u: UnitStateData) {
+    if (u.wounded != null || u.fallen) return false;
+    if (u.role === 'warrior') return true;
     return (u.role === 'villager' || u.role === 'child') && (u.duty == null || u.duty === 'military') && u.inside == null && u.state !== 'sit' && !u.debug
       && (u.duty != null || u.align == null) && !this.blocked(u);
   }
@@ -438,7 +449,7 @@ export class MilitarySystem implements System, MilitaryCommands {
     const foods: ResourceId[] = ['rice', 'fish', 'meat'];
     for (const s of this.state.squads) for (const id of s.members) {
       const u = this.unit(id);
-      if (!u?.soldier) continue;
+      if (!u?.soldier || u.faction) continue;
       let need = C.upkeep;
       for (const f of foods) { if (need <= 1e-6) break; const got = this.stock.withdraw(f, Math.min(need, this.stock.availableTotal(f)), s.camp, '포졸 유지비'); need -= got; }
       const max = this.stat(s.unit, 'morale') * this.leaderBonus(s);
@@ -489,6 +500,30 @@ export class MilitarySystem implements System, MilitaryCommands {
     }
     for (const s of this.state.squads) s.members = s.members.filter((id) => alive.has(id));
     this.state.squads = this.state.squads.filter((s) => s.members.length);
+  }
+
+  /** 디버그·도적: 가구 없는 무리 (세력 faction) 를 (x, z) 에 n명 — 부대 id */
+  spawnBand(n: number, x: number, z: number, faction: string, unit = 'podol', newPerson?: () => Partial<UnitStateData>): number {
+    const s: SquadState = { id: this.state.nextSquadId++, unit, members: [], x, z, dirX: 0, dirZ: 1, width: MILITARY.squad.defaultWidth, formation: 'line', camp: -1, faction, base: [x, z], ordered: true };
+    this.state.squads.push(s);
+    for (let i = 0; i < n; i++) {
+      const u = { id: this.state.nextUnitId++, role: 'warrior', home: -1, x: x + ((i % 5) - 2) * 1.4, z: z + Math.floor(i / 5) * 1.4, state: 'idle', timer: 0,
+        sex: 'm', ...(newPerson?.() ?? {}), faction, unitType: unit,
+        soldier: { squad: s.id, morale: this.stat(unit, 'morale'), hp: this.stat(unit, 'hp') } } as UnitStateData;
+      this.state.units.push(u);
+      s.members.push(u.id);
+    }
+    return s.id;
+  }
+  /** 전투가 이 사람을 움직이는 중 (systems/CombatSystem.controls) */
+  combatControls: (u: UnitStateData) => boolean = () => false;
+  /** 부상에서 돌아온 병사: 원래 부대(없으면 새 부대)로 */
+  rejoin(u: UnitStateData) {
+    if (!u.unitType || this.state.squads.some((s) => s.members.includes(u.id))) return;
+    const old = this.state.squads.find((s) => s.id === u.soldier?.squad && s.camp >= 0);
+    if (old) { old.members.push(u.id); return; }
+    const camp = this.camps()[0];
+    if (camp) u.soldier!.squad = this.joinSquad(u, camp, u.unitType).id;
   }
 
   /** 디버그: 포졸 n명 바로 만들기 (자격 있는 성인 남자, 없으면 아무 성인) */

@@ -1,3 +1,4 @@
+import { COMBAT } from '../../data/combat';
 import type { UnitStateData } from '../../entities/Unit';
 import { MILITARY } from '../../data/military';
 import { createPose, type Pose } from './Pose';
@@ -63,6 +64,41 @@ export function thrustPose(p: Pose, k: number) {
   p.headPitch = -0.1;
 }
 
+/** 겨눔 (싸움 중 기다림): 당파를 앞으로 낮게, 무릎을 굽혀 숨쉬듯 */
+export function guardPose(p: Pose, t: number) {
+  thrustPose(p, 0.98);
+  const b = Math.sin(t * 3.1) * 0.03;
+  p.pelvisY -= 0.03 + b; p.kneeL += 0.08; p.kneeR += 0.12;
+  p.torsoPitch += 0.04;
+}
+
+/** 막기 (k 0~1): 당파 자루를 들어 올려 받는다, 몸은 뒤로 */
+export function blockPose(p: Pose, k: number) {
+  thrustPose(p, 0.98);
+  const e = Math.sin(Math.min(1, k) * Math.PI);
+  p.shoulderR += e * 0.55; p.shoulderL += e * 0.5; p.elbowR += e * 0.2; p.elbowL += e * 0.3;
+  p.torsoPitch -= e * 0.22; p.headPitch -= e * 0.1;
+  p.hipR -= e * 0.15; p.kneeR += e * 0.15;
+}
+
+/** 밀리기 (k 0~1): 맞고 뒤로 휘청 — 몸이 젖혀졌다 돌아온다 */
+export function recoilPose(p: Pose, k: number) {
+  thrustPose(p, 0.98);
+  const e = k < 0.25 ? k / 0.25 : Math.max(0, 1 - (k - 0.25) / 0.75);
+  p.torsoPitch -= e * 0.45; p.headPitch -= e * 0.3; p.torsoRoll = e * 0.12;
+  p.shoulderR -= e * 0.5; p.shoulderL -= e * 0.6; p.shoulderAbdL += e * 0.4; p.shoulderAbdR += e * 0.3;
+  p.hipL -= e * 0.3; p.hipR += e * 0.2; p.kneeL += e * 0.2;
+}
+
+/** 쓰러짐: 몸을 펴고 팔을 벌린다 (넘어지는 기울기는 PersonView.lie가 몸 전체를 돌림) */
+export function fallPose(p: Pose, k: number) {
+  Object.assign(p, createPose());
+  const e = Math.min(1, k);
+  p.shoulderL = p.shoulderR = 0.4 * e; p.shoulderAbdL = p.shoulderAbdR = 0.1 + 0.7 * e;
+  p.elbowL = p.elbowR = 0.3; p.hipL = 0.25 * (1 - e); p.kneeL = 0.5 * (1 - e) + 0.1; p.kneeR = 0.15;
+  p.headPitch = -0.2 * e; p.headRoll = 0.3 * e;
+}
+
 /** 행진: 다리를 높게, 당파는 어깨에 */
 export function marchPose(p: Pose, phase: number) {
   walkPose(p, phase, 0.5);
@@ -107,6 +143,15 @@ export function dutyVis(u: UnitStateData, t: number, seed: number, moving: boole
   const armed = !!u.unitType || u.duty === 'military';
   if (!armed) return undefined;
   const T = MILITARY.train;
+  // 싸움 (systems/CombatSystem): u.actT = 동작 시작 뒤 초
+  const ct = u.actT ?? 0, CS = COMBAT.strike, CR = COMBAT.react;
+  if (a === 'fall') return { custom: { key: 'fall', pose: (p) => fallPose(p, (u.fallen?.t ?? 1) / COMBAT.fall.fallTime) }, tool: null };
+  if (!moving) {
+    if (a === 'guard') return { custom: { key: 'guard', pose: (p) => guardPose(p, t) }, tool: 'dangpaThrust' };
+    if (a === 'strike') return { custom: { key: 'strike', pose: (p) => thrustPose(p, Math.min(0.999, ct / (CS.windup + CS.recover) * 0.95)) }, tool: 'dangpaThrust' };
+    if (a === 'block') return { custom: { key: 'block', pose: (p) => blockPose(p, ct / CR.block) }, tool: 'dangpaThrust' };
+    if (a === 'recoil') return { custom: { key: 'recoil', pose: (p) => recoilPose(p, ct / CR.recoil) }, tool: 'dangpaThrust' };
+  }
   if (a === 'march') return { custom: { key: 'march', pose: (p) => marchPose(p, phase) }, tool: 'dangpaShoulder' };
   if (moving) return { tool: u.unitType || a === 'issued' ? 'dangpaShoulder' : null };
   if (a === 'thrust' || a === 'dummy') {

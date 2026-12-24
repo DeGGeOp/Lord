@@ -12,7 +12,7 @@ import type { CarryStyle } from '../data/carry/types';
  *  farm: 논·밭(home = 부지 id)에서 김을 맨다
  *  water: 우물(home = 우물 uid)에서 물을 길어 집 물독에 붓는다 (systems/WaterSystem, 진행은 water)
  */
-export type UnitRole = 'gather' | 'haul' | 'build' | 'farm' | 'child' | 'villager' | 'cart' | 'test' | 'water';
+export type UnitRole = 'gather' | 'haul' | 'build' | 'farm' | 'child' | 'villager' | 'cart' | 'test' | 'water' | 'warrior';
 
 export type UnitState =
   | 'idle'      // 다음 일을 고른다
@@ -176,6 +176,14 @@ export interface UnitStateData {
   unitType?: string;
   /** 병사 상태: 부대·사기·체력 */
   soldier?: { squad: number; morale: number; hp: number };
+  /** 세력 (가구 없는 무리 — 디버그 적 부대·도적). 없으면 플레이어 */
+  faction?: string;
+  /** 쓰러짐 (systems/CombatSystem): 쓰러진 뒤 흐른 초 · 부상(살아 일어남)인가 · 누가 쓰러뜨렸나 쪽 (넘어지는 방향) */
+  fallen?: { t: number; injured: boolean; dirX: number; dirZ: number };
+  /** 전투 동작 시작 뒤 흐른 초 (찌르기·막기·밀리기 — render/people/dutyPoses) */
+  actT?: number;
+  /** 부상: 이 날까지 집에서 쉰다 (그 뒤 부대로) */
+  wounded?: number;
   /** 훈련 진행 (날) — 훈련생일 때만 */
   trained?: number;
   /** (물 긷기) 진행 */

@@ -7,7 +7,11 @@ import type { FactionDef } from './types';
 const empty = (id: string, name: string): FactionDef => ({ id, name, description: '', modifiers: [] });
 
 export const PLACEHOLDER_FACTIONS: FactionDef[] = [
-  empty('gwanbuk', '관북'),
+  {
+    id: 'gwanbuk', name: '관북',
+    description: '방어 건물 내구도 +30% (관아·연무장과 부속 건물 — data/combat building.defensive)',
+    modifiers: [{ key: 'building.hp.defense', op: 'mul', value: 1.3 }],
+  },
   empty('gwanseo', '관서'),
   empty('gyeonggi', '경기'),
   empty('gwandong', '관동'),

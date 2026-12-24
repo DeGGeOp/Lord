@@ -33,6 +33,12 @@ export class FactionController {
   setFormation(squad: number, kind: 'line' | 'square') { this.military?.setFormation(squad, kind); }
   holdSquad(squad: number) { this.military?.hold(squad); }
   returnSquad(squad: number) { this.military?.returnHome(squad); }
+  /** 공격: 적 부대 / 건물을 목표로 (systems/CombatSystem이 다가가 싸운다) */
+  attackSquad(squad: number, enemy: number) { this.military?.attack(squad, 'squad', enemy); }
+  attackBuilding(squad: number, uid: number) { this.military?.attack(squad, 'building', uid); }
+  /** 진형 유지 · 추격 금지 켜고 끄기 */
+  setHold(squad: number, on: boolean) { this.military?.setFlag(squad, 'hold', on); }
+  setNoPursuit(squad: number, on: boolean) { this.military?.setFlag(squad, 'noPursuit', on); }
 
   get faction(): FactionDef | undefined {
     return FACTIONS.find((f) => f.id === this.state.faction);
@@ -83,4 +89,6 @@ export interface MilitaryCommands {
   setFormation(squad: number, kind: 'line' | 'square'): void;
   hold(squad: number): void;
   returnHome(squad: number): void;
+  attack(squad: number, kind: 'squad' | 'building', id: number): void;
+  setFlag(squad: number, flag: 'hold' | 'noPursuit', on: boolean): void;
 }

@@ -58,6 +58,11 @@ export interface BuildingState {
   /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
   mine?: { vein: number; wall: number; day?: [number, number]; last?: number };
   /** (서당) 훈장 · 학생 · 패널에서 뺀 사람(자동 입학 제외) · 자동 입학 끄기 */
+  /** 세력 (없으면 플레이어) */
+  faction?: string;
+  /** 내구도 (없으면 가득 — data/combat building) · 수리 현장 (적이 없을 때 건설 일꾼이 자재를 나름) */
+  hp?: number;
+  repair?: { materials: Partial<Record<import('../data/resources').ResourceId, number>>; work: number; from: number };
   /** (관아 등) 관직 명단: 관직 id → 사람 id (data/offices) */
   offices?: Record<string, number[]>;
   /** (서당) 훈장 · 학생 · 뺀 아이 · 손으로 정함 · 수업료 낸 계절(학생 id → 계절 번호) · 수업료를 못 내 그만둔 아이(그 계절 번호) */

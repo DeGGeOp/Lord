@@ -104,6 +104,8 @@ export class ConstructionDebug {
   onClassCheck: () => void = () => {};
   onClassSkip: () => void = () => {};
   /** 서당·잡과·관직: 학업 올리기 · 지금 수료 · 지금 잡과 · 모두 합격 · 향리 가문 지금 */
+  /** 전투 (systems/CombatSystem) */
+  onWar: (act: string) => void = () => {};
   onEdu: (act: 'study' | 'graduate' | 'exam' | 'pass' | 'hyangri', on?: boolean) => void = () => {};
   onClassForce: (to: 'cheonmin' | 'sangmin' | 'gentry') => void = () => {};
   onVeinSet: (id: number, left: number) => void = () => {};
@@ -215,6 +217,11 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-edu="study">학생 학업 +30</button><button class="btn" data-edu="graduate">학생 모두 지금 수료</button></div>
       <div class="dbg-grid"><button class="btn" data-edu="exam">잡과 지금 열기</button><button class="btn" data-edu="hyangri">향리 가문 지금 오기</button></div>
       <label class="dbg-row chk"><span>잡과 모두 합격</span><input type="checkbox" data-edupass></label>
+      <div class="dbg-sec">전투 <span class="muted">(근접·사기·패주·건물 내구도)</span></div>
+      <div class="dbg-grid"><button class="btn" data-war="scene">전투 장면 (포졸 10 대 적 10)</button><button class="btn" data-war="flank">측면 시험 (정면 + 옆 부대)</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="enemy">적 부대 10명 (화면 가운데)</button><button class="btn" data-war="raid">적 부대가 고른 건물 공격</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="hp30">고른 건물 내구도 30%</button><button class="btn" data-war="hp0">고른 건물 무너뜨리기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="clear">적 모두 지우기</button><button class="btn" data-war="morale">적 사기 바닥 (패주)</button></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>
       <div class="dbg-row" data-veinres></div>
@@ -308,6 +315,7 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="landscene"]')!.addEventListener('click', () => this.onLandScene());
     this.el.querySelector('[data-act="classcheck"]')!.addEventListener('click', () => this.onClassCheck());
     this.el.querySelector('[data-act="classskip"]')!.addEventListener('click', () => this.onClassSkip());
+    this.el.querySelectorAll<HTMLElement>('[data-war]').forEach((b) => b.addEventListener('click', () => this.onWar(b.dataset.war!)));
     this.el.querySelectorAll<HTMLElement>('[data-edu]').forEach((b) => b.addEventListener('click', () => this.onEdu(b.dataset.edu as 'study')));
     this.el.querySelector<HTMLInputElement>('[data-edupass]')!.addEventListener('change', (e) => this.onEdu('pass', (e.target as HTMLInputElement).checked));
     this.el.querySelectorAll<HTMLButtonElement>('[data-cls]').forEach((b) => b.addEventListener('click', () => this.onClassForce(b.dataset.cls as 'cheonmin' | 'sangmin' | 'gentry')));

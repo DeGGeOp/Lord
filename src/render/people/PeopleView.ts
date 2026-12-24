@@ -1,3 +1,4 @@
+import { COMBAT } from '../../data/combat';
 import { dutyVis } from './dutyPoses';
 import * as THREE from 'three';
 import { HUNT } from '../../data/hunting';
@@ -389,6 +390,16 @@ export class PeopleView {
       }
       v.water = wat?.view;
       if (wat) { v.wAct = undefined; v.tool = undefined; }
+      // 쓰러짐 (systems/CombatSystem): 뒤로 넘어지고, 부상자는 일어나고, 전사자는 가라앉는다
+      const fl = u.fallen;
+      if (fl) {
+        const F = COMBAT.fall;
+        const down = Math.min(1, fl.t / F.fallTime);
+        const up = fl.injured && fl.t > F.lieTime ? Math.min(1, fl.t - F.lieTime) : 0;
+        const e = down * (1 - up);
+        v.lie = e * e * (3 - 2 * e);
+        v.sink = fl.injured ? 0 : Math.max(0, Math.min(1, (fl.t - F.corpseTime) / F.sinkTime));
+      } else { v.lie = 0; v.sink = 0; }
       this.update(v, {
         custom: wat?.custom ?? hunt,
         male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',

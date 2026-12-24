@@ -15,6 +15,19 @@ export interface SquadState {
   camp: number;
   /** 명령 받은 자리 (이동 중·대기) — 없으면 연무장 대기 */
   ordered?: boolean;
+  /** 세력 (없으면 플레이어) — 다르면 적 (data/combat hostile) */
+  faction?: string;
+  /** 공격 목표 (적 부대 id / 건물 uid) — 없으면 가까이 온 적만 친다 */
+  target?: { kind: 'squad' | 'building'; id: number };
+  /** 진형 유지: 자리 곁의 적만 치고 자리를 크게 벗어나지 않는다 */
+  hold?: boolean;
+  /** 추격 금지: 도망치는 적을 쫓지 않는다 */
+  noPursuit?: boolean;
+  /** 패주 중: 시작한 때(게임 초) · 안전했던 시간 · 다시 모인 횟수 */
+  rout?: { since: number; safe: number };
+  rallies?: number;
+  /** 돌아갈 곳 (연무장이 없는 무리 — 디버그 적 부대·도적) */
+  base?: [number, number];
   /** 분대장 (data/military squad.leader 신분 부대원) */
   leader?: number;
 }

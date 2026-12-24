@@ -33,6 +33,8 @@ export interface Household {
   taxPaid?: number;
   /** 서운함: 자작지 회수 등 — 만족도 −amount, until(날)까지 서서히 */
   grudge?: { amount: number; from: number; until: number };
+  /** 전사 기록 (가구 패널): 이름 · 날 · 까닭 */
+  deaths?: { name: string; day: number; cause: string }[];
 }
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : undefined);

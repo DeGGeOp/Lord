@@ -34,6 +34,8 @@ export const STAGES = [
   { id: 'addon_site', labor: 'build_light', height: 'low' as WorkHeight, name: '터', desc: '자리를 고르고 말뚝으로 표시한다' },
   { id: 'addon_body', labor: 'build_light', height: 'mid' as WorkHeight, name: '몸체', desc: '돌단·틀·몸체를 세운다' },
   { id: 'addon_finish', labor: 'build_light', height: 'mid' as WorkHeight, name: '마무리', desc: '장독·채소·소품을 놓고 정리한다' },
+  // 수리 (systems/CombatSystem이 부서진 건물에 연다 — 완공 상태는 그대로, 건설 일꾼이 자재를 날라 고친다)
+  { id: 'repair', labor: 'build_light', height: 'mid' as WorkHeight, name: '수리', desc: '부서진 벽을 다시 바르고 떨어진 기와를 올린다' },
   { id: 'complete', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '완공', desc: '비계를 걷고 건물을 가동한다' },
 ] as const;
 

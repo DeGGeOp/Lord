@@ -75,7 +75,7 @@ export class HaulSystem implements System {
     // 1) 건설 현장
     if (!this.autoSupply()) {
       for (const b of this.state.buildings) {
-        if (b.status === 'complete') continue;
+        if (b.status === 'complete' && !b.repair) continue;
         const miss = this.construction.missing(b);
         for (const [res, m] of Object.entries(miss) as [ResourceId, number][]) {
           const left = m - this.stock.resv.incoming(b.uid, res) - (b.surplus?.[res] ?? 0);
@@ -161,7 +161,7 @@ export class HaulSystem implements System {
       case 'toStore': {
         // 짐을 내릴 곳: 예약한 도착지 (현장이면 자재 더미, 창고면 그 자원 칸 앞 / 문 앞)
         let dst = u.dest !== undefined ? this.state.building(u.dest) : undefined;
-        if (!dst || (u.haulKind === 'construction' && dst.status === 'complete')) { u.dest = home.uid; u.haulKind = 'buffer'; dst = home; if (u.carry) R.put(u, home.uid, u.carry.res, u.carry.amt); }
+        if (!dst || (u.haulKind === 'construction' && dst.status === 'complete' && !dst.repair)) { u.dest = home.uid; u.haulKind = 'buffer'; dst = home; if (u.carry) R.put(u, home.uid, u.carry.res, u.carry.amt); }
         const site = u.haulKind === 'construction';
         const [tx, tz] = site ? this.sitePoint(dst) : storePoint(dst, u.carry?.res);
         if (!walk(u, tx, tz, dt)) return;

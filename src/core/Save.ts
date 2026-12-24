@@ -64,7 +64,12 @@ import { WATER, WELL } from '../data/water';
  * v18: + 중인 승급 규칙(rules.junginRule), 잡과 일정(exam), 정해진 이주(immigration). 사람: 수료(graduated)·결석·잡과 기록·관직(office) ·
  *   서당 수업료(b.school.paid/unpaid)·관직 명단(b.offices)은 건물·사람과 함께. 예전 세이브: 학업 그대로, 향리 가문은 불러온 뒤 며칠 뒤로
  */
-export const SAVE_VERSION = 18;
+/*
+ * v19: 전투 — 건물 hp(내구도)·repair(수리 현장)·faction, 사람 fallen(쓰러짐)·wounded(부상 회복 날)·faction·actT,
+ *      부대 faction·target·hold·noPursuit·rout·rallies·base, 가구 deaths(전사 기록). 모두 선택 필드 — 예전 저장은 그대로 (멀쩡한 건물 · 적 없음).
+ *      교전 상태(누가 누구와 붙었나)는 저장하지 않는다: 불러오면 풀리고 다시 찾는다.
+ */
+export const SAVE_VERSION = 19;
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */

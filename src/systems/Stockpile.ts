@@ -305,7 +305,7 @@ export class Stockpile {
     if (u.role === 'gather') this.ledger.produce(c.res, c.amt, u.home, '생산');
     let left = c.amt;
     const dest = u.dest !== undefined ? this.state.building(u.dest) : undefined;
-    if (dest && dest.status !== 'complete' && deliverSite) left -= deliverSite(dest, c.res, left);
+    if (dest && (dest.status !== 'complete' || dest.repair) && deliverSite) left -= deliverSite(dest, c.res, left);
     if (dest && left > 1e-9 && this.role(dest)) left -= this.deposit(dest, c.res, left);
     this.resv.release(u);
     for (const s of [...this.stores()].sort((a, b) => Math.hypot(a.x - u.x, a.z - u.z) - Math.hypot(b.x - u.x, b.z - u.z))) {

@@ -37,8 +37,12 @@ export class ConstructionSystem implements System {
   }
 
   stage(b: BuildingState): StageDef | null {
+    if (b.repair) return { id: 'repair', work: b.repair.work, materials: b.repair.materials };
     return this.stages(b)[b.stageIndex] ?? null;
   }
+  /** 수리가 끝나면 (main: 내구도 채우기) · 수리 중 진행 (내구도를 조금씩) */
+  onRepaired: (b: BuildingState) => void = () => {};
+  onRepairProgress: (b: BuildingState, frac: number) => void = () => {};
 
   isComplete(b: BuildingState): boolean {
     return b.stageIndex >= this.stages(b).length;
@@ -108,7 +112,7 @@ export class ConstructionSystem implements System {
 
   /** 자재 반입. 실제로 받은 양을 돌려준다. */
   deliver(b: BuildingState, res: ResourceId, qty: number): number {
-    if (this.isComplete(b)) return 0;
+    if (this.isComplete(b) && !b.repair) return 0;
     const need = this.missing(b)[res] ?? 0;
     const take = Math.min(need, qty);
     if (take > 0) b.delivered[res] = (b.delivered[res] ?? 0) + take;
@@ -125,6 +129,16 @@ export class ConstructionSystem implements System {
 
     const blocked = add < amount - 1e-9 && cap < st.work - 1e-9;
     b.stallTime = blocked ? b.stallTime + dt : 0;
+    if (b.repair) {
+      // 수리: 완공 상태는 그대로 (기능은 내구도만큼), 다 되면 내구도를 채운다
+      this.onRepairProgress(b, Math.min(1, b.stageWork / st.work));
+      if (b.stageWork >= st.work - 1e-9 && this.materialRatio(b) >= 1 - 1e-9) {
+        b.repair = undefined; b.stageWork = 0; b.delivered = {}; b.stallTime = 0;
+        this.onRepaired(b);
+        this.bus.emit('construction:repaired', { uid: b.uid });
+      }
+      return add;
+    }
     const wasStalled = b.status === 'stalled';
     b.status = b.stallTime > 1.2 ? 'stalled' : 'building';
     if (b.status === 'stalled' && !wasStalled) {

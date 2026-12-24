@@ -17,7 +17,13 @@ export interface GameEvents {
   'military:trained': { uid: number; unit: number };
   'military:disbanded': { unit: number };
   'combat:started': { a: number; b: number };
-  'combat:damage': { target: number; amount: number };
+  'combat:damage': { unit?: number; target: number; amount: number };
+  'combat:fell': { unit: number; injured: boolean };
+  'combat:wounded': { unit: number };
+  'combat:rallied': { squad: number };
+  'combat:collapsed': { uid: number; defId: string };
+  'combat:repair': { uid: number };
+  'construction:repaired': { uid: number };
   'combat:morale': { squad: number; delta: number };
   'combat:routed': { squad: number };
   'combat:ended': { a: number; b: number; winner?: number };

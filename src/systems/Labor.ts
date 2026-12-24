@@ -94,8 +94,8 @@ export class LaborSystem implements System {
 
   jobForBuilding(b: BuildingState): Job | undefined {
     const def = Registry.building(b.defId);
-    if (b.status !== 'complete') {
-      return { key: `b${b.uid}`, role: 'build', id: b.uid, kinds: LABOR.build.assignKinds, want: b.crew, max: LABOR.build.maxCrew, x: b.x, z: b.z, name: `${def.name} 공사` };
+    if (b.status !== 'complete' || b.repair) {
+      return { key: `b${b.uid}`, role: 'build', id: b.uid, kinds: LABOR.build.assignKinds, want: b.crew, max: LABOR.build.maxCrew, x: b.x, z: b.z, name: `${def.name} ${b.repair ? '수리' : '공사'}` };
     }
     const j = jobOf(def);
     if (!j) return undefined;

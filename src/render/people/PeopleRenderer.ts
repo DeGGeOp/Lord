@@ -27,6 +27,9 @@ export interface PersonView {
   water?: WaterView;
   /** 어둠 속으로 (광부가 갱도에 들어갈 때) 0~1 — 1이면 그리지 않는다 */
   dark?: number;
+  /** 넘어짐 0~1 (1 = 뒤로 누움) · 땅으로 가라앉음 0~1 (전사자가 사라질 때 — systems/CombatSystem) */
+  lie?: number;
+  sink?: number;
 }
 const _dk = new THREE.Color();
 
@@ -114,8 +117,9 @@ export class PeopleRenderer {
       const far = this.cam.distanceToSquared(this.sphere.center) > d2;
       const t = this.template(v);
       const r = t.rig;
-      r.root.position.set(v.x, v.y, v.z);
-      r.root.rotation.set(0, v.heading, 0);
+      const lie = v.lie ?? 0;
+      r.root.position.set(v.x, v.y - (v.sink ?? 0) * 0.7 + lie * 0.12, v.z);
+      r.root.rotation.set(-lie * 1.42, v.heading, 0, 'YXZ');
       r.root.scale.setScalar(v.look.scale ?? 1);
       r.applyPose(v.pose);
       r.root.updateMatrixWorld(true);

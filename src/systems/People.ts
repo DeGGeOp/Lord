@@ -1,3 +1,4 @@
+import { COMBAT } from '../data/combat';
 import { Registry } from '../core/Registry';
 import type { AppearanceDef, Sex } from '../data/appearance/types';
 import { POPULATION } from '../data/population';
@@ -24,9 +25,22 @@ export function personDefaults(u: UnitStateData) {
 export const isChild = (u: UnitStateData) => (u.age ?? 30) < POPULATION.adultAge;
 
 /** 나이·성별에 맞는 외형 — 어린이가 자라면 성인 외형으로 바뀐다 */
+/** 세력 색 외형: 병종 외형의 허리띠·문양·상모를 세력 색으로 (data/combat colors) — id가 달라 색 캐시도 따로 */
+const factionLooks = new Map<string, AppearanceDef>();
+function factionLook(a: AppearanceDef, faction: string): AppearanceDef {
+  const id = `${a.id}@${faction}`;
+  let d = factionLooks.get(id);
+  if (!d) {
+    const c = COMBAT.colors[faction] ?? COMBAT.colors.enemy;
+    d = { ...a, id, palette: { ...a.palette, sash: [c], emblem: [c], ribbon: [c], band: [0x2a2a2a] } };
+    factionLooks.set(id, d);
+  }
+  return d;
+}
+
 export function lookOf(u: UnitStateData): AppearanceDef {
   const L = POPULATION.looks;
   // 병사 (포졸 등): 병종 외형 파일 (data/appearance/<병종>.ts) — 없으면 일반 외형
-  if (u.unitType) { const a = Registry.appearanceMaybe(u.unitType); if (a) return a; }
+  if (u.unitType) { const a = Registry.appearanceMaybe(u.unitType); if (a) return u.faction && u.faction !== 'player' ? factionLook(a, u.faction) : a; }
   return Registry.appearance(isChild(u) ? L.child[u.sex ?? 'm'] : L.adult[u.sex ?? 'm']);
 }

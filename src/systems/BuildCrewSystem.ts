@@ -94,7 +94,7 @@ export class BuildCrewSystem implements System {
   site(b: BuildingState): Site | null {
     const st = this.construction.stage(b);
     if (!st) return null;
-    const key = `${b.stageIndex}|${b.x}|${b.z}|${b.rot}`;
+    const key = `${b.repair ? 'r' : b.stageIndex}|${b.x}|${b.z}|${b.rot}`;
     const old = this.sites.get(b.uid);
     if (old && old.key === key) return old;
     const L = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
@@ -128,7 +128,7 @@ export class BuildCrewSystem implements System {
   /** 디버그: 현장 작업 지점 */
   spotsOf(uid: number): BuildSpot[] {
     const b = this.state.building(uid);
-    return b && b.status !== 'complete' ? this.site(b)?.spots ?? [] : [];
+    return b && (b.status !== 'complete' || b.repair) ? this.site(b)?.spots ?? [] : [];
   }
 
   // ── 매 틱 ────────────────────────────
@@ -143,7 +143,7 @@ export class BuildCrewSystem implements System {
       l.push(u);
     }
     for (const b of this.state.buildings) {
-      if (b.status === 'complete') { this.sites.delete(b.uid); continue; }
+      if (b.status === 'complete' && !b.repair) { this.sites.delete(b.uid); continue; }
       const ws = byHome.get(b.uid) ?? [];
       b.workers = ws.map((u) => u.id);
       const site = this.site(b);

@@ -224,6 +224,16 @@ export class BuildingPanel {
     return `<div class="bp-row"><span>운반 우선순위</span><span class="seg">${btn('high', '높음')}${btn('normal', '보통')}${btn('low', '낮음')}</span></div>`;
   }
 
+  /** 내구도 (systems/CombatSystem): 비율 · 수리 중 진행 */
+  hpInfo: (b: BuildingState) => { ratio: number; hp: number; max: number; repair: number | null; eff: number } | null = () => null;
+  private hpRow(b: BuildingState) {
+    const h = this.hpInfo(b);
+    if (!h || b.status !== 'complete') return '';
+    const bar = `<span class="bar hp"><i style="width:${Math.round(h.ratio * 100)}%"></i></span>`;
+    const tail = h.ratio >= 1 ? '' : `<div class="bp-row"><span>부서짐</span><span>기능 ${Math.round(h.eff * 100)}% · ${h.repair != null ? `<b>수리 중 ${Math.round(h.repair * 100)}%</b>` : '적이 물러나면 수리'}</span></div>`;
+    return `<div class="bp-row"><span>내구도</span><span>${bar} ${Math.round(h.hp)}/${Math.round(h.max)}</span></div>${tail}`;
+  }
+
   private roadRow(b: BuildingState) {
     const r = this.roadInfo(b);
     if (!r.required) return '';
@@ -315,6 +325,7 @@ export class BuildingPanel {
         <span class="bp-status s-${b.status}">${STATUS[b.status]}</span>
       </div>
       <div class="bp-desc">${def.description}</div>
+      ${this.hpRow(b)}
       ${this.roadRow(b)}
       <div class="bp-row"><span>전체 진행</span><span>${Math.floor(prog * 100)}%</span></div>
       <div class="bar"><i style="width:${prog * 100}%"></i></div>

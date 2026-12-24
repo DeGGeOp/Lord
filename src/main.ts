@@ -127,6 +127,7 @@ import { ExamSystem } from './systems/ExamSystem';
 import { OfficeSystem } from './systems/OfficeSystem';
 import { ResearchSystem, emptyResearch } from './systems/ResearchSystem';
 import { MilitarySystem } from './systems/MilitarySystem';
+import { DamageView } from './render/DamageView';
 import { CombatSystem } from './systems/CombatSystem';
 import { ClassSystem } from './systems/ClassSystem';
 import { LandSystem } from './systems/LandSystem';
@@ -255,7 +256,7 @@ const link = new RoadLink(state, roadNet, occupancy);
 const carts = new CartSystem(state, stock);
 const speedTest = new SpeedTest(state, terrain, roadNet);
 const joinTest = new RoadJoinTest(state, roadNet, terrain, game.bus, (x, z) => occupancy.ownerOf(occupancy.cellOf(x, z)) > 0);
-gather.efficiency = (uid) => link.efficiency(uid);
+gather.efficiency = (uid) => { const b = state.building(uid); return link.efficiency(uid) * (b ? combat.condition(b) : 1); };
 gather.effOf = (u, b) => { const j = jobOf(Registry.building(b.defId)); return j ? Math.max(0.2, labor.efficiency(u, j.kind)) : 1; };
 labor.enabled = (j) => j.role !== 'haul' || haul.enabled;
 mover.useRoads = (u) => link.unitUsesRoads(u);
@@ -818,6 +819,34 @@ game.addSystem(school);
 game.addSystem(research);
 game.addSystem(military);
 const combat = new CombatSystem(state, game.bus, faction);
+const damageView = new DamageView((uid) => buildings.visual(uid), (b) => combat.hpRatio(b), (x, z) => terrain.heightAt(x, z));
+combat.military = military;
+combat.heightAt = (x, z) => terrain.heightAt(x, z);
+combat.isWater = (x, z) => terrain.isWater(x, z);
+military.combatControls = (u) => combat.controls(u);
+// 전사: 가구에서 빠지고 가구 패널에 기록이 남는다 (몸은 잠시 뒤 땅으로 가라앉아 사라진다)
+combat.onDeath = (u, cause) => {
+  const h = state.households.find((x) => x.id === u.household);
+  if (h) {
+    (h.deaths ??= []).push({ name: u.given ?? '이름 없음', day: Math.floor(state.time), cause });
+    h.members = h.members.filter((id) => id !== u.id);
+    h.couples = h.couples.filter((c) => c.m !== u.id && c.f !== u.id);
+    toast(`<b>${h.surname}씨네 ${callName(u.given ?? '')}</b>가 싸우다 죽었습니다`, 4.5);
+  }
+  for (const o of state.units) if (o.spouse === u.id) o.spouse = undefined;
+  u.spouse = undefined;
+  labor.release(u);
+  u.household = undefined;
+  u.unitType = undefined; u.soldier = undefined;
+};
+combat.onRecover = (u) => { military.rejoin(u); };
+// 수리: 건설 일꾼이 자재를 나르고 일하는 만큼 내구도가 차오른다
+construction.onRepairProgress = (b, k) => { if (b.repair) b.hp = Math.min(combat.maxHp(b), b.repair.from + (combat.maxHp(b) - b.repair.from) * k); };
+construction.onRepaired = (b) => { b.hp = undefined; toast(`<b>${Registry.building(b.defId).name}</b> 수리를 마쳤습니다`, 3); };
+combat.onCollapse = (b) => { toast(`<b>${Registry.building(b.defId).name}</b>이(가) 무너졌습니다`, 4); construction.remove(b.uid); };
+game.bus.on('combat:wounded', ({ unit }) => { const u = state.units.find((q) => q.id === unit); if (u?.household != null) toast(`${pname(u)}가 다쳐 집에서 쉽니다`, 3.5); });
+game.bus.on('combat:routed', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); toast(s?.faction ? '적 부대가 <b>무너져 달아납니다</b>' : '우리 부대가 <b>무너져 달아납니다</b>', 3.5); });
+game.bus.on('combat:rallied', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); if (!s?.faction) toast('달아나던 부대가 다시 모였습니다', 3); });
 game.addSystem(combat);
 // ── 신분 · 땅 · 부지 부속 건물 ─────────────────
 const addons = new AddonSystem(state);
@@ -963,7 +992,11 @@ panel.onExtra = (d, uid) => {
     case 'disband': if (id != null) faction.disband(id); break;
   }
 };
+panel.hpInfo = (b) => ({ ratio: combat.hpRatio(b), hp: combat.hpOf(b), max: combat.maxHp(b), eff: combat.condition(b), repair: b.repair ? Math.min(1, b.stageWork / Math.max(1e-6, b.repair.work)) : null });
 const squadUi = new SquadInput(ui, state, military, faction, cam, (x, z) => terrain.heightAt(x, z), rig.scene);
+squadUi.pickBuilding = (x, z) => buildings.pick(x, z, state.buildings);
+squadUi.moraleOf = (s) => combat.moraleOf(s);
+squadUi.engaged = (s) => combat.isEngaged(s);
 cam.rightHook = () => squadUi.active;
 let knowAcc = 0;
 function dutyFrame(dt: number) {
@@ -1109,15 +1142,20 @@ plotPanel.personExtra = (u) => {
   else if (school.enrolled(u.id) && school.absent(u)) bits.push('오늘 결석 (집 농사)');
   if (u.exam) bits.push(u.exam.passed != null ? (u.exam.tries > 0 ? '<b>잡과 합격</b>' : '잡과 면제') : `잡과 ${u.exam.tries}번 떨어짐`);
   if (u.office) bits.push(`<b>${officeDef(u.office)?.name ?? u.office}</b>`);
+  if (u.wounded != null) bits.push(`<b>부상</b> — ${Math.max(0, u.wounded - state.time).toFixed(1)}일 더 쉼`);
+  if (u.soldier && u.unitType) bits.push(`체력 ${Math.round(Math.max(0, u.soldier.hp))} · 사기 ${Math.round(u.soldier.morale)}`);
   return bits.length ? ' · ' + bits.join(' · ') : '';
 };
 plotPanel.recordsHtml = (h) => {
-  if (!offices.records()) return '';
+  // 전사 기록 (systems/CombatSystem) — 향리가 없어도 늘 보인다
+  const dead = (h.deaths ?? []).map((d) => `<div class="bp-row"><span>${d.name}</span><span class="muted">${d.day}일째 · ${d.cause}에서 죽음</span></div>`).join('');
+  const deadHtml = dead ? `<div class="bp-sub"><b>세상을 떠난 식구</b></div>${dead}` : '';
+  if (!offices.records()) return deadHtml;
   const ms = homes.members(h);
   const kids = ms.filter((u) => isChild(u)).length;
   const grads = ms.filter((u) => u.graduated != null).length;
   const passed = ms.filter((u) => u.exam?.passed != null).length;
-  return `<div class="bp-row"><span>호적 (향리)</span><span>어른 ${ms.length - kids} · 아이 ${kids} · 서당 수료 ${grads} · 잡과 ${passed} · 낸 세금 쌀 ${(h.taxPaid ?? 0).toFixed(1)}</span></div>`;
+  return `<div class="bp-row"><span>호적 (향리)</span><span>어른 ${ms.length - kids} · 아이 ${kids} · 서당 수료 ${grads} · 잡과 ${passed} · 낸 세금 쌀 ${(h.taxPaid ?? 0).toFixed(1)}</span></div>` + deadHtml;
 };
 hud.onLandView = (on) => { landArt.overlay = on; };
 hud.popTip = () => {
@@ -2478,6 +2516,7 @@ function loadGame(raw: unknown): string | null {
   safe('잡과', () => exams.cleanLoaded());
   safe('관직', () => { offices.cleanLoaded(); offices.schedule(); });
   safe('연무장', () => military.cleanLoaded());
+  safe('전투', () => combat.cleanLoaded());
   squadUi.cancel();
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
@@ -2778,6 +2817,50 @@ function landTest(cx = cam.target.x, cz = cam.target.z) {
 dev.onLandScene = () => { landTest(); };
 dev.onClassCheck = () => { classes.checkAll(); toast('신분 판정을 지금 돌렸다', 2.5); };
 dev.onClassSkip = () => { classes.skipWaits(); toast('승급 대기·유예를 건너뛰었다', 2.5); };
+// 전투 시험 (F4 → 전투): 가구 없는 무리(spawnBand)로 바로 맞붙인다 — 플레이어 쪽도 같은 포졸 능력치
+dev.onWar = (act) => {
+  const c = cam.target, band = (n: number, x: number, z: number, f: string) => military.spawnBand(n, x, z, f, 'podol', () => ({ ...newPerson('migrant'), sex: 'm' as const }));
+  const face = (id: number, dx: number, dz: number) => { const s = state.squads.find((q) => q.id === id); if (s) { s.dirX = dx; s.dirZ = dz; } };
+  const sel = selUid != null ? state.building(selUid) : undefined;
+  switch (act) {
+    case 'scene': {
+      const a = band(10, c.x - 14, c.z, 'player'), e = band(10, c.x + 14, c.z, 'enemy');
+      face(a, 1, 0); face(e, -1, 0);
+      faction.attackSquad(e, a);
+      toast('포졸 10 대 적 10 — 적이 다가온다. 우리 부대를 골라 적 위에서 오른쪽 클릭하면 공격', 4);
+      break;
+    }
+    case 'flank': {
+      const a = band(10, c.x - 6, c.z, 'player'), e = band(10, c.x + 6, c.z, 'enemy'), f = band(6, c.x + 6, c.z + 22, 'player');
+      face(a, 1, 0); face(e, -1, 0); face(f, 0, -1);
+      faction.attackSquad(e, a); faction.attackSquad(a, e); faction.attackSquad(f, e);
+      toast('정면 10 대 10 + 옆에서 6명이 적의 옆구리를 친다', 4);
+      break;
+    }
+    case 'enemy': band(10, c.x, c.z, 'enemy'); toast('적 부대 10명', 2.5); break;
+    case 'raid': {
+      if (!sel) { toast('건물을 먼저 고른다', 2.5); break; }
+      const e = band(8, sel.x + 22, sel.z, 'enemy');
+      faction.attackBuilding(e, sel.uid);
+      toast(`적 8명이 <b>${Registry.building(sel.defId).name}</b>을(를) 친다`, 3);
+      break;
+    }
+    case 'hp30': case 'hp0':
+      if (!sel || sel.status !== 'complete') { toast('다 지은 건물을 먼저 고른다', 2.5); break; }
+      combat.setHp(sel, act === 'hp30' ? 0.3 : 0);
+      break;
+    case 'clear': {
+      const gone = new Set(state.units.filter((u) => u.role === 'warrior' && u.faction && u.faction !== 'player').map((u) => u.id));
+      state.units = state.units.filter((u) => !gone.has(u.id));
+      state.squads = state.squads.filter((s) => (s.faction ?? 'player') === 'player' || (s.members = s.members.filter((id) => !gone.has(id))).length);
+      toast(`적 ${gone.size}명을 지웠다`, 2.5);
+      break;
+    }
+    case 'morale':
+      for (const s of state.squads) if ((s.faction ?? 'player') !== 'player') for (const id of s.members) { const u = state.units.find((q) => q.id === id); if (u?.soldier) u.soldier.morale = 0.5; }
+      break;
+  }
+};
 dev.onEdu = (act, on) => {
   const studs = state.buildings.flatMap((b) => b.school?.students ?? []).map((id) => state.units.find((u) => u.id === id)).filter((u): u is UnitStateData => !!u);
   switch (act) {
@@ -3047,7 +3130,7 @@ let rdown: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) { rdown = { x: e.clientX, y: e.clientY }; squadUi.rightDown(e.clientX, e.clientY); } });
 renderer.domElement.addEventListener('mouseup', (e) => {
   // 고른 부대: 오른쪽 클릭 = 이동 · 끌기 = 앞줄 폭·방향
-  if (e.button === 2 && squadUi.rightUp(e.clientX, e.clientY)) { rdown = null; return; }
+  if (e.button === 2 && squadUi.rightUp(e.clientX, e.clientY, e.ctrlKey)) { rdown = null; return; }
   if (e.button === 0 && squadUi.boxEnd(e.clientX, e.clientY, e.shiftKey)) { down = null; return; }
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
@@ -3236,6 +3319,7 @@ game.addFrameUpdater({
     updateClock();
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
+    damageView.update(state.buildings);
     landArt.frame(dt);
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
