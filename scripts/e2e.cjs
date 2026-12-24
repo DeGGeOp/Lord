@@ -82,7 +82,7 @@ async function clickGwana(p, label) {
     await p.waitForSelector('.korea-region', { timeout: 30000 });
     await p.locator('.korea-tag').first().click();
     ok(await p.locator('.region-start').isEnabled(), '지역 이름표를 눌러 지역을 고름');
-    await p.locator('.region-start').click();
+    await p.locator('.region-start').click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '새 게임이 열림');
     await p.waitForTimeout(2000);
 
@@ -131,7 +131,7 @@ async function clickGwana(p, label) {
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);
     await p.getByText('게임 불러오기', { exact: true }).click();
-    await p.locator('.slot').first().click();
+    await p.locator('.slot').first().click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '불러온 게임이 열림');
     await p.waitForTimeout(2000);
     await clickGwana(p, '불러온 게임');
