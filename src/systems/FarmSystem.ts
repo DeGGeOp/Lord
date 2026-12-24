@@ -19,6 +19,10 @@ export class FarmSystem implements System {
   constructor(private state: GameState, private labor: LaborSystem) {}
   /** 농사일 속도 배율 (수정자 farm.speed — main이 잇는다) */
   speed: () => number = () => 1;
+  /** 김매기 자리 (main: LandSystem.statePoints — 자작지 안은 뺀다) */
+  points: ((p: PlotState) => [number, number][]) | null = null;
+  /** 김매기 한 번 (main: LandSystem.fieldWork — 나라 땅 곡식이 자라고 거둔다) */
+  onWork: (p: PlotState, w: number) => void = () => {};
 
   private pts(p: PlotState): [number, number][] {
     const key = p.poly.map((q) => q.join(',')).join(';');
@@ -43,8 +47,10 @@ export class FarmSystem implements System {
             u.timer = 0;
           }
           break;
-        case 'work':
-          u.timer += dt * (ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) * this.speed() : 1);
+        case 'work': {
+          const eff = ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) * this.speed() : 0;
+          u.timer += dt * (eff || 1);
+          if (eff) this.onWork(p, dt * eff);
           if (u.timer < (u.dur ?? 5)) break;
           if (u.action === 'hoe_field' && Math.random() < F.restChance) {
             u.action = 'rest';
@@ -54,8 +60,9 @@ export class FarmSystem implements System {
           }
           u.state = 'idle';
           break;
+        }
         default: {
-          const pts = this.pts(p);
+          const pts = this.points?.(p) ?? this.pts(p);
           const [x, z] = pts[Math.floor(Math.random() * pts.length)];
           u.tx = x; u.tz = z;
           // 이랑 방향으로 앞을 본다

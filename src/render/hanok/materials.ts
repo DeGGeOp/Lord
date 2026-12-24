@@ -55,6 +55,18 @@ export const BASE_COLORS: Record<MatKey, number> = {
   drumSkin: 0xd9c49a,    // 북 가죽
   target: 0xe8e0c8,      // 과녁 바탕
   yard: 0x9c8562,        // 다진 흙 마당
+  jar: 0x4b2e1f,         // 옹기 (장독)
+  cloth: 0xf1eee4,       // 흰 빨래
+  fruit: 0xe0782a,       // 감·살구
+  blossom: 0xf2cdd6,     // 매화·살구꽃
+  veg: 0x5a9a3c,         // 채소 잎
+  manure: 0x4f3a28,      // 거름
+  pond: 0x4f8796,        // 연못 물
+  chicken: 0xeee6d2,     // 닭
+  cow: 0x8a5732,         // 소
+  pepper: 0xb53526,      // 말리는 고추
+  pine: 0x3d6538,        // 소나무 잎
+  gourd: 0xe6e1c4,       // 박
 };
 
 const cache = new Map<string, THREE.Material>();

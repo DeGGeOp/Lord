@@ -1,3 +1,4 @@
+import type { StockKey } from '../data/resources';
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
 import type { BuildingState } from '../entities/Building';
@@ -80,6 +81,9 @@ export class BuildingRenderer {
     return v;
   }
 
+  /** 건물별 더미 비율 (main: 가구 곳간 · 계절) */
+  extraStock: ((b: BuildingState, set: (k: StockKey, frac: number) => void) => void) | null = null;
+
   frame(dt: number, buildings: BuildingState[]) {
     const alive = new Set<number>();
     for (const b of buildings) {
@@ -100,6 +104,8 @@ export class BuildingRenderer {
             : `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
         } else this.labels.remove(fk);
       }
+      // 건물마다 따로 정하는 더미 (가구 곳간 볏섬 = 가구 곳간 쌀 · 계절 나무·박·멍석)
+      this.extraStock?.(b, (k, f) => v.setStock(k, f));
       // 창고: 마당 더미는 자원별 저장량(자원별 상한 대비)을 따른다
       const role = storageOf(v.def);
       if (role && b.status === 'complete') {

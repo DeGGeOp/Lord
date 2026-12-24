@@ -99,6 +99,11 @@ export class ConstructionDebug {
   /** 광맥: 생성 검사 (시드 여러 개) · 광산 장면 · 매장량 바로 정하기 · 즉시 고갈 */
   onVeinCheck: () => string = () => '';
   onMineScene: () => void = () => {};
+  /** 신분·땅: 땅 나누기 장면 · 판정 지금 · 대기 건너뛰기 · 고른 가구 신분 바꾸기 */
+  onLandScene: () => void = () => {};
+  onClassCheck: () => void = () => {};
+  onClassSkip: () => void = () => {};
+  onClassForce: (to: 'cheonmin' | 'sangmin' | 'gentry') => void = () => {};
   onVeinSet: (id: number, left: number) => void = () => {};
   veinList: () => { id: number; name: string; left: number; max: number }[] = () => [];
   refreshVeins() {
@@ -200,6 +205,10 @@ export class ConstructionDebug {
       <div class="dbg-row"><span>물 쓰는 속도</span><span class="seg" data-g="wuse"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="50">×50</button></span></div>
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
+      <div class="dbg-sec">신분·땅 <span class="muted">(천민 → 상민 · 자작지)</span></div>
+      <div class="dbg-grid"><button class="btn" data-act="landscene">땅 나누기 장면 (3가구)</button><button class="btn" data-act="classcheck">신분 판정 지금</button></div>
+      <div class="dbg-grid"><button class="btn" data-act="classskip">승급 대기·유예 건너뛰기</button></div>
+      <div class="dbg-row"><span>고른 가구 신분</span><span class="seg"><button class="btn" data-cls="cheonmin">천민</button><button class="btn" data-cls="sangmin">상민</button><button class="btn" data-cls="gentry">양반</button></span></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>
       <div class="dbg-row" data-veinres></div>
@@ -290,6 +299,10 @@ export class ConstructionDebug {
       setTimeout(() => { box.innerHTML = this.onVeinCheck(); }, 30);
     });
     this.el.querySelector('[data-act="minescene"]')!.addEventListener('click', () => { this.onMineScene(); this.refreshVeins(); });
+    this.el.querySelector('[data-act="landscene"]')!.addEventListener('click', () => this.onLandScene());
+    this.el.querySelector('[data-act="classcheck"]')!.addEventListener('click', () => this.onClassCheck());
+    this.el.querySelector('[data-act="classskip"]')!.addEventListener('click', () => this.onClassSkip());
+    this.el.querySelectorAll<HTMLButtonElement>('[data-cls]').forEach((b) => b.addEventListener('click', () => this.onClassForce(b.dataset.cls as 'cheonmin' | 'sangmin' | 'gentry')));
     const vsel = this.el.querySelector<HTMLSelectElement>('[data-vein]')!;
     vsel.addEventListener('focus', () => this.refreshVeins());
     vsel.addEventListener('change', () => this.refreshVeins());

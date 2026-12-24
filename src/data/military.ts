@@ -6,7 +6,7 @@ import type { ClassRule } from './buildings/types';
  * 징집 자격: conscription.<병종>.who 중 하나와 맞으면 기본 1, 아니면 0 → 수정자 `conscript.<병종>.<신분>.<나이대>.<성별>`.
  *  결과가 minEfficiency보다 크면 훈련생으로 배정할 수 있다 (노동 자격 data/labor와 같은 방식).
  *  - 최종 규칙: 양인 중 양반을 뺀 상민·중인의 성인 남자 (who)
- *  - 임시 규칙: 신분 구분이 아직 없어서 신분 미정('unassigned') 성인 남자도 받는다 (allowUnassignedTemporarily) — 신분 시스템이 들어오면 끈다
+ *  - 임시 규칙(allowUnassignedTemporarily)은 신분 시스템이 들어와 껐다: 천민은 새로 훈련할 수 없다 (이미 포졸인 사람은 그대로)
  *  - 양반은 어떤 경우에도 안 된다 (never — 수정자로도 열리지 않는다)
  * 수정자 이름 (군사 전반): military.trainTime(훈련 날수 배율) · unit.attack·unit.defense·unit.morale·unit.hp·unit.speed (병종 공통),
  *  unit.<병종>.attack 처럼 병종만 따로도 된다.
@@ -15,7 +15,7 @@ export const MILITARY = {
   conscription: {
     podol: {
       who: [{ class: 'sangmin', age: 'adult', sex: 'm' }, { class: 'jungin', age: 'adult', sex: 'm' }] as ClassRule[],
-      allowUnassignedTemporarily: true,
+      allowUnassignedTemporarily: false,
       never: ['gentry'],
       short: '훈련받을 수 있는 성인 남자(양반 제외)가 없습니다',
     },

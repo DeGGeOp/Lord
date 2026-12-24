@@ -31,6 +31,13 @@ export const PROP_COLLIDE: Record<string, 'box' | 'circle' | 'none'> = {
   hoechori: 'none',
   yardTree: 'circle',
   scarecrow: 'circle',
+  fruitTree: 'circle',
+  pineTree: 'circle',
+  laundry: 'none',    // 빨랫줄 (아래로 지나간다 — 기둥만 작다)
+  gourdVine: 'none',
+  dryingMat: 'none',  // 멍석은 밟고 지나간다
+  vegBed: 'none',
+  pyeongsang: 'none', // 평상: 식구가 걸터앉는다 (쉼 자리)
 };
 
 export const COLLIDE = {

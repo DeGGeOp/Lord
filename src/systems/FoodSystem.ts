@@ -21,6 +21,10 @@ export class FoodSystem implements System {
   private last = -1;
 
   constructor(private state: GameState, private stock: Stockpile, private faction: FactionController) {}
+  /** 곳간 쌀 절약 배율 (디딜방아 — main: AddonSystem) */
+  riceSaving: (h: Household) => number = () => 1;
+  /** 식단 더하기 (장독대 — main: AddonSystem) */
+  varietyBonus: (h: Household) => number = () => 0;
 
   /** 가구 하루 먹는 양 */
   needPerDay(h: Household): number {
@@ -62,7 +66,7 @@ export class FoodSystem implements System {
   variety(h: Household): number {
     const n = this.recentKinds(h).length;
     const bonus = FOOD.variety[Math.min(n, FOOD.variety.length - 1)] ?? 0;
-    return FOOD.base + this.faction.apply('satisfaction.variety', bonus);
+    return FOOD.base + this.faction.apply('satisfaction.variety', bonus) + this.varietyBonus(h);
   }
 
   update(_dt: number): void {
@@ -86,7 +90,8 @@ export class FoodSystem implements System {
 
   /** 골고루 가져가기: 있는 종류에 똑같이 나누고, 모자란 몫은 남은 종류로 다시 나눈다 */
   private eat(h: Household, need: number): number {
-    let left = need;
+    let left = need - this.eatOwn(h, need);
+    if (left <= 1e-6) return need;
     // 가구 집(부지 가운데)에서 가까운 창고부터 꺼낸다
     const p = this.state.plots.find((q) => q.id === h.plot);
     const near: [number, number] | undefined = p ? [p.poly.reduce((a, v) => a + v[0], 0) / p.poly.length, p.poly.reduce((a, v) => a + v[1], 0) / p.poly.length] : undefined;
@@ -96,6 +101,33 @@ export class FoodSystem implements System {
       const next: ResourceId[] = [];
       for (const k of kinds) {
         const got = this.stock.withdraw(k, share, -1, '가구 식사', near);
+        if (got > 1e-6) (h.ate ??= {})[k] = this.state.time;
+        left -= got;
+        if (got >= share - 1e-6) next.push(k);
+      }
+      kinds = next;
+    }
+    return need - left;
+  }
+
+  /**
+   * 가구 곳간부터 (자작지 쌀·텃밭 채소·닭장 달걀): 있는 종류에 골고루. 곳간 쌀은 디딜방아가 있으면 덜 든다.
+   * 먹은 양 (필요량 기준)
+   */
+  private eatOwn(h: Household, need: number): number {
+    const st = h.store;
+    if (!st) return 0;
+    let left = need;
+    let kinds = FOOD_KINDS.filter((k) => (st[k] ?? 0) > 1e-3);
+    for (let round = 0; round < 3 && left > 1e-6 && kinds.length; round++) {
+      const share = left / kinds.length;
+      const next: ResourceId[] = [];
+      for (const k of kinds) {
+        const mul = k === 'rice' ? Math.max(0.1, this.riceSaving(h)) : 1;
+        const have = st[k] ?? 0;
+        const use = Math.min(have, share * mul);
+        st[k] = have - use;
+        const got = use / mul;
         if (got > 1e-6) (h.ate ??= {})[k] = this.state.time;
         left -= got;
         if (got >= share - 1e-6) next.push(k);

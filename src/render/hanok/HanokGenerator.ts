@@ -111,6 +111,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   if (def.structure === 'well') return generateWell(def, opts);
   if (def.structure === 'mine') return generateMine(def, opts);
   if (def.structure === 'yard') return generateYard(def, opts);
+  if (def.structure === 'addon') return generateYard(def, { ...opts, small: true });
   const L = getLayout(def, opts.variantId, opts.seed);
   const s = L.spec;
   const rand = mulberry32(opts.seed * 7919 + 101);

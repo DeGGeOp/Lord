@@ -14,7 +14,7 @@ import { START_CONDITIONS } from './data/startConditions';
 import { enoughNature, startCandidates } from './world/StartSite';
 import { Loading } from './ui/Loading';
 import { PauseMenu } from './ui/PauseMenu';
-import { dialogOpen } from './ui/Dialog';
+import { confirmDialog, dialog, dialogOpen } from './ui/Dialog';
 import { readSlot, writeSlot } from './core/SaveSlots';
 
 import { Game } from './core/Game';
@@ -56,7 +56,7 @@ import { RoadLink } from './systems/RoadLink';
 import { CartSystem } from './systems/CartSystem';
 import { SpeedTest } from './systems/SpeedTest';
 import { RoadJoinTest } from './systems/RoadJoinTest';
-import { PlotSystem } from './systems/PlotSystem';
+import { shapeOf, PlotSystem } from './systems/PlotSystem';
 import { WallSystem } from './systems/WallSystem';
 import { WallRenderer } from './render/WallRenderer';
 import { PlotRenderer } from './render/PlotRenderer';
@@ -122,6 +122,15 @@ import { SchoolSystem } from './systems/SchoolSystem';
 import { ResearchSystem, emptyResearch } from './systems/ResearchSystem';
 import { MilitarySystem } from './systems/MilitarySystem';
 import { CombatSystem } from './systems/CombatSystem';
+import { ClassSystem } from './systems/ClassSystem';
+import { LandSystem } from './systems/LandSystem';
+import { AddonSystem } from './systems/AddonSystem';
+import { SEASON_LOOK, addonDef } from './data/plotAddons';
+import { LandTool } from './ui/LandTool';
+import { LandRenderer } from './render/LandRenderer';
+import { classBadge } from './ui/LandUI';
+import { CLASS_RULES } from './data/classes';
+import { LAND as LAND_RULES } from './data/land';
 import { ResearchPanel } from './ui/ResearchPanel';
 import { SquadInput } from './ui/SquadInput';
 import { DutyPanels } from './ui/DutyPanels';
@@ -136,9 +145,9 @@ import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
-import { migrateHouseholds } from './entities/Household';
+import { migrateHouseholds, type Household } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
-import { bboxOf, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
+import { area as polyAreaOf, bboxOf, centroid, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
 import { OccDebugView } from './render/OccDebugView';
 import { ROTATION } from './data/occupancy';
 import { isLegacyShape, subPerimeter } from './entities/Plot';
@@ -803,6 +812,45 @@ game.addSystem(research);
 game.addSystem(military);
 const combat = new CombatSystem(state, game.bus, faction);
 game.addSystem(combat);
+// ── 신분 · 땅 · 부지 부속 건물 ─────────────────
+const addons = new AddonSystem(state);
+addons.researched = (id) => state.research.done.includes(id);
+const classes = new ClassSystem(state, faction, (h) => `${h.surname}씨네`);
+const land = new LandSystem(state, stock, faction, labor);
+classes.landOf = (h) => land.landOf(h);
+classes.hasAddon = (h, ids) => addons.has(h, ids);
+classes.notify = (msg, kind) => toast(`<b>${msg}</b>`, kind === 'up' ? 4 : 5);
+// 천민으로 내려가도 이미 훈련을 마친 포졸은 그대로 (훈련 중이던 사람만 자격을 다시 본다 — MilitarySystem이 매번 본다)
+classes.onChange = () => {};
+land.night = () => isNight(state.clock);
+land.notify = (msg) => toast(msg, 4);
+land.taxRate = (h) => classes.taxRate(h);
+land.granaryCap = (h) => addons.granaryCap(h);
+land.granaryBuilding = (h) => addons.granaryBuilding(h);
+land.farmSpeedOf = (h) => addons.totals(h).farmSpeed;
+land.farmYieldOf = (h) => addons.totals(h).farmYield;
+farms.points = (p) => land.statePoints(p);
+farms.onWork = (p, w) => land.fieldWork(p, w);
+homes.adjust = (h, v) => classes.adjust(h, v) + addons.satisfaction(h);
+homes.birthMul = (h) => classes.birthMul(h);
+homes.extraCapacity = (p) => addons.totalsOf(p.id).capacity;
+foodSys.riceSaving = (h) => addons.totals(h).riceSaving;
+foodSys.varietyBonus = (h) => addons.totals(h).variety;
+game.addSystem(addons);
+game.addSystem(classes);
+game.addSystem(land);
+// 가구 곳간 볏섬은 가구 곳간 쌀(+ 세금 몫), 계절 소품은 계절을 따른다
+buildings.extraStock = (b, set) => {
+  const def = Registry.building(b.defId);
+  if (!def.addon) return;
+  const se = eco.season();
+  for (const k of Object.keys(SEASON_LOOK) as (keyof typeof SEASON_LOOK)[]) set(`season:${k}`, SEASON_LOOK[k][se]);
+  if (def.taxBuffer) {
+    const h = state.households.find((x) => x.plot === b.plot);
+    const cap = h ? Math.max(1, addons.granaryCap(h)) : def.taxBuffer.capacity;
+    set('rice', ((h?.store?.rice ?? 0) + (b.buffer?.rice ?? 0)) / cap);
+  }
+};
 game.onError = reportFailure;
 safe('발전표', () => research.rebuild());
 // 관아 산하 (연무장): 관아에서 정한 거리 안 · 관아 하나에 정한 수까지
@@ -813,6 +861,14 @@ function parentOf(defId: string, x: number, z: number): BuildingState | undefine
     .sort((a, c) => Math.hypot(a.x - x, a.z - z) - Math.hypot(c.x - x, c.z - z))[0];
 }
 placer.extraCheck = (def, fp) => {
+  // 부속 건물: 가구가 사는 부지에만 · 부지마다 정한 수까지
+  if (def.addon) {
+    const p = plots.plots.find((q) => pointInPoly(fp.x, fp.z, q.poly));
+    if (!p) return '가구 부지 안에만 지을 수 있음';
+    if (!state.households.some((h) => h.plot === p.id)) return '가구가 사는 부지에만 지을 수 있음';
+    const a = addonDef(def.addon), n = addons.count(p.id, def.addon);
+    if (a && n >= (a.max ?? 1)) return `${def.name}은 부지마다 ${a.max ?? 1}곳까지`;
+  }
   const nb = def.nearBuilding;
   if (!nb) return null;
   if (!state.buildings.some((b) => b.defId === nb.defId)) return `${nb.label}을 먼저 지어야 함`;
@@ -983,7 +1039,102 @@ plotPanel.onWall = (id, w) => {
   if (why) plotFlash(id, why);
 };
 plotPanel.onGate = (id, on) => { gatePlot = on ? id : null; gateDrag = false; };
-plotPanel.onDelete = (id) => { const why = plots.remove(id); if (why) plotFlash(id, why); else selectPlot(null); };
+plotPanel.onDelete = (id) => { const why = plots.remove(id); if (why) plotFlash(id, why); else { land.dropField(id); selectPlot(null); } };
+
+// ── 땅 나눠 주기 · 회수 · 부속 건물 짓기 (부지 패널 버튼) ─────────────
+const landArt = new LandRenderer(state, terrain);
+landArt.colorOf = (hid) => land.colorOf(hid);
+landArt.fields = () => land.fields().map((f) => ({ id: f.id, poly: f.poly as [number, number][] }));
+rig.scene.add(landArt.group);
+const landTool = new LandTool(terrain, land, rig.scene, ui);
+const hhName = (h: Household) => homes.name_(h);
+plotPanel.landUI = { land, classes, addons, household: (id) => state.households.find((h) => h.id === id), name: hhName };
+hud.onLandView = (on) => { landArt.overlay = on; };
+hud.popTip = () => {
+  const rows = classes.census().filter((c) => c.households > 0).map((c) => `<div class="tip-row">${classBadge(c.cls)} <span>${c.households}가구 · ${c.people}명</span></div>`).join('');
+  return `<b>인구 (신분별)</b>${rows || '<div class="muted">가구 없음</div>'}`;
+};
+/** 가구 고르기: 이름 · 신분 · 지금 땅 · 상민 체크리스트 · 거리 (멀면 경고 또는 막음) */
+function pickHousehold(f: PlotState, poly: [number, number][]) {
+  const area = Math.round(Math.abs(polyAreaOf(poly)));
+  const list = document.createElement('ul');
+  list.className = 'pp-list land-pick';
+  const hs = state.households.slice();
+  let dlg: ReturnType<typeof dialog> | null = null;
+  for (const h of hs.sort((a, b) => land.distance(a, poly) - land.distance(b, poly))) {
+    const st = classes.status(h);
+    const d = land.distance(h, poly), note = land.distanceNote(h, poly);
+    const li = document.createElement('li');
+    const chk = st.items.map((i) => `${i.ok ? '✔' : '·'}${i.label}`).join(' ');
+    li.innerHTML = `<span>${hhName(h)} ${classBadge(st.cls)} <span class="muted">땅 ${Math.round(land.landOf(h))}㎡ · ${Number.isFinite(d) ? Math.round(d) : '?'}m${chk ? ` · ${chk}` : ''}</span>${note ? ` <span class="warn">${note.text}</span>` : ''}</span>`;
+    const btn = document.createElement('button');
+    btn.className = 'btn small';
+    btn.textContent = '주기';
+    btn.disabled = !!note?.block;
+    btn.addEventListener('click', () => {
+      const r = land.give(f, poly, h);
+      if (typeof r === 'string') { plotFlash(f.id, r); return; }
+      toast(`<b>${hhName(h)}</b>에게 ${area}㎡를 나눠 주었다`, 3.5);
+      classes.check(h);
+      dlg?.close();
+    });
+    li.appendChild(btn);
+    list.appendChild(li);
+  }
+  if (!hs.length) list.innerHTML = '<li class="muted">땅을 받을 가구가 없음</li>';
+  const body = document.createElement('div');
+  body.innerHTML = `<div class="bp-row"><span>나눠 줄 땅</span><span><b>${area}㎡</b> · ${f.type === 'paddy' ? '논' : '밭'}</span></div><div class="bp-sub">${LAND_RULES.maxDistance}m보다 먼 가구는 ${LAND_RULES.distanceMode === 'block' ? '줄 수 없다' : '경고만 한다'}.</div>`;
+  body.appendChild(list);
+  dlg = dialog({ title: '땅을 받을 가구', body, wide: true, buttons: [{ label: '그만두기' }] });
+}
+landTool.onPicked = (f, poly) => pickHousehold(f, poly);
+landTool.onEnd = () => {};
+function revokeParcel(id: number) {
+  const p = land.parcel(id);
+  if (!p) return;
+  const h = state.households.find((x) => x.id === p.owner);
+  confirmDialog('땅 회수', `${h ? hhName(h) : '이 가구'}의 자작지 ${Math.round(p.area)}㎡를 나라 땅으로 되돌린다. 그 집 만족도가 크게 떨어지고(${Math.round(CLASS_RULES.revoke.amount * 100)}%, ${CLASS_RULES.revoke.days}일), 상민이면 유예가 시작된다.`, '회수', () => {
+    land.revoke(id);
+    if (h) { h.grudge = { amount: CLASS_RULES.revoke.amount, from: state.time, until: state.time + CLASS_RULES.revoke.days }; classes.check(h); }
+    toast('땅을 회수했다', 3);
+  });
+}
+/** 부속 건물 짓기: 그 부지 안에서 배치 도구를 켠다 */
+function startAddon(plotId: number, id: string) {
+  const p = plots.plot(plotId);
+  if (!p) return;
+  select(null);
+  placer.start(id);
+  const [cx, cz] = centroid(p.poly);
+  cam.lookAt(cx, cz);
+}
+plotPanel.onAct = (act, v, plotId) => {
+  const p = plots.plot(plotId);
+  if (!p) return;
+  switch (act) {
+    case 'give': case 'cut': resetInput(); landTool.start(p, act === 'give' ? 'poly' : 'cut'); break;
+    case 'revoke': revokeParcel(Number(v)); break;
+    case 'addon': startAddon(plotId, v); break;
+    case 'jump': {
+      if (v === 'land') {
+        // 가장 가까운 논·밭을 골라 패널을 연다 (거기서 [땅 나눠 주기])
+        const h = homes.ofPlot(plotId);
+        const home = h ? land.homeOf(h) : null;
+        const f = land.fields().sort((a, b) => (home ? Math.hypot(centroid(a.poly)[0] - home[0], centroid(a.poly)[1] - home[1]) - Math.hypot(centroid(b.poly)[0] - home[0], centroid(b.poly)[1] - home[1]) : 0))[0];
+        if (!f) { plotFlash(plotId, '논·밭 부지가 없음 — 먼저 논이나 밭 부지를 만든다'); break; }
+        selectPlot(f.id);
+        const [fx, fz] = centroid(f.poly);
+        cam.lookAt(fx, fz);
+        landTool.start(f, 'poly');
+      } else if (v.startsWith('addon:')) {
+        const id = v.slice(6);
+        const ok = Registry.building(id).allowedPlots?.includes(p.type);
+        startAddon(plotId, ok ? id : (p.type === 'gentry' && id === 'gotgan' ? 'gotgan_giwa' : id));
+      }
+      break;
+    }
+  }
+};
 plotPanel.onCouple = (id) => { const why = homes.addCouple(id); plotFlash(id, why ?? '부부가 들어왔다', why ? 'warn' : 'info'); };
 let selUid: number | null = null;
 const select = (uid: number | null) => {
@@ -1154,6 +1305,8 @@ const removeAll = () => {
   plots.clear();
   pits.clear();
   state.households = [];
+  // 자작지·나라 땅 성장
+  state.parcels = []; state.fieldGrow = {};
   pathfinder.invalidate();
   state.units = [];
   haul.enabled = true; carts.enabled = true;
@@ -1982,40 +2135,66 @@ dev.onGallery = () => {
   haul.enabled = false; carts.enabled = false;
   const items = Registry.buildings().flatMap((def) => variantsOf(def).map((v) => ({ def, v })));
   const seed = 4242;
-  const widths = items.map(({ def, v }) => {
+  const sized = items.map(({ def, v }) => {
     const l = getLayout(def, v.id, seed);
-    return { w: l.site.x1 - l.site.x0, l };
+    return { def, v, l, w: l.site.x1 - l.site.x0, d: l.site.z1 - l.site.z0 };
   });
-  const gap = 3;
-  const total = widths.reduce((a, w) => a + w.w, 0) + gap * (items.length - 1);
-  // 물이 가장 적은 줄을 고른다
-  let bestZ = 0, bestBad = Infinity;
-  for (let z = -40; z <= 40; z += 4) {
-    let bad = 0;
-    for (let x = -total / 2; x <= total / 2; x += 2) {
-      for (const dz of [-6, 0, 6]) if (terrain.isWater(x, z + dz) || terrain.slopeAt(x, z + dz) > 0.5) bad += 3;
+  // 여러 줄로 나눈다 (한 줄 최대 폭) — 긴 한 줄이 강을 건너 물 위에 놓이던 문제. 부속 건물은 따로 한 줄부터
+  const gap = 3, maxRow = 110;
+  const rows: (typeof sized)[] = [];
+  for (const group of [sized.filter((it) => !it.def.addon), sized.filter((it) => !!it.def.addon)]) {
+    let cur: typeof sized = [], wsum = 0;
+    for (const it of group) {
+      if (cur.length && wsum + gap + it.w > maxRow) { rows.push(cur); cur = []; wsum = 0; }
+      wsum += (cur.length ? gap : 0) + it.w;
+      cur.push(it);
     }
-    bad += nature.filter((n) => n.amount > 0 && Math.abs(n.z - z) < 12 && Math.abs(n.x) < total / 2).length * 0.2;
-    if (bad < bestBad) { bestBad = bad; bestZ = z; }
+    if (cur.length) rows.push(cur);
   }
-  // 비교하기 좋게 줄 앞뒤의 나무를 치운다
-  clearNature([{ x0: -total / 2 - 4, x1: total / 2 + 4, z0: bestZ - 16, z1: bestZ + 22 }]);
-  let x = -total / 2;
+  // 줄마다 물·급경사가 하나도 없는 자리를 찾는다 (줄 전체 폭 × 깊이를 검사, 앞 줄과 겹치지 않게)
+  const used: { x0: number; x1: number; z0: number; z1: number }[] = [];
+  const badAt = (x0: number, x1: number, z0: number, z1: number) => {
+    let bad = 0;
+    for (let x = x0; x <= x1; x += 3) for (let z = z0; z <= z1; z += 3) if (terrain.isWater(x, z) || terrain.slopeAt(x, z) > 0.5) bad++;
+    return bad;
+  };
   gallery = [];
-  items.forEach(({ def, v }, i) => {
-    const { w, l } = widths[i];
-    const bx = x - l.site.x0;
-    x += w + gap;
-    const fp = occupancy.footprint(def, v.id, seed, bx, bestZ, 0);
-    const ev = occupancy.evaluate(fp);
-    const b = build(def.id, v.id, seed, fp, ev.baseY);
-    b.crew = 0;
-    construction.setProgress(b, dev.galleryProgress);
-    setBuffer(b, dev.bufferFraction);
-    gallery.push(b.uid);
-  });
-  cam.lookAt(0, bestZ);
-  cam.setView({ distance: Math.min(150, total * 0.75), pitch: 0.55, yaw: 0 }, false);
+  let first: [number, number] | null = null;
+  const half = state.mapSize / 2 - 20;
+  for (const row of rows) {
+    const total = row.reduce((a, it) => a + it.w, 0) + gap * (row.length - 1);
+    const depth = Math.max(...row.map((it) => it.d)) + 6;
+    let best: { x: number; z: number; bad: number } | null = null;
+    for (let r = 0; r <= 400 && !(best && best.bad === 0); r += 8) for (let k = 0, n = Math.max(1, Math.round(r / 4)); k < n; k++) {
+      const a = (k / n) * Math.PI * 2, cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+      const box = { x0: cx - total / 2 - 4, x1: cx + total / 2 + 4, z0: cz - depth / 2 - 4, z1: cz + depth / 2 + 6 };
+      if (box.x0 < -half || box.x1 > half || box.z0 < -half || box.z1 > half) continue;
+      if (used.some((u) => box.x0 < u.x1 && box.x1 > u.x0 && box.z0 < u.z1 && box.z1 > u.z0)) continue;
+      const bad = badAt(box.x0, box.x1, box.z0, box.z1);
+      if (!best || bad < best.bad) best = { x: cx, z: cz, bad };
+      if (bad === 0) break;
+    }
+    if (!best) continue;
+    const box = { x0: best.x - total / 2 - 4, x1: best.x + total / 2 + 4, z0: best.z - depth / 2 - 6, z1: best.z + depth / 2 + 10 };
+    used.push(box);
+    // 비교하기 좋게 줄 앞뒤의 나무를 치운다
+    clearNature([{ x0: box.x0, x1: box.x1, z0: box.z0 - 6, z1: box.z1 + 6 }]);
+    let x = best.x - total / 2;
+    for (const { def, v, l, w } of row) {
+      const bx = x - l.site.x0;
+      x += w + gap;
+      const fp = occupancy.footprint(def, v.id, seed, bx, best.z, 0);
+      const ev = occupancy.evaluate(fp);
+      const b = build(def.id, v.id, seed, fp, ev.baseY);
+      b.crew = 0;
+      construction.setProgress(b, dev.galleryProgress);
+      setBuffer(b, dev.bufferFraction);
+      gallery.push(b.uid);
+    }
+    first ??= [best.x, best.z];
+  }
+  cam.lookAt(first?.[0] ?? 0, first?.[1] ?? 0);
+  cam.setView({ distance: 110, pitch: 0.55, yaw: 0 }, false);
 };
 dev.onGalleryProgress = (p) => {
   for (const uid of gallery) {
@@ -2209,6 +2388,11 @@ function loadGame(raw: unknown): string | null {
   state.research = d.research ?? emptyResearch();
   state.squads = (d.squads ?? []).map((q) => ({ ...q, members: q.members.filter((id) => state.units.some((u) => u.id === id)) })).filter((q) => q.members.length);
   state.nextSquadId = Math.max(d.nextSquadId ?? 1, ...state.squads.map((q) => q.id + 1), 1);
+  // 자작지: 밭 부지·가구가 남아 있는 조각만 (예전 세이브 = 모든 논·밭이 나라 땅)
+  state.parcels = (d.parcels ?? []).filter((p) => land.field(p.field) && state.households.some((h) => h.id === p.owner));
+  state.nextParcelId = Math.max(d.nextParcelId ?? 1, ...state.parcels.map((p) => p.id + 1), 1);
+  state.fieldGrow = { ...(d.fieldGrow ?? {}) };
+  landArt.clear();
   // 새 시스템 보정은 하나가 실패해도 나머지 불러오기와 입력은 계속된다 (화면에 실패한 시스템 이름)
   safe('발전표', () => research.rebuild());
   safe('서당', () => school.cleanLoaded());
@@ -2417,6 +2601,91 @@ function gentryTest(cx = cam.target.x, cz = cam.target.z) {
   return { plots: made.length, placed };
 }
 dev.onGentryScene = () => { gentryTest(); };
+
+/**
+ * 땅 나누기 장면 (디버그): 초가집 세 채(가구 셋, 모두 천민) + 그 앞 밭 하나를 세 조각으로 나눠 준다.
+ * 첫 집만 곳간·장독대를 갖춰 사흘 뒤 상민이 된다 (나머지 둘은 체크리스트에 빈 칸).
+ */
+function landTest(cx = cam.target.x, cz = cam.target.z) {
+  placer.cancel(); select(null); selectPlot(null);
+  removeAll();
+  crew.autoSupply = true;
+  const house = Registry.building('choga_house');
+  const at = (defId: string, x: number, z: number, seed: number, rot = 0, plotId?: number) => {
+    const def = Registry.building(defId);
+    const v = pickVariant(def, mulberry32(seed)()).id;
+    for (let r = 0; r <= 10; r += 1) for (let k = 0; k < (r ? 8 : 1); k++) {
+      const a = (k / 8) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (terrain.isWater(px, pz)) continue;
+      const fp = occupancy.footprint(def, v, seed, px, pz, rot);
+      const ev = occupancy.evaluate(fp);
+      if (!ev.ok) continue;
+      if (plotId != null) { const f = plots.fit(fp); if (f.plot?.id !== plotId) continue; }
+      const b = build(defId, v, seed, fp, ev.baseY);
+      if (plotId != null) b.plot = plotId;
+      return b;
+    }
+    return null;
+  };
+  // 물이 없는 평지를 찾는다
+  let ox = cx, oz = cz;
+  for (let r = 0; r <= 12; r++) {
+    let hit = false;
+    for (let k = 0; k < Math.max(1, r * 8) && !hit; k++) {
+      const a = (k / Math.max(1, r * 8)) * Math.PI * 2, x = cx + Math.cos(a) * r * 20, z = cz + Math.sin(a) * r * 20;
+      if (samplesIn([[x - 40, z - 20], [x + 40, z - 20], [x + 40, z + 45], [x - 40, z + 45]], 5).every(([px, pz]) => !terrain.isWater(px, pz) && terrain.slopeAt(px, pz) < 0.25)) { ox = x; oz = z; hit = true; }
+    }
+    if (hit) break;
+  }
+  const homesPl: PlotState[] = [];
+  // 집마다 22m × 28m 민가 부지 (곳간·장독대 자리가 남게) — 집은 부지 뒤쪽
+  const rect = (x0: number, z0: number, x1: number, z1: number): P2[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  [-24, 0, 24].forEach((dx, i) => {
+    const vs = rect(ox + dx - 11, oz - 9, ox + dx + 11, oz + 19);
+    const p = plots.create('commoner', shapeOf(vs, vs.map(() => ({ k: 'line' as const }))));
+    const b = at(house.id, ox + dx, oz - 2, 610 + i, 0, p.id);
+    if (!b) { plots.remove(p.id); return; }
+    construction.skipTo(b, 99);
+    game.bus.emit('plots:changed', { id: p.id });
+    homes.settle(p);
+    homesPl.push(p);
+  });
+  // 밭 (집들 앞 60m × 18m)
+  const fz = oz + 22, verts: P2[] = [[ox - 33, fz], [ox + 33, fz], [ox + 33, fz + 18], [ox - 33, fz + 18]];
+  const field = plots.create('dryfield', shapeOf(verts, verts.map(() => ({ k: 'line' as const }))));
+  game.bus.emit('plots:changed', { id: field.id });
+  const hs = homesPl.map((p) => homes.ofPlot(p.id)).filter((h): h is Household => !!h);
+  hs.forEach((h, i) => {
+    h.class = 'cheonmin'; h.rise = undefined;
+    const x0 = ox - 33 + i * 22;
+    const r = land.give(field, [[x0 + 0.5, fz + 0.5], [x0 + 21.5, fz + 0.5], [x0 + 21.5, fz + 17.5], [x0 + 0.5, fz + 17.5]], h);
+    if (typeof r === 'string') console.warn('[땅 나누기 장면]', r);
+  });
+  // 첫 집만 곳간 + 장독대
+  const p0 = homesPl[0];
+  if (p0) {
+    const [hx] = centroid(p0.poly);
+    const g = at('gotgan', hx - 6, oz + 12, 640, 0, p0.id);
+    const j = at('jangdokdae', hx + 6, oz + 13, 641, 0, p0.id);
+    for (const b of [g, j]) if (b) construction.skipTo(b, 99);
+  }
+  walls.completeAll();
+  addons.reset();
+  villagers.reset();
+  cam.lookAt(ox, oz + 10);
+  cam.setView({ distance: 75, pitch: 0.8, yaw: 0.35 }, false);
+  return { households: hs.length, parcels: state.parcels.length, field: field.id };
+}
+dev.onLandScene = () => { landTest(); };
+dev.onClassCheck = () => { classes.checkAll(); toast('신분 판정을 지금 돌렸다', 2.5); };
+dev.onClassSkip = () => { classes.skipWaits(); toast('승급 대기·유예를 건너뛰었다', 2.5); };
+dev.onClassForce = (to) => {
+  const id = plotPanel.shown;
+  const h = id != null ? homes.ofPlot(id) : undefined;
+  if (!h) { toast('가구 부지를 먼저 고른다', 2.5); return; }
+  classes.setClass(h, to);
+};
+(window as unknown as Record<string, unknown>).landTest = landTest;
 (window as unknown as Record<string, unknown>).gentryTest = gentryTest;
 // ── 로비 배경 마을 ─────────────────────
 /** 모양을 둘레로 옮겨 가며 지형·점유가 받아 주는 첫 자리에 완공 상태로 세운다 */
@@ -2561,7 +2830,7 @@ dev.onCouple = () => {
  * 기본 모드 = 건물·부지 고르기와 카메라. Esc → resetInput()으로 어떤 모드든 기본으로.
  * 디버그(F3) '입력' 줄에 지금 모드가 보인다.
  */
-type InputMode = 'default' | 'place' | 'road' | 'plot' | 'pit' | 'area' | 'gate' | 'plotEdit' | 'squad' | 'squadDrag' | 'research' | 'menu';
+type InputMode = 'default' | 'land' | 'place' | 'road' | 'plot' | 'pit' | 'area' | 'gate' | 'plotEdit' | 'squad' | 'squadDrag' | 'research' | 'menu';
 function inputMode(): InputMode {
   if (pause.isOpen || dialogOpen()) return 'menu';
   if (researchPanel.open) return 'research';
@@ -2570,6 +2839,7 @@ function inputMode(): InputMode {
   if (plotTool.active) return 'plot';
   if (pitTool.active) return 'pit';
   if (areaTool.active) return 'area';
+  if (landTool.active) return 'land';
   if (gatePlot != null || gateDrag) return 'gate';
   if (plotEdit.dragging) return 'plotEdit';
   if (squadUi.dragging) return 'squadDrag';
@@ -2577,7 +2847,7 @@ function inputMode(): InputMode {
   return 'default';
 }
 function resetInput() {
-  placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); areaTool.cancel();
+  placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); areaTool.cancel(); landTool.cancel();
   plotEdit.release();
   if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
   gateDrag = false;
@@ -2597,6 +2867,7 @@ window.addEventListener('keydown', (e) => {
   if (pause.isOpen || dialogOpen()) { if (e.code === 'Escape') pause.toggle(); return; }
   if (pitTool.key(e)) return;
   if (areaTool.key(e)) return;
+  if (landTool.key(e)) return;
   if (roadTool.key(e)) return;
   if (plotTool.key(e)) return;
   if (placer.key(e)) return;
@@ -2645,12 +2916,12 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   // 문 옮기기: 담장 가까이 눌러 끌기
   else if (gatePlot != null && dragGate(e.clientX, e.clientY, true)) down = null;
   // 부지 고치기: 고른 부지의 핸들
-  else if (gatePlot == null && !placer.active && !roadTool.active && !plotTool.active && plotPanel.shown != null) {
+  else if (gatePlot == null && !placer.active && !roadTool.active && !plotTool.active && !landTool.active && plotPanel.shown != null) {
     const g = cam.pickGround(e.clientX, e.clientY);
     if (g && plotEdit.press(plotPanel.shown, g.x, g.z)) down = null;
   }
   // 부대 상자 고르기 (도구가 없을 때)
-  if (down && !placer.active && !roadTool.active && !plotTool.active && !pitTool.active && !areaTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
+  if (down && !placer.active && !roadTool.active && !plotTool.active && !pitTool.active && !areaTool.active && !landTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
 });
 function dragGate(cx: number, cy: number, start: boolean): boolean {
   const p = gatePlot != null ? plots.plot(gatePlot) : undefined;
@@ -2671,7 +2942,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 0 && squadUi.boxEnd(e.clientX, e.clientY, e.shiftKey)) { down = null; return; }
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !plotTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !landTool.undo() && !plotTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
     rdown = null;
     return;
   }
@@ -2679,6 +2950,11 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   down = null;
   if (moved > 5) return;
+  if (landTool.active) {
+    const g = cam.pickGround(e.clientX, e.clientY);
+    if (g) landTool.click(g.x, g.z);
+    return;
+  }
   if (pitTool.active || areaTool.active) {
     const g = cam.pickGround(e.clientX, e.clientY);
     if (g && pitTool.active) pitTool.click(g.x, g.z);
@@ -2711,6 +2987,8 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   placer.move(p);
   pitTool.move(p);
   areaTool.move(p);
+  landTool.pointer(e.clientX, e.clientY);
+  landTool.move(p);
   roadTool.move(p, e.shiftKey);
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
   ecoView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
@@ -2849,6 +3127,7 @@ game.addFrameUpdater({
     updateClock();
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
+    landArt.frame(dt);
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
@@ -2916,7 +3195,7 @@ loading.done();
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildingsView: buildings,
-  school, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode,
+  school, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

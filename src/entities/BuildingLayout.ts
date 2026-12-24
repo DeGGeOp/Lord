@@ -404,6 +404,23 @@ const PROP_SIZE: Record<PropKind, (p: Record<string, number>) => [number, number
   rodLean: () => [1.0, 0.7],
   fishTrap: () => [1.1, 0.5],
   basket: () => [0.85, 0.85],
+  jangdok: (p) => [p.w ?? 2.2, p.d ?? 1.4],
+  vegBed: (p) => [p.w ?? 3, p.d ?? 2],
+  coop: () => [1.6, 1.2],
+  bangat: () => [2.6, 1.2],
+  manurePile: () => [1.6, 1.4],
+  pyeongsang: (p) => [p.w ?? 2, p.d ?? 1.5],
+  laundry: (p) => [p.len ?? 3.2, 0.4],
+  fruitTree: () => [0.8, 0.8],
+  pineTree: () => [0.8, 0.8],
+  gourdVine: (p) => [p.len ?? 2, 0.5],
+  dryingMat: () => [2, 1.4],
+  hwagye: (p) => [p.w ?? 4, 2.2],
+  pond: (p) => [p.w ?? 5, p.d ?? 4],
+  pavilion: () => [3, 3],
+  cow: () => [2, 0.8],
+  lowWall: (p) => [p.len ?? 3, 0.45],
+  farmTools: () => [1.2, 0.5],
 };
 
 export function propSize(def: PropDef): [number, number] {
@@ -419,7 +436,7 @@ export function getLayout(def: BuildingDef, variantId: string | undefined, seed:
   const key = `${def.id}|${variant.id}|${seed}`;
   let l = cache.get(key);
   if (!l) {
-    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : def.structure === 'mine' ? mineLayout(def, variant.id, seed) : def.structure === 'yard' ? yardLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
+    l = def.structure === 'well' ? wellLayout(def, variant.id, seed) : def.structure === 'mine' ? mineLayout(def, variant.id, seed) : def.structure === 'yard' || def.structure === 'addon' ? yardLayout(def, variant.id, seed) : computeLayout(def, variant, seed);
     if (cache.size > 400) cache.clear();
     cache.set(key, l);
   }

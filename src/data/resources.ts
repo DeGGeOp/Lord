@@ -25,7 +25,8 @@ export const PACKAGING_ORDER: Packaging[] = ['sack', 'crate', 'bundle'];
 /** 포장마다 자원을 알리는 작은 색 띠 (기본 끔) */
 export const PACKAGING_MARK = false;
 /** 재고 더미 열쇠: 자원 하나, 또는 포장 구역 하나 (그 포장을 쓰는 자원들의 저장량 합) */
-export type StockKey = ResourceId | `pack:${Packaging}`;
+/** 재고 열쇠: 자원 · 포장 더미 · 계절 소품 (season:leaf 잎 · fruit 열매 · flower 꽃 · gourd 박 · drying 멍석 위 고추) */
+export type StockKey = ResourceId | `pack:${Packaging}` | `season:${'leaf' | 'fruit' | 'flower' | 'gourd' | 'drying'}`;
 export const CATEGORY_NAME: Record<ResourceCategory, string> = { material: '건축 자재', food: '식량' };
 
 export interface ResourceDef {
@@ -57,6 +58,9 @@ export const RESOURCES = [
   { id: 'meat',  name: '고기', icon: '고', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 6, source: '사냥막', use: '식량 (가구 식사)', category: 'food' },
   { id: 'fish',  name: '생선', icon: '생', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 7, source: '낚시터', use: '식량 (가구 식사)', category: 'food' },
   { id: 'hide',  name: '가죽', icon: '죽', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 8, source: '사냥막 (짐승 손질 부산물, 사냥막에 쌓아 둠)', use: '아직 없음 (나중에)', category: 'material', packaging: 'bundle' },
+  // 가구 곳간 식량 (텃밭·닭장 — 운반하지 않고 그 가구가 먹는다 · 식단 다양성)
+  { id: 'veg',   name: '채소', icon: '채', carry: 4,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 13, source: '텃밭 (가구 부지)', use: '식량 (그 가구 식사 · 식단 다양성)', category: 'food' },
+  { id: 'egg',   name: '달걀', icon: '알', carry: 6,  carryMale: 'jige', carryFemale: 'head', stored: true, order: 14, source: '닭장 (가구 부지)', use: '식량 (그 가구 식사 · 식단 다양성)', category: 'food' },
   { id: 'coin',  name: '엽전', icon: '전', carry: 10, carryMale: 'jige', carryFemale: 'head', stored: true, order: 12, source: '세금·장터 (경제 단계)', use: '아직 없음', category: 'material' },
   // 광석 (data/ores): 광산에서 캔다. 쓰임(제련·엽전·무기)은 나중에 — 지금은 자원 정의만
   { id: 'ore_copper', name: '구리 광석', icon: '동', carry: 4, carryMale: 'jige', carryFemale: 'head', stored: true, order: 9, source: '광산 (구리 광맥)', use: '아직 없음 (제련은 나중에)', category: 'material', packaging: 'crate' },

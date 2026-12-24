@@ -86,7 +86,9 @@ export type MatKey =
   | 'hwangto' | 'mud' | 'mat'
   | 'meat' | 'hide' | 'fish' | 'net'
   | 'rockCut' | 'mineDark' | 'lamp' | 'oreBig' | 'oreSmall'
-  | 'leaf' | 'lacquer' | 'drumSkin' | 'target' | 'yard';
+  | 'leaf' | 'lacquer' | 'drumSkin' | 'target' | 'yard'
+  // 부지 부속 건물·장식
+  | 'jar' | 'cloth' | 'fruit' | 'blossom' | 'veg' | 'manure' | 'pond' | 'chicken' | 'cow' | 'pepper' | 'pine' | 'gourd';
 
 /**
  * 마루.
@@ -217,7 +219,10 @@ export type PropKind =
   // 서당: 서안(앉은뱅이 책상)·방석·벽에 건 회초리·책장·마당 나무
   | 'seoan' | 'hoechori' | 'bookshelf' | 'yardTree'
   // 연무장: 짚 허수아비·창 걸이·북 받침대·활쏘기 과녁
-  | 'scarecrow' | 'spearRack' | 'drum' | 'archeryTarget';
+  | 'scarecrow' | 'spearRack' | 'drum' | 'archeryTarget'
+  // 부지 부속 건물·장식 (data/plotAddons)
+  | 'jangdok' | 'vegBed' | 'coop' | 'bangat' | 'manurePile' | 'pyeongsang' | 'laundry' | 'fruitTree'
+  | 'pineTree' | 'gourdVine' | 'dryingMat' | 'hwagye' | 'pond' | 'pavilion' | 'cow' | 'lowWall' | 'farmTools';
 
 /**
  * 한옥 외형 파라미터. 생략한 값은 지붕 형식에 맞는 기본값으로 채워진다.
@@ -339,7 +344,7 @@ export interface BuildingDef {
   /** 완공 뒤 이 건물 일의 노동 종류 (data/labor — 자격 있는 사람만 배정된다) */
   labor?: LaborKind;
   /** 모양 생성기: hanok(기본, 한옥 평면) / well(둥근 돌 우물 — entities/WellGeom, render/hanok/well) / yard(넓은 마당 — entities/YardGeom, 부속 건물을 거느린다) */
-  structure?: 'hanok' | 'well' | 'mine' | 'yard';
+  structure?: 'hanok' | 'well' | 'mine' | 'yard' | 'addon';
   /** 건설 메뉴 분류 태그 (data/buildingTags) — 예: education 교육, military 군사 */
   tags?: string[];
   /** 교육 건물: 학생 수강 자격·정원·수강 반경 (systems/SchoolSystem — 자격은 수정자 school.attend.<신분>.<나이대>.<성별>) */
@@ -362,6 +367,10 @@ export interface BuildingDef {
   training?: { unit: string; maxTrainees: number };
   /** 마당 구조(yard)의 크기 [가로, 세로] (m) */
   yardSize?: [number, number];
+  /** 세금 자리 (가구 곳간): 낼 세금이 여기 쌓이고 운반 일꾼이 식량 창고로 가져간다 (임시 저장과 같은 흐름) */
+  taxBuffer?: BufferSpec;
+  /** 부지 부속 건물 (data/plotAddons id) — 그 부지 가구에 효과 */
+  addon?: string;
   /** 부지 밖 마을 공용 공간에도 지을 수 있다 (자동 생산 부지를 만들지 않는다) */
   publicSpace?: boolean;
   /** 배치할 때 물이 나오는 자리여야 한다 (world/waterSource.hasWater — 지금은 늘 참, 나중에 수맥) */
@@ -584,7 +593,7 @@ export function totalWork(def: BuildingDef): number {
 /** 건물의 임시 저장 설정 (없으면 undefined) */
 /** 임시 저장 (변형마다 자원이 다른 건물 — 광산은 광맥 종류 — 은 byVariant로 바꾼다) */
 export function bufferOf(def: BuildingDef, variantId?: string): BufferSpec | undefined {
-  const b = def.role.type === 'production' || def.role.type === 'gather' ? def.role.buffer : undefined;
+  const b = (def.role.type === 'production' || def.role.type === 'gather' ? def.role.buffer : undefined) ?? def.taxBuffer;
   if (!b?.byVariant) return b;
   const v = variantId ? b.byVariant[variantId] : undefined;
   return v ? { ...b, ...v } : b;

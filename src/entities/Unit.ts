@@ -160,6 +160,8 @@ export interface UnitStateData {
   inside?: number;
   /** 지금 이 사람을 맡아 움직이는 시설 시스템 (서당 school · 연무장 military) — 마을 생활·노동에서 빠진다 */
   duty?: 'school' | 'military';
+  /** 자기 자작지를 일구는 중 (땅 조각 id — systems/LandSystem). 마을 생활에서 빠지지만 노동 배정은 그대로 받을 수 있다 */
+  ownFarm?: number;
   /** 학업: 서당에서 공부한 날수 누적 (나중에 과거·관직) */
   study?: number;
   /** 병종 (포졸 등 — data/units). 있으면 그 병종 외형으로 그리고 일반 노동에서 빠진다 */

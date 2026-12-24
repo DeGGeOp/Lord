@@ -56,9 +56,17 @@ import { WATER, WELL } from '../data/water';
  *    가구 신분(h.class — 평민은 'unassigned'). 예전 세이브: 학식 0 · 발전표 빈 칸.
  *    예전 이름 훈련장 → 연무장, 농민병 → 포졸 (data/military LEGACY_MILITARY). 바꿀 수 없으면 마을 사람으로 (콘솔에 적음).
  */
-export const SAVE_VERSION = 16;
+/**
+ * v17: + 자작지(parcels: 밭 부지 id·다각형·주인 가구·넓이·성장·나눠 준 날 · nextParcelId), 나라 땅 성장(fieldGrow),
+ *    가구 신분 판정(h.rise: 조건을 갖춘 날·유예 끝·까닭), 가구 곳간(h.store), 낸 세금(h.taxPaid), 회수 원망(h.grudge),
+ *    사람의 자작지 일(u.ownFarm — 저장하지 않고 다시 고른다).
+ *    예전 세이브: 신분 'unassigned' → 천민 (data/classes CLASS_RULES.legacyUnassigned), 모든 논·밭 = 나라 땅, 있던 포졸은 그대로.
+ */
+export const SAVE_VERSION = 17;
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
+import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
+
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
 
 export interface SaveData {
@@ -100,6 +108,10 @@ export interface SaveData {
   research?: ResearchState;
   squads?: SquadState[];
   nextSquadId?: number;
+  /** 자작지 (v17 전: 없음 → 모든 논·밭이 나라 땅) */
+  parcels?: LandParcel[];
+  nextParcelId?: number;
+  fieldGrow?: FieldGrowth;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -140,6 +152,9 @@ export function serialize(state: GameState): SaveData {
     research: copy(state.research),
     squads: copy(state.squads),
     nextSquadId: state.nextSquadId,
+    parcels: copy(state.parcels),
+    nextParcelId: state.nextParcelId,
+    fieldGrow: copy(state.fieldGrow),
   };
 }
 
@@ -151,7 +166,9 @@ export function migrateSave(raw: unknown): SaveData | null {
   // 쉬는 자리·실내는 저장하지 않는 예약에 묶여 있다 → 불러오면 다시 고른다
   const old = (r.version ?? 1) < 6;
   const units = (Array.isArray(r.units) ? r.units : []).map((u) => {
-    const v = { ...u, align: undefined, rest: undefined, inside: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined };
+    const v = { ...u, align: undefined, rest: undefined, inside: undefined, ownFarm: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined };
+    // 자작지 일은 다시 고른다 (밭으로 가던 사람은 멈춰 선다)
+    if (u.ownFarm != null) { v.state = 'idle'; v.action = undefined; v.target = undefined; }
     // 예전 병종 이름 → 지금 병종 (data/military). 모르는 병종이면 마을 사람으로
     if (v.unitType) {
       const to = LEGACY_MILITARY.units[v.unitType] ?? v.unitType;
@@ -200,6 +217,9 @@ export function migrateSave(raw: unknown): SaveData | null {
     research: migrateResearch(r.research),
     squads: Array.isArray(r.squads) ? r.squads : [],
     nextSquadId: typeof r.nextSquadId === 'number' ? r.nextSquadId : 1,
+    parcels: (r.version ?? 1) >= 17 ? migrateParcels(r.parcels) : [],
+    nextParcelId: typeof r.nextParcelId === 'number' ? r.nextParcelId : 1,
+    fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,
     foodGrace: (r.version ?? 1) < 11 ? (typeof r.time === 'number' ? r.time : DAY.start) + FOOD.graceDays : (typeof r.foodGrace === 'number' ? r.foodGrace : 0),

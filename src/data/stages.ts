@@ -30,6 +30,10 @@ export const STAGES = [
   { id: 'mine_dig', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '갱구 파기', desc: '깎인 바위벽에 어두운 입구를 판다. 조금씩 넓고 깊어진다' },
   { id: 'mine_timber', labor: 'build_heavy', height: 'high' as WorkHeight, name: '갱목 세우기', desc: '입구 양옆에 기둥을 세우고 인방을 건 뒤 위에 짧은 통나무를 얹는다' },
   { id: 'mine_hut', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '작업막',   desc: '마당 한쪽에 기둥을 세우고 볏짚 지붕을 덮은 작은 움막을 짓는다' },
+  // ── 작은 부속 건물·장식 (data/buildings/addons — 장독대·평상·텃밭 …) ──
+  { id: 'addon_site', labor: 'build_light', height: 'low' as WorkHeight, name: '터', desc: '자리를 고르고 말뚝으로 표시한다' },
+  { id: 'addon_body', labor: 'build_light', height: 'mid' as WorkHeight, name: '몸체', desc: '돌단·틀·몸체를 세운다' },
+  { id: 'addon_finish', labor: 'build_light', height: 'mid' as WorkHeight, name: '마무리', desc: '장독·채소·소품을 놓고 정리한다' },
   { id: 'complete', labor: 'build_heavy', height: 'mid' as WorkHeight, name: '완공', desc: '비계를 걷고 건물을 가동한다' },
 ] as const;
 

@@ -5,7 +5,7 @@ import type { AppearanceDef } from '../data/appearance/types';
  * 데이터 레지스트리. data/ 폴더의 정의 파일을 빌드 시점에 자동으로 모은다.
  * → 새 건물은 data/buildings/에 파일 하나만 추가하면 된다.
  */
-const buildingModules = import.meta.glob<{ default: BuildingDef }>(
+const buildingModules = import.meta.glob<{ default: BuildingDef | BuildingDef[] }>(
   '../data/buildings/*.ts',
   { eager: true },
 );
@@ -13,9 +13,11 @@ const buildingModules = import.meta.glob<{ default: BuildingDef }>(
 const buildings = new Map<string, BuildingDef>();
 for (const [path, mod] of Object.entries(buildingModules)) {
   if (path.endsWith('/types.ts') || !mod.default) continue;
-  const def = mod.default;
-  if (buildings.has(def.id)) console.warn(`[Registry] 건물 id 중복: ${def.id} (${path})`);
-  buildings.set(def.id, def);
+  // 파일 하나에 여러 건물 (부지 부속 건물 data/buildings/addons)
+  for (const def of Array.isArray(mod.default) ? mod.default : [mod.default]) {
+    if (buildings.has(def.id)) console.warn(`[Registry] 건물 id 중복: ${def.id} (${path})`);
+    buildings.set(def.id, def);
+  }
 }
 
 const appearanceModules = import.meta.glob<{ default: AppearanceDef[] }>(

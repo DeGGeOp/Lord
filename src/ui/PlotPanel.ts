@@ -14,6 +14,7 @@ import type { WaterSystem } from '../systems/WaterSystem';
 import type { FoodSystem } from '../systems/FoodSystem';
 import { FOOD } from '../data/food';
 import type { Household } from '../entities/Household';
+import { addonTabHtml, fieldHtml, householdHtml, type LandUI } from './LandUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
 const STATUS = { building: '건설 중', stalled: '자재 부족', complete: '완공' } as const;
@@ -38,6 +39,12 @@ export class PlotPanel {
   /** 물 (main이 잇는다) */
   water: WaterSystem | null = null;
   food: FoodSystem | null = null;
+  /** 신분·땅·부속 건물 (main이 잇는다) */
+  landUI: LandUI | null = null;
+  /** 신분·땅·부속 건물 버튼 (LandUI의 data-act) */
+  onAct: (act: string, v: string, plotId: number) => void = () => {};
+  /** 가구 부지 탭: 정보 / 부속 건물 */
+  tab: 'info' | 'addon' = 'info';
 
   private pick = { picking: false };
 
@@ -61,6 +68,8 @@ export class PlotPanel {
         case 'del': this.onDelete(id); break;
         case 'couple': this.onCouple(id); break;
         case 'emptyJar': { const h = this.homes.ofPlot(id); if (h) this.water?.empty(h); break; }
+        case 'tab': this.tab = v as 'info' | 'addon'; break;
+        default: this.onAct(t.dataset.act!, v, id);
       }
       this.acc = 1;
     });
@@ -68,7 +77,7 @@ export class PlotPanel {
   }
 
   show(id: number | null) {
-    if (id !== this.id) this.pick.picking = false;
+    if (id !== this.id) { this.pick.picking = false; this.tab = 'info'; }
     if (id !== this.id && this.gateMode) { this.gateMode = false; if (this.id != null) this.onGate(this.id, false); }
     this.id = id;
     this.el.classList.toggle('hidden', id == null);
@@ -166,6 +175,7 @@ export class PlotPanel {
         home = `
           <div class="bp-head pp-sub"><span class="bp-name">${this.homes.name_(h)}</span><span class="bp-var">${this.homes.className(h)} 가구</span></div>
           ${p.type === 'gentry' ? `<div class="bp-row"><span>정원</span><span>안채 + 사랑채 수용 인원 합 ${cap}명${this.homes.houses(p).some((b) => b.defId === 'sarangchae') ? ' · 사랑채 만족도 보탬' : ' · 사랑채를 지으면 정원·만족도가 오른다'}</span></div>` : ''}
+          ${this.landUI ? householdHtml(this.landUI, h) : ''}
           <div class="bp-row"><span>인원</span><span>${h.members.length} / ${cap}${h.camp ? ' · 집을 짓는 동안 천막살이' : ''}${t.temporary ? ' · 움막살이 (초가집이 다 지어지면 옮겨 감)' : ''}</span></div>
           <div class="bp-row"><span>부부</span><span>${h.couples.length}쌍</span></div>
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
@@ -178,12 +188,20 @@ export class PlotPanel {
       home += `<div class="bp-row"><span></span><span><button class="btn small" data-act="couple" ${why ? `disabled title="${why}"` : ''}>디버그: 부부 넣기</button></span></div>`;
     }
     const job = this.labor.jobForPlot(p);
-    const farm = job ? laborHtml(this.labor, job, this.pick.picking, '농사 일꾼') : '';
+    const farm = (job ? laborHtml(this.labor, job, this.pick.picking, '농사 일꾼') : '') + (t.field && this.landUI ? fieldHtml(this.landUI, p) : '');
+    // 가구 부지: [정보] [부속 건물] 탭
+    const canAddon = !!this.landUI && t.residential && !t.temporary && !!this.homes.ofPlot(p.id);
+    const tabs = canAddon ? `<div class="bp-row"><span></span><span class="seg"><button class="btn ${this.tab === 'info' ? 'on' : ''}" data-act="tab" data-v="info">정보</button><button class="btn ${this.tab === 'addon' ? 'on' : ''}" data-act="tab" data-v="addon">부속 건물</button></span></div>` : '';
+    if (canAddon && this.tab === 'addon') return `
+      <div class="bp-head"><span class="bp-name">${t.name}</span><span class="bp-var">#${p.id} · 부속 건물</span></div>
+      ${tabs}
+      ${addonTabHtml(this.landUI!, p)}`;
     return `
       <div class="bp-head">
         <span class="bp-name">${t.name}</span><span class="bp-var">#${p.id}${p.auto ? ' · 자동' : ''}${!p.auto && isLegacyShape(p) ? ' · 구형 부지 (모양 고치기 불가)' : ''}</span>
         <span class="bp-status ${this.plots.connected(p) ? 's-complete' : 's-stalled'}">${this.plots.connected(p) ? '길에 닿음' : '길 없음'}</span>
       </div>
+      ${tabs}
       <div class="bp-row"><span>넓이</span><span>${Math.round(p.area)}㎡${t.minArea ? ` (최소 ${t.minArea}㎡)` : ''}</span></div>
       ${t.temporary ? '' : `<div class="bp-row"><span>종류</span><span class="seg">${types}</span></div>
       <div class="bp-row"><span>담장</span><span class="seg">${walls}</span></div>`}

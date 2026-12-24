@@ -127,6 +127,17 @@ export function buildingColliders(L: Layout): ColliderSet {
 
   // 마당 (연무장 연병장): 소품과 자재 더미만 막는다 — 건물 동은 부속 건물이 따로
   if (L.yard) {
+    // 평상: 긴 두 변에 걸터앉는 자리 (쉼 자리 — 식구가 앉아 쉰다)
+    L.props.forEach((p, i) => {
+      if (p.def.kind !== 'pyeongsang') return;
+      const w = p.def.params?.w ?? 2, d = p.def.params?.d ?? 1.5, c = Math.cos(p.rot), sn = Math.sin(p.rot);
+      const W = (lx: number, lz: number): P2 => [p.x + lx * c + lz * sn, p.z - lx * sn + lz * c];
+      for (const side of [-1, 1]) for (const k of [-0.5, 0.5]) {
+        const [x, z] = W(k * w * 0.5, side * (d / 2 + 0.05)), [ax, az] = W(k * w * 0.5, side * (d / 2 + 0.85));
+        const nx = (ax - x) / 0.8, nz = (az - z) / 0.8;
+        rests.push({ kind: 'edge', id: `ps:${i}`, x, z, bx: -nx, bz: -nz, y: 0.46, ax, az });
+      }
+    });
     L.props.forEach((p, i) => {
       const mode = PROP_COLLIDE[p.def.kind] ?? 'box';
       if (mode === 'none') return;

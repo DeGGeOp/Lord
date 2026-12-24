@@ -435,3 +435,17 @@ html, body {
 .squad-bar .btn, .bp-list .btn { white-space: nowrap; }
 .bp-list .btn.sm, .bp-row .btn.sm { padding: 1px 6px; font-size: 11px; }
 .err-banner { position: fixed; right: 12px; bottom: 12px; z-index: 90; max-width: 420px; padding: 8px 12px; font-size: 12px; background: #f6e3dc; color: #6d1d12; border: 1.5px solid #a5372a; border-radius: 6px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+
+/* ── 신분·땅·부속 건물 (ui/LandUI) ── */
+.cls-badge { display: inline-block; padding: 1px 10px; border-radius: 10px; font-weight: 700; font-size: 1.05em; color: #fff; background: var(--cls); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }
+.cls-note { font-size: .85em; color: #7a4a20; background: rgba(208,162,63,.18); border-radius: 6px; padding: 0 5px; }
+.cls-grace { color: #b0302a; font-weight: 700; }
+.chk-list li { list-style: none; }
+.chk-list .chk i { display: inline-block; width: 1.2em; font-style: normal; color: #b0302a; }
+.chk-list .chk.ok i { color: #3f8a3f; }
+.chk-list .chk.ok { color: #5a5a4a; }
+.swatch { display: inline-block; width: .8em; height: .8em; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.addon-list li { margin: 4px 0 6px; }
+.land-tip { position: fixed; pointer-events: none; z-index: 30; padding: 4px 9px; border-radius: 8px; font-size: 13px; background: rgba(250,244,230,.95); border: 1px solid #c9b48a; color: #3a2e1e; }
+.land-pick li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed rgba(120,90,50,.25); }
+.land-pick .warn { color: #b0302a; }

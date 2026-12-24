@@ -7,6 +7,7 @@ import type { UnitStateData } from '../entities/Unit';
 import { emptyRoads, type RoadState } from '../entities/Road';
 import type { PlotState } from '../entities/Plot';
 import type { Household } from '../entities/Household';
+import type { FieldGrowth, LandParcel } from '../entities/Land';
 import type { PitState } from '../entities/Pit';
 import type { HabitatZone } from '../entities/Habitat';
 import { LABOR, type BuildLaborRule } from '../data/labor';
@@ -42,6 +43,11 @@ export class GameState {
   /** 가구 */
   households: Household[] = [];
   nextHouseholdId = 1;
+  /** 자작지 (가구에 나눠 준 땅 조각 — systems/LandSystem) */
+  parcels: LandParcel[] = [];
+  nextParcelId = 1;
+  /** 나라 땅 경작지 농사 진행 (부지 id → 일꾼·초) */
+  fieldGrow: FieldGrowth = {};
   /** 채석 구덩이 (uid는 건물과 같은 번호 공간) */
   pits: PitState[] = [];
   /** 서식 구역 (땅: 숲·산 / 물: 강 구간) — 종별 개체 수 (systems/EcologySystem) */

@@ -1,4 +1,4 @@
-import { className } from '../data/classes';
+import { CLASS_RULES, className } from '../data/classes';
 import { GENTRY } from '../data/gentry';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
@@ -51,8 +51,15 @@ export class HouseholdSystem implements System {
   foodFactor: (h: Household) => number = () => 1;
   /** 식단 배율 — main 에서 FoodSystem.variety 연결 */
   varietyFactor: (h: Household) => number = () => 1;
+  /** 신분·부속 건물 보정 (main: ClassSystem.adjust + 부속 건물 효과) */
+  adjust: (h: Household, s: number) => number = (_h, s) => s;
+  /** 출산 배율 (신분) */
+  birthMul: (h: Household) => number = () => 1;
+  /** 수용 인원 더하기 (행랑채) */
+  extraCapacity: (p: PlotState) => number = () => 0;
   /** 가구 만족도 0~1 */
-  satisfactionOf(h: Household) {
+  satisfactionOf(h: Household) { return this.adjust(h, this.baseSatisfaction(h)); }
+  private baseSatisfaction(h: Household) {
     let s = satisfaction({ water: this.waterFactor(h), food: this.foodFactor(h), variety: this.varietyFactor(h) });
     // 사랑채가 있는 양반가는 만족도를 조금 더 (data/gentry)
     const p = this.plots.plot(h.plot);
@@ -89,7 +96,7 @@ export class HouseholdSystem implements System {
     return Math.max(0, Math.round(this.faction.apply('housing.capacity', base)));
   }
 
-  capacity(p: PlotState): number { return this.houses(p).reduce((a, b) => a + this.houseCapacity(b), 0); }
+  capacity(p: PlotState): number { const n = this.houses(p).reduce((a, b) => a + this.houseCapacity(b), 0); return n > 0 ? n + this.extraCapacity(p) : 0; }
 
   /** 사람이 살 수 있는 부지인가 (거주 부지 · 완공된 집 · 필요한 담장 완공) — 아니면 까닭 */
   unlivable(p: PlotState): string | null {
@@ -147,7 +154,7 @@ export class HouseholdSystem implements System {
   // ── 가구 만들기·옮기기 ─────────────────
 
   create(plot: PlotState, surname: string): Household {
-    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [], class: plot.type === 'gentry' ? 'gentry' : 'unassigned' };
+    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [], class: plot.type === 'gentry' ? 'gentry' : CLASS_RULES.commonerStart };
     this.list.push(h);
     this.changed(plot.id);
     return h;
@@ -302,7 +309,7 @@ export class HouseholdSystem implements System {
         if (h.members.length >= cap) continue;
         const f = this.unit(c.f);
         if (!f || (f.age ?? 0) > H.maxMotherAge) continue;
-        const chance = this.faction.apply('birth.chance', H.birthChance) * this.foodFactor(h) * this.satisfactionOf(h);
+        const chance = this.faction.apply('birth.chance', H.birthChance) * this.foodFactor(h) * this.satisfactionOf(h) * this.birthMul(h);
         if (this.rand() >= chance) continue;
         this.born(h, c, f);
       }

@@ -18,7 +18,7 @@ export const FOOD = {
   /** 식단: 최근 이 날 안에 먹은 식량 종류 수 → 만족도 (기본 base + 종류 수별 보너스) */
   varietyDays: 3,
   base: 0.85,
-  variety: [0, 0, 0.08, 0.15] as readonly number[],
+  variety: [0, 0, 0.08, 0.15, 0.2, 0.24] as readonly number[],
 };
 
 /** 식량인 자원 (HUD 식량 합계·가구 식사) */

@@ -89,7 +89,7 @@ export class VillagerSystem implements System {
     }
   }
 
-  private resident(u: UnitStateData) { return (u.role === 'child' || u.role === 'villager') && u.duty == null; }
+  private resident(u: UnitStateData) { return (u.role === 'child' || u.role === 'villager') && u.duty == null && u.ownFarm == null; }
 
   private release(id: number, u?: UnitStateData) {
     const k = this.mine.get(id);
@@ -268,6 +268,8 @@ export class VillagerSystem implements System {
     const home = this.home(u);
     const out: WRest[] = [];
     const ids = uid !== undefined ? [uid] : home ? [home.uid] : [];
+    // 같은 부지의 평상 같은 쉼 자리 (부속 건물)
+    if (uid === undefined && home?.plot != null) for (const b of this.state.buildings) if (b.plot === home.plot && b.uid !== home.uid && b.status === 'complete') ids.push(b.uid);
     for (const id of ids) for (const r of col.restsOf(id)) if (r.kind === kind) out.push(r);
     if (kind === 'lean') out.push(...this.fenceRests(u));
     if (kind === 'edge' && !out.length) {

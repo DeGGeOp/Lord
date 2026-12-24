@@ -36,7 +36,7 @@ export class HUD {
       <span class="hud-sep"></span>
       <span class="r know" data-know title="학식 (서당에서 생긴다 — 발전표 연구에만 쓴다)"><span class="ic">학</span><span class="v" data-kv>0</span><span class="d up" data-kd></span></span>
       <span class="hud-sep"></span>
-      <span class="r">인구 <b data-pop>0</b></span>
+      <span class="r" data-popbox>인구 <b data-pop>0</b></span>
       <span class="hud-sep"></span>
       <span class="hud-date" data-date>1년 봄 1일</span>
       <span class="hud-speed">
@@ -49,6 +49,7 @@ export class HUD {
       <button class="btn" data-eco="land" title="동물 서식 구역 · 개체 수 (오버레이)">동물</button>
       <button class="btn" data-eco="water" title="물고기 서식 구역 · 개체 수 (오버레이)">물고기</button>
       <button class="btn" data-vein title="광맥 영역 · 매장량 (오버레이)">광맥</button>
+      <button class="btn" data-landview title="땅 소유 (나라 땅 연회색 · 자작지 가구 색)">땅 소유</button>
       <button class="btn" data-research title="발전표 (T)">발전표</button>
       <button class="btn hud-set" data-settings title="설정">설정</button>`;
     root.appendChild(this.el);
@@ -74,7 +75,24 @@ export class HUD {
     }));
     this.bindVein();
     this.el.querySelector('[data-research]')!.addEventListener('click', () => this.onResearch());
+    const lv = this.el.querySelector<HTMLButtonElement>('[data-landview]')!;
+    lv.addEventListener('click', () => { lv.classList.toggle('on'); this.onLandView(lv.classList.contains('on')); });
+    // 인구 툴팁: 신분별 가구·인구 (main의 census)
+    const pb = this.el.querySelector<HTMLElement>('[data-popbox]')!;
+    pb.addEventListener('pointerenter', () => {
+      const r = pb.getBoundingClientRect();
+      this.tip.innerHTML = this.popTip();
+      this.tip.style.left = `${r.left}px`; this.tip.style.top = `${r.bottom + 6}px`;
+      this.tip.style.display = 'block';
+    });
+    pb.addEventListener('pointerleave', () => { this.tip.style.display = 'none'; });
   }
+
+  /** 땅 소유 보기 단추 */
+  onLandView: (on: boolean) => void = () => {};
+  setLandView(on: boolean) { this.el.querySelector('[data-landview]')?.classList.toggle('on', on); }
+  /** 인구 툴팁 내용 (main: 신분별) */
+  popTip: () => string = () => '';
 
   /** 발전표 단추 */
   onResearch: () => void = () => {};
