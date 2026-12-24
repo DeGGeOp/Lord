@@ -39,6 +39,8 @@ const DIST = Number(arg('--dist', 0));
   });
   for (const view of VIEWS) {
     for (const step of STEPS) {
+      // 그 단계가 된 뒤에 카메라를 맞춘다 (행진 단계에서 사람이 움직이므로)
+      await p.waitForFunction((s) => weaponGallery.step === s, step, { timeout: 60000, polling: 30 });
       await p.evaluate(([view, FOCUS, DIST]) => {
         weaponGallery.yaw = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : 0;
         const g = weaponGallery; const u = state.units.find((q) => q.id === g.ids[0]); const w = state.units.find((q) => q.id === g.ids[g.ids.length - 1]);
@@ -48,8 +50,14 @@ const DIST = Number(arg('--dist', 0));
         cam.setView({ distance: DIST || (view === 'side' ? 9 : 12.5), pitch: 0.12, yaw: 0 }, false);
         if (view === 'top') cam.setView({ distance: DIST || 6, pitch: 1.3, yaw: 0 }, false);
       }, [view, FOCUS, DIST]);
-      await p.waitForFunction((s) => weaponGallery.step === s, step, { timeout: 60000, polling: 30 });
       await p.waitForTimeout(DELAY * 1000);
+      // 방향을 바꾸면 줄 전체가 돌아 사람이 움직인다 → 찍기 직전에 한 번 더 맞춘다
+      await p.evaluate((FOCUS) => {
+        const g = weaponGallery; const u = state.units.find((q) => q.id === g.ids[0]); const w = state.units.find((q) => q.id === g.ids[g.ids.length - 1]);
+        const f = FOCUS != null ? state.units.find((q) => q.id === g.ids[+FOCUS]) : null;
+        cam.lookAt(f ? f.x : (u.x + w.x) / 2, f ? f.z : (u.z + w.z) / 2);
+      }, FOCUS);
+      await p.waitForTimeout(80);
       const f = path.join(OUT, `${view}-${step.replace(/\s/g, '')}.png`);
       await p.screenshot({ path: f });
       console.log('찍음', f);
