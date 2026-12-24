@@ -82,7 +82,7 @@ export const COMBAT = {
    */
   repair: { dangerRadius: 30, waitSec: 6, materialFrac: 0.35, workFrac: 0.4, minLoss: 0.05 },
   /** 세력 표식 색 (부대 깃발 테·포졸 문양·허리띠) — 4단계에서 세력 데이터로 옮긴다 */
-  colors: { player: 0xb8322a, enemy: 0x2f4f7a } as Record<string, number>,
+  colors: { player: 0xb8322a, enemy: 0x2f4f7a, bandit: 0x4a3a2a } as Record<string, number>,
   /**
    * 경보 (systems/AlarmSystem): 적 병사가 마을 건물(다 지은 것) radius m 안에 들어오면 울린다.
    * 울리면 백성은 일을 놓고 집(살림집)으로, 집이 없거나 가득 차면 피신처(shelters — 관아)로 뛰어 들어간다. 집 안 사람은 안전하다.

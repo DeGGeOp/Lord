@@ -224,6 +224,8 @@ export class BuildingPanel {
     return `<div class="bp-row"><span>운반 우선순위</span><span class="seg">${btn('high', '높음')}${btn('normal', '보통')}${btn('low', '낮음')}</span></div>`;
   }
 
+  /** 다른 세력 거점 (도적 산채): 볼 수만 있는 줄들 (main이 잇는다) */
+  denInfo: ((b: BuildingState) => string) | null = null;
   /** 내구도 (systems/CombatSystem): 비율 · 수리 중 진행 */
   hpInfo: (b: BuildingState) => { ratio: number; hp: number; max: number; repair: number | null; eff: number } | null = () => null;
   private hpRow(b: BuildingState) {
@@ -291,6 +293,7 @@ export class BuildingPanel {
         ${this.prioRow(b)}
         <div class="bp-sub">창고와 달리 이 건물 일꾼이 캔 ${resName[buf.resource]}만 잠깐 쌓아 둔다. 가득 차면 일꾼이 멈추고, 창고로 나르면 다시 나간다.</div>`;
     }
+    if (def.role.type === 'den' && this.denInfo) bufHtml = this.denInfo(b);
     if (def.role.type === 'well' && b.status === 'complete' && this.wellInfo) {
       const w = this.wellInfo(b);
       bufHtml = `

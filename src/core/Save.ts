@@ -1,3 +1,4 @@
+import type { BanditState } from './GameState';
 import { FOOD } from '../data/food';
 import { LEGACY_MILITARY } from '../data/military';
 import { UNITS } from '../data/units';
@@ -71,8 +72,9 @@ import { WATER, WELL } from '../data/water';
  */
 /*
  * v20: 경보(alarm: 울린 때·적을 본 때), 부대 loot(약탈한 자원), 사람 civHp(백성 체력)·carry(약탈 짐은 기존 carry 칸). 예전 저장은 경보 없음.
+ * v21: 도적 세력(bandits: 산채 uid·도적 수·약탈품·습격/지키는 무리·다음 습격). 예전 저장은 새로 시작 (첫 산채는 firstDay 뒤).
  */
-export const SAVE_VERSION = 20;
+export const SAVE_VERSION = 21;
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
@@ -125,6 +127,8 @@ export interface SaveData {
   immigration?: ImmigrationState[];
   /** v20: 경보 */
   alarm?: { since: number; seen: number } | null;
+  /** v21: 도적 (산채·도적 수·약탈품·습격 무리) */
+  bandits?: BanditState;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -171,6 +175,7 @@ export function serialize(state: GameState): SaveData {
     exam: copy(state.exam),
     immigration: copy(state.immigration),
     alarm: state.alarm ? { ...state.alarm } : null,
+    bandits: state.bandits ? copy(state.bandits) : undefined,
   };
 }
 
@@ -239,6 +244,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     // v18 전 세이브: 비워 두면 불러온 뒤 OfficeSystem이 '지금부터 며칠 뒤'로 잡는다
     immigration: (r.version ?? 1) >= 18 && Array.isArray(r.immigration) ? r.immigration : undefined,
     alarm: r.alarm && typeof r.alarm === 'object' ? { ...r.alarm } : null,
+    bandits: r.bandits && typeof r.bandits === 'object' ? r.bandits : undefined,
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

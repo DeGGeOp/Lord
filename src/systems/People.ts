@@ -41,6 +41,7 @@ function factionLook(a: AppearanceDef, faction: string): AppearanceDef {
 export function lookOf(u: UnitStateData): AppearanceDef {
   const L = POPULATION.looks;
   // 병사 (포졸 등): 병종 외형 파일 (data/appearance/<병종>.ts) — 없으면 일반 외형
-  if (u.unitType) { const a = Registry.appearanceMaybe(u.unitType); if (a) return u.faction && u.faction !== 'player' ? factionLook(a, u.faction) : a; }
+  // 세력 문양(emblem)이 있는 외형만 세력 색으로 다시 칠한다 (도적은 제 옷 그대로)
+  if (u.unitType) { const a = Registry.appearanceMaybe(u.unitType); if (a) return u.faction && u.faction !== 'player' && a.extras?.includes('emblem') ? factionLook(a, u.faction) : a; }
   return Registry.appearance(isChild(u) ? L.child[u.sex ?? 'm'] : L.adult[u.sex ?? 'm']);
 }

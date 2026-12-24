@@ -78,6 +78,8 @@ export class GameState {
   immigration: ImmigrationState[] = [];
   /** 경보 (systems/AlarmSystem): 울린 때(게임 날) · 적을 마지막으로 본 때 — 없으면 조용함 */
   alarm: { since: number; seen: number } | null = null;
+  /** 도적 무리 (systems/BanditSystem) — 없으면 아직 시작 전 */
+  bandits?: BanditState;
   /** 발전표 (systems/ResearchSystem) */
   research: ResearchState = emptyResearch();
   /** 부대 (systems/MilitarySystem) */
@@ -118,4 +120,27 @@ export class GameState {
   newUid(): number {
     return this.nextUid++;
   }
+}
+
+/** 도적 세력 상태 (data/ai/bandits) */
+export interface BanditState {
+  /** 산채가 없을 때: 새로 세울 때 (게임 날) */
+  next: number;
+  /** 자리 고르기 난수 */
+  seed: number;
+  den?: {
+    uid: number;
+    /** 산채의 도적 수 (지키는 무리 포함, 습격 나간 사람 빼고) */
+    men: number;
+    /** 쌓인 약탈품 */
+    loot: Partial<Record<import('../data/resources').ResourceId, number>>;
+    /** 습격 나간 무리 · 지키는 무리 */
+    raids: number[];
+    guard?: number;
+    /** 지키는 무리의 지난 사람 수 (쓰러진 만큼 men에서 뺀다) */
+    guardN?: number;
+    /** 다음 습격 (게임 날) · 지난 판단 (개발자 도구) */
+    nextRaid: number;
+    note?: string;
+  };
 }

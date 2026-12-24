@@ -30,7 +30,9 @@ export type BuildingRole =
   /** 교육 건물 (서당): 훈장과 학생 — systems/SchoolSystem */
   | { type: 'school' }
   /** 부속 건물 (연무장 지휘청·무기고·대기소) — 쓰임은 거느린 건물(annexOf)이 정한다 */
-  | { type: 'annex' };
+  | { type: 'annex' }
+  /** 도적 산채 (systems/BanditSystem) — 일꾼·운반 없음 */
+  | { type: 'den' };
 
 /**
  * 채집 거점: 배정된 일꾼이 채집 구역(workArea) 안의 자원 노드로 걸어가 캐서 돌아와 buffer에 쌓는다.

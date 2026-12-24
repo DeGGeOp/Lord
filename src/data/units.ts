@@ -21,10 +21,12 @@ export interface UnitDef {
   /** 부대 최대 인원 */
   squadMax: number;
   /** 들고 다니는 무기 (render 도구) */
-  weapon: 'dangpa';
+  weapon: 'dangpa' | 'club';
 }
 
 export const UNITS: Record<string, UnitDef> = {
+  /** 도적: 몽둥이 · 약하고 사기가 낮다 (data/ai/bandits) */
+  dojeok: { id: 'dojeok', name: '도적', look: 'dojeok', icon: '도', attack: 5, defense: 2, morale: 40, hp: 80, speed: 1.05, reach: 1.6, squadMax: 20, weapon: 'club' },
   podol: { id: 'podol', name: '포졸', look: 'podol', icon: '포', attack: 6, defense: 4, morale: 60, hp: 100, speed: 1, reach: 2.6, squadMax: 20, weapon: 'dangpa' },
 };
 

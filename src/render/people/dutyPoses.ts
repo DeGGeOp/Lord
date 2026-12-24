@@ -1,3 +1,4 @@
+import { unitDef } from '../../data/units';
 import { COMBAT } from '../../data/combat';
 import type { UnitStateData } from '../../entities/Unit';
 import { MILITARY } from '../../data/military';
@@ -143,25 +144,28 @@ export function dutyVis(u: UnitStateData, t: number, seed: number, moving: boole
   const armed = !!u.unitType || u.duty === 'military';
   if (!armed) return undefined;
   const T = MILITARY.train;
+  // 무기 (data/units weapon): 당파 / 몽둥이 — 같은 동작, 다른 도구
+  const club = !!u.unitType && unitDef(u.unitType).weapon === 'club';
+  const W = club ? { hold: 'club', thrust: 'clubThrust', shoulder: 'clubShoulder' } as const : { hold: 'dangpa', thrust: 'dangpaThrust', shoulder: 'dangpaShoulder' } as const;
   // 싸움 (systems/CombatSystem): u.actT = 동작 시작 뒤 초
   const ct = u.actT ?? 0, CS = COMBAT.strike, CR = COMBAT.react;
   if (a === 'fall') return { custom: { key: 'fall', pose: (p) => fallPose(p, (u.fallen?.t ?? 1) / COMBAT.fall.fallTime) }, tool: null };
   if (!moving) {
-    if (a === 'guard') return { custom: { key: 'guard', pose: (p) => guardPose(p, t) }, tool: 'dangpaThrust' };
-    if (a === 'strike') return { custom: { key: 'strike', pose: (p) => thrustPose(p, Math.min(0.999, ct / (CS.windup + CS.recover) * 0.95)) }, tool: 'dangpaThrust' };
-    if (a === 'block') return { custom: { key: 'block', pose: (p) => blockPose(p, ct / CR.block) }, tool: 'dangpaThrust' };
-    if (a === 'recoil') return { custom: { key: 'recoil', pose: (p) => recoilPose(p, ct / CR.recoil) }, tool: 'dangpaThrust' };
+    if (a === 'guard') return { custom: { key: 'guard', pose: (p) => guardPose(p, t) }, tool: W.thrust };
+    if (a === 'strike') return { custom: { key: 'strike', pose: (p) => thrustPose(p, Math.min(0.999, ct / (CS.windup + CS.recover) * 0.95)) }, tool: W.thrust };
+    if (a === 'block') return { custom: { key: 'block', pose: (p) => blockPose(p, ct / CR.block) }, tool: W.thrust };
+    if (a === 'recoil') return { custom: { key: 'recoil', pose: (p) => recoilPose(p, ct / CR.recoil) }, tool: W.thrust };
   }
-  if (a === 'march') return { custom: { key: 'march', pose: (p) => marchPose(p, phase) }, tool: 'dangpaShoulder' };
-  if (moving) return { tool: u.unitType || a === 'issued' ? 'dangpaShoulder' : null };
+  if (a === 'march') return { custom: { key: 'march', pose: (p) => marchPose(p, phase) }, tool: W.shoulder };
+  if (moving) return { tool: u.unitType || a === 'issued' ? W.shoulder : null };
   if (a === 'thrust' || a === 'dummy') {
     const off = (seed % 97) / 97 * T.jitter;
     const k = (((t + off) / T.thrust) % 1 + 1) % 1;
-    return { custom: { key: 'thrust', pose: (p) => thrustPose(p, k) }, tool: 'dangpaThrust' };
+    return { custom: { key: 'thrust', pose: (p) => thrustPose(p, k) }, tool: W.thrust };
   }
   if (a === 'drum') return { custom: { key: 'drum', pose: (p) => drumPose(p, t) }, tool: 'drumsticks' };
   if (a === 'command') return { custom: { key: 'command', pose: (p) => commandPose(p, t) }, tool: null };
   if (a === 'receive') return { custom: { key: 'receive', pose: (p) => receivePose(p, t) }, tool: null };
-  if (u.unitType || a === 'attention') return { custom: { key: 'attention', pose: (p) => attentionPose(p, t) }, tool: u.unitType ? 'dangpa' : null };
+  if (u.unitType || a === 'attention') return { custom: { key: 'attention', pose: (p) => attentionPose(p, t) }, tool: u.unitType ? W.hold : null };
   return undefined;
 }

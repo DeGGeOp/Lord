@@ -27,6 +27,10 @@ export interface GameEvents {
   'alarm:raised': { count: number };
   'alarm:cleared': Record<string, never>;
   'combat:looted': { squad: number };
+  'bandit:den': { uid: number };
+  'bandit:raid': { squad: number; target: number; count: number };
+  'bandit:returned': { squad: number; loot: Partial<Record<string, number>> };
+  'bandit:destroyed': { back: Partial<Record<string, number>> };
   'combat:plunder': { squad: number; building: number; res: string; amount: number };
   'combat:morale': { squad: number; delta: number };
   'combat:routed': { squad: number };

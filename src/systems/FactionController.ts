@@ -39,6 +39,12 @@ export class FactionController {
   /** 진형 유지 · 추격 금지 켜고 끄기 */
   setHold(squad: number, on: boolean) { this.military?.setFlag(squad, 'hold', on); }
   setNoPursuit(squad: number, on: boolean) { this.military?.setFlag(squad, 'noPursuit', on); }
+  /** 집 없는 세력의 무리 모으기 / 거두기 (도적 — systems/BanditSystem) */
+  raiseBand(faction: string, unit: string, n: number, x: number, z: number) { return this.military ? this.military.raise(faction, unit, n, x, z) : -1; }
+  gatherBand(squad: number) { return this.military ? this.military.gather(squad) : 0; }
+  /** 거점 세우기 (도적 산채 등) */
+  world: WorldCommands | null = null;
+  placeCamp(faction: string, defId: string, x: number, z: number) { return this.world ? this.world.placeCamp(faction, defId, x, z) : null; }
 
   get faction(): FactionDef | undefined {
     return FACTIONS.find((f) => f.id === this.state.faction);
@@ -91,4 +97,13 @@ export interface MilitaryCommands {
   returnHome(squad: number): void;
   attack(squad: number, kind: 'squad' | 'building', id: number): void;
   setFlag(squad: number, flag: 'hold' | 'noPursuit', on: boolean): void;
+  /** 집 없는 세력(도적 등)의 무리 모으기: 그 자리에 n명 — 새 부대 id */
+  raise(faction: string, unit: string, n: number, x: number, z: number): number;
+  /** 무리를 거두기 (소굴로 돌아가 사람이 보이지 않게) — 거둔 사람 수 */
+  gather(squad: number): number;
+}
+
+/** 세상에 건물 세우기 (세력의 거점 — main이 잇는다: 자리 찾기·다 지은 채로) */
+export interface WorldCommands {
+  placeCamp(faction: string, defId: string, x: number, z: number): number | null;
 }

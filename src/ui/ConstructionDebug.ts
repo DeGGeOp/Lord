@@ -221,6 +221,9 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-war="scene">전투 장면 (포졸 10 대 적 10)</button><button class="btn" data-war="flank">측면 시험 (정면 + 옆 부대)</button></div>
       <div class="dbg-grid"><button class="btn" data-war="enemy">적 부대 10명 (화면 가운데)</button><button class="btn" data-war="raid">적 부대가 고른 건물 공격</button></div>
       <div class="dbg-grid"><button class="btn" data-war="plunder">마을 습격 (창고 약탈)</button><button class="btn" data-war="alarm">경보 울리기 / 풀기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="bden">도적 산채 세우기</button><button class="btn" data-war="braid">도적 습격 (지금)</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="bgo">산채 보기</button><button class="btn" data-war="bhp0">산채 부수기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="bstat">도적 상태</button></div>
       <div class="dbg-grid"><button class="btn" data-war="hp30">고른 건물 내구도 30%</button><button class="btn" data-war="hp0">고른 건물 무너뜨리기</button></div>
       <div class="dbg-grid"><button class="btn" data-war="clear">적 모두 지우기</button><button class="btn" data-war="morale">적 사기 바닥 (패주)</button></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>

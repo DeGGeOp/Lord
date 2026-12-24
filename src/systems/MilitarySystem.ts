@@ -515,6 +515,20 @@ export class MilitarySystem implements System, MilitaryCommands {
     }
     return s.id;
   }
+  /** 무리 사람 만들기 (이름·나이 — main이 잇는다) */
+  bandPerson: () => Partial<UnitStateData> = () => ({});
+  raise(faction: string, unit: string, n: number, x: number, z: number): number {
+    return this.spawnBand(n, x, z, faction, unit, this.bandPerson);
+  }
+  /** 무리 거두기: 살아 있는 사람을 지우고 부대를 없앤다 (쓰러진 사람은 그대로 두어 전투가 치운다) */
+  gather(squad: number): number {
+    const s = this.state.squads.find((q) => q.id === squad);
+    if (!s || s.camp >= 0) return 0;
+    const ids = new Set(s.members);
+    this.state.units = this.state.units.filter((u) => !ids.has(u.id));
+    this.state.squads = this.state.squads.filter((q) => q !== s);
+    return ids.size;
+  }
   /** 전투가 이 사람을 움직이는 중 (systems/CombatSystem.controls) */
   combatControls: (u: UnitStateData) => boolean = () => false;
   /** 부상에서 돌아온 병사: 원래 부대(없으면 새 부대)로 */

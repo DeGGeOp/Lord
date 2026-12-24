@@ -129,7 +129,9 @@ import { ResearchSystem, emptyResearch } from './systems/ResearchSystem';
 import { MilitarySystem } from './systems/MilitarySystem';
 import { DamageView } from './render/DamageView';
 import { AlarmSystem } from './systems/AlarmSystem';
-import { COMBAT } from './data/combat';
+import { BanditSystem } from './systems/BanditSystem';
+import { BANDITS } from './data/ai/bandits';
+import { COMBAT, hostile } from './data/combat';
 import { CombatSystem } from './systems/CombatSystem';
 import { ClassSystem } from './systems/ClassSystem';
 import { LandSystem } from './systems/LandSystem';
@@ -845,7 +847,7 @@ combat.onRecover = (u) => { military.rejoin(u); };
 // 수리: 건설 일꾼이 자재를 나르고 일하는 만큼 내구도가 차오른다
 construction.onRepairProgress = (b, k) => { if (b.repair) b.hp = Math.min(combat.maxHp(b), b.repair.from + (combat.maxHp(b) - b.repair.from) * k); };
 construction.onRepaired = (b) => { b.hp = undefined; toast(`<b>${Registry.building(b.defId).name}</b> 수리를 마쳤습니다`, 3); };
-combat.onCollapse = (b) => { toast(`<b>${Registry.building(b.defId).name}</b>이(가) 무너졌습니다`, 4); construction.remove(b.uid); };
+combat.onCollapse = (b) => { if (!b.faction) toast(`<b>${Registry.building(b.defId).name}</b>이(가) 무너졌습니다`, 4); construction.remove(b.uid); };
 game.bus.on('combat:wounded', ({ unit }) => { const u = state.units.find((q) => q.id === unit); if (u?.household != null) toast(`${pname(u)}가 다쳐 집에서 쉽니다`, 3.5); });
 game.bus.on('combat:routed', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); toast(s?.faction ? '적 부대가 <b>무너져 달아납니다</b>' : '우리 부대가 <b>무너져 달아납니다</b>', 3.5); });
 game.bus.on('combat:rallied', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); if (!s?.faction) toast('달아나던 부대가 다시 모였습니다', 3); });
@@ -878,6 +880,69 @@ combat.onPlunder = (_s, b, got) => { const t = lootText(got); if (t) toast(`적�
 combat.onCivilianHit = (u) => { if (WORK_ROLES.has(u.role)) labor.release(u); u.run = true; };
 game.bus.on('combat:looted', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); const t = s?.loot ? lootText(s.loot) : ''; if (t) toast(`약탈한 적이 물러났습니다 (가져간 것: ${t})`, 4); });
 game.addSystem(alarm);
+// ── 도적 무리 (적 AI 3단계) — 도적 세력은 FactionController 명령으로만 움직인다 ─────────────
+military.bandPerson = () => ({ ...newPerson('migrant'), sex: 'm' as const });
+faction.world = {
+  placeCamp: (f, defId, x, z) => {
+    const b = placeDone(defId, x, z, Math.random() * Math.PI * 2, 5000 + state.nextUid);
+    if (!b) return null;
+    b.faction = f;
+    return b.uid;
+  },
+};
+const bandits = new BanditSystem(state, game.bus, faction);
+bandits.enabled = !IN_LOBBY;
+bandits.mapHalf = terrain.half;
+bandits.terrainOk = (x, z) => !terrain.isWater(x, z);
+bandits.soldierCount = (x, z, r) => {
+  let n = 0;
+  for (const u of state.units) {
+    if (!u.soldier || u.fallen || u.wounded != null || hostile(u.faction, 'player')) continue;
+    if (x != null && z != null && r != null && Math.hypot(u.x - x, u.z - z) > r) continue;
+    n++;
+  }
+  return n;
+};
+bandits.hpRatio = (b) => combat.hpRatio(b);
+bandits.engaged = (id) => { const s = state.squads.find((q) => q.id === id); return !!s && combat.isEngaged(s); };
+bandits.centroid = (id) => { const s = state.squads.find((q) => q.id === id); return s ? military.centroid(s) : [0, 0]; };
+bandits.doorOf = (b) => {
+  // 마을 쪽 벽 바로 바깥
+  const g = state.buildings.find((q) => !q.faction && Registry.building(q.defId).role.type === 'hq');
+  const [ex, ez] = combat.edgePoint(b, g?.x ?? 0, g?.z ?? 0);
+  const dx = ex - b.x, dz = ez - b.z, d = Math.hypot(dx, dz) || 1;
+  return [ex + (dx / d) * 3, ez + (dz / d) * 3];
+};
+bandits.giveBack = (res, amt) => {
+  const g = state.buildings.find((q) => !q.faction && Registry.building(q.defId).role.type === 'hq');
+  let left = amt;
+  for (let k = 0; k < 6 && left > 1e-6; k++) {
+    const dst = stock.nearestSpace(g?.x ?? 0, g?.z ?? 0, res);
+    if (!dst) break;
+    const put = stock.deposit(dst, res, left);
+    if (put <= 0) break;
+    stock.ledger.produce(res, put, dst.uid, '되찾음');
+    left -= put;
+  }
+  return amt - left;
+};
+bandits.notify = (msg, sec) => toast(msg, sec ?? 4);
+game.bus.on('combat:looted', ({ squad }) => bandits.returned(squad));
+game.bus.on('bandit:raid', ({ count }) => toast(`<b>도적 ${count}명</b>이 산채를 나섰습니다`, 3.5));
+game.bus.on('bandit:destroyed', ({ back }) => {
+  const t = lootText(back as Partial<Record<ResourceId, number>>);
+  toast(`<div class="toast-big">도적 산채를 부쉈습니다</div>${t ? `되찾은 것: ${t} · ` : ''}한동안 습격이 멈춥니다`, 6);
+});
+panel.denInfo = (b) => {
+  const d = bandits.den;
+  if (!d || d.uid !== b.uid) return '';
+  const loot = lootText(d.loot);
+  return `<div class="bp-row"><span>세력</span><span>${BANDITS.name} · 다스릴 수 없음</span></div>
+    <div class="bp-row"><span>도적</span><span>산채에 약 ${Math.floor(d.men)}명${d.raids.length ? ` · 습격 나감 ${d.raids.length}무리` : ''}</span></div>
+    <div class="bp-row"><span>쌓인 약탈품</span><span>${loot || '없음'}</span></div>
+    <div class="bp-sub">부대를 고르고 Ctrl+오른쪽 클릭으로 산채를 치면 부술 수 있다. 부수면 약탈품의 ${Math.round(BANDITS.den.returnFrac * 100)}%를 되찾는다.</div>`;
+};
+game.addSystem(bandits);
 const alarmBar = document.createElement('div');
 alarmBar.className = 'alarm-bar';
 ui.appendChild(alarmBar);
@@ -2427,6 +2492,7 @@ function startVillage(): BuildingState | null {
   state.exam = {};
   state.immigration = [];
   state.alarm = null;
+  state.bandits = undefined;
   offices.schedule();
   return g;
 }
@@ -2559,6 +2625,7 @@ function loadGame(raw: unknown): string | null {
   state.exam = { ...(d.exam ?? {}) };
   state.immigration = (d.immigration ?? []).map((e) => ({ ...e }));
   state.alarm = d.alarm ?? null;
+  state.bandits = d.bandits ? structuredClone(d.bandits) : undefined;
   // 관직 명단에 없는 사람의 office 표시는 지운다
   for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
@@ -2909,6 +2976,21 @@ dev.onWar = (act) => {
       break;
     }
     case 'alarm': alarm.force(!state.alarm); break;
+    case 'bden': {
+      if (bandits.den) { toast('산채가 이미 있다', 2.5); break; }
+      (state.bandits ??= { next: 0, seed: 1 }).next = 0;
+      if (!bandits.found()) toast('산채 자리를 못 찾았다', 2.5);
+      break;
+    }
+    case 'braid': toast(`도적: ${bandits.tryRaid(true)}`, 4); break;
+    case 'bgo': { const b = bandits.denBuilding(); if (!b) { toast('산채가 없다', 2.5); break; } select(b.uid); cam.lookAt(b.x, b.z); cam.setView({ distance: 40 }, true); break; }
+    case 'bhp0': { const b = bandits.denBuilding(); if (b) combat.setHp(b, 0); else toast('산채가 없다', 2.5); break; }
+    case 'bstat': {
+      const d = bandits.den, B = state.bandits;
+      toast(d ? `산채 도적 ${d.men.toFixed(1)}명 (한도 ${bandits.cap().toFixed(1)}) · 습격 ${d.raids.length} · 다음 습격 ${((d.nextRaid - state.time) * 24).toFixed(1)}시간 뒤 · 간격 ${bandits.interval().toFixed(2)}일 · 한 번에 ${bandits.raidSize()}명<br>지난 판단: ${d.note ?? '-'}<br>약탈품: ${lootText(d.loot) || '없음'}`
+        : `산채 없음 · ${B ? ((B.next - state.time) * 24).toFixed(1) + '시간 뒤 세움' : '시작 전'}`, 7);
+      break;
+    }
     case 'hp30': case 'hp0':
       if (!sel || sel.status !== 'complete') { toast('다 지은 건물을 먼저 고른다', 2.5); break; }
       combat.setHp(sel, act === 'hp30' ? 0.3 : 0);
@@ -3452,7 +3534,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  alarm,
+  alarm, bandits,
   buildingsView: buildings,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,

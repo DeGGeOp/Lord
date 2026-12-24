@@ -509,7 +509,7 @@ export const BUILD_CLIP_LIST: [string, string, ToolKind | undefined][] = [
 
 /** 손에 드는 연장 (handMallet = 작은 손망치, handMalletBelt = 허리춤에 꽂힌 손망치) */
 export type ToolKind = 'mallet' | 'pick' | 'hoe' | 'axe' | 'handMallet' | 'handMalletBelt' | 'axeBack' | 'pickBack' | 'shovel' | 'shovelBack' | 'bow' | 'bowBack' | 'rod' | 'creel'
-  | 'book' | 'brush' | 'dangpa' | 'dangpaThrust' | 'dangpaShoulder' | 'drumsticks';
+  | 'book' | 'brush' | 'dangpa' | 'dangpaThrust' | 'dangpaShoulder' | 'club' | 'clubThrust' | 'clubShoulder' | 'drumsticks';
 
 /** 도끼질·곡괭이질 리듬: 몇 번 휘두르고(swings) 잠깐 쉬고(pause) — 횟수·쉬는 길이는 사람·묶음마다 다르다 */
 export interface SwingCfg { swings: readonly number[]; pause: readonly number[]; swingTime: number; hitAt: number }

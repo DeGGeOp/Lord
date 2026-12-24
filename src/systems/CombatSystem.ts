@@ -636,7 +636,7 @@ export class CombatSystem implements System {
   private repairs() {
     const R = COMBAT.repair;
     for (const b of this.state.buildings) {
-      if (b.hp == null || b.repair || b.status !== 'complete') continue;
+      if (b.hp == null || b.repair || b.status !== 'complete' || b.faction) continue;
       if (this.clock - (this.lastHit.get(b.uid) ?? -1e9) < R.waitSec) continue;
       const danger = this.state.squads.some((s) => hostile(s.faction, b.faction) && s.members.some((id) => { const u = this.unit(id); return u && Math.hypot(u.x - b.x, u.z - b.z) < R.dangerRadius; }));
       if (danger) { this.lastHit.set(b.uid, this.clock); continue; }

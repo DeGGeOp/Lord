@@ -182,6 +182,8 @@ function build() {
     // 당파 (세 갈래 창): 손 좌표 +Y로 날 — 자루 3.0m (손 아래 0.8m · 위 2.2m), 날 밑 붉은 술
     dangpaShaft: new THREE.CylinderGeometry(0.019, 0.022, 3.0, 6).translate(0, 0.7, 0),
     dangpaHead: dangpaHeadGeo(),
+    // 몽둥이 (도적): 굵고 짧은 나무, 끝이 조금 더 굵다
+    club: new THREE.CylinderGeometry(0.05, 0.03, 1.1, 6).translate(0, 0.35, 0),
     dangpaTassel: new THREE.SphereGeometry(0.075, 7, 5).scale(1, 1.5, 1).translate(0, 2.1, 0),
     // 북채
     drumstick: new THREE.CylinderGeometry(0.014, 0.018, 0.38, 5).translate(0, -0.15, 0),
@@ -426,6 +428,14 @@ export function addTool(r: Rig, tool: ToolKind) {
     r.add(g.dangpaShaft, smooth, parent, 'lacquer', o);
     r.add(g.dangpaHead, smooth, parent, 'iron', o);
     r.add(g.dangpaTassel, smooth, parent, 'tassel', { ...o, lod: true });
+    return;
+  }
+  if (tool === 'club' || tool === 'clubThrust' || tool === 'clubShoulder') {
+    // 몽둥이: 세워 들기 / 앞으로 휘두르기 / 어깨에 메기 (당파와 같은 자리)
+    const parent = tool === 'clubShoulder' ? r.torsoBody : r.handR;
+    const o = tool === 'clubShoulder' ? { pos: [-0.2, 0.3, 0.05] as [number, number, number], rot: [-0.9, 0, 0.1] as [number, number, number] }
+      : tool === 'clubThrust' ? { rot: [Math.PI, 0, 0] as [number, number, number] } : {};
+    r.add(g.club, smooth, parent, 'wood', o);
     return;
   }
   if (tool === 'axeBack' || tool === 'pickBack') {
