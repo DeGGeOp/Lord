@@ -1,3 +1,4 @@
+import type { JunginRule } from '../data/education';
 import { emptyResearch, type ResearchState } from '../entities/Research';
 import type { SquadState } from '../entities/Squad';
 import type { VeinState } from '../entities/Vein';
@@ -16,7 +17,14 @@ import { DAY } from '../data/daynight';
 export interface GameRules {
   /** 건설 노동: 단계별 구분 / 성인 남자만 / 성인 남녀 모두 */
   buildLabor: BuildLaborRule;
+  /** 중인 승급 방식 (data/education JUNGIN_RULES): 잡과 / 수료 즉시 */
+  junginRule: JunginRule;
 }
+
+/** 잡과 일정 (systems/ExamSystem): 다음 시험 날(정수 날) · 알림을 냈는가 · 지난 시험 결과 */
+export interface ExamState { next?: number; noticed?: boolean; last?: { day: number; passed: number[]; failed: number[] } }
+/** 정해진 이주 (data/offices IMMIGRATION): 오는 날 · 왔는가 */
+export interface ImmigrationState { id: string; at: number; done?: boolean }
 
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
@@ -63,7 +71,11 @@ export class GameState {
   /** 시작 자원을 이미 받았는가 (처음 완공된 창고에 한 번 — data/economy startStock) */
   startGiven = false;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
-  rules: GameRules = { buildLabor: LABOR.build.defaultRule };
+  rules: GameRules = { buildLabor: LABOR.build.defaultRule, junginRule: 'exam' };
+  /** 잡과 일정 */
+  exam: ExamState = {};
+  /** 정해진 이주 일정 */
+  immigration: ImmigrationState[] = [];
   /** 발전표 (systems/ResearchSystem) */
   research: ResearchState = emptyResearch();
   /** 부대 (systems/MilitarySystem) */

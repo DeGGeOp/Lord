@@ -97,7 +97,8 @@ export function receivePose(p: Pose, t: number) {
 
 export function dutyVis(u: UnitStateData, t: number, seed: number, moving: boolean, phase: number): DutyVis | undefined {
   const a = u.action ?? '';
-  if (u.duty === 'school') {
+  // 서당 · 잡과(관아 마당) · 관직(관아 대청): 앉아 읽고 쓴다
+  if (u.duty === 'school' || u.duty === 'exam' || u.duty === 'office') {
     if (moving || a === 'walkAmong') return { tool: a === 'walkAmong' || a === 'recite' ? 'book' : null };
     if (u.state !== 'work') return undefined;
     if (a === 'recite') return { custom: { key: 'recite', pose: (p) => recitePose(p, t, seed) }, tool: 'book' };

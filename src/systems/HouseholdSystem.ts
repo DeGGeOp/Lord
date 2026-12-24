@@ -1,4 +1,4 @@
-import { CLASS_RULES, className } from '../data/classes';
+import { CLASS_RULES, className, type ClassId } from '../data/classes';
 import { GENTRY } from '../data/gentry';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
@@ -145,7 +145,7 @@ export class HouseholdSystem implements System {
     this.births(years);
     if ((this.marryT += years) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
     if ((this.moveT += years) >= HOUSEHOLD.moveInterval) { this.moveT = 0; this.moveOut(); }
-    if ((this.immT += years) >= HOUSEHOLD.immigrationInterval) { this.immT = 0; this.immigrate(); }
+    if ((this.immT += years * this.immMul()) >= HOUSEHOLD.immigrationInterval) { this.immT = 0; this.immigrate(); }
     if (this.vacant(GENTRY.immigrationNeedsRoad, 'gentry').length) {
       if ((this.gentryT += years) >= GENTRY.immigrationInterval) { this.gentryT = 0; this.immigrateGentry(); }
     } else this.gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
@@ -153,8 +153,11 @@ export class HouseholdSystem implements System {
 
   // ── 가구 만들기·옮기기 ─────────────────
 
-  create(plot: PlotState, surname: string): Household {
-    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [], class: plot.type === 'gentry' ? 'gentry' : CLASS_RULES.commonerStart };
+  /** 이주 빠르기 배율 (main: 향리 호적 정리 — OfficeSystem.immigrationMul) */
+  immMul: () => number = () => 1;
+
+  create(plot: PlotState, surname: string, cls?: ClassId): Household {
+    const h: Household = { id: this.state.nextHouseholdId++, plot: plot.id, surname, members: [], couples: [], class: cls ?? (plot.type === 'gentry' ? 'gentry' : CLASS_RULES.commonerStart) };
     this.list.push(h);
     this.changed(plot.id);
     return h;
@@ -360,6 +363,9 @@ export class HouseholdSystem implements System {
     return (u.mother != null && h.members.includes(u.mother)) || (u.father != null && h.members.includes(u.father));
   }
 
+  /** 분가하는 가구의 신분: 대물림 신분(data/classes hereditary)이면 그대로, 아니면 새 가구 규칙 */
+  private inherit(h: Household): ClassId | undefined { return h.class && CLASS_RULES.hereditary.includes(h.class) ? h.class : undefined; }
+
   private moveOut() {
     const H = HOUSEHOLD;
     for (const h of [...this.list]) {
@@ -373,7 +379,7 @@ export class HouseholdSystem implements System {
         const to = c && this.vacant()[0];
         if (c && to) {
           const m = this.unit(c.m)!, f = this.unit(c.f)!;
-          const nh = this.create(to, m.surname ?? h.surname);
+          const nh = this.create(to, m.surname ?? h.surname, this.inherit(h));
           const kids = people.filter((u) => isChild(u) && (u.mother === f.id || u.father === m.id));
           h.couples = h.couples.filter((x) => x !== c);
           for (const u of [m, f, ...kids]) this.join(u, nh);
@@ -385,7 +391,7 @@ export class HouseholdSystem implements System {
       const u = people.find((u) => u.spouse == null && !isChild(u) && this.isChildOf(u, h) && ((u.age ?? 0) >= H.leaveAge || full));
       if (!u) continue;
       const to = this.vacant()[0];
-      if (to) { this.join(u, this.create(to, u.surname ?? h.surname)); continue; }
+      if (to) { this.join(u, this.create(to, u.surname ?? h.surname, this.inherit(h))); continue; }
       if (!full) continue;
       const other = this.list.find((x) => x !== h && plotType(this.plots.plot(x.plot)!.type).id === 'commoner' &&
         x.members.length < this.capacity(this.plots.plot(x.plot)!));
@@ -476,10 +482,10 @@ export class HouseholdSystem implements System {
    * 시작 가구 하나 (data/startConditions): 남편 성씨 가구 + 아내(제 성씨) + 아이 (성별 무작위, 일하지 않는 나이).
    * 성씨·이름은 이 게임 안에서 겹치지 않게 뽑는다 (data/names).
    */
-  startFamily(p: PlotState): Household {
+  startFamily(p: PlotState, opt: { kids?: number; cls?: ClassId; childSex?: 'm' | 'f' } = {}): Household {
     const C = START_CONDITIONS;
     const sur = this.usedSurnames(), giv = this.usedNames();
-    const h = this.create(p, this.fresh(NAMES.surnames, sur));
+    const h = this.create(p, this.fresh(NAMES.surnames, sur), opt.cls);
     const b = this.houses(p)[0];
     const at = b ? doorPoint(b, 1.5) : [p.poly[0][0], p.poly[0][1]] as [number, number];
     const m = this.person('adult', h, 'm', this.between(C.adultAge.m), at);
@@ -488,8 +494,8 @@ export class HouseholdSystem implements System {
     f.given = this.fresh(NAMES.f, giv);
     f.surname = this.fresh(NAMES.surnames, sur);
     this.wed(m, f, h);
-    for (let i = 0; i < C.kids; i++) {
-      const c = this.person('child', h, null, this.between(C.childAge), at);
+    for (let i = 0; i < (opt.kids ?? C.kids); i++) {
+      const c = this.person('child', h, opt.childSex ?? null, this.between(C.childAge), at);
       c.given = this.fresh(NAMES[c.sex === 'f' ? 'f' : 'm'], giv);
       c.mother = f.id; c.father = m.id;
     }

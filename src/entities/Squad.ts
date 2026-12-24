@@ -15,4 +15,6 @@ export interface SquadState {
   camp: number;
   /** 명령 받은 자리 (이동 중·대기) — 없으면 연무장 대기 */
   ordered?: boolean;
+  /** 분대장 (data/military squad.leader 신분 부대원) */
+  leader?: number;
 }

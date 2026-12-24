@@ -207,8 +207,14 @@ export class MilitarySystem implements System, MilitaryCommands {
       this.returnHome(s.id);
     }
     s.members.push(u.id);
+    if (s.leader == null && MILITARY.squad.leader.classes.includes(this.classOf(u))) s.leader = u.id;
     return s;
   }
+
+  /** 사람의 가구 신분 (main이 잇는다) */
+  classOf: (u: UnitStateData) => string = () => 'unassigned';
+  /** 분대장 사기 배율 (분대장이 부대에 남아 있으면) */
+  leaderBonus(s: SquadState) { return s.leader != null && s.members.includes(s.leader) ? 1 + this.faction.apply('squad.leaderMorale', MILITARY.squad.leader.morale) : 1; }
 
   /** 능력치 (수정자: unit.<값> · unit.<병종>.<값>) */
   stat(unit: string, key: 'attack' | 'defense' | 'morale' | 'hp' | 'speed' | 'reach'): number {
@@ -435,7 +441,7 @@ export class MilitarySystem implements System, MilitaryCommands {
       if (!u?.soldier) continue;
       let need = C.upkeep;
       for (const f of foods) { if (need <= 1e-6) break; const got = this.stock.withdraw(f, Math.min(need, this.stock.availableTotal(f)), s.camp, '포졸 유지비'); need -= got; }
-      const max = this.stat(s.unit, 'morale');
+      const max = this.stat(s.unit, 'morale') * this.leaderBonus(s);
       u.soldier.morale = Math.max(0, Math.min(max, u.soldier.morale + (need > 1e-3 ? -C.hungryMorale * max : C.fedMorale * max)));
     }
   }

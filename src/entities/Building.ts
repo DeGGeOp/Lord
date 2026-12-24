@@ -58,7 +58,10 @@ export interface BuildingState {
   /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
   mine?: { vein: number; wall: number; day?: [number, number]; last?: number };
   /** (서당) 훈장 · 학생 · 패널에서 뺀 사람(자동 입학 제외) · 자동 입학 끄기 */
-  school?: { teacher?: number; students: number[]; out?: number[]; manual?: boolean };
+  /** (관아 등) 관직 명단: 관직 id → 사람 id (data/offices) */
+  offices?: Record<string, number[]>;
+  /** (서당) 훈장 · 학생 · 뺀 아이 · 손으로 정함 · 수업료 낸 계절(학생 id → 계절 번호) · 수업료를 못 내 그만둔 아이(그 계절 번호) */
+  school?: { teacher?: number; students: number[]; out?: number[]; manual?: boolean; paid?: Record<number, number>; unpaid?: Record<number, number> };
   /** (부속 건물) 딸린 본 건물 uid (연무장의 지휘청·무기고·대기소) */
   parent?: number;
   /** (연무장) 훈련생 · 교관 · 부속 건물 uid (data annexes 순서) */

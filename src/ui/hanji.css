@@ -449,3 +449,7 @@ html, body {
 .land-tip { position: fixed; pointer-events: none; z-index: 30; padding: 4px 9px; border-radius: 8px; font-size: 13px; background: rgba(250,244,230,.95); border: 1px solid #c9b48a; color: #3a2e1e; }
 .land-pick li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed rgba(120,90,50,.25); }
 .land-pick .warn { color: #b0302a; }
+.bar.study { height: 5px; margin: 2px 0 0; }
+.bp-list .cls-badge, .pp-list .cls-badge { font-size: .8em; padding: 0 6px; }
+.bp-tabs { display: flex; gap: 4px; margin: 8px 0 2px; }
+.toast .toast-big { font-size: 1.35em; padding: 4px 8px; color: #3f2a12; }

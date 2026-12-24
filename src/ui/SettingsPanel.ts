@@ -1,3 +1,4 @@
+import { JUNGIN_RULES, type JunginRule } from '../data/education';
 import { onSettings, setSetting, settings } from '../core/Settings';
 import type { GameState } from '../core/GameState';
 import { ROTATION } from '../data/occupancy';
@@ -21,6 +22,8 @@ export class SettingsPanel {
       if (t) setSetting('rotStep', Number(t.dataset.step));
       const r = (e.target as HTMLElement).closest<HTMLElement>('[data-rule]');
       if (r) { this.state.rules.buildLabor = buildRuleOf(r.dataset.rule); this.render(); }
+      const j = (e.target as HTMLElement).closest<HTMLElement>('[data-jrule]');
+      if (j) { this.state.rules.junginRule = j.dataset.jrule === 'graduate' ? 'graduate' : 'exam'; this.render(); }
     });
     this.el.addEventListener('change', (e) => {
       const t = e.target as HTMLInputElement;
@@ -36,6 +39,8 @@ export class SettingsPanel {
     const cur = this.state.rules.buildLabor;
     const rules = (Object.keys(LABOR.build.rules) as BuildLaborRule[]).map((k) =>
       `<button class="btn ${cur === k ? 'on' : ''}" data-rule="${k}">${LABOR.build.rules[k].name}</button>`).join('');
+    const jcur = this.state.rules.junginRule ?? 'exam';
+    const jr = (Object.keys(JUNGIN_RULES) as JunginRule[]).map((k) => `<button class="btn ${jcur === k ? 'on' : ''}" data-jrule="${k}">${JUNGIN_RULES[k].name}</button>`).join('');
     this.el.innerHTML = `
       <div class="dbg-title">설정</div>
       <div class="set-row"><span>회전 단위</span><span class="seg">${steps}</span></div>
@@ -46,6 +51,8 @@ export class SettingsPanel {
       <div class="set-hint">끄면 인원이 모자란 생산 건물 위에만 머리 아이콘 줄이 뜬다 (누르면 그 건물 패널)</div>
       <div class="dbg-title">게임 규칙 <span class="muted">(저장 파일에 함께 저장)</span></div>
       <div class="set-row"><span>건설 노동</span><span class="seg" data-rules>${rules}</span></div>
-      <div class="set-hint">${LABOR.build.rules[cur].desc}. 자격이 안 되는 단계에서는 자재를 나른다.</div>`;
+      <div class="set-hint">${LABOR.build.rules[cur].desc}. 자격이 안 되는 단계에서는 자재를 나른다.</div>
+      <div class="set-row"><span>중인 승급 방식</span><span class="seg">${jr}</span></div>
+      <div class="set-hint">${JUNGIN_RULES[jcur].desc}</div>`;
   }
 }

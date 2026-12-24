@@ -103,6 +103,8 @@ export class ConstructionDebug {
   onLandScene: () => void = () => {};
   onClassCheck: () => void = () => {};
   onClassSkip: () => void = () => {};
+  /** 서당·잡과·관직: 학업 올리기 · 지금 수료 · 지금 잡과 · 모두 합격 · 향리 가문 지금 */
+  onEdu: (act: 'study' | 'graduate' | 'exam' | 'pass' | 'hyangri', on?: boolean) => void = () => {};
   onClassForce: (to: 'cheonmin' | 'sangmin' | 'gentry') => void = () => {};
   onVeinSet: (id: number, left: number) => void = () => {};
   veinList: () => { id: number; name: string; left: number; max: number }[] = () => [];
@@ -208,7 +210,11 @@ export class ConstructionDebug {
       <div class="dbg-sec">신분·땅 <span class="muted">(천민 → 상민 · 자작지)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="landscene">땅 나누기 장면 (3가구)</button><button class="btn" data-act="classcheck">신분 판정 지금</button></div>
       <div class="dbg-grid"><button class="btn" data-act="classskip">승급 대기·유예 건너뛰기</button></div>
-      <div class="dbg-row"><span>고른 가구 신분</span><span class="seg"><button class="btn" data-cls="cheonmin">천민</button><button class="btn" data-cls="sangmin">상민</button><button class="btn" data-cls="gentry">양반</button></span></div>
+      <div class="dbg-row"><span>고른 가구 신분</span><span class="seg"><button class="btn" data-cls="cheonmin">천민</button><button class="btn" data-cls="sangmin">상민</button><button class="btn" data-cls="jungin">중인</button><button class="btn" data-cls="gentry">양반</button></span></div>
+      <div class="dbg-sec">서당·잡과·관직 <span class="muted">(중인 · 향리)</span></div>
+      <div class="dbg-grid"><button class="btn" data-edu="study">학생 학업 +30</button><button class="btn" data-edu="graduate">학생 모두 지금 수료</button></div>
+      <div class="dbg-grid"><button class="btn" data-edu="exam">잡과 지금 열기</button><button class="btn" data-edu="hyangri">향리 가문 지금 오기</button></div>
+      <label class="dbg-row chk"><span>잡과 모두 합격</span><input type="checkbox" data-edupass></label>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>
       <div class="dbg-row" data-veinres></div>
@@ -302,6 +308,8 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="landscene"]')!.addEventListener('click', () => this.onLandScene());
     this.el.querySelector('[data-act="classcheck"]')!.addEventListener('click', () => this.onClassCheck());
     this.el.querySelector('[data-act="classskip"]')!.addEventListener('click', () => this.onClassSkip());
+    this.el.querySelectorAll<HTMLElement>('[data-edu]').forEach((b) => b.addEventListener('click', () => this.onEdu(b.dataset.edu as 'study')));
+    this.el.querySelector<HTMLInputElement>('[data-edupass]')!.addEventListener('change', (e) => this.onEdu('pass', (e.target as HTMLInputElement).checked));
     this.el.querySelectorAll<HTMLButtonElement>('[data-cls]').forEach((b) => b.addEventListener('click', () => this.onClassForce(b.dataset.cls as 'cheonmin' | 'sangmin' | 'gentry')));
     const vsel = this.el.querySelector<HTMLSelectElement>('[data-vein]')!;
     vsel.addEventListener('focus', () => this.refreshVeins());

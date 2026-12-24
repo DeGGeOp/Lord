@@ -11,6 +11,10 @@ import { RegionSelect } from './ui/RegionSelect';
 import { DEFAULT_REGION, region } from './data/regions';
 import { START_SITE } from './data/startSite';
 import { START_CONDITIONS } from './data/startConditions';
+import { EDUCATION } from './data/education';
+import { callName } from './data/names';
+import { officeDef } from './data/offices';
+import { isChild } from './systems/People';
 import { enoughNature, startCandidates } from './world/StartSite';
 import { Loading } from './ui/Loading';
 import { PauseMenu } from './ui/PauseMenu';
@@ -119,6 +123,8 @@ import type { Placement } from './ui/PlacementTool';
 import { PlacementTool } from './ui/PlacementTool';
 import { mulberry32 } from './core/rng';
 import { SchoolSystem } from './systems/SchoolSystem';
+import { ExamSystem } from './systems/ExamSystem';
+import { OfficeSystem } from './systems/OfficeSystem';
 import { ResearchSystem, emptyResearch } from './systems/ResearchSystem';
 import { MilitarySystem } from './systems/MilitarySystem';
 import { CombatSystem } from './systems/CombatSystem';
@@ -789,9 +795,10 @@ school.onKnowledge = (k) => research.gain(k);
 research.daily = () => school.dailyEstimate();
 school.busyElsewhere = (u) => military.reserved(u);
 military.busyElsewhere = (u) => school.enrolled(u.id);
-labor.reserved = (u) => military.reserved(u);
+labor.reserved = (u) => military.reserved(u) || offices.reserved(u) || u.duty === 'exam';
 school.blocked = military.blocked = (u) => colliders.blockedAt(u.x, u.z, 0.3);
 military.onRelease = (u) => { labor.release(u); };
+military.classOf = (u) => state.households.find((h) => h.id === u.household)?.class ?? 'unassigned';
 // 부속 건물 (지휘청 → 무기고 → 대기소): 마당 위 자리에 차례로 현장을 연다
 military.spawn = (defId, x, z, rot, baseY) => {
   const def = Registry.building(defId);
@@ -839,6 +846,46 @@ foodSys.varietyBonus = (h) => addons.totals(h).variety;
 game.addSystem(addons);
 game.addSystem(classes);
 game.addSystem(land);
+// ── 서당 수업료·결석·수료 · 잡과 · 관직(향리·생도) · 정해진 이주 ─────────
+const exams = new ExamSystem(state, faction);
+const offices = new OfficeSystem(state, faction);
+school.season = () => eco.season();
+school.canFarm = (u) => labor.can(u, 'farming');
+const pname = (u: UnitStateData) => { const h = state.households.find((x) => x.id === u.household); return `${h?.surname ?? u.surname ?? ''}씨네 ${callName(u.given ?? '아이')}`; };
+school.onGraduate = (u) => toast(`<b>${pname(u)}</b>가 서당을 마쳤습니다`, 4);
+school.onUnpaid = (u) => toast(`${pname(u)} — 수업료(쌀)를 못 내 이번 계절 서당을 쉽니다`, 4);
+exams.notify = (msg, big) => toast(big ? `<div class="toast-big">${msg}</div>` : msg, big ? 7 : 4.5);
+exams.promote = (h) => classes.setClass(h, 'jungin');
+exams.release = offices.release = (u) => { labor.release(u); };
+exams.busyElsewhere = offices.busyElsewhere = (u) => military.reserved(u);
+offices.blocked = (u) => colliders.blockedAt(u.x, u.z, 0.3);
+offices.notify = (msg) => toast(msg, 5);
+offices.arrive = (d) => arriveFamily(d);
+land.taxLeak = () => offices.taxLeak();
+land.taxFast = () => offices.taxFast();
+homes.immMul = () => offices.immigrationMul();
+{
+  const base = stock.capScale;
+  stock.capScale = (b) => {
+    const k = base(b);
+    if (b.defId !== 'gwana') return k;
+    const r = storageOf(Registry.building(b.defId));
+    return r ? k * (1 + offices.storeBonus() / Math.max(1, r.capacity)) : k;
+  };
+}
+game.addSystem(exams);
+game.addSystem(offices);
+/** 정해진 이주 가구: 그 건물(관아) 곁 움막 + 가구 (부부 + 아이) — 집이 생기면 저절로 옮긴다 */
+function arriveFamily(d: import('./data/offices').ImmigrationDef) {
+  const g = state.buildings.find((b) => b.defId === d.near && b.status === 'complete');
+  const C = START_CONDITIONS;
+  const [x, z] = g ? localToWorld(16, -4, g.x, g.z, g.rot) : [START[0] + 20, START[1]];
+  const hut = placeDone(C.hut.building, x, z, g ? g.rot : 0, 900 + state.households.length);
+  if (!hut) return null;
+  const h = homes.startFamily(plotAround(hut, 'camp'), { kids: d.kids, cls: d.cls });
+  plotView.changed(); plotLabels();
+  return h;
+}
 // 가구 곳간 볏섬은 가구 곳간 쌀(+ 세금 몫), 계절 소품은 계절을 따른다
 buildings.extraStock = (b, set) => {
   const def = Registry.building(b.defId);
@@ -891,14 +938,18 @@ function toast(html: string, sec = 3.2) {
 }
 game.bus.on('research:completed', ({ name }) => toast(`<b>${name}</b> 연구를 마쳤습니다`));
 game.bus.on('military:trained', () => toast('훈련을 마친 장정이 <b>포졸</b>이 되었습니다', 2.4));
-game.bus.on('school:graduated', () => toast('어른이 된 학생이 서당을 마쳤습니다', 2.4));
+game.bus.on('school:graduated', () => toast('어른이 된 학생이 서당을 그만두었습니다 (학업은 그대로)', 2.4));
 const dutyPanels = new DutyPanels(state, school, military, (b) => construction.progress(b));
+dutyPanels.exams = exams;
+dutyPanels.offices = offices;
 panel.extra = (b) => dutyPanels.html(b);
 panel.onExtra = (d, uid) => {
   const b = state.building(uid);
   if (!b) return;
   const id = d.xId != null ? Number(d.xId) : undefined;
   const say = (why: string | null) => { if (why) labels.flash(`<b>${why}</b>`, 'warn', new THREE.Vector3(b.x, terrain.heightAt(b.x, b.z) + 4, b.z), 1.8); };
+  const r = dutyPanels.click(d, b);
+  if (r !== false) { say(r); return; }
   switch (d.xAct) {
     case 'teacher': school.setTeacher(b, id); break;
     case 'unteacher': school.setTeacher(b, undefined); (b.school!.out ??= []).push(...(b.school!.teacher != null ? [b.school!.teacher] : [])); break;
@@ -1049,9 +1100,28 @@ rig.scene.add(landArt.group);
 const landTool = new LandTool(terrain, land, rig.scene, ui);
 const hhName = (h: Household) => homes.name_(h);
 plotPanel.landUI = { land, classes, addons, household: (id) => state.households.find((h) => h.id === id), name: hhName };
+// 가구원: 학업 · 수료 · 잡과 · 관직 · 서당 결석 / 향리가 있으면 호적을 자세히
+plotPanel.personExtra = (u) => {
+  const bits: string[] = [];
+  if (u.graduated != null) bits.push('<b>서당 수료</b>');
+  else if ((u.study ?? 0) > 0.05) bits.push(`학업 ${(u.study ?? 0).toFixed(1)}/${EDUCATION.graduate}`);
+  if (u.duty === 'school') bits.push('서당에서 공부');
+  else if (school.enrolled(u.id) && school.absent(u)) bits.push('오늘 결석 (집 농사)');
+  if (u.exam) bits.push(u.exam.passed != null ? (u.exam.tries > 0 ? '<b>잡과 합격</b>' : '잡과 면제') : `잡과 ${u.exam.tries}번 떨어짐`);
+  if (u.office) bits.push(`<b>${officeDef(u.office)?.name ?? u.office}</b>`);
+  return bits.length ? ' · ' + bits.join(' · ') : '';
+};
+plotPanel.recordsHtml = (h) => {
+  if (!offices.records()) return '';
+  const ms = homes.members(h);
+  const kids = ms.filter((u) => isChild(u)).length;
+  const grads = ms.filter((u) => u.graduated != null).length;
+  const passed = ms.filter((u) => u.exam?.passed != null).length;
+  return `<div class="bp-row"><span>호적 (향리)</span><span>어른 ${ms.length - kids} · 아이 ${kids} · 서당 수료 ${grads} · 잡과 ${passed} · 낸 세금 쌀 ${(h.taxPaid ?? 0).toFixed(1)}</span></div>`;
+};
 hud.onLandView = (on) => { landArt.overlay = on; };
 hud.popTip = () => {
-  const rows = classes.census().filter((c) => c.households > 0).map((c) => `<div class="tip-row">${classBadge(c.cls)} <span>${c.households}가구 · ${c.people}명</span></div>`).join('');
+  const rows = classes.census().filter((c) => c.households > 0 || c.cls === 'jungin').map((c) => `<div class="tip-row">${classBadge(c.cls)} <span>${c.households}가구 · ${c.people}명</span></div>`).join('');
   return `<b>인구 (신분별)</b>${rows || '<div class="muted">가구 없음</div>'}`;
 };
 /** 가구 고르기: 이름 · 신분 · 지금 땅 · 상민 체크리스트 · 거리 (멀면 경고 또는 막음) */
@@ -2265,6 +2335,10 @@ function startVillage(): BuildingState | null {
   for (const [r, n] of Object.entries(bonus) as [ResourceId, number][]) stockAll[r] = (stockAll[r] ?? 0) + n;
   stock.giveStart(g, stockAll);
   state.startGiven = true;
+  // 잡과 일정 · 정해진 이주 (향리 가문 — 며칠 뒤)
+  state.exam = {};
+  state.immigration = [];
+  offices.schedule();
   return g;
 }
 const first = IN_LOBBY ? null : startVillage();
@@ -2392,10 +2466,17 @@ function loadGame(raw: unknown): string | null {
   state.parcels = (d.parcels ?? []).filter((p) => land.field(p.field) && state.households.some((h) => h.id === p.owner));
   state.nextParcelId = Math.max(d.nextParcelId ?? 1, ...state.parcels.map((p) => p.id + 1), 1);
   state.fieldGrow = { ...(d.fieldGrow ?? {}) };
+  // 잡과 일정 · 정해진 이주 (예전 세이브: 비어 있음 → 향리 가문은 불러온 뒤 며칠 뒤로)
+  state.exam = { ...(d.exam ?? {}) };
+  state.immigration = (d.immigration ?? []).map((e) => ({ ...e }));
+  // 관직 명단에 없는 사람의 office 표시는 지운다
+  for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
   // 새 시스템 보정은 하나가 실패해도 나머지 불러오기와 입력은 계속된다 (화면에 실패한 시스템 이름)
   safe('발전표', () => research.rebuild());
   safe('서당', () => school.cleanLoaded());
+  safe('잡과', () => exams.cleanLoaded());
+  safe('관직', () => { offices.cleanLoaded(); offices.schedule(); });
   safe('연무장', () => military.cleanLoaded());
   squadUi.cancel();
   state.foodGrace = d.foodGrace ?? 0;
@@ -2606,6 +2687,24 @@ dev.onGentryScene = () => { gentryTest(); };
  * 땅 나누기 장면 (디버그): 초가집 세 채(가구 셋, 모두 천민) + 그 앞 밭 하나를 세 조각으로 나눠 준다.
  * 첫 집만 곳간·장독대를 갖춰 사흘 뒤 상민이 된다 (나머지 둘은 체크리스트에 빈 칸).
  */
+/**
+ * 서당·잡과·관직 확인 (window.eduTest): 지금 마을에 서당(완공)을 관아 곁에 놓고,
+ * 첫 가구를 양반(훈장), 나머지를 상민으로 · 아이를 서당 나이로 · 곳간에 수업료 쌀.
+ */
+function eduTest() {
+  const g = state.buildings.find((b) => b.defId === 'gwana');
+  if (!g) return { ok: false, why: '관아 없음' };
+  const [x, z] = localToWorld(-18, 14, g.x, g.z, g.rot);
+  const s = state.buildings.find((b) => b.defId === 'seodang') ?? placeDone('seodang', x, z, g.rot, 77);
+  if (!s) return { ok: false, why: '서당 자리 없음' };
+  const hs = state.households;
+  hs.forEach((h, i) => {
+    classes.setClass(h, i === 0 ? 'gentry' : 'sangmin');
+    h.store = { ...h.store, rice: (h.store?.rice ?? 0) + 20 };
+    for (const u of homes.members(h)) if (isChild(u)) { u.age = 8 + (u.id % 3); u.sex = 'm'; }
+  });
+  return { ok: true, seodang: s.uid, households: hs.length };
+}
 function landTest(cx = cam.target.x, cz = cam.target.z) {
   placer.cancel(); select(null); selectPlot(null);
   removeAll();
@@ -2679,6 +2778,16 @@ function landTest(cx = cam.target.x, cz = cam.target.z) {
 dev.onLandScene = () => { landTest(); };
 dev.onClassCheck = () => { classes.checkAll(); toast('신분 판정을 지금 돌렸다', 2.5); };
 dev.onClassSkip = () => { classes.skipWaits(); toast('승급 대기·유예를 건너뛰었다', 2.5); };
+dev.onEdu = (act, on) => {
+  const studs = state.buildings.flatMap((b) => b.school?.students ?? []).map((id) => state.units.find((u) => u.id === id)).filter((u): u is UnitStateData => !!u);
+  switch (act) {
+    case 'study': for (const u of studs) u.study = (u.study ?? 0) + 30; toast(`학생 ${studs.length}명 학업 +30`, 2.5); break;
+    case 'graduate': for (const u of studs) school.graduate(u); if (!studs.length) toast('서당 학생이 없다', 2.5); break;
+    case 'exam': exams.open(true); break;
+    case 'pass': exams.forcePass = !!on; toast(on ? '잡과 모두 합격 켬' : '잡과 모두 합격 끔', 2); break;
+    case 'hyangri': offices.arriveNow(); break;
+  }
+};
 dev.onClassForce = (to) => {
   const id = plotPanel.shown;
   const h = id != null ? homes.ofPlot(id) : undefined;
@@ -3195,7 +3304,7 @@ loading.done();
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
   buildingsView: buildings,
-  school, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
+  school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

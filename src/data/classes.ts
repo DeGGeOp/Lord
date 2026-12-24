@@ -29,8 +29,9 @@ export function classOf(v: unknown): ClassId {
 }
 
 /** 조건의 class 칸이 이 신분과 맞는가 (신분 id 또는 묶음 id) */
-export function classMatch(rule: string | undefined, cls: ClassId): boolean {
+export function classMatch(rule: string | string[] | undefined, cls: ClassId): boolean {
   if (!rule) return true;
+  if (Array.isArray(rule)) return rule.some((r) => classMatch(r, cls));
   if (rule === cls) return true;
   return CLASS_GROUPS[rule]?.includes(cls) ?? false;
 }
@@ -98,26 +99,28 @@ export const CLASS_RULES = {
       promoteDays: 3,
       graceDays: 10,
     },
-    // 중인: 조건 초안만 — 판정은 끔
-    jungin: {
-      enabled: false,
-      from: ['sangmin'],
-      minLand: 200,
-      addons: [{ id: 'store', label: '곳간 또는 헛간', any: ['gotgan', 'gotgan_giwa', 'heotgan'] }, { id: 'jang', label: '장독대', any: ['jangdokdae'] }],
-      professionDays: 120,
-      professions: ['의원', '역관', '향리', '평민 훈장'],
-      needsSarang: true,
-      promoteDays: 5,
-      graceDays: 20,
-    },
-  } as Partial<Record<ClassId, ClassRise>>,
+    // 중인은 땅·부속 건물로 오르지 않는다 — 잡과 합격(또는 규칙 '수료 즉시')으로만 (systems/ExamSystem · data/education)
+    } as Partial<Record<ClassId, ClassRise>>,
   effects: {
     gentry:     { ownsLand: true,  expectation: 1.1, satisfaction: 0,    birth: 1,    tax: 0.1, color: 0x8a5cc0 },
-    jungin:     { ownsLand: true,  expectation: 1,   satisfaction: 0.05, birth: 1.05, tax: 0.1, color: 0x3f7fb0 },
+    jungin:     { ownsLand: true,  expectation: 1.1, satisfaction: 0.1,  birth: 1.05, tax: 0.1, color: 0x3f7fb0 },
     sangmin:    { ownsLand: true,  expectation: 1,   satisfaction: 0.05, birth: 1.1,  tax: 0.1, color: 0x4f9a52 },
     cheonmin:   { ownsLand: false, expectation: 0.8, satisfaction: 0,    birth: 1,    tax: 0,   color: 0x8c7a62 },
     unassigned: { ownsLand: false, expectation: 0.8, satisfaction: 0,    birth: 1,    tax: 0,   color: 0x8c7a62 },
   } as Record<ClassId, ClassEffect>,
+  /** 대물림 신분: 이 신분 가구에서 분가한 가구는 같은 신분 (태어난 아이는 원래 같은 가구라 그대로) */
+  hereditary: ['gentry', 'jungin'] as ClassId[],
+  /** 중인: 관직 효율 배율 (관직 효과 × 이것 — 수정자 class.jungin.officePower) · 강등 없음 */
+  jungin: {
+    officePower: 1.2,
+    /** 유지 조건 자리 (지금은 없음 — 비어 있으면 내려가지 않는다) */
+    keep: [] as string[],
+    /** 다른 길 (이름·설명만 — 아직 판정 없음) */
+    paths: [
+      { id: 'seoeol', name: '서얼', desc: '양반 아버지와 첩 사이에서 난 자식 — 양반이 되지 못하고 중인에 가깝게 산다', ready: false },
+      { id: 'napsok', name: '납속', desc: '나라에 곡식을 바치고 공명첩을 받아 신분을 올린다 (발전표 납속책)', ready: false },
+    ],
+  },
   /** 자작지를 회수당한 가구: 만족도 −amount, days 동안 (서서히 돌아온다) */
   revoke: { amount: 0.3, days: 12 },
 };

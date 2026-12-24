@@ -13,7 +13,7 @@ import type { TreeState } from '../entities/ResourceNode';
 import type { PitState } from '../entities/Pit';
 import type { HabitatZone } from '../entities/Habitat';
 import type { VeinState } from '../entities/Vein';
-import type { GameRules, GameState } from './GameState';
+import type { ExamState, GameRules, GameState, ImmigrationState } from './GameState';
 import { buildRuleOf } from '../data/labor';
 import { DAY } from '../data/daynight';
 import { WATER, WELL } from '../data/water';
@@ -61,12 +61,13 @@ import { WATER, WELL } from '../data/water';
  *    가구 신분 판정(h.rise: 조건을 갖춘 날·유예 끝·까닭), 가구 곳간(h.store), 낸 세금(h.taxPaid), 회수 원망(h.grudge),
  *    사람의 자작지 일(u.ownFarm — 저장하지 않고 다시 고른다).
  *    예전 세이브: 신분 'unassigned' → 천민 (data/classes CLASS_RULES.legacyUnassigned), 모든 논·밭 = 나라 땅, 있던 포졸은 그대로.
+ * v18: + 중인 승급 규칙(rules.junginRule), 잡과 일정(exam), 정해진 이주(immigration). 사람: 수료(graduated)·결석·잡과 기록·관직(office) ·
+ *   서당 수업료(b.school.paid/unpaid)·관직 명단(b.offices)은 건물·사람과 함께. 예전 세이브: 학업 그대로, 향리 가문은 불러온 뒤 며칠 뒤로
  */
-export const SAVE_VERSION = 17;
-
-/** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
+export const SAVE_VERSION = 18;
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
+/** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
 export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; g?: number }
 
 export interface SaveData {
@@ -112,6 +113,8 @@ export interface SaveData {
   parcels?: LandParcel[];
   nextParcelId?: number;
   fieldGrow?: FieldGrowth;
+  exam?: ExamState;
+  immigration?: ImmigrationState[];
 }
 
 export function serialize(state: GameState): SaveData {
@@ -155,6 +158,8 @@ export function serialize(state: GameState): SaveData {
     parcels: copy(state.parcels),
     nextParcelId: state.nextParcelId,
     fieldGrow: copy(state.fieldGrow),
+    exam: copy(state.exam),
+    immigration: copy(state.immigration),
   };
 }
 
@@ -211,7 +216,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     households: (r.version ?? 1) >= 2 && Array.isArray(r.households) ? r.households : [],
     nextHouseholdId: r.nextHouseholdId ?? 1,
     // 규칙이 없던 세이브 → 기본 (건설 노동 = 단계별 구분)
-    rules: { buildLabor: buildRuleOf(r.rules?.buildLabor) },
+    rules: { buildLabor: buildRuleOf(r.rules?.buildLabor), junginRule: r.rules?.junginRule === 'graduate' ? 'graduate' : 'exam' },
     time: typeof r.time === 'number' ? r.time : DAY.start,
     startGiven: typeof r.startGiven === 'boolean' ? r.startGiven : undefined,
     research: migrateResearch(r.research),
@@ -219,6 +224,9 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextSquadId: typeof r.nextSquadId === 'number' ? r.nextSquadId : 1,
     parcels: (r.version ?? 1) >= 17 ? migrateParcels(r.parcels) : [],
     nextParcelId: typeof r.nextParcelId === 'number' ? r.nextParcelId : 1,
+    exam: (r.version ?? 1) >= 18 && r.exam && typeof r.exam === 'object' ? { ...r.exam } : {},
+    // v18 전 세이브: 비워 두면 불러온 뒤 OfficeSystem이 '지금부터 며칠 뒤'로 잡는다
+    immigration: (r.version ?? 1) >= 18 && Array.isArray(r.immigration) ? r.immigration : undefined,
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

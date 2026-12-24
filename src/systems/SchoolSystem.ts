@@ -3,8 +3,9 @@ import type { GameState } from '../core/GameState';
 import type { EventBus } from '../core/EventBus';
 import { Registry } from '../core/Registry';
 import { SCHOOL } from '../data/school';
+import { EDUCATION } from '../data/education';
 import { DAY, isNight } from '../data/daynight';
-import { classMatch, classOf } from '../data/classes';
+import { classMatch, classOf, type ClassId } from '../data/classes';
 import type { ClassRule } from '../data/buildings/types';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
@@ -41,6 +42,16 @@ export class SchoolSystem implements System {
   busyElsewhere: (u: UnitStateData) => boolean = () => false;
   /** 건물 충돌체 안에 서 있는가 (집 안·마루 위에서 바로 끌어내지 않는다 — main: colliders) */
   blocked: (u: UnitStateData) => boolean = () => false;
+  /** 지금 계절 (0 봄 ~ 3 겨울 — main: 생태 계절) */
+  season: () => number = () => 0;
+  /** 농사 자격 (농번기 결석 — main: labor.can(u, 'farming')) */
+  canFarm: (u: UnitStateData) => boolean = () => true;
+  /** 서당 수료 (main: 알림 · 중인 승급 규칙) */
+  onGraduate: (u: UnitStateData) => void = () => {};
+  /** 수업료를 못 내 그만둠 (main: 알림) */
+  onUnpaid: (u: UnitStateData) => void = () => {};
+  private absentDay = -1;
+  private seasonNo = -1;
 
   constructor(private state: GameState, private bus: EventBus, private faction: FactionController) {}
 
@@ -57,7 +68,7 @@ export class SchoolSystem implements System {
     const base = rules.some((r) => classMatch(r.class, cls) && (!r.age || r.age === age) && (!r.sex || r.sex === sex)) ? 1 : 0;
     return this.faction.apply(`school.attend.${cls}.${age}.${sex}`, base);
   }
-  canStudy(u: UnitStateData) { return u.household != null && !u.debug && !u.unitType && isChild(u) && (u.age ?? 0) >= SCHOOL.minAge && this.attendEff(u) > 1e-3; }
+  canStudy(u: UnitStateData) { return u.household != null && !u.debug && !u.unitType && u.graduated == null && isChild(u) && (u.age ?? 0) >= SCHOOL.minAge && this.attendEff(u) > 1e-3; }
   canTeach(u: UnitStateData, b: BuildingState) {
     const rules: ClassRule[] = Registry.building(b.defId).teacher?.eligible ?? [];
     const cls = this.clsOf(u), age = isChild(u) ? 'child' : 'adult';
@@ -70,6 +81,20 @@ export class SchoolSystem implements System {
     if (p?.verts?.length) { let x = 0, z = 0; for (const v of p.verts) { x += v[0]; z += v[1]; } return [x / p.verts.length, z / p.verts.length]; }
     return [u.x, u.z];
   }
+
+  /** 정원 (수정자 school.capacity — 서당 확충) */
+  capacity(b: BuildingState) { return Math.round(this.faction.apply('school.capacity', Registry.building(b.defId).attendance?.maxStudents ?? 8)); }
+  /** 신분 우선순위 (data/education priority — 작을수록 먼저) */
+  rank(u: UnitStateData) { const i = EDUCATION.priority.indexOf(this.clsOf(u)); return i < 0 ? 99 : i; }
+  /** 계절마다 내는 수업료 (신분별 — 0이면 없음) */
+  fee(u: UnitStateData) { return EDUCATION.tuition.perSeason[this.clsOf(u) as ClassId] ?? 0; }
+  private household(u: UnitStateData) { return u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined; }
+  /** 가구 곳간에 수업료가 있는가 */
+  canPay(u: UnitStateData) { const f = this.fee(u); return f <= 0 || (this.household(u)?.store?.[EDUCATION.tuition.resource] ?? 0) >= f - 1e-6; }
+  /** 이번 계절 번호 (수업료 · 30일마다) */
+  seasonIndex() { return Math.floor(this.state.time / 30); }
+  /** 오늘 농사를 도우러 빠졌는가 */
+  absent(u: UnitStateData) { return u.absentDay === Math.floor(this.state.time); }
 
   /** 어느 서당의 훈장·학생인가 (군사 징집에서 뺀다) */
   enrolled(id: number) { return this.schools().some((s) => s.school?.teacher === id || !!s.school?.students.includes(id)); }
@@ -90,8 +115,8 @@ export class SchoolSystem implements System {
     return this.state.units
       .filter((u) => (teacher ? this.canTeach(u, b) : this.canStudy(u)) && !this.taken(u, b) && (!b.school || (b.school.teacher !== u.id && !b.school.students.includes(u.id))))
       .map((u) => ({ u, d: Math.hypot(this.homeXZ(u)[0] - b.x, this.homeXZ(u)[1] - b.z) }))
-      .filter((c) => teacher || c.d <= R)
-      .sort((a, c) => a.d - c.d).map((c) => c.u);
+      .filter((c) => teacher || (c.d <= R && this.canPay(c.u) && b.school?.unpaid?.[c.u.id] !== this.seasonIndex()))
+      .sort((a, c) => (teacher ? 0 : this.rank(a.u) - this.rank(c.u)) || a.d - c.d).map((c) => c.u);
   }
 
   setTeacher(b: BuildingState, id: number | undefined) {
@@ -101,8 +126,9 @@ export class SchoolSystem implements System {
   }
   addStudent(b: BuildingState, id: number) {
     b.school ??= { students: [] };
-    const max = Registry.building(b.defId).attendance?.maxStudents ?? 8;
-    if (b.school.students.length >= max || b.school.students.includes(id)) return;
+    if (b.school.students.length >= this.capacity(b) || b.school.students.includes(id)) return;
+    const u = this.unit(id);
+    if (u && !this.pay(b, u)) return;
     b.school.students.push(id);
     b.school.out = b.school.out?.filter((x) => x !== id);
   }
@@ -168,6 +194,9 @@ export class SchoolSystem implements System {
     const st = this.state;
     const dayNo = Math.floor(st.time);
     if (dayNo !== this.day) { if (this.day >= 0) this.yesterday = this.today; this.today = 0; this.day = dayNo; }
+    if (dayNo !== this.absentDay) { this.absentDay = dayNo; this.rollAbsence(dayNo); }
+    const sn = this.seasonIndex();
+    if (sn !== this.seasonNo) { const first = this.seasonNo < 0; this.seasonNo = sn; if (!first) this.collectTuition(); }
     this.acc += dt;
     if (this.acc >= SCHOOL.enrollInterval) { this.acc = 0; this.roster(); }
     const clock = st.clock;
@@ -182,7 +211,7 @@ export class SchoolSystem implements System {
         if (!u) continue;
         const teacher = id === b.school.teacher;
         const t = this.trips.get(id);
-        const want = ok && this.inWindow(u, clock) && (teacher || !!tu);
+        const want = ok && this.inWindow(u, clock) && (teacher || (!!tu && !this.absent(u)));
         if (!t) {
           if (want && this.available(u)) this.start(u, b, teacher);
           continue;
@@ -261,7 +290,8 @@ export class SchoolSystem implements System {
     u.timer -= dt;
     if (!t.teacher) {
       const days = dt / DAY.length;
-      u.study = (u.study ?? 0) + days;
+      u.study = (u.study ?? 0) + days * (teacherHere ? 1 : EDUCATION.noTeacher) * this.faction.apply('school.study', 1);
+      if (u.study >= EDUCATION.graduate && u.graduated == null) { this.graduate(u, b); return; }
       if (teacherHere) {
         const rate = SCHOOL.perStudent * SCHOOL.teacherBonus / ((SCHOOL.to - SCHOOL.from));
         const k = this.faction.apply('school.knowledge', rate) * days;
@@ -316,14 +346,79 @@ export class SchoolSystem implements System {
       if (b.status !== 'complete') continue;
       if (S.teacher == null) { const c = this.candidates(b, true)[0]; if (c) this.setTeacher(b, c.id); }
       if (S.manual) continue;
-      const max = def.attendance?.maxStudents ?? 8;
-      if (S.students.length < max) {
-        for (const c of this.candidates(b)) {
-          if (S.students.length >= max) break;
-          if (S.out?.includes(c.id)) continue;
-          S.students.push(c.id);
+      void def;
+      const max = this.capacity(b);
+      for (const c of this.candidates(b)) {
+        if (S.out?.includes(c.id)) continue;
+        if (S.students.length >= max) {
+          // 정원이 찼으면 신분 우선순위: 더 낮은 신분 학생 중 가장 늦게 들어온 아이와 바꾼다
+          const worst = [...S.students].reverse().map((id) => this.unit(id)).find((w) => w && this.rank(w) > this.rank(c));
+          if (!worst) break;
+          this.removeStudent(b, worst.id);
+          S.out = S.out?.filter((x) => x !== worst.id);
         }
+        if (!this.pay(b, c)) continue;
+        S.students.push(c.id);
       }
+    }
+  }
+
+  /** 수료: 서당을 마치고 집으로 (알림) */
+  graduate(u: UnitStateData, b?: BuildingState) {
+    u.graduated = this.state.time;
+    u.study = Math.max(u.study ?? 0, EDUCATION.graduate);
+    const s = b ?? this.schools().find((x) => x.school?.students.includes(u.id));
+    if (s?.school) {
+      s.school.students = s.school.students.filter((x) => x !== u.id);
+      if (s.school.paid) delete s.school.paid[u.id];
+    }
+    this.dismiss(u.id);
+    this.onGraduate(u);
+  }
+
+  /** 수업료: 이번 계절 몫을 아직 안 냈으면 가구 곳간 → 훈장 가구 곳간. 못 내면 false */
+  private pay(b: BuildingState, u: UnitStateData): boolean {
+    const fee = this.fee(u);
+    if (fee <= 0) return true;
+    b.school ??= { students: [] };
+    const sn = this.seasonIndex();
+    if (b.school.paid?.[u.id] === sn) return true;
+    const h = this.household(u), res = EDUCATION.tuition.resource;
+    const have = h?.store?.[res] ?? 0;
+    if (!h || have < fee - 1e-6) return false;
+    h.store = { ...h.store, [res]: have - fee };
+    const t = this.unit(b.school.teacher), th = t ? this.household(t) : undefined;
+    if (th) th.store = { ...th.store, [res]: (th.store?.[res] ?? 0) + fee };
+    (b.school.paid ??= {})[u.id] = sn;
+    return true;
+  }
+
+  /** 새 계절: 학생마다 수업료를 걷는다 — 못 내면 그 아이는 이번 계절 서당을 그만둔다 */
+  collectTuition() {
+    const sn = this.seasonIndex();
+    for (const b of this.schools()) {
+      if (!b.school) continue;
+      for (const id of [...b.school.students]) {
+        const u = this.unit(id);
+        if (!u || this.pay(b, u)) continue;
+        b.school.students = b.school.students.filter((x) => x !== id);
+        (b.school.unpaid ??= {})[id] = sn;
+        this.dismiss(id);
+        this.onUnpaid(u);
+      }
+    }
+  }
+
+  /** 농번기: 신분별 확률로 그날 서당 대신 집 농사 (농사 자격 있는 아이만) */
+  private rollAbsence(day: number) {
+    const A = EDUCATION.absence;
+    if (!A.seasons.includes(this.season())) return;
+    for (const b of this.schools()) for (const id of b.school?.students ?? []) {
+      const u = this.unit(id);
+      if (!u) continue;
+      const p = A.chance[this.clsOf(u) as ClassId] ?? 0;
+      if (p <= 0 || (A.needsFarming && !this.canFarm(u))) continue;
+      if (hash01(u.id * 131 + day, 11) < p) u.absentDay = day;
     }
   }
 

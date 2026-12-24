@@ -216,15 +216,30 @@ export class LandSystem implements System {
   }
 
   /** 세금: 곳간 건물 세금 자리로 (운반 일꾼이 가져간다) — 곳간이 없으면 바로 식량 창고로 */
+  /** 세금이 새는 몫 (main: OfficeSystem.taxLeak) · 곧장 창고로 가는 몫 (OfficeSystem.taxFast) */
+  taxLeak: () => number = () => 0;
+  taxFast: () => number = () => 0;
+  /** 지금까지 샌 세금 (패널) */
+  leaked = 0;
+
   payTax(h: Household, tax: number, over = 0) {
-    const amt = tax + over;
-    if (amt <= 1e-6) return;
+    if (tax + over <= 1e-6) return;
     // 넘친 몫(곳간이 가득)은 세금이 아니다 — 같은 길로 나라 창고에 갈 뿐
     h.taxPaid = (h.taxPaid ?? 0) + tax;
+    // 세금은 가는 길에 조금 샌다 (향리가 줄인다 — data/offices TAX_LEAK)
+    const leak = tax * Math.max(0, Math.min(1, this.taxLeak()));
+    this.leaked += leak;
+    const amt = tax - leak + over;
     const b = this.granaryBuilding(h);
     if (b) {
-      b.buffer = { ...b.buffer, rice: (b.buffer?.rice ?? 0) + amt };
-      this.stock.ledger.produce('rice', amt, b.uid, '세금');
+      // 향리가 있으면 일부는 곧장 나라 창고로 (도착이 빨라진다)
+      const fast = amt * Math.max(0, Math.min(1, this.taxFast()));
+      if (fast > 1e-6) { const home = this.homeOf(h); this.toState(fast, home ?? [0, 0], -1, '세금'); }
+      const rest = amt - fast;
+      if (rest > 1e-6) {
+        b.buffer = { ...b.buffer, rice: (b.buffer?.rice ?? 0) + rest };
+        this.stock.ledger.produce('rice', rest, b.uid, '세금');
+      }
       return;
     }
     const home = this.homeOf(h);
@@ -238,7 +253,7 @@ export class LandSystem implements System {
 
   /** 자기 땅을 일굴 수 있는 식구 (마을 생활 중인 농사 자격자) */
   canOwnFarm(u: UnitStateData) {
-    return u.household != null && !u.debug && !u.unitType && u.duty == null && (u.role === 'villager' || u.role === 'child') && this.labor.can(u, 'farming');
+    return u.household != null && !u.debug && !u.unitType && u.duty == null && u.office == null && (u.role === 'villager' || u.role === 'child') && this.labor.can(u, 'farming');
   }
 
   /** 자작지 일손: 일구는 사람 / 일굴 수 있는 사람 (가구 패널) */

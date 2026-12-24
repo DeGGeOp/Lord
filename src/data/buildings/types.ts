@@ -389,7 +389,7 @@ export interface BuildingDef {
 }
 
 /** 신분·나이대·성별 조건 (빈 칸은 아무나) — data/classes */
-export interface ClassRule { class?: string; age?: 'child' | 'adult'; sex?: 'm' | 'f' }
+export interface ClassRule { class?: string | string[]; age?: 'child' | 'adult'; sex?: 'm' | 'f' }
 
 /** 교육 건물 수강 */
 export interface AttendanceSpec {

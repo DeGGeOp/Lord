@@ -13,6 +13,12 @@ export { emptyResearch, type ResearchState };
 export function migrateResearch(raw: unknown): ResearchState {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<ResearchState>;
   const known = new Set([...TECH, ...CIVIC].map((i) => i.id));
+  // 이름이 바뀐 항목 (예전 id → 지금 id)
+  const RENAMED: Record<string, string> = { open_seodang: 'seodang_expand' };
+  const re = (id: string) => RENAMED[id] ?? id;
+  if (Array.isArray(r.done)) r.done = r.done.map(re);
+  if (r.prog) r.prog = Object.fromEntries(Object.entries(r.prog).map(([k, v]) => [re(k), v]));
+  if (r.cur) r.cur = { tech: r.cur.tech && re(r.cur.tech), civic: r.cur.civic && re(r.cur.civic) };
   return {
     pool: typeof r.pool === 'number' && isFinite(r.pool) ? Math.max(0, r.pool) : 0,
     split: typeof r.split === 'number' ? Math.max(0, Math.min(1, r.split)) : 0.5,

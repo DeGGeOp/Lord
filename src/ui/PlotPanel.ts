@@ -14,6 +14,7 @@ import type { WaterSystem } from '../systems/WaterSystem';
 import type { FoodSystem } from '../systems/FoodSystem';
 import { FOOD } from '../data/food';
 import type { Household } from '../entities/Household';
+import type { UnitStateData } from '../entities/Unit';
 import { addonTabHtml, fieldHtml, householdHtml, type LandUI } from './LandUI';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<ResourceId, string>;
@@ -41,6 +42,9 @@ export class PlotPanel {
   food: FoodSystem | null = null;
   /** 신분·땅·부속 건물 (main이 잇는다) */
   landUI: LandUI | null = null;
+  /** 가구원 한 줄 끝에 덧붙임 (학업·수료·잡과·관직 — main) · 가구 호적 (향리가 있으면 자세히 — main) */
+  personExtra: (u: UnitStateData) => string = () => '';
+  recordsHtml: (h: Household) => string = () => '';
   /** 신분·땅·부속 건물 버튼 (LandUI의 data-act) */
   onAct: (act: string, v: string, plotId: number) => void = () => {};
   /** 가구 부지 탭: 정보 / 부속 건물 */
@@ -171,7 +175,7 @@ export class PlotPanel {
       const why = this.homes.unlivable(p);
       if (h) {
         const ms = this.homes.members(h).sort((a, b) => (b.age ?? 0) - (a.age ?? 0));
-        const rows = ms.map((u) => `<li>${personName(u.id, u.sex, u.surname ?? h.surname, u.given)} · ${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${ROLE[u.role] ?? u.role}${isChild(u) && u.role !== 'child' ? ' (아이)' : ''}${u.spouse != null ? ' · 혼인' : ''}</li>`).join('');
+        const rows = ms.map((u) => `<li>${personName(u.id, u.sex, u.surname ?? h.surname, u.given)} · ${u.sex === 'f' ? '여' : '남'} · ${Math.floor(u.age ?? 0)}살 · ${ROLE[u.role] ?? u.role}${isChild(u) && u.role !== 'child' ? ' (아이)' : ''}${u.spouse != null ? ' · 혼인' : ''}${this.personExtra(u)}</li>`).join('');
         home = `
           <div class="bp-head pp-sub"><span class="bp-name">${this.homes.name_(h)}</span><span class="bp-var">${this.homes.className(h)} 가구</span></div>
           ${p.type === 'gentry' ? `<div class="bp-row"><span>정원</span><span>안채 + 사랑채 수용 인원 합 ${cap}명${this.homes.houses(p).some((b) => b.defId === 'sarangchae') ? ' · 사랑채 만족도 보탬' : ' · 사랑채를 지으면 정원·만족도가 오른다'}</span></div>` : ''}
@@ -181,6 +185,7 @@ export class PlotPanel {
           <div class="bp-row"><span>출산</span><span>${this.homes.birthStatus(h)}</span></div>
           ${this.foodHtml(h)}
           ${this.waterHtml(h)}
+          ${this.recordsHtml(h)}
           <ul class="pp-list">${rows}</ul>`;
       } else {
         home = `<div class="bp-row"><span>가구</span><span class="muted">${why ?? '빈 집 · 이주를 기다림'}</span></div>`;

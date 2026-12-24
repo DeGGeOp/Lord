@@ -62,6 +62,7 @@ export const LIVE_KEYS = [
   'build.speed', 'farm.speed', 'school.knowledge', 'school.attend.', 'research.cost', 'storage.capacity.food',
   'cart.capacity', 'military.trainTime', 'unit.', 'birth.chance', 'carry.', 'satisfaction.', 'housing.capacity',
   'food.need', 'well.radius', 'labor.',
+  'school.capacity', 'school.study', 'exam.pass', 'office.', 'tax.', 'class.', 'squad.',
 ];
 
 /** 규칙 (unlockMechanic): 들어온 것만 ready */
@@ -86,4 +87,5 @@ export const MECHANICS: Record<string, { name: string; ready: boolean }> = {
   clerks: { name: '향리', ready: false },
   mobility: { name: '신분 바뀜', ready: false },
   exam: { name: '과거', ready: false },
+  napsok: { name: '곡식 바치고 신분 올리기', ready: false },
 };

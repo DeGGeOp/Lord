@@ -57,6 +57,8 @@ export const MILITARY = {
   duty: { from: 0.27, to: 0.78 },
   /** 부대 */
   squad: {
+    /** 분대장 자리: 이 신분 부대원이 들어오면 분대장이 된다 — 부대 사기 상한 × (1 + morale) (수정자 squad.leaderMorale) */
+    leader: { classes: ['jungin'] as string[], morale: 0.1 },
     /** 진형: 가로 대열 기본 열 수 없음(폭으로 정함) · 사람 간격 (m) · 사각 대열 */
     spacing: 1.3,
     defaultWidth: 10,

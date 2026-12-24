@@ -159,11 +159,19 @@ export interface UnitStateData {
   /** 지금 들어가 있는 건물 (실내) */
   inside?: number;
   /** 지금 이 사람을 맡아 움직이는 시설 시스템 (서당 school · 연무장 military) — 마을 생활·노동에서 빠진다 */
-  duty?: 'school' | 'military';
+  duty?: 'school' | 'military' | 'exam' | 'office';
   /** 자기 자작지를 일구는 중 (땅 조각 id — systems/LandSystem). 마을 생활에서 빠지지만 노동 배정은 그대로 받을 수 있다 */
   ownFarm?: number;
   /** 학업: 서당에서 공부한 날수 누적 (나중에 과거·관직) */
   study?: number;
+  /** 서당 수료한 날 (없으면 아직) — 분가해도 따라간다 */
+  graduated?: number;
+  /** 서당 결석 (농번기 집 농사): 이 날(정수) */
+  absentDay?: number;
+  /** 잡과 기록: 응시 횟수 · 합격한 날 · 마지막 응시 날 · 마지막 결과 */
+  exam?: { tries: number; passed?: number; last?: number; lastOk?: boolean };
+  /** 관직 (data/offices id) — 관아 명단과 같다 */
+  office?: string;
   /** 병종 (포졸 등 — data/units). 있으면 그 병종 외형으로 그리고 일반 노동에서 빠진다 */
   unitType?: string;
   /** 병사 상태: 부대·사기·체력 */
