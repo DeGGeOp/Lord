@@ -46,7 +46,9 @@ async function gwanaScreen(p) {
 }
 
 async function clickGwana(p, label) {
-  const at = await gwanaScreen(p);
+  // 느린 CI에서는 시작 건물이 늦게 생긴다 — 관아가 생길 때까지 30초까지 기다린다
+  let at = await gwanaScreen(p);
+  for (let i = 0; i < 60 && !at; i++) { await p.waitForTimeout(500); at = await gwanaScreen(p); }
   ok(!!at, `${label}: 관아가 있음`);
   if (!at) return;
   await p.waitForTimeout(400);
