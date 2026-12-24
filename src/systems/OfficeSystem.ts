@@ -183,9 +183,11 @@ export class OfficeSystem implements System {
     return { out, lip, at };
   }
 
+  /** 관청 일을 멈춤 (경보 — main이 잇는다) */
+  halt: () => boolean = () => false;
   private inWindow(u: UnitStateData, o: OfficeDef, clock: number) {
     const j = (hash01(u.id * 17 + 3, 5) - 0.5) * 0.04;
-    return clock >= o.work.from + j && clock < o.work.to + j && !isNight(clock);
+    return !this.halt() && clock >= o.work.from + j && clock < o.work.to + j && !isNight(clock);
   }
 
   update(dt: number): void {

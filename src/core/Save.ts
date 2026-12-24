@@ -69,7 +69,10 @@ import { WATER, WELL } from '../data/water';
  *      부대 faction·target·hold·noPursuit·rout·rallies·base, 가구 deaths(전사 기록). 모두 선택 필드 — 예전 저장은 그대로 (멀쩡한 건물 · 적 없음).
  *      교전 상태(누가 누구와 붙었나)는 저장하지 않는다: 불러오면 풀리고 다시 찾는다.
  */
-export const SAVE_VERSION = 19;
+/*
+ * v20: 경보(alarm: 울린 때·적을 본 때), 부대 loot(약탈한 자원), 사람 civHp(백성 체력)·carry(약탈 짐은 기존 carry 칸). 예전 저장은 경보 없음.
+ */
+export const SAVE_VERSION = 20;
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
@@ -120,6 +123,8 @@ export interface SaveData {
   fieldGrow?: FieldGrowth;
   exam?: ExamState;
   immigration?: ImmigrationState[];
+  /** v20: 경보 */
+  alarm?: { since: number; seen: number } | null;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -165,6 +170,7 @@ export function serialize(state: GameState): SaveData {
     fieldGrow: copy(state.fieldGrow),
     exam: copy(state.exam),
     immigration: copy(state.immigration),
+    alarm: state.alarm ? { ...state.alarm } : null,
   };
 }
 
@@ -232,6 +238,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     exam: (r.version ?? 1) >= 18 && r.exam && typeof r.exam === 'object' ? { ...r.exam } : {},
     // v18 전 세이브: 비워 두면 불러온 뒤 OfficeSystem이 '지금부터 며칠 뒤'로 잡는다
     immigration: (r.version ?? 1) >= 18 && Array.isArray(r.immigration) ? r.immigration : undefined,
+    alarm: r.alarm && typeof r.alarm === 'object' ? { ...r.alarm } : null,
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

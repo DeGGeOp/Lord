@@ -1,3 +1,5 @@
+import type { ResourceId } from './resources';
+
 /**
  * 전투 규칙 (systems/CombatSystem). 이전 프로젝트(DeGGeOp)의 근접·사기·패주 규칙을 우리 능력치 크기(공격 6·방어 4·체력 100·사기 60)에 맞춰 다시 정한 값.
  * 이전 프로젝트와 다른 점은 docs/GAME_DESIGN.md 결정 로그에 적었다.
@@ -81,6 +83,20 @@ export const COMBAT = {
   repair: { dangerRadius: 30, waitSec: 6, materialFrac: 0.35, workFrac: 0.4, minLoss: 0.05 },
   /** 세력 표식 색 (부대 깃발 테·포졸 문양·허리띠) — 4단계에서 세력 데이터로 옮긴다 */
   colors: { player: 0xb8322a, enemy: 0x2f4f7a } as Record<string, number>,
+  /**
+   * 경보 (systems/AlarmSystem): 적 병사가 마을 건물(다 지은 것) radius m 안에 들어오면 울린다.
+   * 울리면 백성은 일을 놓고 집(살림집)으로, 집이 없거나 가득 차면 피신처(shelters — 관아)로 뛰어 들어간다. 집 안 사람은 안전하다.
+   * 적이 clearSec 초 동안 안 보이면 풀리고 일터로 돌아간다. hallCapacity = 피신처 한 채에 들어가는 사람 (방 수와 따로).
+   */
+  alarm: { radius: 45, check: 0.5, clearSec: 15, shelters: ['gwana'] as string[], hallCapacity: 40 },
+  /** 백성(병사가 아닌 사람): 피신 못 하고 밖에 있으면 적이 친다 — 체력 · 방어 · 병사에게서 이 거리(m) 안이면 노린다 */
+  civilian: { hp: 40, defense: 1, radius: 7 },
+  /**
+   * 약탈: 적 병사가 창고(쌓인 자원이 있는 건물)를 치면 찌르기 한 번에 perHit만큼 지고, 한 사람 carry까지.
+   * 먼저 가져가는 차례 order. 모두 가득 지거나 창고가 비면 돌아갈 곳(base)으로 물러난다. 지고 가던 사람이 쓰러지면 짐은 그 자리 창고로 되돌린다.
+   * 장부에 '약탈'로 적고, noticeSec 초마다 모아서 알린다.
+   */
+  plunder: { perHit: 3, carry: 12, order: ['coin', 'rice', 'meat', 'fish', 'egg', 'veg', 'ore_gold', 'ore_iron', 'ore_copper', 'tile', 'hide', 'wood', 'stone', 'straw', 'clay'] as ResourceId[], noticeSec: 6 },
 };
 
 /** 두 세력이 적인가 (지금은 다르면 적) */

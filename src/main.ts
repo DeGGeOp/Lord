@@ -128,6 +128,8 @@ import { OfficeSystem } from './systems/OfficeSystem';
 import { ResearchSystem, emptyResearch } from './systems/ResearchSystem';
 import { MilitarySystem } from './systems/MilitarySystem';
 import { DamageView } from './render/DamageView';
+import { AlarmSystem } from './systems/AlarmSystem';
+import { COMBAT } from './data/combat';
 import { CombatSystem } from './systems/CombatSystem';
 import { ClassSystem } from './systems/ClassSystem';
 import { LandSystem } from './systems/LandSystem';
@@ -796,7 +798,7 @@ school.onKnowledge = (k) => research.gain(k);
 research.daily = () => school.dailyEstimate();
 school.busyElsewhere = (u) => military.reserved(u);
 military.busyElsewhere = (u) => school.enrolled(u.id);
-labor.reserved = (u) => military.reserved(u) || offices.reserved(u) || u.duty === 'exam';
+labor.reserved = (u) => military.reserved(u) || offices.reserved(u) || u.duty === 'exam' || u.wounded != null || !!u.fallen || !!state.alarm;
 school.blocked = military.blocked = (u) => colliders.blockedAt(u.x, u.z, 0.3);
 military.onRelease = (u) => { labor.release(u); };
 military.classOf = (u) => state.households.find((h) => h.id === u.household)?.class ?? 'unassigned';
@@ -831,7 +833,7 @@ combat.onDeath = (u, cause) => {
     (h.deaths ??= []).push({ name: u.given ?? '이름 없음', day: Math.floor(state.time), cause });
     h.members = h.members.filter((id) => id !== u.id);
     h.couples = h.couples.filter((c) => c.m !== u.id && c.f !== u.id);
-    toast(`<b>${h.surname}씨네 ${callName(u.given ?? '')}</b>가 싸우다 죽었습니다`, 4.5);
+    toast(`<b>${h.surname}씨네 ${callName(u.given ?? '')}</b>가 ${cause === '습격' ? '적에게 해를 입어' : '싸우다'} 죽었습니다`, 4.5);
   }
   for (const o of state.units) if (o.spouse === u.id) o.spouse = undefined;
   u.spouse = undefined;
@@ -848,6 +850,52 @@ game.bus.on('combat:wounded', ({ unit }) => { const u = state.units.find((q) => 
 game.bus.on('combat:routed', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); toast(s?.faction ? '적 부대가 <b>무너져 달아납니다</b>' : '우리 부대가 <b>무너져 달아납니다</b>', 3.5); });
 game.bus.on('combat:rallied', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); if (!s?.faction) toast('달아나던 부대가 다시 모였습니다', 3); });
 game.addSystem(combat);
+// ── 경보 · 대피 · 약탈 (적 AI 2단계) ─────────────
+const alarm = new AlarmSystem(state, game.bus);
+const WORK_ROLES = new Set(['gather', 'haul', 'build', 'farm', 'water']);
+villagers.alarm = () => !!state.alarm;
+villagers.shelters = () => state.buildings.filter((b) => COMBAT.alarm.shelters.includes(b.defId) && !b.faction).map((b) => b.uid);
+villagers.hallCapacity = COMBAT.alarm.hallCapacity;
+school.halt = () => !!state.alarm;
+alarm.onRaise = () => {
+  // 일하던 사람은 일을 놓고 (노동 배정은 경보가 풀릴 때까지 멈춤), 쉬던 사람도 곧장 피신
+  for (const u of state.units) if (u.household != null && WORK_ROLES.has(u.role) && !u.fallen) labor.release(u);
+  villagers.alarmRaised();
+  toast(`<div class="toast-big">경보! 적이 마을에 들어왔습니다</div>백성이 집과 관아로 피신합니다`, 5);
+};
+alarm.onClear = () => {
+  for (const u of state.units) if (u.household != null && !u.soldier) u.run = undefined;
+  toast('적이 물러갔습니다 — 백성이 일터로 돌아갑니다', 4);
+};
+combat.loot = (b, res, amt) => { const got = stock.takeFrom(b, res, amt); if (got > 0) stock.ledger.consume(res, got, b.uid, '약탈'); return got; };
+combat.onDropLoot = (u, res, amt) => {
+  const dst = stock.nearestSpace(u.x, u.z, res);
+  const put = dst ? stock.deposit(dst, res, amt) : 0;
+  if (put > 0) stock.ledger.produce(res, put, dst!.uid, '되찾음');
+};
+const lootText = (got: Partial<Record<ResourceId, number>>) => Object.entries(got).filter(([, v]) => (v ?? 0) >= 0.5).map(([k, v]) => `${RES_BY_ID[k as ResourceId].name} ${Math.round(v!)}`).join(' · ');
+combat.onPlunder = (_s, b, got) => { const t = lootText(got); if (t) toast(`적이 <b>${b ? Registry.building(b.defId).name : '창고'}</b>에서 ${t}을(를) 빼앗았습니다`, 4); };
+combat.onCivilianHit = (u) => { if (WORK_ROLES.has(u.role)) labor.release(u); u.run = true; };
+game.bus.on('combat:looted', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); const t = s?.loot ? lootText(s.loot) : ''; if (t) toast(`약탈한 적이 물러났습니다 (가져간 것: ${t})`, 4); });
+game.addSystem(alarm);
+const alarmBar = document.createElement('div');
+alarmBar.className = 'alarm-bar';
+ui.appendChild(alarmBar);
+let alarmKey = '';
+function updateAlarmBar() {
+  if (!state.alarm) { if (alarmKey) { alarmBar.classList.remove('on'); alarmKey = ''; } return; }
+  let all = 0, safe = 0;
+  for (const u of state.units) {
+    if (u.household == null || u.soldier || u.fallen || u.debug) continue;
+    all++;
+    if (u.inside !== undefined) safe++;
+  }
+  const key = `${alarm.intruders}/${safe}/${all}`;
+  if (key === alarmKey) return;
+  alarmKey = key;
+  alarmBar.classList.add('on');
+  alarmBar.innerHTML = `<b>경보</b> · 마을 안의 적 ${alarm.intruders}명 · 피신 ${safe}/${all}명`;
+}
 // ── 신분 · 땅 · 부지 부속 건물 ─────────────────
 const addons = new AddonSystem(state);
 addons.researched = (id) => state.research.done.includes(id);
@@ -859,6 +907,7 @@ classes.notify = (msg, kind) => toast(`<b>${msg}</b>`, kind === 'up' ? 4 : 5);
 // 천민으로 내려가도 이미 훈련을 마친 포졸은 그대로 (훈련 중이던 사람만 자격을 다시 본다 — MilitarySystem이 매번 본다)
 classes.onChange = () => {};
 land.night = () => isNight(state.clock);
+land.halt = () => !!state.alarm;
 land.notify = (msg) => toast(msg, 4);
 land.taxRate = (h) => classes.taxRate(h);
 land.granaryCap = (h) => addons.granaryCap(h);
@@ -878,6 +927,7 @@ game.addSystem(land);
 // ── 서당 수업료·결석·수료 · 잡과 · 관직(향리·생도) · 정해진 이주 ─────────
 const exams = new ExamSystem(state, faction);
 const offices = new OfficeSystem(state, faction);
+offices.halt = () => !!state.alarm;
 school.season = () => eco.season();
 school.canFarm = (u) => labor.can(u, 'farming');
 const pname = (u: UnitStateData) => { const h = state.households.find((x) => x.id === u.household); return `${h?.surname ?? u.surname ?? ''}씨네 ${callName(u.given ?? '아이')}`; };
@@ -2376,6 +2426,7 @@ function startVillage(): BuildingState | null {
   // 잡과 일정 · 정해진 이주 (향리 가문 — 며칠 뒤)
   state.exam = {};
   state.immigration = [];
+  state.alarm = null;
   offices.schedule();
   return g;
 }
@@ -2507,6 +2558,7 @@ function loadGame(raw: unknown): string | null {
   // 잡과 일정 · 정해진 이주 (예전 세이브: 비어 있음 → 향리 가문은 불러온 뒤 며칠 뒤로)
   state.exam = { ...(d.exam ?? {}) };
   state.immigration = (d.immigration ?? []).map((e) => ({ ...e }));
+  state.alarm = d.alarm ?? null;
   // 관직 명단에 없는 사람의 office 표시는 지운다
   for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
@@ -2845,6 +2897,18 @@ dev.onWar = (act) => {
       toast(`적 8명이 <b>${Registry.building(sel.defId).name}</b>을(를) 친다`, 3);
       break;
     }
+    case 'plunder': {
+      // 마을 습격: 가장 가까운 (자원이 든) 창고를 적 무리가 턴다
+      const stores = state.buildings.filter((b) => b.status === 'complete' && b.store && Object.values(b.store).some((v) => (v ?? 0) >= 1));
+      const tgt = sel?.store ? sel : stores.sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z))[0];
+      if (!tgt) { toast('자원이 든 창고가 없다', 2.5); break; }
+      const ang = Math.random() * Math.PI * 2;
+      const e = band(6, tgt.x + Math.cos(ang) * 55, tgt.z + Math.sin(ang) * 55, 'enemy');
+      faction.attackBuilding(e, tgt.uid);
+      toast(`적 6명이 <b>${Registry.building(tgt.defId).name}</b>을(를) 털러 온다`, 3);
+      break;
+    }
+    case 'alarm': alarm.force(!state.alarm); break;
     case 'hp30': case 'hp0':
       if (!sel || sel.status !== 'complete') { toast('다 지은 건물을 먼저 고른다', 2.5); break; }
       combat.setHp(sel, act === 'hp30' ? 0.3 : 0);
@@ -3320,6 +3384,7 @@ game.addFrameUpdater({
     rig.follow(cam.target, cam.distance);
     buildings.frame(dt, state.buildings);
     damageView.update(state.buildings);
+    updateAlarmBar();
     landArt.frame(dt);
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
@@ -3387,6 +3452,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  alarm,
   buildingsView: buildings,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,

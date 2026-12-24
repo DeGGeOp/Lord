@@ -180,6 +180,8 @@ export interface UnitStateData {
   faction?: string;
   /** 쓰러짐 (systems/CombatSystem): 쓰러진 뒤 흐른 초 · 부상(살아 일어남)인가 · 누가 쓰러뜨렸나 쪽 (넘어지는 방향) */
   fallen?: { t: number; injured: boolean; dirX: number; dirZ: number };
+  /** 백성 체력 (병사가 아닌 사람이 맞았을 때 — 없으면 가득, data/combat civilian) */
+  civHp?: number;
   /** 전투 동작 시작 뒤 흐른 초 (찌르기·막기·밀리기 — render/people/dutyPoses) */
   actT?: number;
   /** 부상: 이 날까지 집에서 쉰다 (그 뒤 부대로) */

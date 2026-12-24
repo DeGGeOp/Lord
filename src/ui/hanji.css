@@ -460,3 +460,10 @@ html, body {
 .bp-list .cls-badge, .pp-list .cls-badge { font-size: .8em; padding: 0 6px; }
 .bp-tabs { display: flex; gap: 4px; margin: 8px 0 2px; }
 .toast .toast-big { font-size: 1.35em; padding: 4px 8px; color: #3f2a12; }
+
+/* 경보 줄 (적 AI 2단계) */
+.alarm-bar { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); display: none; padding: 5px 16px; border-radius: 14px;
+  background: #f3e2d0; border: 1.5px solid #9b2c22; color: #5a1a12; font-size: 14px; box-shadow: 0 2px 8px rgba(60,30,10,.25); pointer-events: none; z-index: 30; }
+.alarm-bar.on { display: block; animation: alarm-pulse 1.6s ease-in-out infinite; }
+.alarm-bar b { color: #9b2c22; }
+@keyframes alarm-pulse { 50% { border-color: #e0574a; box-shadow: 0 2px 12px rgba(155,44,34,.45); } }

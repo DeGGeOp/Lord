@@ -185,9 +185,11 @@ export class SchoolSystem implements System {
     return { st, teacher, out, lip, w };
   }
 
+  /** 수업을 멈춤 (경보 — main이 잇는다) */
+  halt: () => boolean = () => false;
   private inWindow(u: UnitStateData, clock: number) {
     const o = (hash01(u.id * 31 + 7, 3) - 0.5) * 2 * SCHOOL.spread;
-    return clock >= SCHOOL.from + o && clock < SCHOOL.to + o && !isNight(clock);
+    return !this.halt() && clock >= SCHOOL.from + o && clock < SCHOOL.to + o && !isNight(clock);
   }
 
   update(dt: number): void {

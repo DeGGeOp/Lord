@@ -89,7 +89,53 @@ export class VillagerSystem implements System {
     }
   }
 
-  private resident(u: UnitStateData) { return (u.role === 'child' || u.role === 'villager') && u.duty == null && u.ownFarm == null; }
+  private resident(u: UnitStateData) { return (u.role === 'child' || u.role === 'villager') && u.duty == null && u.ownFarm == null && !u.fallen; }
+
+  // ── 경보: 집 / 피신처로 (systems/AlarmSystem) ──
+  /** 경보가 울리는 중인가 (main이 잇는다) */
+  alarm: () => boolean = () => false;
+  /** 피신처 (관아 등 — data/combat alarm.shelters) 와 한 채에 들어가는 사람 */
+  shelters: () => number[] = () => [];
+  hallCapacity = 40;
+
+  /** 경보가 울림: 쉬거나 걷던 사람을 멈추고 곧 피신하게 한다 (이미 건물 안이면 그대로) */
+  alarmRaised() {
+    for (const u of this.state.units) {
+      if (!this.resident(u) || u.inside !== undefined) continue;
+      const plan = this.plans.get(u.id);
+      if (plan?.enter !== undefined) { u.run = true; continue; }
+      if (plan) this.plans.delete(u.id);
+      if (u.state === 'sit') this.release(u.id, u);
+      u.align = undefined; u.state = 'idle'; u.action = undefined; u.tx = undefined; u.tz = undefined;
+      u.timer = Math.random() * 0.6;
+    }
+  }
+
+  /** 피신: 집(살림집, 자리 있으면) → 가까운 피신처. 이미 건물 안이면 머문다. 갈 곳이 없으면 피신처 쪽으로 뛴다 */
+  private goShelter(u: UnitStateData): boolean {
+    if (u.inside !== undefined) {
+      if (this.goRest(u, 'floor', u.inside, true)) return true;
+      u.timer = 4;
+      return true;
+    }
+    const home = this.home(u);
+    let b = home && this.insideCount(home.uid) < Math.max(1, this.capacity(home.uid)) ? home : undefined;
+    if (!b) {
+      let bd = Infinity;
+      for (const id of this.shelters()) {
+        const h = this.state.building(id);
+        if (!h || h.status !== 'complete' || this.insideCount(id) >= this.hallCapacity) continue;
+        const d = Math.hypot(h.x - u.x, h.z - u.z);
+        if (d < bd) { bd = d; b = h; }
+      }
+    }
+    if (!b) { u.timer = 3; return false; }
+    const e = this.doorOf(b.uid, u.x, u.z);
+    if (!e) { u.timer = 3; return false; }
+    this.start(u, { legs: this.enterLegs(e), done: 'inside', enter: b.uid });
+    u.run = true;
+    return true;
+  }
 
   private release(id: number, u?: UnitStateData) {
     const k = this.mine.get(id);
@@ -122,6 +168,8 @@ export class VillagerSystem implements System {
     u.state = 'idle';
     u.timer -= dt;
     if (u.timer > 0) return;
+    // 경보: 집 / 피신처로 뛰어 들어간다
+    if (this.alarm()) { this.goShelter(u); return; }
     // 밤: 집으로
     if (this.night && this.goHome(u)) return;
     // 집 안에 있으면 (낮·아침): 문으로 나온다
@@ -142,9 +190,12 @@ export class VillagerSystem implements System {
     const leg = plan.legs[0];
     if (!leg) return true;
     let arrived = false;
-    const v = 1.1 * (leg.speed ?? 1) * dt;
+    // 뛰기 (경보 피신): 신발 벗기 기다림 없이, 걸음은 runSpeed 배
+    const run = u.run ? POPULATION.runSpeed / 2.4 : 1;
+    if (u.run && leg.k === 'wait') { plan.legs.shift(); return plan.legs.length === 0; }
+    const v = 1.1 * (leg.speed ?? 1) * dt * run;
     if (leg.k === 'wait') { leg.t = (leg.t ?? 0) - dt; arrived = leg.t <= 0; }
-    else if (leg.k === 'path') arrived = walk(u, leg.x, leg.z, dt * (leg.speed ?? 1));
+    else if (leg.k === 'path') arrived = walk(u, leg.x, leg.z, dt * (leg.speed ?? 1) * run);
     else {
       u.align = leg.k === 'align' ? true : undefined;
       arrived = stepTo(u, leg.x, leg.z, leg.k === 'align' ? v * REST.alignSpeed : v);

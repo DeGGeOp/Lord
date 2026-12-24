@@ -26,6 +26,9 @@ export interface SquadState {
   /** 패주 중: 시작한 때(게임 초) · 안전했던 시간 · 다시 모인 횟수 */
   rout?: { since: number; safe: number };
   rallies?: number;
+  /** 약탈한 자원 (지고 돌아간 것 — 3단계 소굴에 쌓인다) · 물러나는 중 */
+  loot?: Partial<Record<import('../data/resources').ResourceId, number>>;
+  withdraw?: boolean;
   /** 돌아갈 곳 (연무장이 없는 무리 — 디버그 적 부대·도적) */
   base?: [number, number];
   /** 분대장 (data/military squad.leader 신분 부대원) */

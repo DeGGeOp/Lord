@@ -76,6 +76,22 @@ export class CombatSystem implements System {
   private sq(id: number | undefined) { return id == null ? undefined : this.state.squads.find((s) => s.id === id); }
   private squadOf(u: UnitStateData) { return this.state.squads.find((s) => s.members.includes(u.id)); }
   private alive(u: UnitStateData | undefined): u is UnitStateData { return !!u && !u.fallen && !!u.soldier; }
+  /** 칠 수 있는 백성: 가구 사람 · 병사 아님 · 건물 밖 (집 안은 안전) */
+  private civilian(u: UnitStateData | undefined): u is UnitStateData { return !!u && !u.fallen && !u.soldier && u.household != null && u.inside === undefined && !u.debug; }
+  /** 칠 수 있는 상대 (병사 또는 밖에 있는 백성) */
+  private hittable(u: UnitStateData | undefined): u is UnitStateData { return this.alive(u) || this.civilian(u); }
+  /** 약탈: 창고에서 꺼내 장부에 '약탈'로 (main: Stockpile.takeFrom + ledger) — 꺼낸 양 */
+  loot: (b: BuildingState, res: ResourceId, amt: number) => number = () => 0;
+  /** 지고 가던 약탈 짐을 떨어뜨림 (main: 가까운 창고로 되돌림) */
+  onDropLoot: (u: UnitStateData, res: ResourceId, amt: number) => void = () => {};
+  /** 약탈 알림 (noticeSec마다 모아서): 부대 · 건물 · 자원별 양 */
+  onPlunder: (s: SquadState, b: BuildingState | undefined, got: Partial<Record<ResourceId, number>>) => void = () => {};
+  /** 맞은 백성 (main: 일에서 풀고 피신) */
+  onCivilianHit: (u: UnitStateData) => void = () => {};
+  private plunderLog = new Map<number, { b?: number; got: Partial<Record<ResourceId, number>>; t: number }>();
+  /** 창고에 약탈할 자원이 남았나 */
+  private lootable(b: BuildingState) { return COMBAT.plunder.order.some((r) => (b.store?.[r] ?? 0) >= 0.5); }
+  private carried(u: UnitStateData) { return u.carry?.amt ?? 0; }
   private max(s: SquadState, key: 'morale' | 'hp') { return Math.max(1, this.military.stat(s.unit, key) * (key === 'morale' ? this.military.leaderBonus(s) : 1)); }
   private reach(s: SquadState) { return this.military.stat(s.unit, 'reach'); }
 
@@ -158,6 +174,7 @@ export class CombatSystem implements System {
       const step = this.acc;
       this.acc = 0;
       this.think(step);
+      this.flushPlunder();
       this.repairs();
       this.recover();
     }
@@ -182,8 +199,23 @@ export class CombatSystem implements System {
       } else if (tg?.kind === 'building') {
         const b = this.state.building(tg.id);
         if (!b) s.target = undefined;
-        else { const p = this.edgePoint(b, c[0], c[1]); this.aim(s, c, p, 1.5); }
+        else {
+          const p = this.edgePoint(b, c[0], c[1]); this.aim(s, c, p, 1.5);
+          // 약탈하러 온 무리(가구 없는 세력)는 다 지거나 창고가 비면 물러난다
+          if (s.faction && s.faction !== 'player' && b.store && s.members.some((id) => this.carried(this.unit(id)!) > 0)) {
+            // 다 짐: 가득 졌거나, 지던 자원이 창고에 더 없음 (한 사람은 한 가지만 진다)
+            const done = s.members.every((id) => {
+              const u = this.unit(id);
+              if (!u) return true;
+              const have = this.carried(u);
+              if (have >= COMBAT.plunder.carry - 1e-6) return true;
+              return have > 0 ? (b.store?.[u.carry!.res] ?? 0) < 0.5 : !this.lootable(b);
+            });
+            if (done) { s.target = undefined; s.withdraw = true; }
+          }
+        }
       }
+      if (s.withdraw) this.withdrawTick(s, c);
       // 적 부대 찾기
       const foes = squads.filter((e) => e !== s && hostile(e.faction, s.faction) && e.members.length && !(s.noPursuit && e.rout));
       const near = foes.filter((e) => {
@@ -210,6 +242,12 @@ export class CombatSystem implements System {
   private assign(s: SquadState, near: SquadState[], bld?: BuildingState) {
     const foes: UnitStateData[] = [];
     for (const e of near) for (const id of e.members) { const u = this.unit(id); if (this.alive(u)) foes.push(u); }
+    // 밖에 있는 적 백성 (가까우면 — 집 안은 안전)
+    const civ: UnitStateData[] = [];
+    if (s.members.length) {
+      const c = this.military.centroid(s), R = COMBAT.searchRadius + COMBAT.civilian.radius + s.width;
+      for (const u of this.state.units) if (this.civilian(u) && hostile(u.faction, s.faction) && Math.abs(u.x - c[0]) < R && Math.abs(u.z - c[1]) < R) civ.push(u);
+    }
     const load = new Map<number, number>();
     for (const f of this.fighters.values()) if (f.foe != null) load.set(f.foe, (load.get(f.foe) ?? 0) + 1);
     const slots = s.hold ? this.military.slots(s) : null;
@@ -221,13 +259,22 @@ export class CombatSystem implements System {
       const from = slots?.[i] ?? [u.x, u.z];
       const radius = s.hold ? COMBAT.holdRadius + this.reach(s) : COMBAT.searchRadius;
       // 지금 상대가 아직 살아 있고 가까우면 그대로
-      if (cur && this.alive(cur) && Math.hypot(cur.x - from[0], cur.z - from[1]) <= radius + 2) return;
+      if (cur && this.hittable(cur) && Math.hypot(cur.x - from[0], cur.z - from[1]) <= radius + 2) return;
       let best: UnitStateData | undefined, bs = Infinity;
       for (const e of foes) {
         const d = Math.hypot(e.x - from[0], e.z - from[1]);
         if (d > radius) continue;
         const n = load.get(e.id) ?? 0;
         if (n >= COMBAT.maxAttackers) continue;
+        const sc = d + n * COMBAT.crowdPenalty;
+        if (sc < bs) { bs = sc; best = e; }
+      }
+      // 병사가 없으면 가까운 백성 (진형 유지 · 물러나는 중이면 쫓지 않는다)
+      if (!best && !s.hold && !s.withdraw) for (const e of civ) {
+        const d = Math.hypot(e.x - from[0], e.z - from[1]);
+        if (d > COMBAT.civilian.radius) continue;
+        const n = load.get(e.id) ?? 0;
+        if (n >= 2) continue;
         const sc = d + n * COMBAT.crowdPenalty;
         if (sc < bs) { bs = sc; best = e; }
       }
@@ -239,7 +286,7 @@ export class CombatSystem implements System {
         this.fighters.set(id, f);
         return;
       }
-      if (bld && Math.hypot(bld.x - u.x, bld.z - u.z) < COMBAT.searchRadius * 2.5) {
+      if (bld && !s.withdraw && Math.hypot(bld.x - u.x, bld.z - u.z) < COMBAT.searchRadius * 2.5) {
         f ??= { cd: Math.random() * COMBAT.strike.interval, act: -1, react: 0, since: 0 };
         f.foe = undefined; f.bld = bld.uid;
         // 둘레에 사람마다 조금씩 다른 자리
@@ -279,7 +326,7 @@ export class CombatSystem implements System {
       if (f.react > 0) { f.react = Math.max(0, f.react - dt); u.actT = (u.actT ?? 0) + dt; }
       if (f.foe != null) {
         const e = this.unit(f.foe);
-        if (!this.alive(e)) { f.foe = undefined; this.release(u); continue; }
+        if (!this.hittable(e)) { f.foe = undefined; this.release(u); continue; }
         const reach = this.reach(s);
         const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1e-3;
         u.fx = e.x; u.fz = e.z; u.align = true;
@@ -306,6 +353,7 @@ export class CombatSystem implements System {
         const [px, pz] = this.edgePoint(b, u.x, u.z);
         u.fx = px; u.fz = pz; u.align = true; u.state = 'work';
         this.swing(u, f, s, dt, () => {
+          if (this.plunder(u, s, b)) return;
           const att = this.military.stat(s.unit, 'attack');
           this.damageBuilding(b, att * COMBAT.building.hitMul * (0.85 + Math.random() * 0.3));
           this.bus.emit('combat:damage', { unit: u.id, target: -b.uid, amount: att * COMBAT.building.hitMul });
@@ -344,7 +392,8 @@ export class CombatSystem implements System {
   /** 한 번 찌름: 명중 → 피해 / 빗나감 → 상대가 막음 */
   strike(u: UnitStateData, e: UnitStateData, s: SquadState, f: Fighter): number {
     const es = this.squadOf(e);
-    if (!es || !e.soldier) return 0;
+    if (!e.soldier) return this.strikeCivilian(u, e, s);
+    if (!es) return 0;
     const C = COMBAT;
     const mor = (q: SquadState, p: UnitStateData) => (p.soldier!.morale / this.max(q, 'morale') < C.morale.waverAt ? C.morale.waverEff : 1);
     const dh = this.heightAt(u.x, u.z) - this.heightAt(e.x, e.z);
@@ -377,21 +426,86 @@ export class CombatSystem implements System {
   }
 
   /** 쓰러짐: 부대에서 빠지고, 부상 / 전사 */
-  fall(e: UnitStateData, es: SquadState, dirX: number, dirZ: number, cause: string) {
+  fall(e: UnitStateData, es: SquadState | undefined, dirX: number, dirZ: number, cause: string) {
     const injured = Math.random() < Math.min(1, COMBAT.fall.injured * this.faction.apply('combat.injured', 1));
     e.fallen = { t: 0, injured, dirX, dirZ };
     e.state = 'work'; e.action = 'fall'; e.align = true; e.run = undefined;
     e.fx = e.x - dirX; e.fz = e.z - dirZ;
     this.fighters.delete(e.id);
+    // 지고 가던 약탈 짐은 떨어뜨린다 (가까운 창고로 되돌림)
+    if (e.carry && e.faction && e.faction !== 'player') { this.onDropLoot(e, e.carry.res, e.carry.amt); e.carry = undefined; }
+    if (!injured) this.onDeath(e, cause);
+    this.bus.emit('combat:fell', { unit: e.id, injured });
+    if (!es) return;
     const wasLeader = es.leader === e.id;
     es.members = es.members.filter((m) => m !== e.id);
     if (wasLeader) es.leader = undefined;
     // 사기: 동료가 쓰러짐 (작은 부대일수록 크게) · 분대장
     const k = COMBAT.morale.ref / Math.max(1, es.members.length + 1);
     this.addMorale(es, -COMBAT.morale.fall * k - (wasLeader ? COMBAT.morale.leader : 0));
-    if (!injured) this.onDeath(e, cause);
-    this.bus.emit('combat:fell', { unit: e.id, injured });
     if (!es.members.length) this.bus.emit('combat:ended', { a: es.id, b: -1 });
+  }
+
+  /** 백성을 침: 방어 civilian.defense, 체력 civHp — 막지 못하고, 맞으면 뛰어 달아난다 */
+  private strikeCivilian(u: UnitStateData, e: UnitStateData, s: SquadState): number {
+    const C = COMBAT;
+    const atk = this.military.stat(s.unit, 'attack');
+    const side = this.side(e, u.x, u.z);
+    const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (atk - C.civilian.defense) * C.hit.perPoint + (side === 'front' ? 0 : C.flank.hitBonus[side])));
+    this.onCivilianHit(e);
+    if (Math.random() > chance) { this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: 0 }); return 0; }
+    const dmg = Math.max(C.damage.min, atk * C.damage.mul - C.civilian.defense * C.damage.defMul) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
+    e.civHp = (e.civHp ?? C.civilian.hp) - dmg;
+    const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
+    if (e.civHp > 0) { e.x += (dx / d) * C.react.push; e.z += (dz / d) * C.react.push; e.run = true; }
+    else { e.civHp = undefined; this.fall(e, undefined, dx / d, dz / d, '습격'); }
+    this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: dmg });
+    return dmg;
+  }
+
+  /** 약탈: 창고를 친 한 번 — 질 수 있으면 자원을 지고 참 (아니면 거짓 → 건물을 부순다) */
+  private plunder(u: UnitStateData, s: SquadState, b: BuildingState): boolean {
+    const P = COMBAT.plunder;
+    if (!s.faction || s.faction === 'player' || !b.store) return false;
+    const have = this.carried(u);
+    if (have >= P.carry - 1e-6) return false;
+    const res = u.carry && have > 0 ? ((b.store[u.carry.res] ?? 0) >= 0.5 ? u.carry.res : undefined) : P.order.find((r) => (b.store?.[r] ?? 0) >= 0.5);
+    if (!res) return false;
+    const got = this.loot(b, res, Math.min(P.perHit, P.carry - have));
+    if (got <= 0) return false;
+    u.carry = { res, amt: have + got };
+    const log = this.plunderLog.get(s.id) ?? { b: b.uid, got: {}, t: this.clock };
+    log.got[res] = (log.got[res] ?? 0) + got; log.b = b.uid;
+    this.plunderLog.set(s.id, log);
+    this.bus.emit('combat:plunder', { squad: s.id, building: b.uid, res, amount: got });
+    return true;
+  }
+
+  /** 약탈 알림 모아 보내기 */
+  private flushPlunder(force = false) {
+    for (const [id, log] of this.plunderLog) {
+      if (!force && this.clock - log.t < COMBAT.plunder.noticeSec) continue;
+      const s = this.sq(id);
+      if (s) this.onPlunder(s, log.b != null ? this.state.building(log.b) : undefined, log.got);
+      this.plunderLog.delete(id);
+    }
+  }
+
+  /** 물러나기: 돌아갈 곳(base)으로, 닿으면 짐을 부대 약탈품(loot)으로 */
+  private withdrawTick(s: SquadState, c: [number, number]) {
+    const home = this.homeOf(s);
+    if (!home) { s.withdraw = undefined; return; }
+    const d = Math.hypot(home[0] - c[0], home[1] - c[1]);
+    if (d > 6) { this.aim(s, c, home); return; }
+    s.withdraw = undefined;
+    s.loot ??= {};
+    for (const id of s.members) {
+      const u = this.unit(id);
+      if (!u?.carry) continue;
+      s.loot[u.carry.res] = (s.loot[u.carry.res] ?? 0) + u.carry.amt;
+      u.carry = undefined;
+    }
+    this.bus.emit('combat:looted', { squad: s.id });
   }
 
   /** 쓰러진 사람: 부상자는 일어나 집으로, 전사자는 가라앉아 사라진다 */
@@ -407,6 +521,7 @@ export class CombatSystem implements System {
           u.fallen = undefined; u.action = undefined; u.align = undefined; u.state = 'idle'; u.duty = undefined; u.timer = 0.5;
           if (u.household == null) { (gone ??= new Set()).add(u.id); continue; }
           u.wounded = this.state.time + F.recoverDays;
+          u.civHp = undefined;
           if (u.soldier) u.soldier.hp = Math.max(1, this.military.stat(u.unitType ?? 'podol', 'hp') * 0.2);
           this.bus.emit('combat:wounded', { unit: u.id });
         }
@@ -418,9 +533,10 @@ export class CombatSystem implements System {
     }
   }
 
-  /** 부상자 회복 → 부대로 · 체력은 쉬는 동안 서서히 */
+  /** 부상자 회복 → 부대로 · 체력은 쉬는 동안 서서히 (맞은 백성 체력도) */
   private recover() {
     for (const u of this.state.units) {
+      if (u.civHp != null && !u.fallen) { u.civHp += COMBAT.tick * 0.5; if (u.civHp >= COMBAT.civilian.hp) u.civHp = undefined; }
       if (u.wounded == null) continue;
       if (u.soldier) u.soldier.hp = Math.min(this.military.stat(u.unitType ?? 'podol', 'hp'), u.soldier.hp + COMBAT.tick / DAY.length * 100);
       if (this.state.time >= u.wounded) {

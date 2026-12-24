@@ -76,6 +76,8 @@ export class GameState {
   exam: ExamState = {};
   /** 정해진 이주 일정 */
   immigration: ImmigrationState[] = [];
+  /** 경보 (systems/AlarmSystem): 울린 때(게임 날) · 적을 마지막으로 본 때 — 없으면 조용함 */
+  alarm: { since: number; seen: number } | null = null;
   /** 발전표 (systems/ResearchSystem) */
   research: ResearchState = emptyResearch();
   /** 부대 (systems/MilitarySystem) */

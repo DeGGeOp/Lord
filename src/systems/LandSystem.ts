@@ -55,6 +55,8 @@ export class LandSystem implements System {
   taxRate: (h: Household) => number = () => 0.1;
   /** 밤 (일꾼이 집에 간다) */
   night: () => boolean = () => false;
+  /** 자작지 일을 멈춤 (경보 — main이 잇는다) */
+  halt: () => boolean = () => false;
   /** 알림 */
   notify: (msg: string) => void = () => {};
   /** 거둠 (main: 화면 연출) */
@@ -269,7 +271,7 @@ export class LandSystem implements System {
   }
 
   update(dt: number): void {
-    const night = this.night();
+    const night = this.night() || this.halt();
     // 배정: 1초마다 (밤에는 모두 집으로)
     this.assignT -= dt;
     if (this.assignT <= 0) {

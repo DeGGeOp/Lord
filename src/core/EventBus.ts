@@ -24,6 +24,10 @@ export interface GameEvents {
   'combat:collapsed': { uid: number; defId: string };
   'combat:repair': { uid: number };
   'construction:repaired': { uid: number };
+  'alarm:raised': { count: number };
+  'alarm:cleared': Record<string, never>;
+  'combat:looted': { squad: number };
+  'combat:plunder': { squad: number; building: number; res: string; amount: number };
   'combat:morale': { squad: number; delta: number };
   'combat:routed': { squad: number };
   'combat:ended': { a: number; b: number; winner?: number };
