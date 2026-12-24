@@ -33,6 +33,25 @@ export interface Pose {
   shoulderTwistR: number;
   elbowL: number;
   elbowR: number;
+  /** 골반 앞뒤 (m, + 앞) — 찌르며 내딛기·맞고 밀리기 */
+  pelvisZ: number;
+  // ── 무기 (data/weapons · render/people/weapons) ── 섞기(크로스페이드)도 다른 채널과 똑같이 된다
+  /** 주 손이 잡을 자리 (사람 로컬, 발 = 원점) */
+  wX: number;
+  wY: number;
+  wZ: number;
+  /** 무기 방향 (밑동 → 끝): yaw 0 = 앞(+Z), pitch π/2 = 위, π 넘으면 뒤로 · roll = 자루 축 비틀기 */
+  wYaw: number;
+  wPitch: number;
+  wRoll: number;
+  /** 주 손·보조 손 자리 (밑동에서 m) — 0이면 무기 자세가 없는 것 */
+  wMain: number;
+  wOff: number;
+  /** 활: 시위를 당긴 길이 (m) */
+  wDraw: number;
+  /** 손이 무기를 쥐는 정도 0~1 (주 손 · 보조 손) */
+  gM: number;
+  gO: number;
 }
 
 export function createPose(): Pose {
@@ -42,6 +61,7 @@ export function createPose(): Pose {
     hipL: 0, hipR: 0, hipAbdL: 0.04, hipAbdR: 0.04, kneeL: 0, kneeR: 0,
     shoulderL: 0, shoulderR: 0, shoulderAbdL: 0.1, shoulderAbdR: 0.1,
     shoulderTwistL: 0, shoulderTwistR: 0, elbowL: 0.12, elbowR: 0.12,
+    pelvisZ: 0, wX: 0, wY: 0, wZ: 0, wYaw: 0, wPitch: 0, wRoll: 0, wMain: 0, wOff: 0, wDraw: 0, gM: 0, gO: 0,
   };
 }
 
@@ -56,3 +76,6 @@ export function lerpPose(a: Pose, b: Pose, t: number, out: Pose): Pose {
   for (const k of POSE_KEYS) out[k] = a[k] + (b[k] - a[k]) * t;
   return out;
 }
+
+/** 무기 채널 */
+export const WEAPON_KEYS: (keyof Pose)[] = ['wX', 'wY', 'wZ', 'wYaw', 'wPitch', 'wRoll', 'wMain', 'wOff', 'wDraw', 'gM', 'gO'];

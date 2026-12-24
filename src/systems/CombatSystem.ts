@@ -2,7 +2,7 @@ import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { System } from '../core/Game';
 import { Registry } from '../core/Registry';
-import { COMBAT, hostile } from '../data/combat';
+import { COMBAT, hostile, strikeSpeed } from '../data/combat';
 import { DAY } from '../data/daynight';
 import type { SquadState } from '../entities/Squad';
 import type { BuildingState } from '../entities/Building';
@@ -333,7 +333,7 @@ export class CombatSystem implements System {
         f.since += dt;
         if (d > reach + COMBAT.reachSlack) {
           // 다가가기 (멀면 길찾기, 가까우면 곧장)
-          u.state = 'wander'; u.action = undefined;
+          u.state = 'wander'; u.action = d < COMBAT.engageDist ? 'engage' : undefined;
           const tx = e.x - (dx / d) * reach * COMBAT.standAt, tz = e.z - (dz / d) * reach * COMBAT.standAt;
           if (d > 6) walk(u, tx, tz, dt * speed); else step(u, tx, tz, dt * speed * 1.6);
           f.act = -1;
@@ -364,17 +364,21 @@ export class CombatSystem implements System {
 
   /** 찌르기 주기: 겨눔(guard) → 찌름(strike, windup 뒤 판정) → 거둠 */
   private swing(u: UnitStateData, f: Fighter, _s: SquadState, dt: number, hit: () => void) {
-    const S = COMBAT.strike;
+    const S = COMBAT.strike, sp = strikeSpeed(u.seed ?? u.id);
     if (f.act >= 0) {
       f.act += dt;
       u.action = 'strike'; u.actT = f.act;
-      if (!f.hit && f.act >= S.windup) { f.hit = true; hit(); }
-      if (f.act >= S.windup + S.recover) { f.act = -1; f.cd = S.interval + (Math.random() - 0.5) * 2 * S.jitter; }
+      // 판정 = 가장 멀리 뻗은 순간 (render 찌르기 자세도 이 시각에 끝까지 뻗는다)
+      if (!f.hit && f.act >= S.windup * sp) { f.hit = true; hit(); }
+      if (f.act >= (S.windup + S.recover) * sp) { f.act = -1; f.cd = S.interval + (Math.random() - 0.5) * 2 * S.jitter; }
       return;
     }
     f.cd -= dt;
     u.action = 'guard';
-    if (f.cd <= 0) { f.act = 0; f.hit = false; u.action = 'strike'; u.actT = 0; }
+    if (f.cd <= 0) {
+      f.act = 0; f.hit = false; u.action = 'strike'; u.actT = 0; u.actN = (u.actN ?? 0) + 1;
+      this.bus.emit('combat:swing', { unit: u.id });
+    }
   }
 
   /** 맞는 사람 기준 공격 방향 */
@@ -606,7 +610,7 @@ export class CombatSystem implements System {
     for (const id of s.members) {
       const u = this.unit(id);
       if (!this.alive(u)) continue;
-      u.state = 'wander'; u.action = undefined; u.align = undefined; u.duty = 'military'; u.run = true;
+      u.state = 'wander'; u.action = 'flee'; u.align = undefined; u.duty = 'military'; u.run = true;
       walk(u, s.x + ((id % 5) - 2) * 1.1, s.z + ((id % 3) - 1) * 1.1, dt * speed);
     }
     const safe = nd > R.safeRadius;
@@ -669,7 +673,7 @@ export class CombatSystem implements System {
 }
 
 /** 전투 동작 이름 (render/people/dutyPoses) */
-export const COMBAT_ACTS = new Set(['guard', 'strike', 'block', 'recoil']);
+export const COMBAT_ACTS = new Set(['guard', 'strike', 'block', 'recoil', 'engage', 'flee']);
 
 function step(u: UnitStateData, tx: number, tz: number, d: number) {
   const dx = tx - u.x, dz = tz - u.z, l = Math.hypot(dx, dz);

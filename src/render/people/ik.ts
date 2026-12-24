@@ -9,7 +9,7 @@ import { BODY } from './Rig';
  */
 export function armIK(out: Pose, side: 'L' | 'R', tx: number, ty: number, tz: number, reach = 0): number {
   // 골반 → 몸통 좌표 (몸통 회전 YXZ의 역)
-  let x = tx, y = ty - (BODY.PELVIS_H + out.pelvisY), z = tz;
+  let x = tx, y = ty - (BODY.PELVIS_H + out.pelvisY), z = tz - out.pelvisZ;
   let c = Math.cos(-out.torsoYaw), s = Math.sin(-out.torsoYaw);
   [x, z] = [x * c + z * s, -x * s + z * c];
   c = Math.cos(-out.torsoPitch); s = Math.sin(-out.torsoPitch);

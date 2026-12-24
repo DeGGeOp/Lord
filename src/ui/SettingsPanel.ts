@@ -29,8 +29,13 @@ export class SettingsPanel {
       const t = e.target as HTMLInputElement;
       if (t.dataset.snap !== undefined) setSetting('roadSnap', t.checked);
       if (t.dataset.badges !== undefined) setSetting('workerBadgesAlways', t.checked);
+      if (t.dataset.mute !== undefined) setSetting('sfxMute', !t.checked);
     });
-    onSettings(() => this.render());
+    this.el.addEventListener('input', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.dataset.vol !== undefined) { settings.sfxVolume = Number(t.value) / 100; setSetting('sfxVolume', settings.sfxVolume); }
+    });
+    onSettings(() => { if (!this.el.contains(document.activeElement) || (document.activeElement as HTMLElement).dataset.vol === undefined) this.render(); });
     this.render();
   }
 
@@ -49,6 +54,9 @@ export class SettingsPanel {
       <div class="set-hint">길 근처에서 건물 출입구가 길을 보게 돌린다</div>
       <label class="set-row chk"><span>일꾼 머리 아이콘 항상 보이기</span><input type="checkbox" data-badges ${settings.workerBadgesAlways ? 'checked' : ''}></label>
       <div class="set-hint">끄면 인원이 모자란 생산 건물 위에만 머리 아이콘 줄이 뜬다 (누르면 그 건물 패널)</div>
+      <label class="set-row chk"><span>효과음</span><input type="checkbox" data-mute ${settings.sfxMute ? '' : 'checked'}></label>
+      <div class="set-row"><span>효과음 크기</span><input type="range" min="0" max="100" step="5" data-vol value="${Math.round(settings.sfxVolume * 100)}" style="width:9em"></div>
+      <div class="set-hint">찌르기·막기·맞기·북·발소리·함성 (모두 코드로 만든 소리). 소리는 화면을 처음 누를 때 켜진다</div>
       <div class="dbg-title">게임 규칙 <span class="muted">(저장 파일에 함께 저장)</span></div>
       <div class="set-row"><span>건설 노동</span><span class="seg" data-rules>${rules}</span></div>
       <div class="set-hint">${LABOR.build.rules[cur].desc}. 자격이 안 되는 단계에서는 자재를 나른다.</div>

@@ -184,6 +184,10 @@ export interface UnitStateData {
   civHp?: number;
   /** 전투 동작 시작 뒤 흐른 초 (찌르기·막기·밀리기 — render/people/dutyPoses) */
   actT?: number;
+  /** 찌르기 차례 번호 (자세 고르기: 가운데·위·아래) */
+  actN?: number;
+  /** 디버그 갤러리: 찌르기 자세를 이것으로 (없으면 actN으로 고른다) */
+  actV?: number;
   /** 부상: 이 날까지 집에서 쉰다 (그 뒤 부대로) */
   wounded?: number;
   /** 훈련 진행 (날) — 훈련생일 때만 */

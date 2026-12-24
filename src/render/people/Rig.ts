@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { ColorSlot } from '../../data/appearance/types';
 import type { Pose } from './Pose';
+import type { WeaponDef } from '../../data/weapons';
+import type { FlapRig } from './flaps';
 
 /**
  * 사람 골격 (Group 계층) — 둥글통통한 장난감 마네킹 비율. 모든 사람이 같은 골격을 쓴다.
@@ -37,14 +39,14 @@ export const BODY = (() => {
 })();
 
 /** 짐·연장처럼 사람마다 바뀌지 않는 색 */
-export type FixedSlot = 'wood' | 'woodDark' | 'iron' | 'stone' | 'log' | 'strawLoad' | 'clay' | 'rope' | 'hide' | 'feather' | 'string' | 'lacquer' | 'tassel' | 'paper' | 'ink' | 'skin';
+export type FixedSlot = 'wood' | 'woodDark' | 'iron' | 'stone' | 'log' | 'strawLoad' | 'clay' | 'rope' | 'hide' | 'feather' | 'string' | 'lacquer' | 'tassel' | 'paper' | 'ink' | 'skin' | 'steel';
 export type PartSlot = ColorSlot | FixedSlot;
 
 export const FIXED_COLORS: Record<FixedSlot, number> = {
   wood: 0x8a6a46, woodDark: 0x6a4e34, iron: 0x6e6f6c, stone: 0xa3a197,
   log: 0x9a7650, strawLoad: 0xc7ab6b, clay: 0x9b7552, rope: 0xb09a6e,
   hide: 0x8a6440, feather: 0xece4d2, string: 0xd9cfb4,
-  lacquer: 0x9e3328, tassel: 0xc23a2c, paper: 0xefe6cf, ink: 0x2a2622, skin: 0xd9c49a,
+  lacquer: 0x9e3328, tassel: 0xc23a2c, paper: 0xefe6cf, ink: 0x2a2622, skin: 0xd9c49a, steel: 0xb9bdc0,
 };
 
 export interface RigPart {
@@ -106,6 +108,12 @@ export class Rig {
   readonly parts: RigPart[] = [];
   /** 어린이 머리 비율 */
   headScale = 1;
+  /** 손에 든 무기 무리 (render/people/weapons) — 자세의 무기 채널로 놓는다 */
+  weapon?: THREE.Group;
+  weaponDef?: WeaponDef;
+  weaponSub: Partial<Record<'tassel' | 'stringT' | 'stringB' | 'arrow', THREE.Group>> = {};
+  /** 옷자락 (render/people/flaps) */
+  flaps: FlapRig[] = [];
 
   constructor() {
     const B = BODY;
@@ -151,6 +159,7 @@ export class Rig {
     // 세로로 늘면 가로로 줄어 부피 유지
     this.torsoBody.scale.set(1 - sq * 0.5, 1 + sq, 1 - sq * 0.5);
     this.pelvis.position.y = BODY.PELVIS_H + p.pelvisY;
+    this.pelvis.position.z = p.pelvisZ;
     this.torso.rotation.set(p.torsoPitch, p.torsoYaw, p.torsoRoll, 'YXZ');
     this.head.rotation.set(p.headPitch - p.torsoPitch * 0.5, p.headYaw, p.headRoll, 'YXZ');
     this.head.position.y = BODY.HEAD_Y * (1 + sq * 0.8);

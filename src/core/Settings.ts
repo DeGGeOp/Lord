@@ -1,3 +1,4 @@
+import { SOUND } from '../data/sound';
 import { ROTATION } from '../data/occupancy';
 
 /** 사용자 설정 (세이브 파일과 따로 — localStorage 별도 키) */
@@ -8,10 +9,13 @@ export interface UserSettings {
   roadSnap: boolean;
   /** 건물 위 일꾼 머리 아이콘: 인원이 모자란 건물만(false) / 항상(true) */
   workerBadgesAlways: boolean;
+  /** 효과음 크기 (0~1) · 끄기 */
+  sfxVolume: number;
+  sfxMute: boolean;
 }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false };
 
 function load(): UserSettings {
   try {
@@ -20,6 +24,8 @@ function load(): UserSettings {
       rotStep: ROTATION.steps.includes(raw.rotStep as number) ? raw.rotStep! : DEFAULTS.rotStep,
       roadSnap: typeof raw.roadSnap === 'boolean' ? raw.roadSnap : DEFAULTS.roadSnap,
       workerBadgesAlways: typeof raw.workerBadgesAlways === 'boolean' ? raw.workerBadgesAlways : DEFAULTS.workerBadgesAlways,
+      sfxVolume: typeof raw.sfxVolume === 'number' ? Math.max(0, Math.min(1, raw.sfxVolume)) : DEFAULTS.sfxVolume,
+      sfxMute: typeof raw.sfxMute === 'boolean' ? raw.sfxMute : DEFAULTS.sfxMute,
     };
   } catch { return { ...DEFAULTS }; }
 }

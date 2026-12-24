@@ -18,6 +18,8 @@ export interface GameEvents {
   'military:disbanded': { unit: number };
   'combat:started': { a: number; b: number };
   'combat:damage': { unit?: number; target: number; amount: number };
+  /** 찌르기·베기·쏘기 시작 (소리) */
+  'combat:swing': { unit: number };
   'combat:fell': { unit: number; injured: boolean };
   'combat:wounded': { unit: number };
   'combat:rallied': { squad: number };

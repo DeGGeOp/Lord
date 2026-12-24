@@ -111,6 +111,12 @@ import { GatherSystem } from './systems/GatherSystem';
 import { HaulSystem } from './systems/HaulSystem';
 import { Stockpile } from './systems/Stockpile';
 import { PeopleView, galleryLooks, showMaxAmt, type Motion } from './render/people/PeopleView';
+import { weaponCheck } from './render/people/weapons';
+import { WeaponGallery } from './ui/WeaponGallery';
+import { Sound } from './audio/Sound';
+import { CombatSounds } from './audio/CombatSounds';
+import { ArrowFx } from './render/ArrowFx';
+import { onSettings, settings as userSettings } from './core/Settings';
 import type { ResourceId } from './data/resources';
 import { VillagerSystem } from './systems/VillagerSystem';
 import { newPerson } from './systems/People';
@@ -315,6 +321,13 @@ pitView.holes.patch(water.material as THREE.Material);
 const people = new PeopleView(terrain, state);
 rig.scene.add(people.group);
 const cam = new CameraController(terrain, renderer.domElement);
+// 소리 (코드 합성, 처음 입력 때 켜짐) · 화살
+const sound = new Sound();
+sound.setVolume(userSettings.sfxVolume, userSettings.sfxMute);
+onSettings(() => sound.setVolume(userSettings.sfxVolume, userSettings.sfxMute));
+const arrowFx = new ArrowFx();
+rig.scene.add(arrowFx.mesh);
+const combatSounds = new CombatSounds(state, game.bus, sound, arrowFx, (x, z) => terrain.heightAt(x, z));
 cam.setMaxDistance(terrain.size * MAP.camera.maxDistanceK);
 cam.panSpeed = MAP.camera.panSpeed;
 const roadView = new RoadRenderer(terrain, roadNet);
@@ -1574,6 +1587,8 @@ dev.onPeople = () => {
 dev.onMotion = (m) => { people.motion = m as Motion; };
 // 서당·발전표·군사 디버그
 let dutyGallery: number[] = [];
+const weaponGallery = new WeaponGallery(state);
+let galleryStep = '';
 dev.onExtra = (id, on) => {
   const at = cam.target.clone();
   const say = (t: string) => labels.flash(`<b>${t}</b>`, 'info', new THREE.Vector3(at.x, terrain.heightAt(at.x, at.z) + 3, at.z), 1.8);
@@ -1597,6 +1612,17 @@ dev.onExtra = (id, on) => {
     }
     case 'trainDone': military.finishTraining(); military.instant = on; say('훈련생 모두 훈련 마침'); break;
     case 'squadPaths': squadUi.showPaths = on; break;
+    case 'weaponGallery': {
+      weaponGallery.stop();
+      weaponCheck.on = on;
+      if (!on) break;
+      Object.assign(weaponCheck, { frames: 0, worst: 0, warns: 0, flapWarns: 0, flapWorst: 0, last: '' });
+      weaponGallery.start(at.x, at.z);
+      for (const l of weaponGallery.labels()) labels.flash(`<b>${l.text}</b>`, 'ghost', new THREE.Vector3(l.x, terrain.heightAt(l.x, l.z) + 2.4, l.z), 8);
+      cam.setView({ distance: 12, pitch: 0.18, yaw: 0 }, false);
+      say('무기 자세 확인: 방향 슬라이더·자동 회전으로 돌려 보기 · 검사 결과는 window.weaponCheck');
+      break;
+    }
     case 'podolGallery': {
       state.units = state.units.filter((u) => !dutyGallery.includes(u.id));
       dutyGallery = [];
@@ -1620,6 +1646,7 @@ dev.onExtra = (id, on) => {
   }
 };
 dev.onCarryView = ({ res, amt, yaw, spin }) => {
+  weaponGallery.yaw = yaw; weaponGallery.spin = spin;
   people.showRes = res as ResourceId;
   people.showAmt = Math.round(amt * showMaxAmt(people.showRes));
   people.showYaw = yaw;
@@ -2957,6 +2984,16 @@ dev.onWar = (act) => {
       break;
     }
     case 'enemy': band(10, c.x, c.z, 'enemy'); toast('적 부대 10명', 2.5); break;
+    case 'waegu': {
+      // 왜구 칼·창 무리 + 활잡이 (활은 뒤에서 쏜다) 대 포졸 10
+      const mk = () => ({ ...newPerson('migrant'), sex: 'm' as const });
+      const a = band(10, c.x - 12, c.z, 'player');
+      const w = military.spawnBand(8, c.x + 12, c.z, 'enemy', 'waegu', mk), g = military.spawnBand(6, c.x + 24, c.z, 'enemy', 'waeguGung', mk);
+      face(a, 1, 0); face(w, -1, 0); face(g, -1, 0);
+      faction.attackSquad(w, a); faction.attackSquad(g, a); faction.attackSquad(a, w);
+      toast('왜구 8 + 활잡이 6 대 포졸 10', 4);
+      break;
+    }
     case 'raid': {
       if (!sel) { toast('건물을 먼저 고른다', 2.5); break; }
       const e = band(8, sel.x + 22, sel.z, 'enemy');
@@ -3467,6 +3504,17 @@ game.addFrameUpdater({
     buildings.frame(dt, state.buildings);
     damageView.update(state.buildings);
     updateAlarmBar();
+    sound.frame(dt, cam.camera, cam.distance);
+    combatSounds.frame(dt);
+    arrowFx.frame(dt);
+    if (weaponGallery.on) {
+      weaponGallery.tick(dt);
+      if (weaponGallery.step !== galleryStep) {
+        galleryStep = weaponGallery.step;
+        const c = cam.target;
+        labels.flash(`<b>${galleryStep}</b>`, 'ghost', new THREE.Vector3(c.x, terrain.heightAt(c.x, c.z) + 3.4, c.z), 1.2);
+      }
+    }
     landArt.frame(dt);
     doors.frame(dt, cam.target.x, cam.target.z);
     colView.frame(dt, cam.target.x, cam.target.z);
@@ -3534,7 +3582,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  alarm, bandits,
+  alarm, bandits, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,

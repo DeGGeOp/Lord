@@ -24,7 +24,9 @@ export const COMBAT = {
   reachSlack: 0.35,
   standAt: 0.85,
   /** 찌르기: 주기 (초) ± 흔들림 · 찌르기 시작에서 판정까지 · 판정 뒤 거두기 (초) */
-  strike: { interval: 1.5, jitter: 0.5, windup: 0.38, recover: 0.35 },
+  strike: { interval: 1.5, jitter: 0.5, windup: 0.38, recover: 0.35, speedJitter: 0.08 },
+  /** 적이 이 거리(m) 안이면 무기를 겨누고 다가간다 (render 'engage') */
+  engageDist: 9,
   /** 명중: 기본 + (공격 − 방어) × perPoint, [min, max] (이전: 기본 0.45, 1점 = 1% → 우리 능력치는 작아 1점 = 4%) */
   hit: { base: 0.45, perPoint: 0.04, min: 0.08, max: 0.92 },
   /** 피해 = 공격 × mul − 방어 × defMul (최소 min) × 측면 × 첫 충돌 × 고지 × (1 ± spread) */
@@ -100,4 +102,7 @@ export const COMBAT = {
 };
 
 /** 두 세력이 적인가 (지금은 다르면 적) */
+/** 사람마다 찌르기 빠르기 (windup·recover에 곱한다 — render/people/dutyPoses도 같은 값) */
+export const strikeSpeed = (seed: number) => 1 + ((((Math.sin(seed * 12.9898 + 71 * 78.233) * 43758.5453) % 1) + 1) % 1 - 0.5) * 2 * COMBAT.strike.speedJitter;
+
 export const hostile = (a: string | undefined, b: string | undefined) => (a ?? 'player') !== (b ?? 'player');

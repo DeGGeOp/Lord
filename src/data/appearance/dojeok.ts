@@ -3,7 +3,7 @@ import { CLOTH, type AppearanceDef } from './types';
 /**
  * 도적: 해지고 물든 짧은 저고리 · 거무죽죽한 배자 · 무릎에 감은 행전 · 짚신 · 상투에 질끈 맨 머리띠.
  * 세력 문양(emblem)이 없어 세력 색으로 다시 칠하지 않는다 (systems/People factionLook) — 사람마다 아래 후보에서 고른다.
- * 무기는 몽둥이 (data/units dojeok weapon 'club').
+ * 무기는 몽둥이·낫 (data/units dojeok weapons, 정의는 data/weapons.ts).
  */
 const dojeok: AppearanceDef[] = [
   {

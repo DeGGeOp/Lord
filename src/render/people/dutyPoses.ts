@@ -1,16 +1,19 @@
-import { unitDef } from '../../data/units';
-import { COMBAT } from '../../data/combat';
+import { unitDef, weaponIdOf } from '../../data/units';
+import { COMBAT, strikeSpeed } from '../../data/combat';
+import { weaponDef } from '../../data/weapons';
+import { hash01 } from '../../data/fidget';
+import { wAttention, wCarry, wEngage, wFall, wFlee, wParry, wReady, wRecoil, wStrike } from './weaponPoses';
 import type { UnitStateData } from '../../entities/Unit';
 import { MILITARY } from '../../data/military';
-import { createPose, type Pose } from './Pose';
-import { floorSitPose, idlePose, noise1, walkPose, type ToolKind } from './anim';
+import type { Pose } from './Pose';
+import { floorSitPose, idlePose, noise1, type ToolKind } from './anim';
 
 /**
  * 시설이 맡은 사람의 자세 (서당 공부·가르치기, 연무장 훈련·포졸 대기).
  * PeopleView가 u.duty / u.unitType이 있는 사람에게 묻는다 → 자세 함수 + 손에 든 것.
  * u.action이 동작 이름 (systems/SchoolSystem · MilitarySystem이 정한다).
  */
-export interface DutyVis { custom?: { key: string; pose: (p: Pose) => void }; tool?: ToolKind | null }
+export interface DutyVis { custom?: { key: string; pose: (p: Pose) => void }; tool?: ToolKind | null; /** 손에 든 무기 (data/weapons id) */ weapon?: string }
 
 /** 공부: 책상다리로 앉아 서안의 책을 보며 몸을 천천히 앞뒤로 흔든다 (사람마다 다른 박자) */
 export function studyPose(p: Pose, t: number, seed: number, act: string) {
@@ -41,71 +44,6 @@ export function recitePose(p: Pose, t: number, seed: number) {
   p.shoulderR = 0.4 + Math.sin(t * 0.6 + seed) * 0.25; p.elbowR = 0.9;
   p.headPitch = 0.15 + Math.sin(t * 2.2) * 0.05;
   p.headYaw = Math.sin(t * 0.35 + seed) * 0.4;
-}
-
-/** 차렷: 몸을 곧게, 당파는 오른쪽에 세워 잡는다 */
-export function attentionPose(p: Pose, t: number) {
-  idlePose(p, t);
-  p.torsoPitch = -0.02; p.torsoYaw = 0; p.headYaw = 0; p.headPitch = 0;
-  p.hipL = p.hipR = 0; p.kneeL = p.kneeR = 0.02;
-  p.shoulderR = 0.12; p.elbowR = 0.9; p.shoulderAbdR = 0.12; p.shoulderTwistR = -0.4;
-  p.shoulderL = 0; p.elbowL = 0.1;
-}
-
-/** 찌르기 (k 0~1): 당겼다가 왼발을 내딛으며 앞으로 뻗는다 */
-export function thrustPose(p: Pose, k: number) {
-  Object.assign(p, createPose());
-  const e = k < 0.35 ? k / 0.35 : k < 0.55 ? 1 : Math.max(0, 1 - (k - 0.55) / 0.45);
-  const pull = k < 0.35 ? 1 - k / 0.35 * 0.6 : 0;
-  p.hipL = 0.35 + e * 0.35; p.kneeL = 0.35 + e * 0.25; p.hipR = -0.15 - e * 0.2; p.kneeR = 0.15;
-  p.pelvisY = -0.06 - e * 0.05;
-  p.torsoPitch = 0.12 + e * 0.18; p.torsoYaw = -0.25 + e * 0.15;
-  p.shoulderR = 1.0 + e * 0.35; p.elbowR = 1.3 - e * 1.1 + pull * 0.2; p.shoulderAbdR = 0.25;
-  p.shoulderL = 1.25 + e * 0.2; p.elbowL = 0.9 - e * 0.6; p.shoulderAbdL = -0.1;
-  p.headPitch = -0.1;
-}
-
-/** 겨눔 (싸움 중 기다림): 당파를 앞으로 낮게, 무릎을 굽혀 숨쉬듯 */
-export function guardPose(p: Pose, t: number) {
-  thrustPose(p, 0.98);
-  const b = Math.sin(t * 3.1) * 0.03;
-  p.pelvisY -= 0.03 + b; p.kneeL += 0.08; p.kneeR += 0.12;
-  p.torsoPitch += 0.04;
-}
-
-/** 막기 (k 0~1): 당파 자루를 들어 올려 받는다, 몸은 뒤로 */
-export function blockPose(p: Pose, k: number) {
-  thrustPose(p, 0.98);
-  const e = Math.sin(Math.min(1, k) * Math.PI);
-  p.shoulderR += e * 0.55; p.shoulderL += e * 0.5; p.elbowR += e * 0.2; p.elbowL += e * 0.3;
-  p.torsoPitch -= e * 0.22; p.headPitch -= e * 0.1;
-  p.hipR -= e * 0.15; p.kneeR += e * 0.15;
-}
-
-/** 밀리기 (k 0~1): 맞고 뒤로 휘청 — 몸이 젖혀졌다 돌아온다 */
-export function recoilPose(p: Pose, k: number) {
-  thrustPose(p, 0.98);
-  const e = k < 0.25 ? k / 0.25 : Math.max(0, 1 - (k - 0.25) / 0.75);
-  p.torsoPitch -= e * 0.45; p.headPitch -= e * 0.3; p.torsoRoll = e * 0.12;
-  p.shoulderR -= e * 0.5; p.shoulderL -= e * 0.6; p.shoulderAbdL += e * 0.4; p.shoulderAbdR += e * 0.3;
-  p.hipL -= e * 0.3; p.hipR += e * 0.2; p.kneeL += e * 0.2;
-}
-
-/** 쓰러짐: 몸을 펴고 팔을 벌린다 (넘어지는 기울기는 PersonView.lie가 몸 전체를 돌림) */
-export function fallPose(p: Pose, k: number) {
-  Object.assign(p, createPose());
-  const e = Math.min(1, k);
-  p.shoulderL = p.shoulderR = 0.4 * e; p.shoulderAbdL = p.shoulderAbdR = 0.1 + 0.7 * e;
-  p.elbowL = p.elbowR = 0.3; p.hipL = 0.25 * (1 - e); p.kneeL = 0.5 * (1 - e) + 0.1; p.kneeR = 0.15;
-  p.headPitch = -0.2 * e; p.headRoll = 0.3 * e;
-}
-
-/** 행진: 다리를 높게, 당파는 어깨에 */
-export function marchPose(p: Pose, phase: number) {
-  walkPose(p, phase, 0.5);
-  p.torsoPitch = 0; p.torsoYaw *= 0.4;
-  p.shoulderR = 0.25; p.elbowR = 1.5; p.shoulderAbdR = 0.15;
-  p.kneeL += 0.1; p.kneeR += 0.1;
 }
 
 /** 북 치기: 두 팔을 번갈아 내리친다 */
@@ -144,28 +82,45 @@ export function dutyVis(u: UnitStateData, t: number, seed: number, moving: boole
   const armed = !!u.unitType || u.duty === 'military';
   if (!armed) return undefined;
   const T = MILITARY.train;
-  // 무기 (data/units weapon): 당파 / 몽둥이 — 같은 동작, 다른 도구
-  const club = !!u.unitType && unitDef(u.unitType).weapon === 'club';
-  const W = club ? { hold: 'club', thrust: 'clubThrust', shoulder: 'clubShoulder' } as const : { hold: 'dangpa', thrust: 'dangpaThrust', shoulder: 'dangpaShoulder' } as const;
+  // 무기 (data/units weapons → data/weapons): 같은 자세 함수, 무기 데이터만 다르다. 훈련생은 당파
+  const wid = u.unitType ? weaponIdOf(u.unitType, seed) : 'dangpa';
+  const def = weaponDef(wid)!;
+  const W = (key: string, pose: (p: Pose) => void): DutyVis => ({ custom: { key, pose }, tool: null, weapon: wid });
+  // 약탈 짐을 진 동안은 무기를 허리에 (손이 짐에)
+  if (u.carry) return { tool: null };
   // 싸움 (systems/CombatSystem): u.actT = 동작 시작 뒤 초
   const ct = u.actT ?? 0, CS = COMBAT.strike, CR = COMBAT.react;
-  if (a === 'fall') return { custom: { key: 'fall', pose: (p) => fallPose(p, (u.fallen?.t ?? 1) / COMBAT.fall.fallTime) }, tool: null };
+  if (a === 'fall') return W('fall', (p) => wFall(p, def, (u.fallen?.t ?? 1) / COMBAT.fall.fallTime));
+  if (a === 'flee' || (moving && u.run && u.soldier && a !== 'engage')) return W('flee', (p) => wFlee(p, def, phase));
+  if (moving && a === 'engage') return W('engage', (p) => wEngage(p, def, t, seed, phase, !!u.run));
   if (!moving) {
-    if (a === 'guard') return { custom: { key: 'guard', pose: (p) => guardPose(p, t) }, tool: W.thrust };
-    if (a === 'strike') return { custom: { key: 'strike', pose: (p) => thrustPose(p, Math.min(0.999, ct / (CS.windup + CS.recover) * 0.95)) }, tool: W.thrust };
-    if (a === 'block') return { custom: { key: 'block', pose: (p) => blockPose(p, ct / CR.block) }, tool: W.thrust };
-    if (a === 'recoil') return { custom: { key: 'recoil', pose: (p) => recoilPose(p, ct / CR.recoil) }, tool: W.thrust };
+    const sp = strikeSpeed(u.seed ?? u.id);
+    if (a === 'guard') {
+      const ud = u.unitType ? unitDef(u.unitType) : undefined;
+      const mr = ud && u.soldier ? u.soldier.morale / ud.morale : 1;
+      const waver = mr < COMBAT.morale.waverAt ? 1 - mr / COMBAT.morale.waverAt : 0;
+      return W('guard', (p) => wReady(p, def, t, seed, waver));
+    }
+    if (a === 'strike') {
+      const dur = (CS.windup + CS.recover) * sp, hitK = CS.windup / (CS.windup + CS.recover);
+      const variant = u.actV ?? Math.floor(hash01(seed + (u.actN ?? 0) * 7, 3) * 97);
+      return W('strike', (p) => wStrike(p, def, Math.min(0.999, ct / dur), hitK, variant, t));
+    }
+    if (a === 'block') return W('block', (p) => wParry(p, def, Math.min(1, ct / CR.block), t));
+    if (a === 'recoil') return W('recoil', (p) => wRecoil(p, def, Math.min(1, ct / CR.recoil), t));
   }
-  if (a === 'march') return { custom: { key: 'march', pose: (p) => marchPose(p, phase) }, tool: W.shoulder };
-  if (moving) return { tool: u.unitType || a === 'issued' ? W.shoulder : null };
+  if (a === 'march') return W('march', (p) => wCarry(p, def, phase, true, false));
+  if (moving) return u.unitType || a === 'issued' ? W(u.run ? 'run' : 'walk', (p) => wCarry(p, def, phase, false, !!u.run)) : { tool: null };
   if (a === 'thrust' || a === 'dummy') {
+    // 연무장 찌르기 훈련: 북에 맞춰 다 같이 (사람마다 어긋남은 MILITARY.train.jitter만큼)
     const off = (seed % 97) / 97 * T.jitter;
     const k = (((t + off) / T.thrust) % 1 + 1) % 1;
-    return { custom: { key: 'thrust', pose: (p) => thrustPose(p, k) }, tool: W.thrust };
+    return W('thrust', (p) => wStrike(p, def, Math.min(0.999, k * 1.6), 0.38, 0, t));
   }
   if (a === 'drum') return { custom: { key: 'drum', pose: (p) => drumPose(p, t) }, tool: 'drumsticks' };
   if (a === 'command') return { custom: { key: 'command', pose: (p) => commandPose(p, t) }, tool: null };
   if (a === 'receive') return { custom: { key: 'receive', pose: (p) => receivePose(p, t) }, tool: null };
-  if (u.unitType || a === 'attention') return { custom: { key: 'attention', pose: (p) => attentionPose(p, t) }, tool: u.unitType ? W.hold : null };
+  if (u.unitType) return W('attention', (p) => wAttention(p, def, t, seed, a === 'attention'));
+  if (a === 'attention') return { custom: { key: 'attention', pose: (p) => { idlePose(p, t); p.torsoYaw = 0; p.headYaw = 0; } }, tool: null };
   return undefined;
 }

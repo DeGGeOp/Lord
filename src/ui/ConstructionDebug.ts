@@ -180,7 +180,7 @@ export class ConstructionDebug {
       <div class="dbg-grid">
         <button class="btn" data-xd="podol5">포졸 5명</button><button class="btn" data-xd="podol20">포졸 20명</button>
         <button class="btn" data-xd="trainDone">훈련 즉시 끝</button><button class="btn" data-xd="squadPaths">부대 이동 경로 보기</button>
-        <button class="btn" data-xd="podolGallery">포졸 동작 갤러리</button>
+        <button class="btn" data-xd="podolGallery">포졸 동작 갤러리</button><button class="btn" data-xd="weaponGallery">무기 자세 확인</button>
       </div>
       <div class="dbg-sec">짐 보기 <span class="muted">(동작: 나르기·싣기·내리기)</span></div>
       <label class="dbg-row"><span>자원</span><select data-cres>${RESOURCES.filter((r) => r.id !== 'coin').map((r) => `<option value="${r.id}"${r.id === 'stone' ? ' selected' : ''}>${r.name}</option>`).join('')}</select></label>
@@ -223,7 +223,7 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-war="plunder">마을 습격 (창고 약탈)</button><button class="btn" data-war="alarm">경보 울리기 / 풀기</button></div>
       <div class="dbg-grid"><button class="btn" data-war="bden">도적 산채 세우기</button><button class="btn" data-war="braid">도적 습격 (지금)</button></div>
       <div class="dbg-grid"><button class="btn" data-war="bgo">산채 보기</button><button class="btn" data-war="bhp0">산채 부수기</button></div>
-      <div class="dbg-grid"><button class="btn" data-war="bstat">도적 상태</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="bstat">도적 상태</button><button class="btn" data-war="waegu">왜구 (칼·창 8 + 활 6) 대 포졸 10</button></div>
       <div class="dbg-grid"><button class="btn" data-war="hp30">고른 건물 내구도 30%</button><button class="btn" data-war="hp0">고른 건물 무너뜨리기</button></div>
       <div class="dbg-grid"><button class="btn" data-war="clear">적 모두 지우기</button><button class="btn" data-war="morale">적 사기 바닥 (패주)</button></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>

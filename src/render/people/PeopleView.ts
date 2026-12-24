@@ -26,7 +26,7 @@ import type { UnitStateData } from '../../entities/Unit';
 import { BODY } from './Rig';
 import type { CarryView } from './CarryRenderer';
 import { PeopleRenderer, pickColors, type PersonColors, type PersonView } from './PeopleRenderer';
-import { copyPose, createPose, lerpPose, type Pose } from './Pose';
+import { copyPose, createPose, lerpPose, WEAPON_KEYS, type Pose } from './Pose';
 import { REST } from '../../data/restSpots';
 import { FOREST } from '../../data/forestry';
 import { CLAY } from '../../data/clayPit';
@@ -384,9 +384,10 @@ export class PeopleView {
         hunt = { key: sit ? 'fishSit' : 'fishStand', pose: (p) => fishPose(p, this.t, v.seed, sit, rodPitch(act, t), act, t) };
       }
       // 서당·연무장이 맡은 사람 (공부·가르치기·훈련·포졸)
+      v.weapon = undefined;
       if ((u.duty || u.unitType) && !wat) {
         const d = dutyVis(u, this.t + u.id * 0.37, v.seed, moving, v.phase);
-        if (d) { if (d.custom) hunt = d.custom; if (d.tool !== undefined) v.tool = d.tool ?? undefined; }
+        if (d) { if (d.custom) hunt = d.custom; if (d.tool !== undefined) v.tool = d.tool ?? undefined; v.weapon = d.weapon; }
       }
       v.water = wat?.view;
       if (wat) { v.wAct = undefined; v.tool = undefined; }
@@ -750,6 +751,8 @@ export class PeopleView {
     if (!posing || !v.fadeDur) return;
     const f = (this.t - v.fadeAt) / v.fadeDur;
     if (f >= 1) { v.fadeDur = 0; return; }
+    // 무기 자세가 없던 자세에서 넘어오면 무기는 새 자리에서 시작 (발밑에서 날아오지 않게)
+    if (v.from.wX === 0 && v.from.wY === 0 && v.from.wZ === 0) for (const k of WEAPON_KEYS) v.from[k] = v.pose[k];
     lerpPose(v.from, v.pose, sm(f), v.pose);
   }
 

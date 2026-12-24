@@ -5,6 +5,8 @@ import { MALLET } from '../../data/fidget';
 import type { ToolKind } from './anim';
 import { peopleMaterials } from './fabric';
 import { BODY as B, lathe, limb, type Rig } from './Rig';
+import { addFlaps } from './flaps';
+import { FLAPS } from '../../data/flaps';
 
 /**
  * 옷·머리·연장·짐 생성기. 외형 데이터(AppearanceDef)의 조각 이름 → 골격에 부위를 붙이는 함수.
@@ -54,7 +56,7 @@ function build() {
     baeja: lathe(grow(JEOGORI, 0.022, -0.17, 0.48), 14, 0.88, 0.34, Math.PI * 2 - 0.68),
     /** 쾌자: 소매 없는 긴 겉옷 — 몸판(앞이 트임) + 허리 아래로 무릎 밑까지 퍼지는 자락 (골반에 붙는다) */
     kwaejaBody: lathe(grow(JEOGORI, 0.03, -0.2, 0.49), 14, 0.9, 0.22, Math.PI * 2 - 0.44),
-    kwaejaSkirt: lathe([[0.25, 0.02], [0.262, -0.1], [0.28, -0.3], [0.3, -0.5], [0.318, -0.66]], 16, 0.9, 0.2, Math.PI * 2 - 0.4),
+    // 쾌자 자락은 render/people/flaps (data/flaps kwaeja) — 앞·뒤 네 폭이 다리에 밀려 벌어진다
     /** 붉은 허리띠: 허리에 두른 띠 + 앞에 늘어진 두 자락 */
     sash: new THREE.TorusGeometry(0.262, 0.035, 6, 22).rotateX(Math.PI / 2).scale(1, 1.4, 0.9),
     sashTails: mergeGeometries([
@@ -101,8 +103,9 @@ function build() {
     legThigh: limb(LEG * 1.05, LEG * 0.95, B.THIGH),
     legShin: limb(LEG * 0.92, LEG * 0.85, B.SHIN),
     /** 긴 치마: 가슴 바로 아래부터 발목까지 종처럼 퍼진다 (골반 기준) */
-    chima: lathe(chimaProfile(-B.PELVIS_H + 0.06), 18, 0.92),
-    chimaShort: lathe(chimaProfile(-B.PELVIS_H * 0.62), 16, 0.92),
+    // 치마 허리~엉덩이 (통). 그 아래 치마폭은 render/people/flaps (data/flaps chima) — 걸음에 아랫단이 넓어진다
+    chimaTop: lathe([[0, 0.08], [0.222, 0.08], [0.274, -0.022], [0.284, -0.08]], 18, 1),
+    chimaShortTop: lathe([[0, 0.08], [0.222, 0.08], [0.274, 0.045], [0.301, -0.08]], 16, 1),
     /** 치마 말기: 가슴~허리 (몸통에 붙어 함께 숙인다) */
     chimaBand: lathe([[0, 0.3], [0.17, 0.3], [0.196, 0.25], [0.2, 0.13], [0.222, 0.055], [0.232, -0.02], [0, -0.02]], 16, 0.88),
     trouser: limb(LEG * 1.1, LEG * 1.0, B.THIGH),
@@ -179,30 +182,10 @@ function build() {
     bookCover: new THREE.BoxGeometry(0.21, 0.006, 0.155).translate(0, -0.058, 0.06),
     brush: new THREE.CylinderGeometry(0.006, 0.008, 0.2, 5).translate(0, -0.06, 0),
     brushTip: new THREE.ConeGeometry(0.01, 0.04, 5).rotateX(Math.PI).translate(0, -0.18, 0),
-    // 당파 (세 갈래 창): 손 좌표 +Y로 날 — 자루 3.0m (손 아래 0.8m · 위 2.2m), 날 밑 붉은 술
-    dangpaShaft: new THREE.CylinderGeometry(0.019, 0.022, 3.0, 6).translate(0, 0.7, 0),
-    dangpaHead: dangpaHeadGeo(),
-    // 몽둥이 (도적): 굵고 짧은 나무, 끝이 조금 더 굵다
-    club: new THREE.CylinderGeometry(0.05, 0.03, 1.1, 6).translate(0, 0.35, 0),
-    dangpaTassel: new THREE.SphereGeometry(0.075, 7, 5).scale(1, 1.5, 1).translate(0, 2.1, 0),
     // 북채
     drumstick: new THREE.CylinderGeometry(0.014, 0.018, 0.38, 5).translate(0, -0.15, 0),
     // 톱: 손잡이 + 얇은 날 / 자귀: 짧은 자루 + 몸 쪽으로 꺾인 날 / 빗자루: 긴 자루 + 싸리 다발
   };
-}
-
-/** 당파 날: 가로대 + 가운데 긴 날 + 양옆으로 휘어 올라가는 짧은 날 (손 좌표 y 2.2에서 위로) */
-function dangpaHeadGeo() {
-  const y = 2.2;
-  const side = (k: number) => [
-    new THREE.CylinderGeometry(0.012, 0.014, 0.16, 4).rotateZ(k * 1.25).translate(k * 0.07, y + 0.03, 0),
-    new THREE.ConeGeometry(0.018, 0.2, 4).translate(k * 0.135, y + 0.14, 0),
-  ];
-  return mergeGeometries([
-    new THREE.BoxGeometry(0.06, 0.05, 0.05).translate(0, y, 0),
-    new THREE.ConeGeometry(0.024, 0.38, 5).translate(0, y + 0.21, 0),
-    ...side(-1), ...side(1),
-  ])!;
 }
 
 /** 활대: 원호를 줌통이 원점에 오게 옮기고, 끝이 +Y(사람 쪽)로 휘게 돌린다 */
@@ -217,20 +200,6 @@ function bowGeo() {
     p.setX(i, x * (0.5 + 0.5 * k) + (1 - (0.5 + 0.5 * k)) * x);
   }
   return g.rotateX(Math.PI / 2).rotateZ(-Math.PI / 2).translate(0, -0.06, 0);
-}
-
-/** 치마폭 (허리 아래, 골반에 붙는다). 위의 말기(chimaBand)와 이어져 가슴부터 종 모양으로 퍼진다 */
-function chimaProfile(bottom: number): [number, number][] {
-  const top = 0.33, waist = 0.08;
-  const span = top - bottom;
-  const pts: [number, number][] = [[0.0, waist], [0.222, waist]];
-  const n = 6;
-  for (let i = 1; i <= n; i++) {
-    const t = i / n;
-    const y = top - 0.05 - (span - 0.05) * t;
-    if (y < waist) pts.push([0.214 + 0.15 * Math.pow(t, 0.8), y]);
-  }
-  return pts;
 }
 
 // ─────────────────────────────────────────────
@@ -276,7 +245,8 @@ function addBottom(r: Rig, kind: BottomKind, cloth: Mat) {
       r.add(g.legThigh, cloth, p.hip, 'band');
       r.add(g.legShin, cloth, p.knee, 'band');
     }
-    r.add(kind === 'chima' ? g.chima : g.chimaShort, cloth, r.pelvis, 'bottom');
+    r.add(kind === 'chima' ? g.chimaTop : g.chimaShortTop, cloth, r.pelvis, 'bottom');
+    addFlaps(r, FLAPS[kind === 'chima' ? 'chima' : 'chimaShort'], cloth, 'bottom');
     r.add(g.chimaBand, cloth, r.torsoBody, 'bottom');
   }
 }
@@ -338,7 +308,7 @@ export function dress(r: Rig, look: AppearanceDef) {
   if (look.outer === 'baeja') r.add(g.baeja, cloth, r.torsoBody, 'outer');
   if (look.outer === 'kwaeja') {
     r.add(g.kwaejaBody, cloth, r.torsoBody, 'outer');
-    r.add(g.kwaejaSkirt, cloth, r.pelvis, 'outer');
+    addFlaps(r, FLAPS.kwaeja, cloth, 'outer');
   }
   addBottom(r, look.bottom, cloth);
   addShoes(r, look.shoes, cloth, smooth);
@@ -418,24 +388,6 @@ export function addTool(r: Rig, tool: ToolKind) {
   if (tool === 'drumsticks') {
     r.add(g.drumstick, smooth, r.handR, 'lacquer');
     r.add(g.drumstick, smooth, r.handL, 'lacquer');
-    return;
-  }
-  if (tool === 'dangpa' || tool === 'dangpaThrust' || tool === 'dangpaShoulder') {
-    // 세워 들기: 오른손에 날이 위로 / 찌르기: 날이 팔 방향(앞)으로 / 메기: 오른 어깨에 비스듬히 (날이 뒤 위로)
-    const parent = tool === 'dangpaShoulder' ? r.torsoBody : r.handR;
-    const o = tool === 'dangpaShoulder' ? { pos: [-0.2, 0.32, 0.05] as [number, number, number], rot: [-0.62, 0, 0.1] as [number, number, number] }
-      : tool === 'dangpaThrust' ? { rot: [Math.PI, 0, 0] as [number, number, number] } : {};
-    r.add(g.dangpaShaft, smooth, parent, 'lacquer', o);
-    r.add(g.dangpaHead, smooth, parent, 'iron', o);
-    r.add(g.dangpaTassel, smooth, parent, 'tassel', { ...o, lod: true });
-    return;
-  }
-  if (tool === 'club' || tool === 'clubThrust' || tool === 'clubShoulder') {
-    // 몽둥이: 세워 들기 / 앞으로 휘두르기 / 어깨에 메기 (당파와 같은 자리)
-    const parent = tool === 'clubShoulder' ? r.torsoBody : r.handR;
-    const o = tool === 'clubShoulder' ? { pos: [-0.2, 0.3, 0.05] as [number, number, number], rot: [-0.9, 0, 0.1] as [number, number, number] }
-      : tool === 'clubThrust' ? { rot: [Math.PI, 0, 0] as [number, number, number] } : {};
-    r.add(g.club, smooth, parent, 'wood', o);
     return;
   }
   if (tool === 'axeBack' || tool === 'pickBack') {

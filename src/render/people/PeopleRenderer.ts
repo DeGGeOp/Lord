@@ -4,6 +4,9 @@ import { mulberry32 } from '../../core/rng';
 import type { ToolKind } from './anim';
 import { CarryRenderer, type CarryView } from './CarryRenderer';
 import { addTool, dress } from './garments';
+import { addWeapon, newWeaponFx, poseWithWeapon, weaponCheck, type WeaponFx } from './weapons';
+import { newFlapState, solveFlaps, type FlapState } from './flaps';
+import { weaponDef } from '../../data/weapons';
 import { peopleMaterials } from './fabric';
 import { Dust } from './Dust';
 import { Instancer } from './Instancer';
@@ -30,6 +33,12 @@ export interface PersonView {
   /** 넘어짐 0~1 (1 = 뒤로 누움) · 땅으로 가라앉음 0~1 (전사자가 사라질 때 — systems/CombatSystem) */
   lie?: number;
   sink?: number;
+  /** 손에 든 무기 (data/weapons id) — 자세의 무기 채널로 쥔다 */
+  weapon?: string;
+  /** 무기 술 흔들림 상태 (렌더러가 채운다) */
+  wfx?: WeaponFx;
+  /** 옷자락 스프링 상태 (렌더러가 채운다) */
+  flap?: FlapState;
 }
 const _dk = new THREE.Color();
 
@@ -87,12 +96,14 @@ export class PeopleRenderer {
   }
 
   private template(v: PersonView): Template {
-    const key = `${v.look.id}|${v.tool ?? ''}`;
+    const key = `${v.look.id}|${v.tool ?? ''}|${v.weapon ?? ''}`;
     let t = this.templates.get(key);
     if (!t) {
       const rig = new Rig();
       dress(rig, v.look);
       if (v.tool) addTool(rig, v.tool);
+      const wd = weaponDef(v.weapon);
+      if (wd) addWeapon(rig, wd);
       t = {
         rig,
         parts: rig.parts.map((p) => ({ obj: p.mesh, geo: p.mesh.geometry, mat: p.mesh.material as THREE.Material, slot: p.slot, lod: p.lod })),
@@ -121,8 +132,21 @@ export class PeopleRenderer {
       r.root.position.set(v.x, v.y - (v.sink ?? 0) * 0.7 + lie * 0.12, v.z);
       r.root.rotation.set(-lie * 1.42, v.heading, 0, 'YXZ');
       r.root.scale.setScalar(v.look.scale ?? 1);
-      r.applyPose(v.pose);
-      r.root.updateMatrixWorld(true);
+      if (r.weapon) poseWithWeapon(r, v.pose, (v.wfx ??= newWeaponFx()), this.dustDt, far);
+      else {
+        r.applyPose(v.pose);
+        r.root.updateMatrixWorld(true);
+      }
+      if (r.flaps.length) {
+        const n = r.flaps.reduce((a, f) => a + f.panels.length, 0);
+        if (!v.flap || v.flap.a.length !== n * 4) v.flap = newFlapState(n);
+        const w = solveFlaps(r, v.pose, v.flap, v.x, v.z, v.heading, this.dustDt, far, weaponCheck.on);
+        if (weaponCheck.on && w > 0.02) {
+          weaponCheck.flapWarns++;
+          weaponCheck.flapWorst = Math.max(weaponCheck.flapWorst, w);
+          if (weaponCheck.flapWarns <= 20) console.warn(`[옷자락] ${v.look.id}: 자락이 다리에 ${(w * 0.35 * 100).toFixed(1)}cm 파고듦`);
+        }
+      }
       // 갱도 어둠: 색을 어둡게 (짐까지)
       const k = 1 - (v.dark ?? 0) * 0.92;
       const push = k < 0.999 ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => this.inst.push(g, m, mx, _dk.copy(c).multiplyScalar(k)) : this.pushFn;
