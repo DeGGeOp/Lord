@@ -53,8 +53,12 @@ async function clickGwana(p, label) {
   const top = await topIs(p, at[0], at[1]);
   ok(top.startsWith('CANVAS'), `${label}: 관아 자리 맨 위 요소가 캔버스 (${top})`);
   await p.mouse.click(at[0], at[1]);
-  await p.waitForTimeout(600);
-  const shown = await p.evaluate(() => { const e = document.querySelector('.bpanel'); return !!e && !e.classList.contains('hidden') && e.textContent.includes('관아'); });
+  // 느린 CI(소프트웨어 렌더)에서는 패널이 몇 프레임 늦게 뜬다 — 5초까지 기다린다
+  let shown = false;
+  for (let i = 0; i < 25 && !shown; i++) {
+    await p.waitForTimeout(200);
+    shown = await p.evaluate(() => { const e = document.querySelector('.bpanel'); return !!e && !e.classList.contains('hidden') && e.textContent.includes('관아'); });
+  }
   ok(shown, `${label}: 관아를 누르면 건물 패널이 열림`);
 }
 
