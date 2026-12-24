@@ -1616,7 +1616,7 @@ dev.onExtra = (id, on) => {
       weaponGallery.stop();
       weaponCheck.on = on;
       if (!on) break;
-      Object.assign(weaponCheck, { frames: 0, worst: 0, warns: 0, flapWarns: 0, flapWorst: 0, last: '' });
+      Object.assign(weaponCheck, { frames: 0, worst: 0, warns: 0, flapWarns: 0, flapWorst: 0, last: '', armWarns: 0, shaftWarns: 0, jointWarns: 0, armWorst: 0, shaftWorst: 0, turn: 0, polearmFrames: 0 });
       weaponGallery.start(at.x, at.z);
       for (const l of weaponGallery.labels()) labels.flash(`<b>${l.text}</b>`, 'ghost', new THREE.Vector3(l.x, terrain.heightAt(l.x, l.z) + 2.4, l.z), 8);
       cam.setView({ distance: 12, pitch: 0.18, yaw: 0 }, false);

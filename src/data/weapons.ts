@@ -37,15 +37,18 @@ export interface WeaponDef {
 }
 
 export const WEAPONS: Record<string, WeaponDef> = {
-  /** 당파: 7자 6치(약 2.3m) 세 갈래 창 — 가운데 날이 길고 곁날이 휘어 오른다 */
+  /**
+   * 당파: 세 갈래 창 — 가운데 날이 길고 곁날이 휘어 오른다. 기록은 7자 6치(약 2.3m), 게임은 뒷손 뒤로 자루가 넉넉히 남도록 2.7m
+   * (날 쪽과 앞손 자리는 2.3m 때와 같고 물미 쪽만 0.4m 늘림 — 영어 자료의 2~2.7m 안. docs/reference/spear.md)
+   */
   dangpa: {
-    id: 'dangpa', name: '당파', kind: 'polearm', poseSet: 'spear', model: 'dangpa', length: 2.3, main: 'R',
+    id: 'dangpa', name: '당파', kind: 'polearm', poseSet: 'spear', model: 'dangpa', length: 2.7, main: 'R',
     grip: {
-      attention: { main: 0.88 }, carry: { main: 0.4 },
-      ready: { main: 0.45, off: 0.95 }, thrust: { main: 0.45, off: 0.58 }, flee: { main: 1.05 },
+      attention: { main: 0.88 }, carry: { main: 0.45 },
+      ready: { main: 0.8, off: 1.35 }, thrust: { main: 0.8, off: 1.0 }, flee: { main: 1.45 },
     },
     sound: { swing: 'thrust', hit: 'metal', clash: 'metal' },
-    tassel: { at: 1.85, len: 0.16, stiff: 60, damp: 6, drag: 0.07 },
+    tassel: { at: 2.25, len: 0.16, stiff: 60, damp: 6, drag: 0.07 },
   },
   /** 창 (왜구): 곧은 잎 모양 날 하나 */
   chang: {

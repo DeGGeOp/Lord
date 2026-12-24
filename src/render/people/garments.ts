@@ -35,6 +35,16 @@ function profileR(prof: [number, number][], y: number) {
 const grow = (prof: [number, number][], d: number, from = -9, to = 9) =>
   prof.filter(([, y]) => y >= from && y <= to).map(([r, y]) => [r > 0 ? r + d : 0, y] as [number, number]);
 
+/**
+ * 몸통 겉 (쾌자까지 입은 가장 두꺼운 몸, 몸통 좌표 y → 옆 반지름 · 앞뒤는 TORSO_ZSCALE배).
+ * 무기 자세가 팔·자루를 몸통 밖에 두는 데 쓴다 (render/people/weapons).
+ */
+export const TORSO_OUTER = grow(JEOGORI, 0.03, -0.2, 0.49);
+export const TORSO_ZSCALE = 0.9;
+export const TORSO_Y: [number, number] = [-0.2, 0.49];
+export const torsoOuterR = (y: number) => profileR(TORSO_OUTER, y);
+export const TORSO_R = Math.max(...TORSO_OUTER.map(([r]) => r));
+
 /** 앞여밈 높이 y에서의 저고리 앞면 z */
 const frontZ = (y: number) => profileR(JEOGORI, y) * 0.88;
 

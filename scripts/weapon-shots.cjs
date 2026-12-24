@@ -58,6 +58,9 @@ const DIST = Number(arg('--dist', 0));
         cam.lookAt(f ? f.x : (u.x + w.x) / 2, f ? f.z : (u.z + w.z) / 2);
       }, FOCUS);
       await p.waitForTimeout(80);
+      // 단계별 검사 (허리를 더 돌린 값·경고 수)
+      const turnBy = await p.evaluate(() => { const c = { ...weaponCheck }; weaponCheck.turn = 0; return c; });
+      console.log('단계', view, step, 'turn', turnBy.turn.toFixed(2), 'arm', turnBy.armWarns, 'shaft', turnBy.shaftWarns, 'joint', turnBy.jointWarns, turnBy.turnAt);
       const f = path.join(OUT, `${view}-${step.replace(/\s/g, '')}.png`);
       await p.screenshot({ path: f });
       console.log('찍음', f);

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { WeaponDef, WeaponModel } from '../../data/weapons';
+import { WEAPONS, type WeaponDef, type WeaponModel } from '../../data/weapons';
+import { POSE_SETS, type ArmRig } from '../../data/weaponPoses';
 import { peopleMaterials } from './fabric';
-import { armIK } from './ik';
+import { TORSO_R, TORSO_Y, TORSO_ZSCALE, torsoOuterR } from './garments';
+import { armIK, armIKPole, type ArmLimits } from './ik';
 import { copyPose, createPose, type Pose } from './Pose';
 import { BODY, type Rig } from './Rig';
 
@@ -65,7 +67,8 @@ const Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0);
 interface Piece { geo: THREE.BufferGeometry; slot: 'lacquer' | 'iron' | 'steel' | 'wood' | 'woodDark' | 'tassel' | 'string' | 'ink' | 'feather'; lod?: boolean; to?: 'tassel' | 'stringT' | 'stringB' | 'arrow' }
 
 function dangpa(): Piece[] {
-  const L = 2.3, collar = 1.86;
+  // 날 쪽 길이(고리부터 0.44m)는 그대로, 전체 길이는 data/weapons
+  const L = WEAPONS.dangpa.length, collar = L - 0.44;
   // 가운데 날: 곧고 길다 (마름모 단면, 밑동이 조금 넓다)
   const ys = lin(7, collar + 0.08, L);
   const mid = sweep(ys.map((y) => new THREE.Vector3(0, y, 0)), ys.map((y, i) => i === ys.length - 1 ? 0.001 : 0.021 - (y - ys[0]) * 0.03), ys.map((_, i) => i === ys.length - 1 ? 0.001 : 0.007), Z);
@@ -179,7 +182,15 @@ export interface WeaponFx {
 export const newWeaponFx = (): WeaponFx => ({ ax: 0, az: 0, vx: 0, vz: 0, px: 0, py: 0, pz: 0, init: false });
 
 /** 검사 결과 (디버그 '무기 자세 확인' · window.weaponCheck) */
-export const weaponCheck = { on: false, frames: 0, worst: 0, warns: 0, flapWarns: 0, flapWorst: 0, last: '' };
+/**
+ * 무기 자세 검사 (디버그 "무기 자세 확인"에서 켠다). 경고마다 콘솔에 남긴다.
+ *  warns: 손이 자루에서 떨어짐 · armWarns: 팔(팔꿈치·아래팔·손)이 몸통 안 · shaftWarns: 자루가 몸통을 지남
+ *  jointWarns: 팔꿈치가 굽힘 한계 밖이거나 뒷팔 팔꿈치가 들림 · turn: 앞손이 닿도록 허리를 더 돌린 최대값
+ */
+export const weaponCheck = {
+  on: false, frames: 0, worst: 0, warns: 0, flapWarns: 0, flapWorst: 0, last: '',
+  armWarns: 0, shaftWarns: 0, jointWarns: 0, armWorst: 0, shaftWorst: 0, turn: 0, turnAt: '', polearmFrames: 0,
+};
 
 const tmp = createPose(), work = createPose();
 const ARM_KEYS: Record<'L' | 'R', (keyof Pose)[]> = {
@@ -190,10 +201,10 @@ const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _f = new THREE.Vector3
 const _q = new THREE.Quaternion(), _qx = new THREE.Quaternion(), _qr = new THREE.Quaternion();
 const AX_Y = new THREE.Vector3(0, 1, 0), AX_X = new THREE.Vector3(1, 0, 0), DOWN = new THREE.Vector3(0, -1, 0);
 
-function ik(p: Pose, side: 'L' | 'R', x: number, y: number, z: number, g: number): number {
+function ik(p: Pose, side: 'L' | 'R', x: number, y: number, z: number, g: number, lim?: ArmLimits): number {
   if (g <= 0.001) return 0;
   copyPose(p, tmp);
-  const miss = armIK(tmp, side, x, y, z);
+  const miss = lim ? armIKPole(tmp, side, x, y, z, lim) : armIK(tmp, side, x, y, z);
   for (const k of ARM_KEYS[side]) p[k] += (tmp[k] - p[k]) * Math.min(1, g);
   return miss;
 }
@@ -212,22 +223,16 @@ export function poseWithWeapon(r: Rig, pose: Pose, fx: WeaponFx | undefined, dt:
   const def = r.weaponDef!, w = r.weapon!;
   const p = copyPose(pose, work);
   const main = def.main, off: 'L' | 'R' = main === 'R' ? 'L' : 'R';
-  // 1) 주 손
-  ik(p, main, p.wX, p.wY, p.wZ, p.gM);
-  r.applyPose(p);
-  r.root.updateMatrixWorld(true);
-  // 2) 무기 놓기: 주 손 실제 자리(쥔 정도만큼) − 방향 × 손잡이 거리
-  handLocal(r, main, _v);
-  const gm = Math.min(1, p.gM);
-  _v.set(p.wX + (_v.x - p.wX) * gm, p.wY + (_v.y - p.wY) * gm, p.wZ + (_v.z - p.wZ) * gm);
-  const cp = Math.cos(p.wPitch);
-  _d.set(cp * Math.sin(p.wYaw), Math.sin(p.wPitch), cp * Math.cos(p.wYaw));
-  _b.copy(_v).addScaledVector(_d, -p.wMain);
-  w.position.copy(_b);
-  _q.setFromAxisAngle(AX_Y, p.wYaw);
-  _qx.setFromAxisAngle(AX_X, Math.PI / 2 - p.wPitch);
-  _qr.setFromAxisAngle(AX_Y, p.wRoll);
-  w.quaternion.copy(_q).multiply(_qx).multiply(_qr);
+  const A = POSE_SETS[def.poseSet].arms;
+  if (A) {
+    polearm(r, p, A, main, off);
+  } else {
+    // 1) 주 손
+    ik(p, main, p.wX, p.wY, p.wZ, p.gM);
+    r.applyPose(p);
+    r.root.updateMatrixWorld(true);
+    place(r, p);
+  }
   // 활: 시위 두 가닥을 당기는 자리로, 화살은 당길 때만
   const S = r.weaponSub;
   if (def.kind === 'bow') {
@@ -244,8 +249,8 @@ export function poseWithWeapon(r: Rig, pose: Pose, fx: WeaponFx | undefined, dt:
     a.position.set(0, g, -Math.max(BOW_REST, p.wDraw));
     a.scale.setScalar(on ? 1 : 1e-4);
   }
-  // 3) 보조 손: 자루 위 wOff (활은 줌통에서 뒤로 wDraw — 시위 자리)
-  if (p.gO > 0.001) {
+  // 3) 보조 손: 자루 위 wOff (활은 줌통에서 뒤로 wDraw — 시위 자리) — 장병기는 polearm()에서 이미
+  if (!A && p.gO > 0.001) {
     _f.set(0, -Math.cos(p.wPitch), Math.sin(p.wPitch)).applyAxisAngle(AX_Y, p.wYaw); // 무기 앞(+Z)
     _o.copy(_b).addScaledVector(_d, p.wOff).addScaledVector(_f, -p.wDraw);
     ik(p, off, _o.x, _o.y, _o.z, p.gO);
@@ -277,8 +282,133 @@ export function poseWithWeapon(r: Rig, pose: Pose, fx: WeaponFx | undefined, dt:
     }
   }
   r.root.updateMatrixWorld(true);
-  if (weaponCheck.on) check(r, p, main, off);
+  if (weaponCheck.on) { check(r, p, main, off); if (A) checkBody(r, p, A, main, off); }
   return p;
+}
+
+/** 무기 놓기: 주 손 실제 자리(쥔 정도만큼) − 방향 × 손잡이 거리. _v = 쥔 자리, _d = 방향, _b = 밑동 */
+function place(r: Rig, p: Pose) {
+  const w = r.weapon!, main = r.weaponDef!.main;
+  handLocal(r, main, _v);
+  const gm = Math.min(1, p.gM);
+  _v.set(p.wX + (_v.x - p.wX) * gm, p.wY + (_v.y - p.wY) * gm, p.wZ + (_v.z - p.wZ) * gm);
+  const cp = Math.cos(p.wPitch);
+  _d.set(cp * Math.sin(p.wYaw), Math.sin(p.wPitch), cp * Math.cos(p.wYaw));
+  _b.copy(_v).addScaledVector(_d, -p.wMain);
+  w.position.copy(_b);
+  _q.setFromAxisAngle(AX_Y, p.wYaw);
+  _qx.setFromAxisAngle(AX_X, Math.PI / 2 - p.wPitch);
+  _qr.setFromAxisAngle(AX_Y, p.wRoll);
+  w.quaternion.copy(_q).multiply(_qx).multiply(_qr);
+}
+
+const ARM_REACH = BODY.UPPER_ARM + BODY.FOREARM + 0.03;
+const _s = new THREE.Vector3(), _w = new THREE.Vector3();
+/**
+ * 두 손 장병기 (data/weaponPoses ArmRig):
+ *  1) 뒷손(주 손)을 몸통 겉 바깥으로, 자루 선도 몸통과 띄운다 (사람 로컬 수평면, 몸통 축 = 골반 자리)
+ *  2) 뒷손 IK (팔꿈치 뒤아래) → 무기 놓기
+ *  3) 앞손: 자루 위에서 왼 어깨로부터 팔 길이 × frontReach인 자리 (자루가 앞손 안에서 미끄러진다).
+ *     닿지 않으면 허리를 turnStep씩 더 옆으로 돌려 다시 (최대 turnMax)
+ */
+function polearm(r: Rig, p: Pose, A: ArmRig, main: 'L' | 'R', off: 'L' | 'R') {
+  const sg = main === 'R' ? -1 : 1;
+  // 1) 뒷손 · 자루를 몸통 밖으로
+  const cz = p.pelvisZ;
+  let hx = p.wX, hz = p.wZ - cz;
+  const needH = TORSO_R + A.handClear, rad = Math.hypot(hx, hz);
+  if (rad < needH) {
+    if (rad < 1e-4) { hx = sg * needH; hz = 0; } else { hx *= needH / rad; hz *= needH / rad; }
+  }
+  const dx = Math.sin(p.wYaw), dz = Math.cos(p.wYaw);
+  const cross = hx * dz - hz * dx, needS = TORSO_R + A.shaftClear;
+  if (Math.abs(cross) < needS) {
+    const side = cross === 0 ? sg : Math.sign(cross);
+    const push = side * needS - cross;
+    hx += push * dz; hz -= push * dx;
+  }
+  p.wX = hx; p.wZ = hz + cz;
+  let turned = 0;
+  for (let it = 0; ; it++) {
+    // 2) 뒷손
+    ik(p, main, p.wX, p.wY, p.wZ, p.gM, A.main);
+    r.applyPose(p);
+    r.root.updateMatrixWorld(true);
+    place(r, p);
+    if (p.gO <= 0.001) return;
+    // 3) 앞손: |G + s·d − S| = 팔 길이 × frontReach 인 앞쪽 s
+    (off === 'L' ? r.shoulderL : r.shoulderR).getWorldPosition(_s);
+    r.root.worldToLocal(_s);
+    _w.subVectors(_v, _s);
+    const L = ARM_REACH * A.frontReach, b = _d.dot(_w), c = _w.lengthSq() - L * L, disc = b * b - c;
+    if (disc < 0 && turned < A.turnMax - 1e-6) {
+      // 닿지 않는다 → 허리를 더 옆으로 (왼 어깨가 자루 쪽으로)
+      const st = Math.min(A.turnStep, A.turnMax - turned);
+      p.torsoYaw += sg * st; p.headYaw -= sg * st;
+      turned += st;
+      continue;
+    }
+    const sep = Math.max(A.sepMin, Math.min(A.sepMax, disc >= 0 ? -b + Math.sqrt(disc) : -b));
+    p.wOff = p.wMain + sep;
+    _o.copy(_v).addScaledVector(_d, sep);
+    ik(p, off, _o.x, _o.y, _o.z, p.gO, A.off);
+    r.applyPose(p);
+    break;
+  }
+  if (weaponCheck.on && p.gM >= 0.98 && p.gO >= 0.98 && turned > weaponCheck.turn) {
+    weaponCheck.turn = turned;
+    weaponCheck.turnAt = `${r.weaponDef!.id} 손(${p.wX.toFixed(2)}, ${p.wY.toFixed(2)}, ${p.wZ.toFixed(2)}) 몸 ${p.bodyYaw.toFixed(2)}/${p.torsoYaw.toFixed(2)} 높이 ${p.wPitch.toFixed(2)}`;
+  }
+}
+
+const _c = new THREE.Vector3(), _e2 = new THREE.Vector3(), _h2 = new THREE.Vector3(), _s2 = new THREE.Vector3();
+/** 몸통 겉 안쪽 깊이 (m, + = 안으로 파고듦). y가 몸통 높이 밖이면 −1 */
+function inside(pt: THREE.Vector3) {
+  if (pt.y < TORSO_Y[0] || pt.y > TORSO_Y[1]) return -1;
+  const R = torsoOuterR(pt.y);
+  const q = Math.hypot(pt.x / R, pt.z / (R * TORSO_ZSCALE));
+  return (1 - q) * R;
+}
+const warn = (key: 'armWarns' | 'shaftWarns' | 'jointWarns', msg: string) => {
+  weaponCheck[key]++;
+  weaponCheck.last = msg;
+  if (weaponCheck[key] <= 12) console.warn(`[무기] ${msg}`);
+};
+/** 장병기 자세 검사: 팔·자루가 몸통 안에 들어가는지, 팔꿈치가 한계 밖인지 (두 손으로 쥐었을 때만) */
+function checkBody(r: Rig, p: Pose, A: ArmRig, main: 'L' | 'R', off: 'L' | 'R') {
+  if (p.gM < 0.98 || p.gO < 0.98) return;
+  weaponCheck.polearmFrames++;
+  const def = r.weaponDef!;
+  const tl = (o: THREE.Object3D, out: THREE.Vector3) => r.torso.worldToLocal(o.getWorldPosition(out));
+  for (const side of [main, off]) {
+    const L = side === 'L';
+    const S = tl(L ? r.shoulderL : r.shoulderR, _s2), E = tl(L ? r.elbowL : r.elbowR, _e2), H = tl(L ? r.handL : r.handR, _h2);
+    const who = `${def.name} ${L ? '왼' : '오른'}팔`;
+    // 팔꿈치·아래팔 가운데는 팔 굵기 절반까지, 손 중심은 몸통 겉 밖
+    const pts: [THREE.Vector3, number, string][] = [
+      [E, BODY.ARM_R * 0.5, '팔꿈치'], [_c.addVectors(E, H).multiplyScalar(0.5).clone(), BODY.ARM_R * 0.5, '아래팔'], [H, 0, '손'],
+    ];
+    for (const [pt, tol, name] of pts) {
+      const d = inside(pt);
+      weaponCheck.armWorst = Math.max(weaponCheck.armWorst, d - tol);
+      if (d > tol + 1e-3) warn('armWarns', `${who}: ${name}이 몸통 안 ${(d * 100).toFixed(1)}cm`);
+    }
+    const lim = side === main ? A.main : A.off, bend = L ? p.elbowL : p.elbowR;
+    if (bend < lim.elbowMin - 0.02 || bend > lim.elbowMax + 0.02) warn('jointWarns', `${who}: 팔꿈치 굽힘 ${(bend * 57.3).toFixed(0)}° (한계 ${(lim.elbowMin * 57.3).toFixed(0)}~${(lim.elbowMax * 57.3).toFixed(0)}°)`);
+    // 뒷팔: 팔꿈치가 어깨보다 아래, 손보다 뒤 (바깥 위로 들리거나 앞으로 꺾이지 않는다)
+    if (side === main && (E.y > S.y - 0.03 || E.z > H.z + 0.02)) warn('jointWarns', `${who}: 팔꿈치가 들리거나 앞으로 꺾임 (높이 ${((E.y - S.y) * 100).toFixed(0)}cm, 손보다 앞 ${((E.z - H.z) * 100).toFixed(0)}cm)`);
+  }
+  // 자루: 밑동~앞손 사이를 몸통 좌표로 훑는다 (자루 반지름만큼 띄움)
+  const w = r.weapon!, sc = r.root.scale.x;
+  const base = w.getWorldPosition(_b), axis = _d.set(0, 1, 0).applyQuaternion(w.getWorldQuaternion(_q));
+  const end = Math.min(def.length, p.wOff + 0.3);
+  for (let t = 0; t <= end; t += 0.05) {
+    _c.copy(base).addScaledVector(axis, t * sc);
+    r.torso.worldToLocal(_c);
+    const d = inside(_c) + 0.02;
+    weaponCheck.shaftWorst = Math.max(weaponCheck.shaftWorst, d);
+    if (d > 1e-3) { warn('shaftWarns', `${def.name}: 자루가 몸통을 지남 (밑동에서 ${t.toFixed(2)}m, ${(d * 100).toFixed(1)}cm)`); break; }
+  }
 }
 
 /** 손과 자루 사이 (손 공 가운데에서 자루 축까지) — 쥔 손은 자루가 손 안을 지나야 한다 */

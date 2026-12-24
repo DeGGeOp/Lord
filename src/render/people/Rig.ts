@@ -160,6 +160,7 @@ export class Rig {
     this.torsoBody.scale.set(1 - sq * 0.5, 1 + sq, 1 - sq * 0.5);
     this.pelvis.position.y = BODY.PELVIS_H + p.pelvisY;
     this.pelvis.position.z = p.pelvisZ;
+    this.pelvis.rotation.y = p.bodyYaw;
     this.torso.rotation.set(p.torsoPitch, p.torsoYaw, p.torsoRoll, 'YXZ');
     this.head.rotation.set(p.headPitch - p.torsoPitch * 0.5, p.headYaw, p.headRoll, 'YXZ');
     this.head.position.y = BODY.HEAD_Y * (1 + sq * 0.8);

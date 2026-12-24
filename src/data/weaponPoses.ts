@@ -22,7 +22,30 @@ export interface WKey {
   body?: Record<string, number>;
 }
 
+/**
+ * 두 손 장병기 팔 설정 (창 묶음 공통 — 당파·왜구 창·앞으로 더할 창병이 함께 쓴다).
+ * 뒷손(주 손) 자리는 몸통 바깥으로 밀어내고, 자루 선도 몸통과 띄운다. 앞손은 자루 위에서 팔을 거의 편 자리를 찾는다.
+ * 앞손이 자루에 닿지 않으면 허리를 더 옆으로 돌린다 (왼 어깨가 자루 쪽으로 다가온다).
+ */
+export interface ArmRig {
+  /** 팔꿈치가 향할 쪽 (몸통 좌표: +X 왼쪽, +Y 위, +Z 앞 · 오른팔 기준, 왼팔은 x를 뒤집는다) · 굽힘 범위 (rad) */
+  main: { pole: [number, number, number]; elbowMin: number; elbowMax: number };
+  off: { pole: [number, number, number]; elbowMin: number; elbowMax: number };
+  /** 몸통 겉면에서 띄울 거리 (m): 뒷손 중심 · 자루 축 */
+  handClear: number;
+  shaftClear: number;
+  /** 앞손: 팔 길이의 이 비율까지 뻗은 자리 · 두 손 사이 (m) 최소·최대 */
+  frontReach: number;
+  sepMin: number;
+  sepMax: number;
+  /** 앞손이 닿지 않을 때 허리를 더 돌리는 한 걸음 · 최대 (rad) */
+  turnStep: number;
+  turnMax: number;
+}
+
 export interface PoseSetDef {
+  /** 두 손 장병기 팔 설정 (없으면 예전 IK) */
+  arms?: ArmRig;
   attention: WKey;
   carry: WKey;
   ready: WKey;
@@ -43,9 +66,9 @@ export interface PoseSetDef {
 
 const UP = Math.PI / 2;
 /** 창 겨눔 다리: 반쯤 돌아선 몸, 왼발 앞 · 무릎을 굽힌다 */
-const SPEAR_STANCE = { torsoYaw: -0.7, torsoPitch: 0.08, pelvisY: -0.07, hipL: 0.42, kneeL: 0.45, hipR: -0.28, kneeR: 0.3, headYaw: 0.55, hipAbdL: 0.08, hipAbdR: 0.1 };
-/** 찌른 끝: 뒷발로 밀고 앞발을 내딛어 골반이 앞으로, 몸통이 돌아온다 */
-const SPEAR_LUNGE = { torsoYaw: -0.25, torsoPitch: 0.2, pelvisZ: 0.1, pelvisY: -0.11, hipL: 0.72, kneeL: 0.62, hipR: -0.48, kneeR: 0.1, headYaw: 0.2, hipAbdL: 0.08, hipAbdR: 0.1 };
+const SPEAR_STANCE = { bodyYaw: -0.45, torsoYaw: -0.6, torsoPitch: 0.08, pelvisY: -0.07, hipL: 0.42, kneeL: 0.45, hipR: -0.28, kneeR: 0.3, headYaw: 0.9, hipAbdL: 0.08, hipAbdR: 0.1 };
+/** 찌른 끝: 뒷발로 밀고 앞발을 내딛어 골반이 앞으로 — 몸은 반쯤 돌아선 채 (뒷손이 허리 옆에서 앞으로 밀려 나간다) */
+const SPEAR_LUNGE = { bodyYaw: -0.45, torsoYaw: -0.65, torsoPitch: 0.2, pelvisZ: 0.12, pelvisY: -0.11, hipL: 0.72, kneeL: 0.62, hipR: -0.48, kneeR: 0.1, headYaw: 0.9, hipAbdL: 0.08, hipAbdR: 0.1 };
 const ONE_STANCE = { torsoYaw: -0.3, pelvisY: -0.05, hipL: 0.3, kneeL: 0.35, hipR: -0.2, kneeR: 0.25, headYaw: 0.25, shoulderL: 0.7, elbowL: 1.3, shoulderAbdL: 0.15 };
 const TWO_STANCE = { torsoYaw: -0.12, pelvisY: -0.06, hipR: 0.35, kneeR: 0.4, hipL: -0.2, kneeL: 0.3, headYaw: 0.1, hipAbdL: 0.08, hipAbdR: 0.08 };
 const BOW_STANCE = { torsoYaw: -0.9, headYaw: 0.85, pelvisY: -0.03, hipL: 0.15, hipR: -0.15, hipAbdL: 0.14, hipAbdR: 0.14 };
@@ -54,26 +77,34 @@ const HIT_BACK = { torsoPitch: -0.32, pelvisZ: -0.1, headPitch: -0.25, kneeR: 0.
 export const POSE_SETS: Record<PoseSetId, PoseSetDef> = {
   /** 창 (당파·창): 차렷은 오른쪽에 세워 물미를 오른발 옆 땅에, 행진은 오른 어깨에 메고(날이 뒤 위로) */
   spear: {
-    attention: { hand: [-0.29, 0.86, 0.1], yaw: 0, pitch: UP, grip: 'attention' },
-    carry: { hand: [-0.27, 1.0, 0.2], yaw: 0, pitch: 2.55, grip: 'carry' },
-    ready: { hand: [-0.17, 0.88, 0.0], yaw: 0.2, pitch: 0.14, grip: 'ready', gO: 1, body: SPEAR_STANCE },
+    // 뒷손은 오른 허리 옆 (몸통 바깥), 팔꿈치는 뒤아래로. 앞손은 앞으로 뻗어 자루 앞쪽을 쥔다 (자리는 IK가 자루 위에서 찾는다)
+    arms: {
+      main: { pole: [-1.1, -1, -0.5], elbowMin: 0.2, elbowMax: 2.3 },
+      off: { pole: [-0.7, -1, -0.15], elbowMin: 0.05, elbowMax: 1.7 },
+      handClear: 0.045, shaftClear: 0.035,
+      frontReach: 0.93, sepMin: 0.15, sepMax: 0.8,
+      turnStep: 0.06, turnMax: 0.42,
+    },
+    attention: { hand: [-0.31, 0.86, 0.1], yaw: 0, pitch: UP, grip: 'attention' },
+    carry: { hand: [-0.29, 1.0, 0.2], yaw: 0, pitch: 2.55, grip: 'carry' },
+    ready: { hand: [-0.31, 0.72, -0.12], yaw: 0, pitch: 0.2, grip: 'ready', gO: 1, body: SPEAR_STANCE },
     strikes: [
-      { name: '가운데 찌르기', wind: { hand: [-0.21, 0.87, -0.08], yaw: 0.2, pitch: 0.14, grip: 'ready', off: 1.03, gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.8 } },
-        hit: { hand: [-0.097, 0.932, 0.359], yaw: 0.2, pitch: 0.14, grip: 'thrust', gO: 1, body: SPEAR_LUNGE } },
-      { name: '위 찌르기', wind: { hand: [-0.21, 0.85, -0.08], yaw: 0.18, pitch: 0.26, grip: 'ready', off: 1.03, gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.8 } },
-        hit: { hand: [-0.094, 0.907, 0.365], yaw: 0.18, pitch: 0.34, grip: 'thrust', gO: 1, body: { ...SPEAR_LUNGE, torsoPitch: 0.12, headPitch: -0.15 } } },
-      { name: '아래 찌르기', wind: { hand: [-0.21, 0.9, -0.08], yaw: 0.2, pitch: 0.05, grip: 'ready', off: 1.03, gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.8 } },
-        hit: { hand: [-0.097, 0.963, 0.358], yaw: 0.2, pitch: -0.1, grip: 'thrust', gO: 1, body: { ...SPEAR_LUNGE, torsoPitch: 0.3, pelvisY: -0.15, kneeL: 0.75, headPitch: 0.15 } } },
+      { name: '가운데 찌르기', wind: { hand: [-0.32, 0.71, -0.22], yaw: 0, pitch: 0.17, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.65 } },
+        hit: { hand: [-0.3, 0.8, 0.27], yaw: 0, pitch: 0.14, grip: 'thrust', gO: 1, body: SPEAR_LUNGE } },
+      { name: '위 찌르기', wind: { hand: [-0.32, 0.69, -0.22], yaw: 0, pitch: 0.3, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.65 } },
+        hit: { hand: [-0.3, 0.86, 0.25], yaw: 0, pitch: 0.32, grip: 'thrust', gO: 1, body: { ...SPEAR_LUNGE, torsoPitch: 0.12, headPitch: -0.15 } } },
+      { name: '아래 찌르기', wind: { hand: [-0.32, 0.74, -0.22], yaw: 0, pitch: 0.08, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.65 } },
+        hit: { hand: [-0.3, 0.72, 0.27], yaw: 0, pitch: -0.08, grip: 'thrust', gO: 1, body: { ...SPEAR_LUNGE, torsoPitch: 0.3, pelvisY: -0.15, kneeL: 0.75, headPitch: 0.15 } } },
     ],
     parry: [
       // 곁날로 상대 무기를 걸어 (자루를 비틀며 끝을 옆으로) → 아래로 누르고 → 바로 찌른다
-      { hand: [-0.15, 0.92, 0.06], yaw: 0.6, pitch: 0.26, roll: 0.9, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.6, pelvisZ: -0.06 } },
-      { hand: [-0.12, 0.86, 0.08], yaw: 0.45, pitch: -0.06, roll: 0.9, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoPitch: 0.16, pelvisY: -0.1 } },
-      { hand: [-0.12, 0.92, 0.28], yaw: 0.2, pitch: 0.14, grip: 'ready', off: 0.68, gO: 1, body: { ...SPEAR_LUNGE, pelvisZ: 0.06, hipL: 0.6 } },
+      { hand: [-0.31, 0.78, -0.08], yaw: 0.35, pitch: 0.3, roll: 0.9, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoYaw: -0.5, pelvisZ: -0.06 } },
+      { hand: [-0.31, 0.7, -0.04], yaw: 0.25, pitch: -0.06, roll: 0.9, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, torsoPitch: 0.16, pelvisY: -0.1 } },
+      { hand: [-0.3, 0.79, 0.2], yaw: 0, pitch: 0.14, grip: 'thrust', gO: 1, body: { ...SPEAR_LUNGE, pelvisZ: 0.08, hipL: 0.6 } },
     ],
-    recoil: { hand: [-0.2, 0.95, -0.1], yaw: 0.2, pitch: 0.3, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, ...HIT_BACK, torsoYaw: -0.75, hipL: 0.2, kneeL: 0.3 } },
+    recoil: { hand: [-0.32, 0.76, -0.2], yaw: 0, pitch: 0.3, grip: 'ready', gO: 1, body: { ...SPEAR_STANCE, ...HIT_BACK, torsoYaw: -0.6, hipL: 0.2, kneeL: 0.3 } },
     fall: { hand: [-0.5, 0.02, 0.25], yaw: 0.15, pitch: 1.42, grip: 'attention', main: 0, gO: 0 },
-    flee: { hand: [-0.3, 0.8, 0.05], yaw: 0, pitch: 0.2, grip: 'flee' },
+    flee: { hand: [-0.32, 0.8, 0.05], yaw: 0, pitch: 0.2, grip: 'flee' },
     windAt: 0.6, hold: 0.08, speedJitter: 0.08, idleNoise: 1,
     waver: { look: 0.7, shake: 0.05, lean: -0.08 },
   },
