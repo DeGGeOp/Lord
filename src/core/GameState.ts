@@ -1,3 +1,4 @@
+import type { CampaignState } from '../campaign/types';
 import type { JunginRule } from '../data/education';
 import { emptyResearch, type ResearchState } from '../entities/Research';
 import type { SquadState } from '../entities/Squad';
@@ -84,6 +85,8 @@ export class GameState {
   waegu?: WaeguState;
   /** 지역 위협 켜기/끄기 (data/ai/waegu THREATS_DEFAULT) */
   threats = { bandits: true, waegu: true };
+  /** 팔도 전략 (로비에는 없음) */
+  campaign?: CampaignState;
   /** 발전표 (systems/ResearchSystem) */
   research: ResearchState = emptyResearch();
   /** 부대 (systems/MilitarySystem) */

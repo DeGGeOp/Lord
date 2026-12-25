@@ -1,7 +1,8 @@
 import { SAVE_KEY, type SaveData } from './Save';
+import { idbGet, idbSet } from './idb';
 
 /**
- * 저장 칸: 칸마다 localStorage 한 키 + 목록용 요약(저장한 때·지역·게임 날짜·인구)을 따로 둔다
+ * 저장 칸: 칸마다 한 키(IndexedDB — 아래) + 목록용 요약(저장한 때·지역·게임 날짜·인구)을 따로 둔다
  * (목록을 띄울 때 큰 저장 데이터를 읽지 않게). 예전 한 칸 저장(SAVE_KEY)도 '예전 저장'으로 보인다.
  */
 export interface SlotMeta {
@@ -26,18 +27,47 @@ export function dateText(days: number): string {
   return `${Math.floor(d / 120) + 1}년 ${SEASONS[Math.floor(d / 30) % 4]} ${(d % 30) + 1}일`;
 }
 
-function readMeta(): Record<string, SlotMeta> {
-  try { return JSON.parse(localStorage.getItem(META_KEY) ?? '{}') as Record<string, SlotMeta>; } catch { return {}; }
+/**
+ * v23부터 저장 칸은 IndexedDB에 둔다 (localStorage 5MB 한도 — 팔도 지역 통째 저장이 커서).
+ * 시작할 때 initSlots()로 한 번 읽어 메모리에 두고, 쓰기는 메모리와 IndexedDB에 함께 쓴다 (읽기는 그대로 동기).
+ * 예전 localStorage 칸은 처음 한 번 IndexedDB로 옮기고 지운다 ('예전 저장' SAVE_KEY는 그대로 둔다).
+ */
+const cache = new Map<string, unknown>();
+let meta: Record<string, SlotMeta> = {};
+const IDB_META = 'slots:meta';
+const idbSlot = (slot: string) => `slot:${slot}`;
+
+export async function initSlots(): Promise<void> {
+  meta = (await idbGet<Record<string, SlotMeta>>(IDB_META)) ?? {};
+  for (const s of SLOTS) {
+    const v = await idbGet(idbSlot(s));
+    if (v) { cache.set(s, v); continue; }
+    // 옮기기: localStorage → IndexedDB
+    const raw = localStorage.getItem(slotKey(s));
+    if (!raw) continue;
+    try {
+      const d = JSON.parse(raw);
+      if (await idbSet(idbSlot(s), d)) {
+        cache.set(s, d);
+        try { meta[s] = (JSON.parse(localStorage.getItem(META_KEY) ?? '{}') as Record<string, SlotMeta>)[s] ?? meta[s]; } catch { /* 없음 */ }
+        localStorage.removeItem(slotKey(s));
+      }
+    } catch { /* 깨진 칸 */ }
+  }
+  await idbSet(IDB_META, meta);
+}
+
+function readLegacyMeta(): SlotMeta | undefined {
+  try { return (JSON.parse(localStorage.getItem(META_KEY) ?? '{}') as Record<string, SlotMeta>)[LEGACY_SLOT]; } catch { return undefined; }
 }
 
 /** 저장 칸 목록 (빈 칸은 빠짐). 예전 저장은 요약이 없으면 데이터를 한 번 읽어 만든다 */
 export function listSlots(): SlotMeta[] {
-  const meta = readMeta();
   const out: SlotMeta[] = [];
-  for (const s of SLOTS) if (meta[s] && localStorage.getItem(slotKey(s))) out.push(meta[s]);
+  for (const s of SLOTS) if (cache.has(s) || localStorage.getItem(slotKey(s))) out.push(meta[s] ?? { slot: s, savedAt: 0, date: '?', population: 0 });
   const legacy = localStorage.getItem(SAVE_KEY);
   if (legacy) {
-    let m = meta[LEGACY_SLOT];
+    let m = readLegacyMeta();
     if (!m) {
       try {
         const d = JSON.parse(legacy) as Partial<SaveData>;
@@ -51,18 +81,25 @@ export function listSlots(): SlotMeta[] {
 
 export function hasSaves(): boolean { return listSlots().length > 0; }
 
-/** 칸에 쓴다. 실패(저장 공간 없음)면 false */
+/** 칸에 쓴다 (메모리 + IndexedDB, IndexedDB 쓰기는 뒤에서 마친다). 실패면 false */
 export function writeSlot(slot: string, d: SaveData, region?: string): boolean {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify(d));
-    const meta = readMeta();
+    const copy = JSON.parse(JSON.stringify(d)) as SaveData;
+    cache.set(slot, copy);
     meta[slot] = { slot, savedAt: Date.now(), region, date: dateText(d.time ?? 0), population: d.units.length };
-    localStorage.setItem(META_KEY, JSON.stringify(meta));
+    void idbSet(idbSlot(slot), copy);
+    void idbSet(IDB_META, meta);
     return true;
   } catch { return false; }
 }
+/** 쓰기를 마칠 때까지 기다린다 (곧바로 페이지를 다시 읽을 때) */
+export async function writeSlotNow(slot: string, d: SaveData, region?: string): Promise<boolean> {
+  if (!writeSlot(slot, d, region)) return false;
+  return (await idbSet(idbSlot(slot), cache.get(slot))) && idbSet(IDB_META, meta);
+}
 
 export function readSlot(slot: string): unknown {
+  if (slot !== LEGACY_SLOT && cache.has(slot)) return JSON.parse(JSON.stringify(cache.get(slot)));
   try { return JSON.parse(localStorage.getItem(slotKey(slot)) ?? 'null'); } catch { return null; }
 }
 

@@ -114,7 +114,7 @@ body.in-lobby .title-card { display: none; }
 .region-screen.gone { opacity: 0; visibility: hidden; pointer-events: none; }
 .region-sheet {
   width: min(1180px, 94vw); height: min(860px, 92vh); border-radius: 14px;
-  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto; gap: 0 28px; padding: 22px 28px 18px;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto auto; gap: 0 28px; padding: 22px 28px 18px;
 }
 .region-map { min-height: 0; display: flex; align-items: center; justify-content: center;
   /* 누렇게 바랜 옛 종이 (바다·둘레 땅) */
@@ -159,3 +159,64 @@ body.in-lobby .title-card { display: none; }
 .region-seed { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-soft); }
 .region-seed input { width: 118px; padding: 6px 8px; font: 15px var(--font-menu); color: var(--ink); background: #fbf6e8; border: 1px solid var(--border); border-radius: 6px; }
 .dlg-btn.small { min-width: 0; padding: 6px 10px; font-size: 13px; }
+.region-opts { grid-column: 1 / span 2; display: flex; flex-wrap: wrap; gap: 8px 18px; padding-top: 12px; font-size: 14px; align-items: center; }
+.region-opts select { font: inherit; background: #fbf4e2; border: 1px solid #8a6a44; border-radius: 4px; padding: 1px 4px; margin-left: 4px; }
+.region-opts .chk input { margin-right: 3px; }
+
+/* ── 팔도 지도 (게임 안) ─────────────── */
+.btn .badge:not(:empty) { display: inline-block; margin-left: 4px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: #8e2f25; color: #fff6df; font-size: 11px; line-height: 16px; }
+.campaign-screen { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; background: rgba(60, 45, 25, .3); transition: opacity .25s; }
+.campaign-screen.gone { opacity: 0; visibility: hidden; pointer-events: none; }
+.campaign-sheet { width: min(1260px, 96vw); height: min(880px, 94vh); border-radius: 14px; display: grid; grid-template-columns: 1.15fr 1fr; grid-template-rows: auto 1fr; gap: 10px 22px; padding: 14px 22px 18px; }
+.campaign-top { grid-column: 1 / span 2; display: flex; align-items: center; gap: 12px; }
+.campaign-top .cm-title { font-family: var(--font-title); font-size: 24px; }
+.campaign-top .cm-date { color: var(--ink-soft); }
+.campaign-top .cm-tabs { flex: 1; display: flex; gap: 6px; justify-content: center; }
+.campaign-map { min-height: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 40% 35%, #efdfb8, #e3cc98 70%, #d6bb82); border: 1px solid #8a6a44; border-radius: 10px; box-shadow: inset 0 0 40px rgba(120, 85, 40, .28); }
+.campaign-side { min-height: 0; overflow: auto; padding: 4px 6px 4px 2px; font-size: 14px; }
+.cm-region { fill: var(--fill, #b7a98a); fill-opacity: .55; stroke: #4e321d; stroke-width: 1.6; cursor: pointer; transition: fill-opacity .2s; }
+.cm-region:hover { fill-opacity: .72; }
+.cm-region.mine { fill-opacity: .7; }
+.cm-region.war { stroke: #b0241a; stroke-width: 5; stroke-dasharray: 10 5; }
+.cm-region.sel { stroke-width: 3.2; filter: brightness(1.08); }
+.cm-route { fill: none; stroke: #5a3d22; stroke-width: 3.2; opacity: .75; pointer-events: stroke; }
+.cm-route.river { stroke: #2f5f82; stroke-dasharray: 9 6; }
+.cm-route.sea { stroke: #2f5f82; stroke-dasharray: 3 7; stroke-linecap: round; stroke-width: 4; }
+.cm-flag { cursor: pointer; }
+.cm-flag .pole { stroke: #3b2716; stroke-width: 2.4; }
+.cm-flag .cloth { stroke: #3b2716; stroke-width: 1; }
+.cm-flag .disc { stroke: #2a1e14; stroke-width: 2; }
+.cm-flag.active .disc { stroke: #fff6df; stroke-width: 4; }
+.cm-flag .ch { font-family: var(--font-title); font-size: 20px; fill: #fff6df; text-anchor: middle; paint-order: stroke; stroke: rgba(0,0,0,.35); stroke-width: 2; }
+.cm-flag .lbl { fill: #f3ead2; stroke: #4e321d; stroke-width: 1.2; }
+.cm-flag .nm { font-family: var(--font-title); font-size: 17px; fill: #2a1e14; text-anchor: middle; }
+.cm-flag .pop { font-size: 15px; fill: #3b2716; text-anchor: middle; paint-order: stroke; stroke: #efdfb8; stroke-width: 4; }
+.cm-army { cursor: pointer; }
+.cm-army rect { stroke: #2a1e14; stroke-width: 2; }
+.cm-army.mine rect { stroke: #fff6df; }
+.cm-army.sel rect { stroke: #ffd24a; stroke-width: 4; }
+.cm-army text { font-size: 15px; font-weight: bold; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: rgba(0,0,0,.5); stroke-width: 2; }
+.cm-h { font-family: var(--font-title); font-size: 22px; margin: 4px 0 8px; }
+.cm-h small { font-size: 14px; color: var(--ink-soft); }
+.cm-h3 { font-family: var(--font-title); font-size: 17px; margin: 14px 0 4px; }
+.cm-row { display: grid; grid-template-columns: 82px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px dotted rgba(90, 60, 30, .25); }
+.cm-row > span:first-child { color: var(--ink-soft); }
+.cm-hint { color: var(--ink-soft); font-size: 13px; }
+.cm-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.cm-form { display: grid; gap: 6px; margin-top: 10px; padding: 10px; border: 1px solid rgba(90, 60, 30, .35); border-radius: 8px; width: 100%; }
+.cm-form label { display: flex; gap: 8px; align-items: center; }
+.cm-form select, .cm-war-box select { font: inherit; background: #fbf4e2; border: 1px solid #8a6a44; border-radius: 4px; max-width: 100%; }
+.cm-dip { padding: 8px 0; border-bottom: 1px solid rgba(90, 60, 30, .25); }
+.cm-dip-h { display: flex; gap: 10px; align-items: center; }
+.cm-dip-h b:last-child { margin-left: auto; }
+.cm-dip-p { font-size: 12.5px; color: var(--ink-soft); margin-top: 3px; }
+.cm-state { font-size: 12px; padding: 1px 6px; border-radius: 8px; background: #d9cfb3; }
+.cm-state.war { background: #b0241a; color: #fff6df; }
+.cm-state.truce { background: #c9a64a; color: #2a1e14; }
+.cm-letter { margin: 8px 0; padding: 10px 14px; border-radius: 8px; box-shadow: 0 1px 4px rgba(60, 40, 20, .25); }
+.cm-letter-h { font-family: var(--font-title); font-size: 16px; }
+.cm-letter p { margin: 6px 0; line-height: 1.55; }
+.cm-log { margin: 0; padding-left: 16px; font-size: 13px; }
+.cm-log li { margin: 3px 0; }
+.cm-log small { color: var(--ink-soft); margin-right: 4px; }
+.cm-war-box { display: grid; gap: 8px; max-width: 520px; }

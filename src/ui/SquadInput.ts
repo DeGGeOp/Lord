@@ -36,6 +36,8 @@ export class SquadInput {
   engaged: (s: SquadState) => boolean = () => false;
   /** 내 세력 */
   mine = 'player';
+  /** [출정] (팔도 — main이 잇는다) */
+  onMarch?: (squads: number[]) => void;
 
   constructor(root: HTMLElement, private state: GameState, private mil: MilitarySystem, private faction: FactionController,
     private cam: CameraController, private heightAt: (x: number, z: number) => number, scene: THREE.Scene) {
@@ -64,6 +66,7 @@ export class SquadInput {
         if (a === 'nopursue' && s) this.faction.setNoPursuit(id, !this.allOn('noPursuit'));
       }
       if (a === 'clear') this.selected.clear();
+      if (a === 'march') this.onMarch?.([...this.selected]);
     });
     this.layer.addEventListener('pointerdown', (e) => {
       const f = (e.target as HTMLElement).closest<HTMLElement>('[data-squad]');
@@ -230,6 +233,7 @@ export class SquadInput {
         <button class="btn" data-sq="hold">제자리</button><button class="btn" data-sq="home">연무장으로</button>
         <button class="btn${ss.every((s) => s.hold) ? ' on' : ''}" data-sq="keep" title="자리 곁의 적만 치고 진형을 지킨다">진형 유지</button>
         <button class="btn${ss.every((s) => s.noPursuit) ? ' on' : ''}" data-sq="nopursue" title="달아나는 적을 쫓지 않는다">추격 금지</button>
+        ${this.onMarch ? '<button class="btn" data-sq="march" title="관문으로 나가 팔도 지도에서 다른 지역으로 (군량을 챙긴다)">출정</button>' : ''}
         <button class="btn" data-sq="clear">고르기 풀기</button>
         <span class="muted">오른쪽 클릭: 이동 · 적 부대 위 오른쪽 클릭: 공격 · Ctrl+오른쪽 클릭: 건물 공격 · 오른쪽 끌기: 앞줄 폭·방향 · Ctrl+A: 모두</span>`;
       if (this.bar.innerHTML !== html) this.bar.innerHTML = html;

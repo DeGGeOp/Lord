@@ -1,3 +1,4 @@
+import { idbFlush } from './idb';
 /**
  * 세상을 세울 때 쓰는 값 (시드·맵 크기·지역). main이 시작할 때 한 번 읽는다.
  * 다른 값으로 세상을 다시 세워야 하면(다른 시드·맵 크기의 세이브 불러오기, 새 게임) 값과 할 일을
@@ -11,8 +12,10 @@ export interface BootParams {
   /** 예전 세이브(v12 이하)를 불러오려고: 예전 지형 그대로 세운다 */
   legacy?: boolean;
   /** 다시 읽은 뒤 할 일: 'load' = 저장 슬롯 불러오기, 'new' = 새 게임 */
-  action?: 'load' | 'new';
+  action?: 'load' | 'new' | 'switch';
   slot?: string;
+  /** 'switch': 한 번도 활성이 아니었던 지역 — 관아 자리 (자연물을 그 둘레에서 비운다) */
+  hall?: [number, number];
 }
 
 const KEY = 'sangryang.boot';
@@ -40,6 +43,10 @@ export function bootParams(): BootParams {
 /** 이 값으로 세상을 다시 세운다 (페이지 다시 읽기). 주소의 개발용 값은 지운다 */
 export function reboot(p: BootParams) {
   try { sessionStorage.setItem(KEY, JSON.stringify(p)); } catch { /* 없음 */ }
+  // 저장 칸·지역 저장이 IndexedDB에 다 써진 뒤 다시 세운다 (2초 넘게 걸리면 그냥 간다)
+  void Promise.race([idbFlush(), new Promise((r) => setTimeout(r, 2000))]).then(() => go());
+}
+function go() {
   const u = new URL(location.href);
   u.searchParams.delete('seed');
   u.searchParams.delete('map');

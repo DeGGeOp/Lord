@@ -1,9 +1,10 @@
+import { AI_LEVELS, DEFAULT_SETTINGS, type CampaignSettings } from '../data/ai/difficulty';
 import { KOREA_SHAPES, KOREA_VIEW } from '../data/koreaMap';
 import { REGIONS, type RegionDef } from '../data/regions';
 
 export interface RegionSelectHooks {
   onBack(): void;
-  onStart(region: string, seed: number): void;
+  onStart(region: string, seed: number, settings: CampaignSettings): void;
 }
 
 /** 이름표를 섬 옆으로 비킨다 (섬이 작아 가리지 않게) */
@@ -29,6 +30,14 @@ export class RegionSelect {
       <div class="region-sheet hanji">
         <div class="region-map"></div>
         <div class="region-info"></div>
+        <div class="region-opts">
+          <label>AI 세력 <select data-k="aiCount">${Array.from({ length: AI_LEVELS.aiCount.max - AI_LEVELS.aiCount.min + 1 }, (_, i) => AI_LEVELS.aiCount.min + i).map((n) => `<option value="${n}"${n === DEFAULT_SETTINGS.aiCount ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+          <label>난이도 <select data-k="difficulty">${Object.entries(AI_LEVELS.difficulty).map(([k, v]) => `<option value="${k}"${k === DEFAULT_SETTINGS.difficulty ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>
+          <label>공격성 <select data-k="aggression">${Object.entries(AI_LEVELS.aggression).map(([k, v]) => `<option value="${k}"${k === DEFAULT_SETTINGS.aggression ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>
+          <label>유예 <select data-k="graceDays"><option value="0">없음</option><option value="60">반 년</option><option value="120" selected>1년</option><option value="240">2년</option></select></label>
+          <label class="chk"><input type="checkbox" data-k="bandits" checked> 도적</label>
+          <label class="chk"><input type="checkbox" data-k="waegu" checked> 왜구</label>
+        </div>
         <div class="region-bar">
           <label class="region-seed">시드 <input type="text" inputmode="numeric" maxlength="9"><button class="dlg-btn small region-reroll" title="무작위로 다시 뽑기">다시 뽑기</button></label>
           <span class="bar-gap"></span>
@@ -48,7 +57,13 @@ export class RegionSelect {
     this.startBtn.addEventListener('click', () => {
       if (!this.chosen) return;
       const seed = Number(seedIn.value) || 1;
-      this.hooks.onStart(this.chosen, seed);
+      const set: CampaignSettings = { ...DEFAULT_SETTINGS };
+      el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.region-opts [data-k]').forEach((q) => {
+        const k = q.dataset.k as keyof CampaignSettings;
+        const v = q instanceof HTMLInputElement && q.type === 'checkbox' ? q.checked : k === 'aiCount' || k === 'graceDays' ? Number(q.value) : q.value;
+        (set as unknown as Record<string, unknown>)[k] = v;
+      });
+      this.hooks.onStart(this.chosen, seed, set);
     });
     (el.querySelector('.region-map') as HTMLElement).appendChild(this.buildMap());
     this.showInfo(null);

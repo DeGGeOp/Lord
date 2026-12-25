@@ -133,6 +133,7 @@ async function clickGwana(p, label) {
 
     console.log('6. 저장 → 로비 → 불러오기');
     ok((await p.evaluate(() => saveToSlot('1'))) === null, '저장 칸 1에 저장');
+    await p.waitForTimeout(1500); // 저장 칸은 IndexedDB에 뒤에서 써진다 (v23)
     await p.goto(URL);
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);

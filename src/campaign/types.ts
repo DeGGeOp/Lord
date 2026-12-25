@@ -1,0 +1,188 @@
+import type { ResourceId } from '../data/resources';
+import type { CampaignSettings } from '../data/ai/difficulty';
+import type { DipState } from '../data/diplomacy';
+
+export type Res = Partial<Record<ResourceId, number>>;
+
+/** 간추린 건물 (비활성 지역 목록) — 자리는 그 지역 지도의 좌표 (m) */
+export interface AbsBuilding {
+  defId: string;
+  x: number;
+  z: number;
+  rot: number;
+  /** 다 지었나 · 남은 날 (짓는 중) */
+  done: boolean;
+  left?: number;
+  /** 논·밭 넓이 (m², defId가 field:*) */
+  area?: number;
+}
+
+/** 지역 하나 (비활성일 때 이것이 그 지역의 전부, 활성일 때는 떠날 때 다시 쓴다) */
+export interface RegionSim {
+  id: string;
+  /** 주인 세력 id (없으면 주인 없는 고을) */
+  owner: string | null;
+  /** 이 지역 지형 시드 (활성으로 다시 세울 때) */
+  seed: number;
+  /** 관아 자리 (그 지역 지도 좌표) */
+  hall: [number, number];
+  pop: number;
+  buildings: AbsBuilding[];
+  res: Res;
+  /** 지키는 병사 (관아) · 훈련 중 */
+  garrison: number;
+  /** 관아 내구도 비율 0~1 */
+  hallHp: number;
+  /** 민심 불안 0~1 (점령 직후 높고 서서히 내린다) */
+  unrest: number;
+  /** 이 지역을 통째로 저장해 둔 것이 있나 (전에 활성이었던 지역 — IndexedDB 'snap:live:<id>') */
+  snap?: boolean;
+  /** 통째 저장 때의 자원·사람 (다시 활성일 때 그 뒤 바뀐 몫만 더한다) */
+  snapRes?: Res;
+  snapPop?: number;
+  /** 지난 셈 이후 생산·소비 (보정·관찰) — 하루 단위로 굴린다 */
+  made: Res;
+  ate: number;
+  /** 최근 소식 (비활성 지역 알림) */
+  note?: string;
+  /** 점령당한 날 (확장 요인) */
+  takenAt?: number;
+  /** 간추린 목록으로 처음 활성이 될 때 쓴 관아 자리 (자연물을 같게 다시 만든다 — 그 뒤 통째 저장을 불러올 때도) */
+  boot?: [number, number];
+}
+
+export interface FactionSim {
+  id: string;
+  name: string;
+  color: string;
+  /** 플레이어 세력 */
+  player: boolean;
+  alive: boolean;
+  /** 전략 (data/ai/strategies의 지역 id) · 흔든 무게 */
+  strategy: string;
+  build: Record<string, number>;
+  labor: Record<string, number>;
+  /** 배운 것 · 배우는 중 진척 (학식 점수) */
+  tech: string[];
+  techPts: number;
+  /** 지금 목표 (목표 관리자) */
+  goal: string;
+  /** 전쟁 피로 · 지난 화친 제안 날 */
+  weary: number;
+  lastOffer?: number;
+  /** 최근 넓힌 날들 (확장 요인) */
+  expanded: number[];
+  /** 무너진 날 */
+  fellAt?: number;
+}
+
+export interface Relation {
+  a: string;
+  b: string;
+  score: number;
+  state: DipState;
+  /** 그 상태가 된 날 · 휴전 끝나는 날 */
+  since: number;
+  until?: number;
+  /** 원한 · 도발 (요인) */
+  grudge: number;
+  provoked: number;
+  /** 선전포고 이유 (전쟁 중) · 선전포고한 쪽 */
+  reason?: string;
+  by?: string;
+}
+
+/** 부대 (지도 위 말) */
+export interface Army {
+  id: number;
+  owner: string;
+  /** 병종별 수 · 평균 체력 비율 · 사기 0~1 */
+  units: Record<string, number>;
+  hp: number;
+  morale: number;
+  /** 군량 (쌀) · 지휘관 이름 (없으면 없음) */
+  food: number;
+  commander?: string;
+  /** 있는 곳: 지역 id (머묾) 또는 길 위 (route, from, 진척 0~1) */
+  at: string;
+  route?: string;
+  from?: string;
+  to?: string;
+  t?: number;
+  /** 목적: 공격할 지역 · 돌아가기 · 지키기 */
+  goal: 'attack' | 'return' | 'hold' | 'supply';
+  target?: string;
+  /** 보급 수레 짐 */
+  cargo?: Res;
+  /** 탈영 셈 누적 */
+  desert?: number;
+  /** 마지막에 지나온 길 (관문으로 들어올 때) */
+  came?: string;
+}
+
+/** 활성 지역 지도에 들어와 실제로 싸우는 부대 (적의 침입 · 플레이어의 공성) */
+export interface LiveForce {
+  owner: string;
+  squads: number[];
+  /** 병종별 수 (공성 부대를 지도에 다시 세울 때) */
+  units?: Record<string, number>;
+  /** 들어온 수 · 군량 · 지휘관 · 들어온 길 */
+  men: number;
+  food: number;
+  commander?: string;
+  came?: string;
+  /** 시작한 날 · 그때 지키던 병사 · 돌아간 수 */
+  since: number;
+  defStart?: number;
+  back?: number;
+}
+
+export interface Letter {
+  id: number;
+  from: string;
+  kind: 'peace' | 'war' | 'info';
+  day: number;
+  text: string;
+  /** 답이 필요한가 */
+  ask?: boolean;
+}
+
+export interface BattleReport {
+  id: number;
+  day: number;
+  where: string;
+  a: string;
+  b: string;
+  aLoss: number;
+  bLoss: number;
+  aStart: number;
+  bStart: number;
+  winner: string;
+  text: string;
+}
+
+export interface CampaignState {
+  v: number;
+  seed: number;
+  settings: CampaignSettings;
+  player: string;
+  /** 지금 활성 지역 */
+  active: string;
+  factions: Record<string, FactionSim>;
+  regions: Record<string, RegionSim>;
+  relations: Relation[];
+  armies: Army[];
+  nextArmyId: number;
+  letters: Letter[];
+  nextLetterId: number;
+  reports: BattleReport[];
+  log: { day: number; text: string; region?: string }[];
+  /** 지난 셈한 때 (게임 날) */
+  last: number;
+  over?: 'win' | 'lose';
+  startDay: number;
+  /** 활성 지역에서 싸우는 적 부대 (플레이어 땅에 침입) */
+  live?: LiveForce[];
+  /** 공성 중 (활성 지역이 적 땅 · 플레이어 부대가 들어와 있다) — 지면 돌아갈 지역 */
+  siege?: { force: LiveForce; home: string; defenders?: number[]; dStart?: number };
+}

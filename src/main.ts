@@ -8,7 +8,8 @@ import './ui/lobby.css';
 import { LOBBY } from './data/lobby';
 import { Lobby } from './ui/Lobby';
 import { RegionSelect } from './ui/RegionSelect';
-import { DEFAULT_REGION, region } from './data/regions';
+import { DEFAULT_REGION, REGIONS, region } from './data/regions';
+import { UNITS } from './data/units';
 import { START_SITE } from './data/startSite';
 import { START_CONDITIONS } from './data/startConditions';
 import { EDUCATION } from './data/education';
@@ -20,6 +21,20 @@ import { Loading } from './ui/Loading';
 import { PauseMenu } from './ui/PauseMenu';
 import { confirmDialog, dialog, dialogOpen } from './ui/Dialog';
 import { readSlot, writeSlot } from './core/SaveSlots';
+import { Campaign } from './campaign/Campaign';
+import { CampaignMap } from './ui/CampaignMap';
+import { GateFx, type GateMark } from './render/GateFx';
+import { createCampaign, housingOf, stepRegion } from './campaign/sim';
+import { gatePos, findPath } from './campaign/geo';
+import { regionsOf, rel, enemiesOf } from './campaign/diplomacy';
+import { headcount } from './campaign/battle';
+import type { AbsBuilding, Army, CampaignState, LiveForce, RegionSim, Res } from './campaign/types';
+import { ARMY, BATTLE, CAMPAIGN, OCCUPY, routesOf, otherEnd } from './data/campaign';
+import { DEFAULT_SETTINGS, type CampaignSettings } from './data/ai/difficulty';
+import { idbCopy, idbDel, idbGet, idbSet } from './core/idb';
+import { jo } from './core/josa';
+import { initSlots, dateText } from './core/SaveSlots';
+
 
 import { Game } from './core/Game';
 import { GameState } from './core/GameState';
@@ -175,6 +190,8 @@ import { CATEGORY_NAME, categoryOf, RESOURCES, RES_BY_ID } from './data/resource
 
 /** 로비: 고정 시드·작은 맵의 배경 마을 (data/lobby) — 메뉴에서 새 게임·불러오기를 고르면 다시 세운다 */
 watchGlobalErrors();
+// 저장 칸: IndexedDB에서 한 번 읽어 둔다 (예전 localStorage 칸은 옮긴다)
+await initSlots();
 const IN_LOBBY = isLobby();
 if (IN_LOBBY) document.body.classList.add('in-lobby');
 const SEED = IN_LOBBY ? LOBBY.seed : (bootParams().seed || 20261219);
@@ -198,13 +215,20 @@ state.mapSize = terrain.size;
 await loading.step(0.3, '숲과 바위를 놓는 중');
 /** 다시 세운 뒤 불러올 세이브 (sessionStorage) */
 const PENDING_LOAD = 'sangryang.pendingLoad';
+/** 새 게임 설정 (지역 선택 화면 → 다시 세운 뒤 팔도를 만들 때) */
+const NEW_SETTINGS = 'sangryang.newSettings';
 /**
  * 시작 자리: 물가 가까운 넓은 평지 후보를 차례로 — 둘레에 숲·바위가 넉넉하면 그 자리 (예전 지형은 맵 가운데).
  * 후보끼리는 떨어져 있게 고른다. 모두 모자라면 첫 후보.
  */
 let START: [number, number] = [0, 0];
 let made: ReturnType<typeof generateNature> | null = null;
-if (LAND) {
+const BOOT_HALL = bootParams().hall;
+if (LAND && BOOT_HALL) {
+  // 팔도: 한 번도 활성이 아니었던 지역 — 간추린 셈의 관아 자리 그대로
+  START = [BOOT_HALL[0], BOOT_HALL[1]];
+  made = generateNature(terrain, START);
+} else if (LAND) {
   const picks: [number, number][] = [];
   for (const c of startCandidates(terrain)) {
     if (picks.length >= START_SITE.tries) break;
@@ -2551,7 +2575,7 @@ function startVillage(): BuildingState | null {
   offices.schedule();
   return g;
 }
-const first = IN_LOBBY ? null : startVillage();
+const first = IN_LOBBY || bootParams().action === 'switch' ? null : startVillage();
 /** 처음 건물 입구 앞에 소로 한 줄 (완공 상태로) — 깐 길의 가운데·길 방향(t)·바깥 방향(n)·반 길이 */
 function startRoad(b: BuildingState): { c: [number, number]; t: [number, number]; n: [number, number]; half: number } | null {
   const l = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
@@ -2590,6 +2614,8 @@ let savedAt = state.time;
 function saveToSlot(slot: string): string | null {
   const d = serialize(state);
   if (!writeSlot(slot, d, state.region)) return '저장 공간이 모자랍니다';
+  // 팔도: 다른 지역 통째 저장도 그 칸으로
+  void idbCopy('snap:live:', `snap:${slot}:`);
   savedAt = state.time;
   return null;
 }
@@ -2602,7 +2628,9 @@ function worldOf(raw: unknown): { legacy: boolean; region: string } {
 function bootSlot(slot: string) {
   const raw = readSlot(slot) as { seed?: number; mapSize?: number } | null;
   if (!raw) return;
-  reboot({ action: 'load', slot, seed: raw.seed, map: raw.mapSize ?? LEGACY_MAP_SIZE, ...worldOf(raw) });
+  const camp = (raw as { campaign?: CampaignState }).campaign;
+  const hall = camp ? camp.regions[camp.active]?.boot : undefined;
+  void idbCopy(`snap:${slot}:`, 'snap:live:').then(() => reboot({ action: 'load', slot, seed: raw.seed, map: raw.mapSize ?? LEGACY_MAP_SIZE, ...worldOf(raw), hall }));
 }
 const regionName = (id?: string) => region(id).name;
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
@@ -2683,6 +2711,9 @@ function loadGame(raw: unknown): string | null {
   state.bandits = d.bandits ? structuredClone(d.bandits) : undefined;
   state.waegu = d.waegu ? structuredClone(d.waegu) : undefined;
   state.threats = { bandits: d.threats?.bandits !== false, waegu: d.threats?.waegu !== false };
+  // 팔도 (예전 한 지역 저장: 새로 세운다 — 불러오기 끝에서)
+  state.campaign = d.campaign ? structuredClone(d.campaign) : undefined;
+  c_needsMigrate = !d.campaign;
   // 관직 명단에 없는 사람의 office 표시는 지운다
   for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
@@ -2726,8 +2757,12 @@ function loadGame(raw: unknown): string | null {
   colliders.snapTicks = 30;
   game.bus.emit('plots:changed', { id: 0 });
   wallView.changed();
+  if (c_needsMigrate && !LEGACY_LAND) migrateCampaign();
+  attachCampaign();
   return null;
 }
+/** 불러온 저장에 팔도가 없었나 (예전 한 지역 저장) */
+let c_needsMigrate = false;
 /** 예전 세이브의 집이 새 크기(안채·사랑채 확대 등)로 다시 지어져 부지를 넘으면 건물 위에 '부지보다 큼' 경고 (오류 없이 불러온다) */
 const oversize = new Set<number>();
 function checkOversize(b: BuildingState): boolean {
@@ -3010,6 +3045,7 @@ dev.aiInfo = () => {
 dev.threats = () => state.threats;
 dev.onThreat = (k, on) => { state.threats[k] = on; toast(`${k === 'bandits' ? '도적' : '왜구'} ${on ? '켬' : '끔'}`, 2); };
 dev.onWar = (act) => {
+  if (campaignDebug(act)) return;
   const c = cam.target, band = (n: number, x: number, z: number, f: string) => military.spawnBand(n, x, z, f, 'podol', () => ({ ...newPerson('migrant'), sex: 'm' as const }));
   const face = (id: number, dx: number, dz: number) => { const s = state.squads.find((q) => q.id === id); if (s) { s.dirX = dx; s.dirZ = dz; } };
   const sel = selUid != null ? state.building(selUid) : undefined;
@@ -3209,7 +3245,7 @@ function lobbyScene() {
       lobby.hide();
       if (!regionSel) regionSel = new RegionSelect({
         onBack: () => { regionSel?.hide(); lobby.show(); },
-        onStart: (id, seed) => reboot({ action: 'new', region: id, seed, map: MAP.size }),
+        onStart: (id, seed, set) => { try { sessionStorage.setItem(NEW_SETTINGS, JSON.stringify(set)); } catch { /* 없음 */ } reboot({ action: 'new', region: id, seed, map: MAP.size }); },
       });
       regionSel.show();
     },
@@ -3298,6 +3334,8 @@ window.addEventListener('keydown', (e) => {
   if (IN_LOBBY) return;
   // 멈춤 메뉴·대화 상자가 떠 있으면 Esc만 (맨 위 상자부터 닫는다)
   if (pause.isOpen || dialogOpen()) { if (e.code === 'Escape') pause.toggle(); return; }
+  if (campaignMap.on) { if (e.code === 'Escape' || e.code === 'KeyM') { e.preventDefault(); campaignMap.hide(); } return; }
+  if (e.code === 'KeyM' && cp) { campaignMap.show(); return; }
   if (pitTool.key(e)) return;
   if (areaTool.key(e)) return;
   if (landTool.key(e)) return;
@@ -3566,6 +3604,7 @@ game.addFrameUpdater({
     combatSounds.frame(dt);
     arrowFx.frame(dt);
     waeguShip.update(dt, waegu.shipPose(), waegu.raid?.dx ?? 0, waegu.raid?.dz ?? 1);
+    if (cp) { campaignTick(dt); gateFx.update(dt); campaignMap.update(dt); }
     if (weaponGallery.on) {
       weaponGallery.tick(dt);
       if (weaponGallery.step !== galleryStep) {
@@ -3617,15 +3656,667 @@ game.addFrameUpdater({
       '길': `${roadNet.roads.edges.length}개 · 경로 계산 ${pathfinder.stats.computed} · 캐시 ${pathfinder.stats.cached} · 실패 ${pathfinder.stats.failed}`,
       '사람': `${state.units.length + people.showcase.length} (그림 ${people.drawn} · 묶음 ${people.renderer.batchCount})`,
       '지면': hover,
+      '팔도': cp ? `${cp.lastMs.toFixed(2)}ms · 부대 ${cp.c.armies.length}` : '-',
     });
   },
 });
+
+
+// ── 팔도 (전략 화면 · 다른 지역 · 부대 · 적 침입 · 공성) ─────────────────
+/**
+ * 활성 지역 = 지금 보는 지도 (완전한 셈). 나머지 지역은 Campaign이 한 시간 단위로 간추려 셈한다.
+ * 지역을 옮기면: 지금 지역을 통째로 IndexedDB('snap:live:<지역>')에 두고, 팔도 상태를 'pending:campaign'에 둔 뒤
+ * 그 지역 시드로 세상을 다시 세운다 (action 'switch'). 다시 오면 통째 저장을 불러와 그 사이 바뀐 자원·지킴이 몫만 더한다.
+ */
+let cp: Campaign | null = null;
+let switching = false;
+const gateFx = new GateFx((x, z) => terrain.heightAt(x, z));
+rig.scene.add(gateFx.group);
+type Gate = GateMark & { route: string; other: string };
+let gates: Gate[] = [];
+/** 관문으로 걸어가는 출정 부대 (닿으면 팔도 지도의 부대가 된다) */
+const marching: { squads: number[]; target: string; food: number; commander?: string; gate: Gate; t: number; goal: Army['goal'] }[] = [];
+const PCOL = 'player';
+const regionOwnerName = (f: string | null) => (f ? cp?.c.factions[f]?.name ?? f : '주인 없는 고을');
+const hallB = (fac?: string) => state.buildings.find((b) => b.defId === 'gwana' && (fac === undefined ? !b.faction : b.faction === fac));
+const hallPos = (): [number, number] => { const g = hallB() ?? state.buildings.find((b) => b.defId === 'gwana'); return g ? [g.x, g.z] : [START[0], START[1]]; };
+const squadAlive = (id: number) => state.squads.some((q) => q.id === id && q.members.length > 0);
+const squadMen = (ids: number[]) => ids.reduce((a, id) => a + (state.squads.find((q) => q.id === id)?.members.length ?? 0), 0);
+const soldiersOf = (fac: string) => state.units.filter((u) => u.soldier && !u.fallen && (u.faction ?? PCOL) === fac).length;
+
+function buildGates() {
+  if (!cp || LEGACY_LAND || IN_LOBBY) { gates = []; gateFx.set([]); return; }
+  const id = cp.c.active, h = hallPos();
+  gates = routesOf(id).map((r) => {
+    const [x, z] = gatePos(terrain, id, r, h);
+    let dx = x - h[0], dz = z - h[1];
+    const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+    const other = otherEnd(r, id);
+    return { id: r.id, route: r.id, other, x, z, dx, dz, sea: r.kind === 'sea', label: `${r.name} · ${region(other).name}` };
+  });
+  gateFx.set(gates);
+}
+const gateOf = (route?: string, toward?: string): Gate | undefined => gates.find((g) => g.route === route) ?? gates.find((g) => g.other === toward) ?? gates[0];
+/** 관문 안쪽 (들어온 부대가 서는 곳) */
+const inside = (g: Gate, k = 10): [number, number] => [g.x - g.dx * k, g.z - g.dz * k];
+
+/** 활성 지역 → 간추린 목록 (하루 한 번 · 떠나기 전) */
+function liveSummary(rs: RegionSim) {
+  if (!cp) return;
+  const c = cp.c;
+  if (c.siege && rs.id === c.active) {
+    // 공성 중인 적 지역: 남은 지킴이만 (사람·자원·건물은 간추린 그대로)
+    rs.garrison = soldiersOf(rs.owner ?? 'neutral');
+    const g = hallB(rs.owner ?? 'neutral');
+    rs.hallHp = g ? combat.hpRatio(g) : 0;
+    return;
+  }
+  if (rs.owner !== c.player) return;
+  rs.pop = state.units.filter((u) => u.household != null).length;
+  const res: Res = {};
+  for (const r of RESOURCES) { const v = stock.total(r.id); if (v > 0.01) res[r.id] = v; }
+  rs.res = res;
+  rs.garrison = soldiersOf(PCOL);
+  const g = hallB();
+  rs.hallHp = g ? combat.hpRatio(g) : 0;
+  if (g) rs.hall = [g.x, g.z];
+  const bl: AbsBuilding[] = state.buildings.filter((b) => !b.faction).map((b) => ({ defId: b.defId, x: b.x, z: b.z, rot: b.rot, done: b.status === 'complete' }));
+  for (const p of state.plots) if (p.type === 'paddy' || p.type === 'dryfield') {
+    const [cx, cz] = centroid(p.poly);
+    bl.push({ defId: `field:${p.type}`, x: cx, z: cz, rot: 0, done: true, area: p.area });
+  }
+  rs.buildings = bl;
+}
+
+/** 사람 지우기 (출정 — 관문을 나간 병사): 가구·부부·부대에서도 뺀다 */
+function removeUnits(ids: Set<number>) {
+  state.units = state.units.filter((u) => !ids.has(u.id));
+  for (const u of state.units) if (u.spouse != null && ids.has(u.spouse)) u.spouse = undefined;
+  for (const h of state.households) h.members = h.members.filter((id) => !ids.has(id));
+  military.cleanLoaded();
+}
+/** 들어온 부대를 관문 안쪽에 세운다 (병종마다 한 무리) */
+function spawnForce(units: Record<string, number>, g: Gate, fac: string): number[] {
+  const out: number[] = [];
+  let k = 0;
+  for (const [u, n0] of Object.entries(units)) {
+    let n = Math.round(n0);
+    while (n > 0) {
+      const m = Math.min(14, n);
+      const [x, z] = inside(g, 10 + k * 5);
+      const sq = military.spawnBand(m, x - g.dz * (k % 2 ? 6 : -6), z + g.dx * (k % 2 ? 6 : -6), fac, UNITS[u] ? u : BATTLE.garrisonUnit, military.bandPerson);
+      const q = state.squads.find((s) => s.id === sq);
+      if (q) { q.base = [g.x, g.z]; q.dirX = -g.dx; q.dirZ = -g.dz; }
+      out.push(sq); n -= m; k++;
+    }
+  }
+  return out;
+}
+
+function newCampaign() {
+  let set: CampaignSettings = { ...DEFAULT_SETTINGS };
+  try {
+    const raw = sessionStorage.getItem(NEW_SETTINGS);
+    if (raw) { set = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<CampaignSettings>) }; sessionStorage.removeItem(NEW_SETTINGS); }
+  } catch { /* 기본 */ }
+  state.threats = { bandits: set.bandits, waegu: set.waegu };
+  state.campaign = createCampaign((Math.imul(SEED, 2654435761) ^ 0x5a17) >>> 0, state.region ?? DEFAULT_REGION, SEED, set, state.time);
+  state.campaign.regions[state.region ?? DEFAULT_REGION].hall = [START[0], START[1]];
+  void idbCopy('snap:none:', 'snap:live:');
+}
+/** 예전 한 지역 저장 → 그 지역이 플레이어 땅인 새 팔도 (AI 기본 설정) */
+function migrateCampaign() {
+  state.campaign = createCampaign((Math.imul(state.seed, 2654435761) ^ 0x5a17) >>> 0, state.region ?? DEFAULT_REGION, state.seed, { ...DEFAULT_SETTINGS, bandits: state.threats.bandits, waegu: state.threats.waegu }, state.time);
+  state.campaign.regions[state.region ?? DEFAULT_REGION].hall = hallPos();
+  toast('예전 저장: 팔도 AI 세력을 새로 세웠습니다 (팔도 지도 M)', 5);
+}
+
+function attachCampaign() {
+  if (!state.campaign || IN_LOBBY || LEGACY_LAND) { cp = null; buildGates(); return; }
+  cp = new Campaign(state.campaign);
+  const c = cp.c;
+  c.live ??= [];
+  cp.hooks = {
+    notify(text, r) {
+      const rs = r ? c.regions[r] : undefined;
+      if ((rs && rs.owner === c.player) || text.includes(c.factions[c.player]?.name ?? '#')) toast(text, 4);
+    },
+    letter() {
+      hud.setCampaignBadge(c.letters.filter((l) => l.ask).length);
+      const L = c.letters[c.letters.length - 1];
+      if (!L) return;
+      if (L.ask) {
+        dialog({
+          title: `${c.factions[L.from]?.name ?? L.from}에서 온 서찰`, body: `<div class="cm-letter hanji"><p>${L.text}</p></div>`,
+          buttons: [{ label: '물리친다', onClick: () => { cp?.answer(L.id, false); hud.setCampaignBadge(c.letters.filter((l) => l.ask).length); } },
+            { label: '받아들인다', primary: true, onClick: () => { cp?.answer(L.id, true); hud.setCampaignBadge(c.letters.filter((l) => l.ask).length); } }],
+        });
+      } else toast(`서찰: ${L.text}`, 6);
+    },
+    report(r) {
+      dialog({
+        title: '전투 보고', wide: false,
+        body: `<div class="cm-letter hanji"><div class="cm-letter-h">${r.where} · <small>${dateText(r.day)}</small></div><p>${r.text}</p>
+          <p>${regionOwnerName(r.a)} ${r.aStart}명 가운데 ${r.aLoss}명을 잃었다.<br>${r.b ? regionOwnerName(r.b) : '고을 지킴이'} ${r.bStart}명 가운데 ${r.bLoss}명을 잃었다.</p></div>`,
+        buttons: [{ label: '덮는다', primary: true }],
+      });
+    },
+    liveSummary,
+    armyArrives: (a) => armyEnters(a),
+    over(kind) {
+      const win = kind === 'win';
+      dialog({
+        title: win ? '팔도를 하나로' : '나라를 잃다',
+        body: win ? `<p>아홉 지역이 모두 ${c.factions[c.player]?.name}의 깃발 아래 모였습니다. 오랜 난리가 끝나고 백성은 다시 논밭으로 돌아갑니다.</p><p>${dateText(c.last)} · 거느린 사람 ${Math.round(Object.values(c.regions).reduce((s, r) => s + r.pop, 0))}명</p>`
+          : `<p>마지막 고을마저 적의 손에 넘어갔습니다. 흩어진 백성은 산으로 숨고, 이름은 잊힙니다.</p><p>${dateText(c.last)}</p>`,
+        buttons: [{ label: '로비로', onClick: () => reboot({}) }, { label: '지도를 더 본다', primary: true }],
+      });
+    },
+    choose: (a, rs) => chooseAssault(a, rs),
+  };
+  buildGates();
+  hud.setCampaignBadge(c.letters.filter((l) => l.ask).length);
+}
+
+/** 플레이어 부대가 적 지역 앞에 닿음 */
+function chooseAssault(a: Army, rs: RegionSim) {
+  if (!cp) return;
+  const n = Math.round(headcount(a.units));
+  dialog({
+    title: `${region(rs.id).name} 앞`,
+    body: `<p>우리 부대 ${n}명이 <b>${region(rs.id).name}</b>(${regionOwnerName(rs.owner)}) 앞에 닿았습니다. 지키는 병사는 약 ${Math.round(rs.garrison)}명, 관아 내구도 ${Math.round(rs.hallHp * 100)}%.</p>
+      <p class="cm-hint">[직접 지휘]: 그 지역 지도로 가서 관문으로 들어가 싸운다 (관아를 무너뜨리거나 지키는 병사를 모두 물리치면 점령). [자동 전투]: 병종 능력치로 바로 셈한다.</p>`,
+    buttons: [
+      { label: '물러난다', onClick: () => { const h = regionsOf(cp!.c, cp!.c.player)[0]; if (h) cp!.order(a, h.id, 'return'); } },
+      { label: '자동 전투', onClick: () => { cp!.siege(a, rs); } },
+      { label: '직접 지휘', primary: true, disabled: !!cp.c.siege, onClick: () => { void switchRegion(rs.id, a); } },
+    ],
+  });
+}
+function assault(armyId: number, mode: 'auto' | 'live') {
+  const a = cp?.c.armies.find((x) => x.id === armyId);
+  if (!cp || !a || a.route) return;
+  const rs = cp.c.regions[a.at];
+  if (mode === 'auto') cp.siege(a, rs); else void switchRegion(rs.id, a);
+}
+
+/** 팔도 부대가 활성 지역에 닿음 → 관문으로 들어온다 */
+function armyEnters(a: Army): boolean {
+  if (!cp) return false;
+  const c = cp.c;
+  const g = gateOf(a.came, a.from);
+  if (!g) return false;
+  const n = Math.round(headcount(a.units));
+  if (a.owner === c.player) {
+    const hb = hallB() ?? hallB(c.regions[c.active].owner ?? 'neutral');
+    if (a.goal === 'supply') {
+      if (hb && a.cargo) stock.giveStart(hb, a.cargo);
+      toast(`보급 수레가 <b>${g.label}</b> 관문으로 들어왔습니다`, 4);
+      return true;
+    }
+    const sq = spawnForce(a.units, g, PCOL);
+    if (c.siege) { c.siege.force.squads.push(...sq); c.siege.force.men += n; c.siege.force.food += a.food; }
+    else if (hb && a.food > 0) stock.giveStart(hb, { rice: a.food });
+    toast(`우리 부대 ${n}명이 <b>${g.label}</b> 관문으로 들어왔습니다`, 4);
+    return true;
+  }
+  if (c.siege) {
+    // 공성 중인 지역에 그 주인의 원군: 지키는 쪽에 더한다
+    if (a.owner === c.regions[c.active].owner) { const sq = spawnForce(a.units, g, a.owner); c.siege.defenders?.push(...sq); toast(`<b>${regionOwnerName(a.owner)}</b> 원군 ${n}명이 들어왔습니다`, 4); return true; }
+    return false;
+  }
+  const hb = hallB();
+  const sq = spawnForce(a.units, g, a.owner);
+  for (const id of sq) if (hb) faction.attackBuilding(id, hb.uid);
+  c.live!.push({ owner: a.owner, squads: sq, units: { ...a.units }, men: n, food: a.food, commander: a.commander, came: a.came, since: c.last, defStart: soldiersOf(PCOL), back: 0 });
+  toast(`<b>${regionOwnerName(a.owner)}</b> 군사 ${n}명이 <b>${g.label}</b> 관문으로 쳐들어왔습니다!`, 6);
+  return true;
+}
+
+/** 침입이 끝남 (털고 물러감 / 물리침) */
+function raidDone(L: LiveForce, plundered: boolean) {
+  if (!cp) return;
+  const c = cp.c;
+  c.live = c.live!.filter((x) => x !== L);
+  const back = L.back ?? 0;
+  const lost = Math.max(0, (L.defStart ?? 0) - soldiersOf(PCOL));
+  const home = regionsOf(c, L.owner).find((r) => r.id !== c.active);
+  if (back >= 1 && home) cp.raiseArmy(L.owner, c.active, { [BATTLE.garrisonUnit]: back }, L.food * 0.5, 'return', home.id);
+  cp.liveReport(region(c.active).name, L.owner, c.player, L.men, L.men - back, L.defStart ?? 0, lost, plundered ? L.owner : c.player, plundered ? '관문 안에서 싸웠다. 적은 마을을 털고 물러갔다' : '관문 안에서 싸웠다. 적을 물리쳤다');
+}
+/** 관아가 무너짐 → 그 세력이 이 지역을 차지한다 */
+function regionLost(L: LiveForce) {
+  if (!cp) return;
+  const c = cp.c, rs = c.regions[c.active];
+  const survivors = squadMen(L.squads);
+  liveSummary(rs);
+  if (!rs.buildings.some((b) => b.defId === 'gwana')) rs.buildings.unshift({ defId: 'gwana', x: rs.hall[0], z: rs.hall[1], rot: 0, done: true });
+  for (const F of c.live!) for (const id of F.squads) faction.gatherBand(id);
+  c.live = [];
+  cp.liveReport(region(rs.id).name, L.owner, c.player, L.men, L.men - survivors, L.defStart ?? 0, Math.max(0, (L.defStart ?? 0) - soldiersOf(PCOL)), L.owner, '관아를 두고 싸웠다. 관아가 무너졌다');
+  const army: Army = { id: -1, owner: L.owner, units: { [BATTLE.garrisonUnit]: Math.max(1, survivors) }, hp: 1, morale: 1, food: L.food, at: rs.id, goal: 'attack' };
+  void idbDel(`snap:live:${rs.id}`);
+  cp.occupy(rs, army);
+  const next = regionsOf(c, c.player)[0];
+  if (!next) return; // over('lose')
+  dialog({
+    title: `${jo(region(rs.id).name, '을')} 잃다`, body: `<p>${regionOwnerName(L.owner)}의 군사가 관아를 무너뜨렸습니다. 남은 백성을 데리고 <b>${jo(region(next.id).name, '로')}</b> 물러납니다.</p>`,
+    buttons: [{ label: `${jo(region(next.id).name, '로')}`, primary: true, onClick: () => { void switchRegion(next.id); } }],
+  });
+}
+
+/** 공성 시작 (적 지역 지도를 세운 뒤): 지키는 병사 · 우리 부대 */
+function spawnSiege() {
+  const c = cp!.c, S = c.siege!, rs = c.regions[c.active];
+  const fac = rs.owner ?? 'neutral';
+  const hb = hallB(fac);
+  const [hx, hz] = hb ? [hb.x, hb.z] : rs.hall;
+  S.defenders = [];
+  let left = Math.round(rs.garrison), k = 0;
+  while (left > 0) {
+    const n = Math.min(12, left);
+    const a = (k / 4) * Math.PI * 2;
+    const sq = military.spawnBand(n, hx + Math.cos(a) * 12, hz + Math.sin(a) * 12, fac, BATTLE.garrisonUnit, military.bandPerson);
+    faction.setHold(sq, true);
+    S.defenders.push(sq); left -= n; k++;
+  }
+  S.dStart = Math.round(rs.garrison);
+  const g = gateOf(S.force.came, S.home)!;
+  S.force.squads = g ? spawnForce(S.force.units ?? { [BATTLE.garrisonUnit]: S.force.men }, g, PCOL) : [];
+  if (g) cam.lookAt(...inside(g, 20));
+  toast(`<b>${region(rs.id).name}</b> 공성 — 관아를 무너뜨리거나 지키는 병사를 모두 물리치면 점령합니다`, 7);
+}
+function siegeTick() {
+  const c = cp!.c, S = c.siege!, rs = c.regions[c.active];
+  const fac = rs.owner ?? 'neutral';
+  S.force.squads = S.force.squads.filter(squadAlive);
+  const defenders = state.squads.filter((q) => q.faction === fac && q.members.length > 0);
+  if (!S.force.squads.length) { siegeLost(); return; }
+  if (!defenders.length || !hallB(fac)) siegeWon();
+}
+function siegeWon() {
+  const c = cp!.c, S = c.siege!, rs = c.regions[c.active];
+  const fac = rs.owner ?? 'neutral';
+  const survivors = squadMen(S.force.squads);
+  cp!.liveReport(region(rs.id).name, c.player, rs.owner, S.force.men, Math.max(0, S.force.men - survivors), S.dStart ?? 0, Math.max(0, (S.dStart ?? 0) - soldiersOf(fac)), c.player, '관아를 두고 싸웠다 (직접 지휘)');
+  for (const q of state.squads.filter((x) => x.faction === fac)) faction.gatherBand(q.id);
+  c.siege = undefined;
+  const army: Army = { id: -1, owner: c.player, units: { [BATTLE.garrisonUnit]: survivors }, hp: 1, morale: 1, food: S.force.food, at: rs.id, goal: 'attack' };
+  cp!.occupy(rs, army);
+  // 지도: 건물을 우리 것으로 · 관아(무너졌으면 다시) · 남은 자원 · 백성
+  for (const b of state.buildings) if (b.faction === fac) b.faction = undefined;
+  let g = hallB();
+  if (!g) { g = placeDone('gwana', rs.hall[0], rs.hall[1], 0, 11) ?? undefined; if (g) combat.setHp(g, OCCUPY.hallHpAfter); }
+  settleFromAbstract(rs, g);
+  rs.boot ??= [...rs.hall] as [number, number];
+  buildGates();
+  toast(`<b>${jo(region(rs.id).name, '을')}</b> 점령했습니다. 민심이 불안합니다 (생산 줄어듦)`, 7);
+}
+function siegeLost() {
+  const c = cp!.c, S = c.siege!, rs = c.regions[c.active];
+  const fac = rs.owner ?? 'neutral';
+  rs.garrison = soldiersOf(fac);
+  cp!.liveReport(region(rs.id).name, c.player, rs.owner, S.force.men, S.force.men, S.dStart ?? 0, Math.max(0, (S.dStart ?? 0) - rs.garrison), rs.owner, '관아를 두고 싸웠다 (직접 지휘)');
+  c.siege = undefined;
+  const home = regionsOf(c, c.player).find((r) => r.id === S.home) ?? regionsOf(c, c.player)[0];
+  if (!home) return;
+  dialog({ title: '공성 실패', body: `<p>우리 부대가 모두 쓰러지거나 흩어졌습니다. <b>${jo(region(home.id).name, '로')}</b> 돌아갑니다.</p>`, buttons: [{ label: '돌아간다', primary: true, onClick: () => { void switchRegion(home.id); } }] });
+}
+
+/** 간추린 목록의 집·밭·백성·자원을 지도에 세운다 (점령 직후 · 처음 활성) */
+function settleFromAbstract(rs: RegionSim, g: BuildingState | undefined) {
+  const dwell: BuildingState[] = [];
+  for (const b of state.buildings) {
+    if (b.faction || b.defId === 'gwana') continue;
+    if (housingOf(b.defId) > 0) dwell.push(b);
+    else if (b.plot == null) { const al = Registry.building(b.defId).allowedPlots; if (al?.length && !Registry.building(b.defId).publicSpace) safe('부지', () => plotAround(b, al[0])); }
+  }
+  const fam = Math.min(dwell.length, Math.max(1, Math.round(rs.pop / 4)));
+  for (let i = 0; i < fam; i++) {
+    const b = dwell[i];
+    const t = (Registry.building(b.defId).allowedPlots?.[0] ?? 'camp') as PlotTypeId;
+    safe('가구', () => { homes.startFamily(b.plot != null && plots.plot(b.plot) ? plots.plot(b.plot)! : plotAround(b, t)); });
+  }
+  if (g) stock.giveStart(g, rs.res);
+  state.startGiven = true;
+}
+/** 간추린 목록으로 지역 지도를 세운다 (enemy: 적 건물 · 사람 없음) */
+function buildFromAbstract(rs: RegionSim, enemy: boolean) {
+  const fac = enemy ? rs.owner ?? 'neutral' : undefined;
+  const g = placeDone('gwana', rs.hall[0], rs.hall[1], 0, 11) ?? undefined;
+  if (g) { g.faction = fac; if (rs.hallHp < 1) combat.setHp(g, Math.max(0.2, rs.hallHp)); }
+  let i = 0;
+  for (const b of rs.buildings) {
+    i++;
+    if (b.defId === 'gwana' || !b.done) continue;
+    if (b.defId.startsWith('field:')) {
+      if (enemy) continue;
+      const half = Math.sqrt(b.area ?? 150) / 2;
+      const pts: P2[] = [[b.x - half, b.z - half], [b.x + half, b.z - half], [b.x + half, b.z + half], [b.x - half, b.z + half]];
+      safe('밭', () => { const q = plots.quadShape(pts); if (q.shape) plots.create(b.defId.slice(6) as PlotTypeId, q.shape); });
+      continue;
+    }
+    if (!Registry.buildings().some((d) => d.id === b.defId)) continue;
+    const nb = placeDone(b.defId, b.x, b.z, b.rot, 200 + i);
+    if (nb) nb.faction = fac;
+  }
+  if (!enemy) {
+    settleFromAbstract(rs, g);
+    if (rs.garrison >= 1 && g) military.spawnBand(Math.round(rs.garrison), g.x + 8, g.z + 8, PCOL, BATTLE.garrisonUnit, military.bandPerson);
+  }
+  rs.boot ??= [...rs.hall] as [number, number];
+  if (g) { cam.lookAt(g.x, g.z); if (!g.faction) select(g.uid); }
+}
+
+/** 다른 지역으로 (내 지역 · 공성) */
+async function switchRegion(target: string, siegeArmy?: Army) {
+  if (!cp || switching) return;
+  switching = true;
+  const c = cp.c, old = c.regions[c.active];
+  toast(`${jo(region(target).name, '로')} 가는 중…`, 3);
+  // 1) 지금 지역에서 싸우던 적은 간추린 셈으로 넘긴다 (지역을 떠난 뒤 자동 전투)
+  const pending: Army[] = [];
+  for (const L of c.live ?? []) {
+    const n = squadMen(L.squads);
+    for (const id of L.squads) faction.gatherBand(id);
+    if (n >= 1) pending.push({ id: c.nextArmyId++, owner: L.owner, units: { [BATTLE.garrisonUnit]: n }, hp: 1, morale: 0.8, food: L.food, at: old.id, goal: 'attack' });
+  }
+  c.live = [];
+  if (c.siege) {
+    // 공성을 그만둠: 남은 우리 병사는 부대가 되어 돌아간다
+    const S = c.siege, n = squadMen(S.force.squads);
+    liveSummary(old);
+    c.siege = undefined;
+    if (n >= 1) cp.raiseArmy(c.player, old.id, { [BATTLE.garrisonUnit]: n }, S.force.food * 0.5, 'return', S.home);
+  } else if (old.owner === c.player) {
+    liveSummary(old);
+    // 관문으로 걸어가던 출정 부대는 지금 바로 나간다
+    for (const M of [...marching]) marchOut(M);
+    const snap = serialize(state);
+    snap.campaign = undefined;
+    await idbSet(`snap:live:${old.id}`, snap);
+    old.snap = true; old.snapRes = { ...old.res }; old.snapPop = old.pop;
+  }
+  const rs = c.regions[target];
+  if (siegeArmy) {
+    c.siege = { force: { owner: c.player, squads: [], units: { ...siegeArmy.units }, men: Math.round(headcount(siegeArmy.units)), food: siegeArmy.food, commander: siegeArmy.commander, came: siegeArmy.came, since: c.last }, home: old.owner === c.player ? old.id : regionsOf(c, c.player)[0]?.id ?? old.id };
+    c.armies = c.armies.filter((x) => x !== siegeArmy);
+  }
+  c.active = target;
+  for (const a of pending) { c.armies.push(a); cp.siege(a, old); }
+  c.last = Math.max(c.last, state.time);
+  await idbSet('pending:campaign', JSON.parse(JSON.stringify(c)));
+  reboot({ action: 'switch', region: target, seed: rs.seed, map: MAP.size, hall: rs.snap && rs.owner === c.player && !rs.boot ? undefined : (rs.boot ?? rs.hall) });
+}
+
+/** 'switch'로 다시 세운 뒤: 그 지역을 지도에 올린다 */
+async function enterRegion(c: CampaignState) {
+  const rs = c.regions[c.active];
+  let loaded = false;
+  if (rs.owner === c.player && rs.snap) {
+    const snap = await idbGet(`snap:live:${rs.id}`);
+    if (snap && !loadGame(snap)) {
+      loaded = true;
+      // 떠나 있는 동안 바뀐 몫 (보급·출정·간추린 생산) — 자원 · 지킴이
+      const give: Res = {};
+      const keys = new Set([...Object.keys(rs.res), ...Object.keys(rs.snapRes ?? {})]) as Set<ResourceId>;
+      for (const k of keys) {
+        const d = (rs.res[k] ?? 0) - (rs.snapRes?.[k] ?? 0);
+        if (d > 0.5) give[k] = d; else if (d < -0.5) stock.withdraw(k, -d, -1, '팔도');
+      }
+      const hb = hallB();
+      if (hb && Object.keys(give).length) stock.giveStart(hb, give);
+      const live = soldiersOf(PCOL), dg = Math.round(rs.garrison - live);
+      if (dg >= 1 && hb) military.spawnBand(dg, hb.x + 8, hb.z + 8, PCOL, BATTLE.garrisonUnit, military.bandPerson);
+      else if (dg <= -1) removeUnits(new Set(state.units.filter((u) => u.soldier && (u.faction ?? PCOL) === PCOL).slice(0, -dg).map((u) => u.id)));
+    }
+  }
+  if (!loaded) { removeAll(); buildFromAbstract(rs, rs.owner !== c.player); }
+  state.campaign = c;
+  state.time = Math.max(state.time, c.last);
+  state.region = rs.id;
+  faction.setFaction(region(c.player).faction);
+  savedAt = state.time;
+  attachCampaign();
+  if (c.siege) spawnSiege();
+  else liveSummary(rs);
+}
+
+/** [출정]: 고른 부대를 관문으로 걸려 보내고, 닿으면 팔도 지도의 부대가 된다 */
+function marchDialog(ids: number[]) {
+  if (!cp) { toast('팔도가 없는 판입니다', 3); return; }
+  const c = cp.c;
+  const sqs = state.squads.filter((q) => ids.includes(q.id) && (q.faction ?? PCOL) === PCOL);
+  const n = sqs.reduce((a, q) => a + q.members.length, 0);
+  if (!n) return;
+  const rice = Math.floor(stock.total('rice'));
+  const want = Math.ceil(n * ARMY.ration * ARMY.rationDays);
+  const lead = sqs.map((q) => (q.leader != null ? state.units.find((u) => u.id === q.leader) : undefined)).find((u) => u);
+  const leadName = lead ? `${lead.surname ?? ''}${lead.given ?? lead.id}` : undefined;
+  const box = document.createElement('div');
+  box.className = 'cm-form';
+  box.innerHTML = `<p>${n}명이 관문을 나가 팔도 지도로 갑니다.</p>
+    <label>목표 <select data-t>${REGIONS.filter((r) => r.id !== c.active).map((r) => { const o = c.regions[r.id].owner; return `<option value="${r.id}">${r.name} — ${regionOwnerName(o)}${o === c.player ? ' (우리 땅)' : o && rel(c, c.player, o).state === 'war' ? ' (전쟁 중)' : ''}</option>`; }).join('')}</select></label>
+    <label>군량 (쌀) <input type="number" min="0" max="${rice}" value="${Math.min(rice, want)}" data-f style="width:90px"> <small>하루 ${(n * ARMY.ration).toFixed(1)} · 창고 ${rice}</small></label>
+    <label class="chk"><input type="checkbox" data-c ${leadName ? 'checked' : 'disabled'}> 지휘관 ${leadName ?? '(분대장이 없음)'} — 빠르기 ×${ARMY.commanderSpeed} · 사기</label>
+    <p class="cm-hint">군량이 떨어지면 사기가 꺾이고 병사가 달아납니다. 겨울 고갯길은 더디고 얼어 죽는 이가 생깁니다.</p>`;
+  dialog({
+    title: '출정', body: box, buttons: [
+      { label: '그만둔다' },
+      {
+        label: '출정', primary: true, onClick: () => {
+          const target = (box.querySelector('[data-t]') as HTMLSelectElement).value;
+          const path = findPath(c.active, target, c.last);
+          if (!path?.length) { toast('그리로 가는 길이 없습니다 (겨울 뱃길이 막혔을 수 있다)', 4); return false; }
+          const g = gateOf(path[0].id);
+          if (!g) return false;
+          const food = stock.withdraw('rice', Math.max(0, Math.min(rice, Number((box.querySelector('[data-f]') as HTMLInputElement).value) || 0)), -1, '군량');
+          const own = c.regions[target].owner === c.player;
+          for (const q of sqs) { faction.setNoPursuit(q.id, true); faction.moveSquad(q.id, g.x, g.z, g.dx, g.dz); }
+          marching.push({ squads: sqs.map((q) => q.id), target, food, commander: (box.querySelector('[data-c]') as HTMLInputElement).checked ? leadName : undefined, gate: g, t: 0, goal: own ? 'return' : 'attack' });
+          squadUi.selected.clear();
+          toast(`${n}명이 <b>${g.label}</b> 관문으로 갑니다`, 4);
+          return true;
+        },
+      },
+    ],
+  });
+}
+function marchOut(M: (typeof marching)[number]) {
+  const units: Record<string, number> = {};
+  const gone = new Set<number>();
+  for (const id of M.squads) {
+    const q = state.squads.find((s) => s.id === id);
+    if (!q) continue;
+    for (const m of q.members) { const u = state.units.find((x) => x.id === m); if (u && !u.fallen) { units[q.unit] = (units[q.unit] ?? 0) + 1; gone.add(m); } }
+  }
+  marching.splice(marching.indexOf(M), 1);
+  if (!gone.size || !cp) return;
+  removeUnits(gone);
+  cp.raiseArmy(cp.c.player, cp.c.active, units, M.food, M.goal, M.target, M.commander);
+  toast(`부대 ${gone.size}명이 관문을 나섰습니다 → ${region(M.target).name} (팔도 지도 M)`, 4);
+}
+function marchTick(dt: number) {
+  for (const M of [...marching]) {
+    M.t += dt;
+    M.squads = M.squads.filter(squadAlive);
+    if (!M.squads.length) { marching.splice(marching.indexOf(M), 1); continue; }
+    const near = M.squads.every((id) => {
+      const q = state.squads.find((s) => s.id === id)!;
+      const us = q.members.map((m) => state.units.find((u) => u.id === m)).filter((u) => u);
+      const cx = us.reduce((a, u) => a + u!.x, 0) / us.length, cz = us.reduce((a, u) => a + u!.z, 0) / us.length;
+      return Math.hypot(cx - M.gate.x, cz - M.gate.z) < 14;
+    });
+    if (near || M.t > 240) marchOut(M);
+  }
+}
+
+/** 1초마다: 침입 · 공성 · 출정 */
+let campAcc = 0;
+function campaignTick(dt: number) {
+  if (!cp) return;
+  cp.advance(state.time);
+  campAcc += dt;
+  if (campAcc < 1) return;
+  const step = campAcc; campAcc = 0;
+  const c = cp.c;
+  marchTick(step);
+  if (c.siege) { siegeTick(); return; }
+  for (const L of [...(c.live ?? [])]) {
+    L.squads = L.squads.filter(squadAlive);
+    if (!L.squads.length) raidDone(L, (L.back ?? 0) > 0);
+  }
+  // 관아가 무너진 채 적이 남아 있으면 → 그 세력이 차지한다
+  if (c.live?.length && !hallB() && c.regions[c.active].owner === c.player) regionLost(c.live[0]);
+}
+game.bus.on('combat:looted', ({ squad }) => {
+  const L = cp?.c.live?.find((x) => x.squads.includes(squad));
+  if (!L) return;
+  L.back = (L.back ?? 0) + faction.gatherBand(squad);
+  L.squads = L.squads.filter((id) => id !== squad);
+  if (!L.squads.length) raidDone(L, true);
+});
+const campaignMap = new CampaignMap(() => cp, {
+  switchTo: (id) => { void switchRegion(id); },
+  dispatch(from, n, target, cmdr) {
+    if (!cp) return;
+    const c = cp.c, rs = c.regions[from];
+    n = Math.min(Math.floor(rs.garrison), n);
+    if (n < ARMY.minSize) return;
+    const food = Math.min(rs.res.rice ?? 0, n * ARMY.ration * ARMY.rationDays);
+    rs.res.rice = (rs.res.rice ?? 0) - food;
+    rs.garrison -= n;
+    cp.raiseArmy(c.player, from, { [BATTLE.garrisonUnit]: n }, food, c.regions[target].owner === c.player ? 'return' : 'attack', target, cmdr ? '부장' : undefined);
+    toast(`${region(from).name}에서 ${n}명이 ${jo(region(target).name, '로')} 떠났습니다`, 4);
+  },
+  supply(to, rice) {
+    if (!cp) return;
+    const take = stock.withdraw('rice', rice, -1, '보급');
+    if (take < 1) { toast('창고에 쌀이 없습니다', 3); return; }
+    const a = cp.raiseArmy(cp.c.player, cp.c.active, {}, 0, 'supply', to);
+    a.cargo = { rice: take };
+    toast(`쌀 ${Math.round(take)}만큼 실은 수레가 ${jo(region(to).name, '로')} 떠났습니다`, 4);
+  },
+  assault,
+  shown(on) { cam.input = !on; },
+});
+squadUi.onMarch = (ids) => marchDialog(ids);
+hud.onCampaign = () => campaignMap.toggle();
+
+/** 개발자 도구: AI만 몇 해 (지금 판과 따로 셈) — 해마다 세력 표 */
+function campaignTest(years = 10, seed = 4242) {
+  const t0 = performance.now();
+  const c = createCampaign(seed, 'gyeonggi', seed, { ...DEFAULT_SETTINGS, aiCount: 8 }, 0);
+  c.factions.gyeonggi.player = false;
+  c.active = '';
+  c.player = '';
+  const sim = new Campaign(c);
+  sim.noOver = true;
+  sim.maxHours = 1e9;
+  const rows: { year: number; ms: number; factions: { id: string; regions: number; pop: number; garrison: number; tech: number; weary: number }[]; wars: number; armies: number; battles: number }[] = [];
+  for (let y = 1; y <= years; y++) {
+    const ty = performance.now();
+    sim.advance(y * CAMPAIGN.year);
+    rows.push({
+      year: y, ms: Math.round(performance.now() - ty),
+      factions: Object.values(c.factions).map((f) => { const rr = regionsOf(c, f.id); return { id: f.id, regions: rr.length, pop: Math.round(rr.reduce((a, r) => a + r.pop, 0)), garrison: Math.round(rr.reduce((a, r) => a + r.garrison, 0)), tech: f.tech.length, weary: Math.round(f.weary) }; }),
+      wars: c.relations.filter((r) => r.state === 'war').length, armies: c.armies.length, battles: c.reports.length,
+    });
+  }
+  return { c, ms: Math.round(performance.now() - t0), msPerDay: (performance.now() - t0) / (years * CAMPAIGN.year), rows, fallen: Object.values(c.factions).filter((f) => !f.alive).map((f) => f.name), log: c.log.slice(0, 30).map((l) => `${dateText(l.day)} ${l.text.replace(/<[^>]+>/g, '')}`) };
+}
+/** 보정: 지금 지역의 실제 하루 생산(장부) 대 같은 건물·사람으로 간추린 셈 하루 */
+function campaignCalibrate() {
+  if (!cp) return null;
+  const rs = structuredClone(cp.c.regions[cp.c.active]);
+  liveSummary(rs);
+  const before = { ...rs.res };
+  rs.made = {};
+  stepRegion(null, rs, 1, state.time, { grow: false });
+  const rows: { res: string; real: number; abstract: number }[] = [];
+  for (const r of RESOURCES) {
+    const real = stock.ledger.dayDelta(r.id).produced, abs = rs.made[r.id] ?? 0;
+    if (real > 0.05 || abs > 0.05) rows.push({ res: r.name, real: +real.toFixed(1), abstract: +abs.toFixed(1) });
+  }
+  void before;
+  return { pop: rs.pop, rows };
+}
+dev.campInfo = () => {
+  if (!cp) return '<div class="dbg-hint">팔도 없음 (로비 · 예전 지형)</div>';
+  const c = cp.c;
+  const rows = Object.values(c.factions).map((f) => {
+    const rr = regionsOf(c, f.id);
+    const wars = enemiesOf(c, f.id).map((e) => c.factions[e]?.name).join('·');
+    return `<tr><td style="color:${f.color}">${f.name}${f.player ? '*' : ''}</td><td>${f.alive ? rr.map((r) => region(r.id).name).join('·') : '무너짐'}</td><td>${Math.round(rr.reduce((a, r) => a + r.pop, 0))}</td><td>${Math.round(rr.reduce((a, r) => a + r.garrison, 0))}</td><td>${f.goal}</td><td>${f.tech.length}</td><td>${Math.round(f.weary)}</td><td>${wars || '-'}</td></tr>`;
+  }).join('');
+  return `<div class="dbg-hint">${dateText(c.last)} · 부대 ${c.armies.length} · 침입 ${c.live?.length ?? 0}${c.siege ? ' · 공성 중' : ''} · 셈 ${cp.lastMs.toFixed(2)}ms/프레임 · 관문 ${gates.length}</div>
+    <table class="dbg-table"><tr><th>세력</th><th>땅</th><th>사람</th><th>병사</th><th>목표</th><th>기술</th><th>피로</th><th>전쟁</th></tr>${rows}</table>`;
+};
+let gateIdx = 0;
+function campaignDebug(act: string): boolean {
+  if (!act.startsWith('c')) return false;
+  if (act === 'cmap') { campaignMap.show(); return true; }
+  if (!cp) { toast('팔도 없음', 3); return true; }
+  const c = cp.c;
+  const ai = Object.values(c.factions).filter((f) => f.alive && !f.player);
+  const near = (f: { id: string }) => regionsOf(c, f.id).some((r) => adjacentRegion(r.id, c.active));
+  if (act === 'cwar') {
+    const f = ai.find((x) => near(x) && rel(c, x.id, c.player).state !== 'war') ?? ai.find((x) => rel(c, x.id, c.player).state !== 'war');
+    if (!f) { toast('선전포고할 세력이 없다', 3); return true; }
+    cp.aiDeclare(f.id, c.player);
+  }
+  if (act === 'carmy') {
+    const r = routesOf(c.active)[0];
+    if (!r) return true;
+    const from = otherEnd(r, c.active);
+    const f = (c.regions[from].owner && c.regions[from].owner !== c.player ? c.factions[c.regions[from].owner!] : undefined) ?? ai[0];
+    if (!f) { toast('AI 세력이 없다', 3); return true; }
+    if (rel(c, f.id, c.player).state !== 'war') cp.aiDeclare(f.id, c.player);
+    const a = cp.raiseArmy(f.id, from, { [BATTLE.garrisonUnit]: 12 }, 60, 'attack', c.active);
+    if (a.route) a.t = 0.995;
+    toast(`${f.name} 군사 12명이 ${jo(r.name, "로")} 곧 들어온다`, 4);
+  }
+  if (act === 'cgate') {
+    if (!gates.length) return true;
+    const g = gates[gateIdx++ % gates.length];
+    cam.lookAt(g.x, g.z);
+    cam.setView({ distance: 40, pitch: 0.55 });
+    toast(`관문: ${g.label}`, 3);
+  }
+  if (act === 'ctest') {
+    toast('AI만 10년 셈 중…', 2);
+    setTimeout(() => {
+      const r = campaignTest(10);
+      const last = r.rows[r.rows.length - 1];
+      dialog({
+        title: `AI만 10년 (${(r.ms / 1000).toFixed(1)}초 · 하루 ${r.msPerDay.toFixed(2)}ms)`, wide: true,
+        body: `<table class="dbg-table"><tr><th>해</th>${last.factions.map((f) => `<th>${region(f.id).name}</th>`).join('')}<th>전쟁</th><th>전투</th></tr>
+          ${r.rows.map((y) => `<tr><td>${y.year}</td>${y.factions.map((f) => `<td>${f.regions ? `${f.regions}곳 ${f.pop}명 병${f.garrison}` : '-'}</td>`).join('')}<td>${y.wars}</td><td>${y.battles}</td></tr>`).join('')}</table>
+          <p>무너진 세력: ${r.fallen.join('·') || '없음'}</p><ul class="cm-log">${r.log.map((l) => `<li>${l}</li>`).join('')}</ul>`,
+        buttons: [{ label: '닫기', primary: true }],
+      });
+    }, 30);
+  }
+  if (act === 'ccal') {
+    const r = campaignCalibrate();
+    if (r) dialog({ title: '보정: 하루 생산 (실제 장부 대 간추린 셈)', body: `<p>사람 ${r.pop}명</p><table class="dbg-table"><tr><th>자원</th><th>실제</th><th>간추림</th></tr>${r.rows.map((x) => `<tr><td>${x.res}</td><td>${x.real}</td><td>${x.abstract}</td></tr>`).join('')}</table>`, buttons: [{ label: '닫기', primary: true }] });
+  }
+  return true;
+}
+const adjacentRegion = (a: string, b: string) => routesOf(a).some((r) => otherEnd(r, a) === b);
 
 await loading.step(0.95, '사람들이 모이는 중');
 if (!IN_LOBBY && bootParams().action !== 'load') showTitleCard();
 game.bus.emit('world:ready', { seed: SEED });
 if (IN_LOBBY) lobbyScene();
 // 다른 시드·맵 크기의 세이브를 고르면 그 값으로 다시 세운 뒤 여기서 불러온다 (저장 칸이면 그 칸)
+if (!IN_LOBBY && !LEGACY_LAND && !bootParams().action) { newCampaign(); attachCampaign(); }
+if (bootParams().action === 'new') { newCampaign(); attachCampaign(); }
+if (bootParams().action === 'switch') {
+  const c = await idbGet<CampaignState>('pending:campaign');
+  if (c) { await idbDel('pending:campaign'); await enterRegion(c); }
+  else { newCampaign(); attachCampaign(); }
+}
 if (bootParams().action === 'load') {
   let raw: unknown = null;
   try { raw = JSON.parse(sessionStorage.getItem(PENDING_LOAD) ?? 'null'); sessionStorage.removeItem(PENDING_LOAD); } catch { raw = null; }
@@ -3641,6 +4332,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, gateList: () => gates, gateFx, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,

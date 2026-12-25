@@ -1,3 +1,4 @@
+import type { CampaignState } from '../campaign/types';
 import type { BanditState, WaeguState } from './GameState';
 import { FOOD } from '../data/food';
 import { LEGACY_MILITARY } from '../data/military';
@@ -75,7 +76,11 @@ import { WATER, WELL } from '../data/water';
  * v21: 도적 세력(bandits: 산채 uid·도적 수·약탈품·습격/지키는 무리·다음 습격). 예전 저장은 새로 시작 (첫 산채는 firstDay 뒤).
  * v22: 왜구(waegu: 다음 습격·온 횟수·빼앗긴 것·와 있는 배), 지역 위협 켜기/끄기(threats). 예전 저장은 왜구 없음으로 시작 (첫 습격 firstDay 뒤), 위협은 둘 다 켬.
  */
-export const SAVE_VERSION = 22;
+/**
+ * v23: 팔도 전략 (campaign: 세력·지역 간추린 목록·관계·부대·서찰·전투 보고). 예전 한 지역 저장은 불러올 때
+ *      그 지역을 플레이어 땅으로 하는 새 팔도(AI 세력 기본 설정)를 만든다 — main.loadGame.
+ */
+export const SAVE_VERSION = 23;
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
@@ -133,6 +138,8 @@ export interface SaveData {
   /** v22: 왜구 · 지역 위협 켜기/끄기 */
   waegu?: WaeguState;
   threats?: { bandits: boolean; waegu: boolean };
+  /** v23: 팔도 전략 */
+  campaign?: CampaignState;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -182,6 +189,7 @@ export function serialize(state: GameState): SaveData {
     bandits: state.bandits ? copy(state.bandits) : undefined,
     waegu: state.waegu ? copy(state.waegu) : undefined,
     threats: { ...state.threats },
+    campaign: state.campaign ? copy(state.campaign) : undefined,
   };
 }
 
@@ -253,6 +261,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     bandits: r.bandits && typeof r.bandits === 'object' ? r.bandits : undefined,
     waegu: r.waegu && typeof r.waegu === 'object' ? r.waegu : undefined,
     threats: { bandits: r.threats?.bandits !== false, waegu: r.threats?.waegu !== false },
+    campaign: (r.version ?? 1) >= 23 && r.campaign && typeof r.campaign === 'object' ? r.campaign : undefined,
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

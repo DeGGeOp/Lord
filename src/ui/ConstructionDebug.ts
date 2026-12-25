@@ -108,6 +108,8 @@ export class ConstructionDebug {
   onWar: (act: string) => void = () => {};
   /** AI 칸: 지금 상태 글 (1초마다) · 위협 켜기/끄기 */
   aiInfo: () => string = () => '';
+  /** 팔도 AI 세력 상태 (main) */
+  campInfo: () => string = () => '';
   threats: () => { bandits: boolean; waegu: boolean } = () => ({ bandits: true, waegu: true });
   onThreat: (k: 'bandits' | 'waegu', on: boolean) => void = () => {};
   onEdu: (act: 'study' | 'graduate' | 'exam' | 'pass' | 'hyangri', on?: boolean) => void = () => {};
@@ -236,6 +238,11 @@ export class ConstructionDebug {
       <label class="dbg-row chk"><span>왜구 켜기 (바다가 닿는 지역만)</span><input type="checkbox" data-threat="waegu"></label>
       <div class="dbg-grid"><button class="btn" data-war="wraid">왜구 습격 (지금)</button><button class="btn" data-war="wgo">왜선 보기</button></div>
       <div class="dbg-grid"><button class="btn" data-war="wbye">왜구 돌려보내기</button><button class="btn" data-war="braid">도적 습격 (지금)</button></div>
+      <div class="dbg-sec">팔도 AI 세력 <span class="muted">(전략·외교·부대)</span></div>
+      <div class="dbg-ai" data-campinfo></div>
+      <div class="dbg-grid"><button class="btn" data-war="cmap">팔도 지도 열기</button><button class="btn" data-war="cwar">이웃 AI가 선전포고</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="carmy">적 부대 12명이 이리로</button><button class="btn" data-war="cgate">관문 보기 (차례로)</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="ctest">AI만 10년 시험 (따로 셈)</button><button class="btn" data-war="ccal">보정: 간추린 셈 대 실제</button></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>
       <div class="dbg-row" data-veinres></div>
@@ -331,10 +338,12 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="classskip"]')!.addEventListener('click', () => this.onClassSkip());
     this.el.querySelectorAll<HTMLElement>('[data-war]').forEach((b) => b.addEventListener('click', () => this.onWar(b.dataset.war!)));
     this.el.querySelectorAll<HTMLInputElement>('[data-threat]').forEach((c) => c.addEventListener('change', () => this.onThreat(c.dataset.threat as 'bandits' | 'waegu', c.checked)));
+    const campBox = this.el.querySelector<HTMLElement>('[data-campinfo]');
     const aiBox = this.el.querySelector<HTMLElement>('[data-aiinfo]');
     setInterval(() => {
       if (!aiBox || !aiBox.offsetParent) return;
       aiBox.innerHTML = this.aiInfo();
+      if (campBox) campBox.innerHTML = this.campInfo();
       const t = this.threats();
       this.el.querySelectorAll<HTMLInputElement>('[data-threat]').forEach((c) => { c.checked = t[c.dataset.threat as 'bandits' | 'waegu']; });
     }, 1000);
