@@ -28,7 +28,7 @@ export function defSide(rs: RegionSim, as?: Assail): Side {
   const w = walled(rs);
   return {
     faction: rs.owner, units: { [BATTLE.garrisonUnit]: rs.garrison }, hp: w ? 1 : Math.max(0.3, rs.hallHp), morale: 1 - rs.unrest * 0.5,
-    mul: BATTLE.defender * (w ? wallMul(w, as) : BATTLE.hall),
+    mul: BATTLE.defender * (w ? wallMul(w, as, rs.garrison) : BATTLE.hall),
   };
 }
 export const assailOf = (S: SiegeSim | undefined, men: number): Assail => ({ engines: S?.engines ?? {}, fill: S?.fill ?? 0, men });

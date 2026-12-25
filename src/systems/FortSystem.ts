@@ -71,6 +71,7 @@ export class FortSystem implements System {
   private dirty = new Set<number>();
   private sealed = new Map<number, boolean>();
   private runCache = new Map<number, { a: number; b: number }[]>();
+  private rasterSig = new Map<number, string>();
   private gateT = 0;
   private slowT = 0;
   private day = -1;
@@ -551,7 +552,7 @@ export class FortSystem implements System {
     if (l.moat) { l.moat.prog = 0; this.digMoat(l, true); }
     for (let k = 0; k < 16; k++) this.occ.clearWalls(OCC_BASE + id * 16 + k);
     this.state.forts.lines = this.lines.filter((q) => q !== l);
-    this.geos.delete(id); this.sealed.delete(id); this.runCache.delete(id); this.moats.delete(id); this.stalled.delete(id);
+    this.geos.delete(id); this.sealed.delete(id); this.runCache.delete(id); for (let k = 0; k < 16; k++) this.rasterSig.delete(OCC_BASE + id * 16 + k); this.moats.delete(id); this.stalled.delete(id);
     this.eupT = 9;
     this.bus.emit('fort:changed', { line: id });
   }
@@ -748,14 +749,14 @@ export class FortSystem implements System {
   /** 이 줄의 점유·통로를 다시 (다음 틱) */
   touch(l: FortLine) { this.dirty.add(l.id); this.runCache.delete(l.id); }
   rebuildAll() {
-    this.geos.clear(); this.moats.clear(); this.sealed.clear(); this.runCache.clear(); this.stalled.clear();
+    this.geos.clear(); this.moats.clear(); this.sealed.clear(); this.runCache.clear(); this.rasterSig.clear(); this.stalled.clear();
     for (const l of this.lines) { if (l.moat) this.digMoat(l, true); this.sync(l); }
     this.eupT = 9;
   }
   /** 성벽 줄이 사라진 뒤 (새 장면) */
   reset() {
     for (const id of new Set([...this.geos.keys(), ...this.lines.map((l) => l.id)])) for (let k = 0; k < 16; k++) this.occ.clearWalls(OCC_BASE + id * 16 + k);
-    this.geos.clear(); this.moats.clear(); this.sealed.clear(); this.runCache.clear(); this.stalled.clear(); this.eupseongs = []; this.sites = [];
+    this.geos.clear(); this.moats.clear(); this.sealed.clear(); this.runCache.clear(); this.rasterSig.clear(); this.stalled.clear(); this.eupseongs = []; this.sites = [];
   }
 
   private sync(l: FortLine) {
@@ -800,7 +801,13 @@ export class FortSystem implements System {
       else if (p.kind === 'mangru') { const [x, z] = this.off(l, p.s, -D.baseW / 2 - FORT_PARTS.mangru.back); put(12, FORT_PARTS.mangru.w / 2, [[x, z], [x + 0.01, z]]); }
       else { const sp = this.stairSpan(l, p.s); if (sp.foot < P.inBase - 0.6) put(13, FORT_PARTS.stair.width / 2 - 0.1, [this.off(l, p.s, P.inBase + 0.2), this.off(l, p.s, sp.foot + 0.9)]); }
     }
-    for (let k = 0; k < 16; k++) { const e = by.get(k); if (e) this.occ.setWalls(base + k, e.lines, e.hw); else this.occ.clearWalls(base + k); }
+    // 바뀐 묶음만 격자에 다시 찍는다 (성문이 여닫힐 때 몸통까지 다시 찍지 않게)
+    for (let k = 0; k < 16; k++) {
+      const e = by.get(k), sig = e ? `${e.hw}|${e.lines.map((q) => q.map(([x, z]) => `${x.toFixed(2)},${z.toFixed(2)}`).join(' ')).join('|')}` : '';
+      if (this.rasterSig.get(base + k) === sig) continue;
+      this.rasterSig.set(base + k, sig);
+      if (e) this.occ.setWalls(base + k, e.lines, e.hw); else this.occ.clearWalls(base + k);
+    }
     this.sealed.set(l.id, sealed);
     this.runCache.delete(l.id);
   }

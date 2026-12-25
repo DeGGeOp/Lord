@@ -112,7 +112,7 @@ export function wallText(w: WallSim | undefined): string {
 // ── 자동 전투에서 성벽의 몫 ──
 export interface Assail { engines: Partial<Record<EngineId, number>>; fill: number; men: number }
 /** 지키는 쪽 힘에 곱하는 값 (1 = 성벽 없음) */
-export function wallMul(w: WallSim | undefined, a?: Assail): number {
+export function wallMul(w: WallSim | undefined, a?: Assail, guard = 0): number {
   if (!w || w.len <= 0) return 1;
   const hp = W.hpFloor + (1 - W.hpFloor) * w.hp;
   const dry = w.moat ? a?.fill ?? 0 : 1;
@@ -127,6 +127,7 @@ export function wallMul(w: WallSim | undefined, a?: Assail): number {
       let e = W.engine[k as EngineId][w.type] * man;
       if (d.use !== 'throw') e *= W.moatBlock + (1 - W.moatBlock) * dry;
       if (d.use === 'ram' && w.ong) e *= W.ongRam;
+      if (d.use === 'ladder' && !d.wheels && guard > W.push.men) e *= Math.max(W.push.min, Math.pow(W.push.men / guard, W.push.pow));
       left *= Math.pow(1 - e, n ?? 0);
     }
   }

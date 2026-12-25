@@ -4353,9 +4353,18 @@ function armyEnters(a: Army): boolean {
     return false;
   }
   const hb = hallB();
-  const sq = spawnForce(a.units, g, a.owner);
-  for (const id of sq) if (hb) faction.attackBuilding(id, hb.uid);
-  c.live!.push({ owner: a.owner, squads: sq, units: { ...a.units }, men: n, food: a.food, commander: a.commander, came: a.came, since: c.last, defStart: soldiersOf(PCOL), back: 0, engines: a.engines, fill: a.fill });
+  const L: LiveForce = { owner: a.owner, squads: [], units: { ...a.units }, men: n, food: a.food, commander: a.commander, came: a.came, since: c.last, defStart: soldiersOf(PCOL), back: 0, engines: a.engines, fill: a.fill };
+  const wl = forts.eupseong();
+  c.live!.push(L);
+  if (wl && a.engines && forts.closable(wl)) {
+    // 이미 포위하던 적: 성벽 앞 진에서 이어 간다
+    campAtWall(wl, g, a.units, a.owner, L, { goal: hb?.uid, auto: true });
+    L.engines = undefined; L.fill = undefined;
+    toast(`<b>${regionOwnerName(a.owner)}</b> 군사 ${n}명이 <b>성벽 앞에 진을 치고</b> 있습니다`, 6);
+    return true;
+  }
+  L.squads = spawnForce(a.units, g, a.owner);
+  for (const id of L.squads) if (hb) faction.attackBuilding(id, hb.uid);
   toast(`<b>${regionOwnerName(a.owner)}</b> 군사 ${n}명이 <b>${g.label}</b> 관문으로 쳐들어왔습니다!`, 6);
   return true;
 }
@@ -4392,6 +4401,15 @@ function regionLost(L: LiveForce) {
   });
 }
 
+/** 포위하던 부대를 관문 쪽 성벽 앞 진에 세운다: 만든 무기 · 메운 해자를 이어받음. 진 자리를 돌려준다 */
+function campAtWall(wl: FortLine, g: Gate, units: Record<string, number>, owner: string, F: { squads: number[]; engines?: EngineId[]; fill?: number }, o: { goal?: number; auto?: boolean }): [number, number] {
+  const n = forts.nearest(wl, g.x, g.z), p = forts.at(wl, n.s), [wx, wz] = forts.off(wl, n.s, SIEGE.campDist + 10);
+  F.squads = spawnForce(units, { ...g, x: wx + p.nx * 10, z: wz + p.nz * 10, dx: p.nx, dz: p.nz }, owner);
+  const id = siege.startCamp(state.squads.filter((q) => F.squads.includes(q.id)), wl, n.s, { faction: owner === PCOL ? undefined : owner, auto: o.auto, ready: F.engines, goal: o.goal }), cc = siege.camp(id ?? undefined);
+  if (cc && F.fill && wl.moat) for (const i of siege.toFill(cc, wl)) forts.fillMoat(wl, i, F.fill);
+  return [wx, wz];
+}
+
 /** 공성 시작 (적 지역 지도를 세운 뒤): 지키는 병사 · 우리 부대 */
 function spawnSiege() {
   const c = cp!.c, S = c.siege!, rs = c.regions[c.active];
@@ -4412,10 +4430,7 @@ function spawnSiege() {
   const wl = forts.eupseong(fac), units = S.force.units ?? { [BATTLE.garrisonUnit]: S.force.men };
   if (g && wl && S.force.engines && forts.closable(wl)) {
     // 포위하던 부대: 성벽 앞 진에서 시작 (만든 무기 · 메운 해자)
-    const n = forts.nearest(wl, g.x, g.z), p = forts.at(wl, n.s), [wx, wz] = forts.off(wl, n.s, SIEGE.campDist + 10);
-    S.force.squads = spawnForce(units, { ...g, x: wx + p.nx * 10, z: wz + p.nz * 10, dx: p.nx, dz: p.nz }, PCOL);
-    const id = siege.startCamp(state.squads.filter((q) => S.force.squads.includes(q.id)), wl, n.s, { ready: S.force.engines, goal: hb?.uid }), cc = siege.camp(id ?? undefined);
-    if (cc && S.force.fill && wl.moat) for (const i of siege.toFill(cc, wl)) forts.fillMoat(wl, i, S.force.fill);
+    const [wx, wz] = campAtWall(wl, g, units, PCOL, S.force, { goal: hb?.uid });
     S.force.engines = undefined;
     cam.lookAt(wx, wz); cam.setView({ distance: 95 });
   } else {

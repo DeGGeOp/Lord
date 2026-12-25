@@ -8,7 +8,7 @@ import type { EngineId } from './siege';
  */
 export const SIEGE_WAR = {
   /** 성벽 종류별 수비 배율: 사다리도 공성 무기도 없이 덤빌 때 지키는 쪽 힘이 이만큼 는다 (내구도 가득) */
-  wall: { mokchaek: 2.25, mokchaekEarth: 2.6, toseong: 4.6, seokseong: 7 } as Record<FortId, number>,
+  wall: { mokchaek: 1.94, mokchaekEarth: 2.3, toseong: 4.6, seokseong: 7 } as Record<FortId, number>,
   /** 내구도가 바닥일 때 남는 몫 (0이면 성벽이 없는 셈) */
   hpFloor: 0.2,
   /** 덧붙이는 것: 배율에 더한다. 옹성은 성문 하나를 감쌀 때, 치는 하나마다 (상한), 해자는 메운 만큼 줄어든다 */
@@ -19,17 +19,20 @@ export const SIEGE_WAR = {
   moatBlock: 0.35,
   /**
    * 무기 하나가 성벽 이점을 없애는 몫 (여러 대면 남은 몫에 거듭 곱한다). 움직일 사람이 모자라면 그만큼 덜 듣는다.
-   * 운제·공성탑이 가장 잘 듣고, 비제는 여럿이라야 듣는다. 석축 성문은 옹성이 감싸 당차가 거의 안 듣는다 (실제 지도 결과와 맞춤)
+   * 석축에는 운제·공성탑이 가장 잘 듣고, 비제는 여럿이라야 듣는다. 석축 성문은 옹성이 감싸 당차가 거의 안 듣는다.
+   * 낮은 목책에 수레 사다리는 느리기만 하고, 토성은 비탈이 넓어 바짝 붙지 못한다 (실제 지도 결과와 맞춤)
    */
   engine: {
-    bije: { mokchaek: 0.4, mokchaekEarth: 0.38, toseong: 0.3, seokseong: 0.35 },
-    unje: { mokchaek: 0.6, mokchaekEarth: 0.6, toseong: 0.7, seokseong: 0.8 },
-    nucha: { mokchaek: 0.6, mokchaekEarth: 0.6, toseong: 0.8, seokseong: 0.85 },
-    dangcha: { mokchaek: 0.45, mokchaekEarth: 0.42, toseong: 0.68, seokseong: 0.15 },
+    bije: { mokchaek: 0.4, mokchaekEarth: 0.38, toseong: 0.28, seokseong: 0.42 },
+    unje: { mokchaek: 0.3, mokchaekEarth: 0.35, toseong: 0.62, seokseong: 0.8 },
+    nucha: { mokchaek: 0.4, mokchaekEarth: 0.45, toseong: 0.65, seokseong: 0.81 },
+    dangcha: { mokchaek: 0.55, mokchaekEarth: 0.52, toseong: 0.76, seokseong: 0.15 },
     bunoncha: { mokchaek: 0, mokchaekEarth: 0, toseong: 0, seokseong: 0 },
-    tuseokgi: { mokchaek: 0.45, mokchaekEarth: 0.4, toseong: 0.3, seokseong: 0.12 },
+    tuseokgi: { mokchaek: 0.25, mokchaekEarth: 0.25, toseong: 0.41, seokseong: 0.2 },
     hwapo: { mokchaek: 0.6, mokchaekEarth: 0.55, toseong: 0.4, seokseong: 0.35 },
   } as Record<EngineId, Record<FortId, number>>,
+  /** 비제는 밀려 넘어진다: 지키는 사람이 men보다 많으면 (men / 수비)^pow 만큼만 듣는다 (min 아래로는 안 내려감) */
+  push: { men: 8, pow: 0.3, min: 0.4 },
   /** 불화살: 목책에만 (무기로 치면 이만큼) */
   fire: { mokchaek: 0.2, mokchaekEarth: 0.08, toseong: 0, seokseong: 0 } as Record<FortId, number>,
   /** 성벽 싸움의 손실: 한 번 주고받을 때 잃는 몫 = rate × (상대 힘 / 내 힘)^steep — 밀리는 쪽이 훨씬 많이 잃는다 */

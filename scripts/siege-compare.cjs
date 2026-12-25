@@ -33,14 +33,16 @@ const [type, trials, ...cases] = argv;
         for (const q of state.buildings) if (q.faction === 'honam') combat.setHp(q, 1);
         state.time = Math.floor(state.time) + 0.3; window.C = siegeAttack(T, list, { guard, men, def: 'honam' });
       }, [list, guard, men]);
-      let t = 0, r;
+      let t = 0, r, out = 0;
       for (; t < 420; t += 15) {
         await p.evaluate(() => step(15));
         r = await p.evaluate(() => {
           const alive = (f) => state.units.filter((u) => u.role === 'warrior' && !u.fallen && u.faction === f), sq = (f) => state.squads.filter((s) => s.faction === f && s.members.length && !s.rout).length;
           return { a: alive('enemy').length, d: alive('honam').length, ra: sq('enemy'), rd: sq('honam'), camp: !!siege.camp(C), in: alive('enemy').filter((u) => forts.inside(L, u.x, u.z)).length };
         });
-        if (!r.ra || !r.rd || !r.a || !r.d || (!r.camp && !r.in)) break;
+        // 성문이 부서지면 진이 풀리고 곧 들어간다 → 두 번 잇달아 진도 없고 성안에도 없어야 물러난 것
+        out = !r.camp && !r.in ? out + 1 : 0;
+        if (!r.ra || !r.rd || !r.a || !r.d || out >= 2) break;
       }
       const w = !r.rd || !r.d ? 1 : 0;
       win += w; la += 1 - r.a / men; ld += w ? 1 : 1 - r.d / guard; time += t;
