@@ -146,7 +146,30 @@ function yumi(): Piece[] {
   ];
 }
 
-const MODELS: Record<WeaponModel, () => Piece[]> = { dangpa, chang, club, nat, waegeom, yumi };
+/** 각궁: 줌통이 가운데, 고자가 앞으로 되휜 짧은 활 */
+function gakgung(): Piece[] {
+  const g = 0.65, L = 1.3, ys = lin(15, 0, L);
+  const pts = ys.map((y) => { const u = Math.abs((y - g) / g); return new THREE.Vector3(0, y, -BOW_REST * (1.95 * u * u - 0.95 * u ** 4)); });
+  const limb = sweep(pts, ys.map((y) => (Math.abs(y - g) < 0.07 ? 0.017 : 0.019 - Math.abs(y - g) * 0.012)), ys.map(() => 0.008), X);
+  return [
+    { geo: limb, slot: 'wood' },
+    { geo: cyl(0.02, 0.02, g - 0.06, 0.12, 6), slot: 'ink' },
+    { geo: cyl(0.0035, 0.0035, 0, 1, 3), slot: 'string', lod: true, to: 'stringT' },
+    { geo: cyl(0.0035, 0.0035, 0, 1, 3), slot: 'string', lod: true, to: 'stringB' },
+    { geo: cyl(0.006, 0.006, 0, 0.8, 4).rotateX(Math.PI / 2).translate(0, 0, 0.4), slot: 'wood', to: 'arrow' },
+    { geo: new THREE.ConeGeometry(0.012, 0.05, 4).rotateX(Math.PI / 2).translate(0, 0, 0.82), slot: 'iron', to: 'arrow' },
+  ];
+}
+/** 달굿대: 긴 손잡이 + 굵은 통나무 끝 */
+function dalgu(): Piece[] {
+  return [
+    { geo: cyl(0.022, 0.026, 0.12, 0.95, 6), slot: 'wood' },
+    { geo: cyl(0.09, 0.105, 1.0, 0.5, 9), slot: 'woodDark' },
+    { geo: cyl(0.112, 0.112, 1.12, 0.05, 9), slot: 'ink', lod: true },
+  ];
+}
+
+const MODELS: Record<WeaponModel, () => Piece[]> = { dangpa, chang, club, nat, waegeom, yumi, gakgung, dalgu };
 const cache = new Map<WeaponModel, Piece[]>();
 const pieces = (m: WeaponModel) => { let p = cache.get(m); if (!p) cache.set(m, (p = MODELS[m]())); return p; };
 

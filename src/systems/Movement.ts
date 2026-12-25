@@ -9,7 +9,7 @@ import { speedMult, type Pathfinder, type Pt } from './Pathfinder';
 import type { RoadNetwork } from './RoadNetwork';
 import type { ColliderSystem } from './ColliderSystem';
 
-interface PathState { gx: number; gz: number; pts: Pt[]; i: number; ver: number; stale: boolean; sx?: number; sz?: number; st?: number }
+interface PathState { gx: number; gz: number; pts: Pt[]; i: number; ver: number; stale: boolean; sx?: number; sz?: number; st?: number; shut?: boolean }
 
 let mover: Mover | null = null;
 
@@ -50,6 +50,10 @@ export class Mover implements System {
   useRoads: (u: UnitStateData) => boolean = () => true;
   /** 건물 충돌체 (있으면 곧장 걷기 전에 막힘을 보고, 충돌체 안 목표는 옆 빈 자리로) */
   colliders: ColliderSystem | null = null;
+  /** 닫힌 성벽을 사이에 둔 목표: 대신 갈 자리 (systems/FortSystem redirect) — 거기 닿아도 도착은 아니다 */
+  redirect: ((u: UnitStateData, x: number, z: number) => [number, number] | null) | null = null;
+  /** 곧장 걷기를 막는 성벽 (systems/FortSystem crosses) */
+  barrier: ((x0: number, z0: number, x1: number, z1: number) => boolean) | null = null;
   private targets = new Map<number, { tx: number; tz: number; fx: number; fz: number; ver: number }>();
 
   freeTarget(u: UnitStateData, tx: number, tz: number): [number, number] {
@@ -64,6 +68,7 @@ export class Mover implements System {
 
   /** 곧장 가도 충돌체 칸을 지나지 않는가 */
   private lineClear(x0: number, z0: number, x1: number, z1: number): boolean {
+    if (this.barrier?.(x0, z0, x1, z1)) return false;
     const col = this.colliders;
     if (!col) return true;
     const L = Math.hypot(x1 - x0, z1 - z0);
@@ -116,10 +121,13 @@ export class Mover implements System {
 
   walk(u: UnitStateData, tx0: number, tz0: number, dt: number): boolean {
     let step = this.baseSpeed(u) * this.multAt(u) * dt;
-    const [tx, tz] = u.direct || u.vehicle ? [tx0, tz0] : this.freeTarget(u, tx0, tz0);
+    let [tx, tz] = u.direct || u.vehicle ? [tx0, tz0] : this.freeTarget(u, tx0, tz0);
+    // 성문이 닫힌 성: 자기 쪽 성문 앞에서 기다린다
+    const held = u.direct ? null : this.redirect?.(u, tx, tz) ?? null;
+    if (held) [tx, tz] = held;
     const d = Math.hypot(tx - u.x, tz - u.z);
-    if (d < 1e-4 || (d < 0.12 && (tx !== tx0 || tz !== tz0))) { this.paths.delete(u.id); return true; }
-    if (u.direct || (d < MOVEMENT.path.direct && this.lineClear(u.x, u.z, tx, tz))) { this.paths.delete(u.id); return straight(u, tx, tz, step); }
+    if (d < 1e-4 || (d < 0.12 && (tx !== tx0 || tz !== tz0))) { this.paths.delete(u.id); return !held; }
+    if (u.direct || (d < MOVEMENT.path.direct && this.lineClear(u.x, u.z, tx, tz))) { this.paths.delete(u.id); return straight(u, tx, tz, step) && !held; }
 
     let p = this.paths.get(u.id);
     const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > 0.6;
@@ -128,13 +136,15 @@ export class Mover implements System {
       if (this.budget > 0 && performance.now() < this.until) {
         this.budget--;
         const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u));
-        p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false };
+        // 길이 없고 성벽이 가로막으면 곧장 가지 않고 선다 (길이 바뀌면 다시)
+        p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false, shut: !pts && !!this.barrier?.(u.x, u.z, tx, tz) };
         this.paths.set(u.id, p);
       } else if (!p || moved) {
         // 예산이 없으면 이번 틱은 곧장 — 막혔으면 제자리 (다음 틱에 경로를 찾는다)
-        return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) : false;
+        return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) && !held : false;
       }
     }
+    if (p.shut) return false;
     // 붙박임: 경로를 따라 걷는데 충돌체에 밀려 제자리면 가장 가까운 빈 자리로 비켜 서서 경로를 다시 찾는다
     if (p.sx === undefined || Math.hypot(u.x - p.sx, u.z - (p.sz ?? 0)) > MOVEMENT.stuck.dist) { p.sx = u.x; p.sz = u.z; p.st = 0; }
     else if ((p.st = (p.st ?? 0) + dt) > MOVEMENT.stuck.time && this.colliders) {
@@ -161,6 +171,6 @@ export class Mover implements System {
       return false;
     }
     this.paths.delete(u.id);
-    return true;
+    return !held;
   }
 }

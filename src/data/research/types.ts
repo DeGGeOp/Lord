@@ -63,6 +63,7 @@ export const LIVE_KEYS = [
   'cart.capacity', 'military.trainTime', 'unit.', 'birth.chance', 'carry.', 'satisfaction.', 'housing.capacity',
   'food.need', 'well.radius', 'labor.',
   'school.capacity', 'school.study', 'exam.pass', 'office.', 'tax.', 'class.', 'squad.',
+  'fort.',
 ];
 
 /** 규칙 (unlockMechanic): 들어온 것만 ready */
@@ -88,4 +89,11 @@ export const MECHANICS: Record<string, { name: string; ready: boolean }> = {
   mobility: { name: '신분 바뀜', ready: false },
   exam: { name: '과거', ready: false },
   napsok: { name: '곡식 바치고 신분 올리기', ready: false },
+  palisadeEarth: { name: '흙 보강 목책', ready: true },
+  rammedEarth: { name: '토성 쌓기', ready: true },
+  stoneFort: { name: '석축 읍성 쌓기', ready: true },
+  ongseong: { name: '옹성 · 치', ready: true },
+  moat: { name: '해자 · 목익', ready: true },
+  siegeTools: { name: '운제 · 공성탑 · 당차 · 분온차', ready: true },
+  catapult: { name: '투석기', ready: true },
 };

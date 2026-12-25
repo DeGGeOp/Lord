@@ -1,5 +1,6 @@
 import { COMBAT } from '../../data/combat';
 import { dutyVis } from './dutyPoses';
+import { fortVis } from './fortPoses';
 import * as THREE from 'three';
 import { HUNT } from '../../data/hunting';
 import { rodPitch } from '../../data/fishing';
@@ -93,6 +94,8 @@ interface Vis extends PersonView {
   jT: number;
   /** 바닥 높이 캐시 (마지막으로 잰 자리) */
   gx?: number; gz?: number; gy?: number;
+  /** 성벽 위에 있었나 · 떨어지는 빠르기 */
+  high?: boolean; vy?: number;
   /** 손망치가 손에 있나 (꺼내기·꽂기 조각 가운데서 바뀜) */
   inHand?: boolean;
   /** 물 긷기 단계와 그 진행 시각 (sim 10Hz를 부드럽게) */
@@ -171,6 +174,9 @@ export class PeopleView {
   showAmt = 4;
   showYaw = 0;
   showSpin = false;
+  /** 가상 인부 (성벽 공사 — systems/FortCrew): 상태에는 없고 그리기만 한다 */
+  extra: () => UnitStateData[] = () => [];
+  private *all(): Iterable<UnitStateData> { yield* this.state.units; yield* this.extra(); }
   private vis = new Map<number, Vis>();
   private shows: Vis[] = [];
   private t = 0;
@@ -228,7 +234,7 @@ export class PeopleView {
     const cam = camera.position;
     const k = Math.min(1, dt * 10);
     const seen = new Set<number>();
-    for (const u of this.state.units) {
+    for (const u of this.all()) {
       personDefaults(u);
       seen.add(u.id);
       const look = lookOf(u);
@@ -385,7 +391,9 @@ export class PeopleView {
       }
       // 서당·연무장이 맡은 사람 (공부·가르치기·훈련·포졸)
       v.weapon = undefined;
-      if ((u.duty || u.unitType) && !wat) {
+      const fv = u.fortAct && !u.fallen ? fortVis(u, this.t + u.id * 0.37, v.seed, moving, v.phase) : undefined;
+      if (fv) { if (fv.custom) hunt = fv.custom; if (fv.tool !== undefined) v.tool = fv.tool ?? undefined; v.weapon = fv.weapon; }
+      else if ((u.duty || u.unitType) && !wat) {
         const d = dutyVis(u, this.t + u.id * 0.37, v.seed, moving, v.phase);
         if (d) { if (d.custom) hunt = d.custom; if (d.tool !== undefined) v.tool = d.tool ?? undefined; v.weapon = d.weapon; }
       }
@@ -549,12 +557,27 @@ export class PeopleView {
   private followY(v: Vis, dt: number, moved: number, u?: UnitStateData) {
     // 바닥 높이: 2cm 넘게 움직였을 때만 다시 (서 있는 사람은 그대로)
     let g: number;
+    // 성벽 위·사다리: 정해진 높이를 그대로 따르고, 거기서 떨어지면 떨어지는 빠르기로
+    const high = !!u && (!!u.wall || !!u.climb);
+    if (high) {
+      g = this.standY(u!, v.x, v.z, v.gy ?? 0);
+      v.high = true; v.vy = 0; v.gy = undefined;
+      if (!v.yInit || Math.abs(g - v.y) > 2.5) { v.y = g; v.yInit = true; return; }
+      v.y += (g - v.y) * Math.min(1, dt * 14);
+      return;
+    }
     if (v.gy !== undefined && Math.abs(v.x - v.gx!) < 0.02 && Math.abs(v.z - v.gz!) < 0.02) g = v.gy;
     else {
       g = this.terrain.heightAt(v.x, v.z);
       if (u) g = this.standY(u, v.x, v.z, g);
       v.gx = v.x; v.gz = v.z; v.gy = g;
     }
+    if (v.high && v.y > g + 0.25) {
+      v.vy = (v.vy ?? 0) + 9.8 * dt;
+      v.y = Math.max(g, v.y - v.vy * dt);
+      return;
+    }
+    v.high = false;
     if (!v.yInit || Math.abs(g - v.y) > 2) { v.y = g; v.yInit = true; return; }
     const lim = Math.min(BLEND.maxVert, Math.max(BLEND.maxRise, dt > 0 ? moved / dt : 0)) * dt;
     const d = (g - v.y) * Math.min(1, dt * BLEND.follow);

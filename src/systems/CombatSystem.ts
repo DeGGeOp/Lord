@@ -3,6 +3,7 @@ import type { GameState } from '../core/GameState';
 import type { System } from '../core/Game';
 import { Registry } from '../core/Registry';
 import { COMBAT, hostile, strikeSpeed } from '../data/combat';
+import { FORT_DEFENSE, FORT_RULES } from '../data/walls';
 import { DAY } from '../data/daynight';
 import type { SquadState } from '../entities/Squad';
 import type { BuildingState } from '../entities/Building';
@@ -61,6 +62,21 @@ export class CombatSystem implements System {
   military!: MilitarySystem;
   /** 지형 높이 (고지 판정) */
   heightAt: (x: number, z: number) => number = () => 0;
+  /** 사람이 선 높이 (땅·성벽 위·사다리 — systems/WallTopSystem) */
+  yOf: (u: UnitStateData) => number = (u) => this.heightAt(u.x, u.z);
+  /** 두 사람 사이에 성벽이 있나: ground 땅에서 · top 성벽 위에서 · over 목책 너머 · climb 사다리 끝 · no 칠 수 없음 */
+  layer: (a: UnitStateData, b: UnitStateData, reach: number) => 'ground' | 'top' | 'over' | 'climb' | 'no' = () => 'ground';
+  /** 성벽 위에서 상대 쪽으로 한 걸음 */
+  topStep: (u: UnitStateData, e: UnitStateData, keep: number, dist: number) => void = () => {};
+  /** 성벽 위에서 밀리기 */
+  topPush: (e: UnitStateData, from: UnitStateData, dist: number) => void = () => {};
+  /** 곧장 걷기를 막는 성벽 */
+  barrier: (x0: number, z0: number, x1: number, z1: number) => boolean = () => false;
+  /** 성벽에서 오는 피해 배율 (치·옹성) · 읍성 안 방어 배율 */
+  hurtMul: (e: UnitStateData) => number = () => 1;
+  shelter: (u: UnitStateData) => number = () => 1;
+  /** 다른 시스템이 맡은 사람 (공성 무기 미는 사람·사다리 오르는 사람) — 싸울 상대를 찾지 않는다 */
+  busy: (u: UnitStateData) => boolean = () => false;
   /** 물 (도망칠 곳 고르기 — 물로는 달아나지 않는다) */
   isWater: (x: number, z: number) => boolean = () => false;
   /** 건물이 무너짐 (main: construction.remove + 알림) */
@@ -92,7 +108,7 @@ export class CombatSystem implements System {
   /** 창고에 약탈할 자원이 남았나 */
   private lootable(b: BuildingState) { return COMBAT.plunder.order.some((r) => (b.store?.[r] ?? 0) >= 0.5); }
   private carried(u: UnitStateData) { return u.carry?.amt ?? 0; }
-  private max(s: SquadState, key: 'morale' | 'hp') { return Math.max(1, this.military.stat(s.unit, key) * (key === 'morale' ? this.military.leaderBonus(s) : 1)); }
+  private max(s: SquadState, key: 'morale' | 'hp') { return Math.max(1, this.military.stat(s.unit, key) * (key === 'morale' ? this.military.leaderBonus(s) * (s.wall ? this.faction.apply('fort.morale', 1) : 1) : 1)); }
   private reach(s: SquadState) { return this.military.stat(s.unit, 'reach'); }
 
   /** MilitarySystem이 이 사람을 움직이지 않는다 (싸우는 중 · 쓰러짐 · 패주) */
@@ -103,6 +119,8 @@ export class CombatSystem implements System {
     const f = this.fighters.get(u.id);
     return !!f && (f.foe != null || f.bld != null);
   }
+  /** 지금 맞붙은 상대가 있는가 */
+  fighting(id: number) { return this.fighters.get(id)?.foe != null; }
   isEngaged(s: SquadState) { return this.engaged.has(s.id); }
 
   /** 부대 사기 평균 비율 (0~1) */
@@ -250,33 +268,38 @@ export class CombatSystem implements System {
     }
     const load = new Map<number, number>();
     for (const f of this.fighters.values()) if (f.foe != null) load.set(f.foe, (load.get(f.foe) ?? 0) + 1);
-    const slots = s.hold ? this.military.slots(s) : null;
+    const post = !!s.wall, slots = s.hold && !post ? this.military.slots(s) : null, reach = this.reach(s);
     s.members.forEach((id, i) => {
       const u = this.unit(id);
       if (!this.alive(u)) return;
+      if (this.busy(u)) { if (this.fighters.has(id)) this.release(u); return; }
       let f = this.fighters.get(id);
       const cur = f?.foe != null ? this.unit(f.foe) : undefined;
       const from = slots?.[i] ?? [u.x, u.z];
-      const radius = s.hold ? COMBAT.holdRadius + this.reach(s) : COMBAT.searchRadius;
+      const radius = s.hold || post ? COMBAT.holdRadius + reach : COMBAT.searchRadius;
       // 지금 상대가 아직 살아 있고 가까우면 그대로
-      if (cur && this.hittable(cur) && Math.hypot(cur.x - from[0], cur.z - from[1]) <= radius + 2) return;
+      if (cur && this.hittable(cur) && Math.hypot(cur.x - from[0], cur.z - from[1]) <= radius + 2 && this.layer(u, cur, reach) !== 'no') return;
       let best: UnitStateData | undefined, bs = Infinity;
+      const list: { e: UnitStateData; sc: number }[] = [];
       for (const e of foes) {
         const d = Math.hypot(e.x - from[0], e.z - from[1]);
         if (d > radius) continue;
         const n = load.get(e.id) ?? 0;
-        if (n >= COMBAT.maxAttackers) continue;
-        const sc = d + n * COMBAT.crowdPenalty;
-        if (sc < bs) { bs = sc; best = e; }
+        if (n >= (e.wall || e.climb ? FORT_RULES.topAttackers : COMBAT.maxAttackers)) continue;
+        // 같은 층(성벽 위끼리)의 적을 먼저
+        list.push({ e, sc: d + n * COMBAT.crowdPenalty + (!!e.wall !== !!u.wall && !e.climb ? 30 : 0) });
       }
+      // 가까운 차례로, 성벽에 막히지 않은 첫 상대
+      list.sort((a, b) => a.sc - b.sc);
+      for (const q of list.slice(0, 5)) if (this.layer(u, q.e, reach) !== 'no') { best = q.e; bs = q.sc; break; }
       // 병사가 없으면 가까운 백성 (진형 유지 · 물러나는 중이면 쫓지 않는다)
-      if (!best && !s.hold && !s.withdraw) for (const e of civ) {
+      if (!best && !s.hold && !post && !u.wall && !s.withdraw) for (const e of civ) {
         const d = Math.hypot(e.x - from[0], e.z - from[1]);
         if (d > COMBAT.civilian.radius) continue;
         const n = load.get(e.id) ?? 0;
         if (n >= 2) continue;
         const sc = d + n * COMBAT.crowdPenalty;
-        if (sc < bs) { bs = sc; best = e; }
+        if (sc < bs && !this.barrier(u.x, u.z, e.x, e.z)) { bs = sc; best = e; }
       }
       if (best) {
         f ??= { cd: 0, act: -1, react: 0, since: 0 };
@@ -286,7 +309,7 @@ export class CombatSystem implements System {
         this.fighters.set(id, f);
         return;
       }
-      if (bld && !s.withdraw && Math.hypot(bld.x - u.x, bld.z - u.z) < COMBAT.searchRadius * 2.5) {
+      if (bld && !s.withdraw && !u.wall && !this.barrier(u.x, u.z, bld.x, bld.z) && Math.hypot(bld.x - u.x, bld.z - u.z) < COMBAT.searchRadius * 2.5) {
         f ??= { cd: Math.random() * COMBAT.strike.interval, act: -1, react: 0, since: 0 };
         f.foe = undefined; f.bld = bld.uid;
         // 둘레에 사람마다 조금씩 다른 자리
@@ -321,6 +344,7 @@ export class CombatSystem implements System {
       if (!u || !this.alive(u)) { this.fighters.delete(id); continue; }
       const s = this.squadOf(u);
       if (!s || s.rout) { this.fighters.delete(id); continue; }
+      if (this.busy(u)) { this.fighters.delete(id); continue; }
       if (u.duty !== 'military') u.duty = 'military';
       const speed = this.military.stat(s.unit, 'speed');
       if (f.react > 0) { f.react = Math.max(0, f.react - dt); u.actT = (u.actT ?? 0) + dt; }
@@ -331,11 +355,16 @@ export class CombatSystem implements System {
         const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1e-3;
         u.fx = e.x; u.fz = e.z; u.align = true;
         f.since += dt;
-        if (d > reach + COMBAT.reachSlack) {
+        const way = this.layer(u, e, reach);
+        if (way === 'no') { f.foe = undefined; this.release(u); continue; }
+        if (u.weapon) u.weapon = undefined;
+        u.fortAct = undefined;
+        if (way !== 'over' && way !== 'climb' && d > reach + COMBAT.reachSlack) {
           // 다가가기 (멀면 길찾기, 가까우면 곧장)
           u.state = 'wander'; u.action = d < COMBAT.engageDist ? 'engage' : undefined;
+          if (way === 'top') { this.topStep(u, e, reach * COMBAT.standAt, dt * speed * 1.6); f.act = -1; continue; }
           const tx = e.x - (dx / d) * reach * COMBAT.standAt, tz = e.z - (dz / d) * reach * COMBAT.standAt;
-          if (d > 6) walk(u, tx, tz, dt * speed); else step(u, tx, tz, dt * speed * 1.6);
+          if (d > 6 || this.barrier(u.x, u.z, tx, tz)) walk(u, tx, tz, dt * speed); else step(u, tx, tz, dt * speed * 1.6);
           f.act = -1;
           continue;
         }
@@ -400,10 +429,10 @@ export class CombatSystem implements System {
     if (!es) return 0;
     const C = COMBAT;
     const mor = (q: SquadState, p: UnitStateData) => (p.soldier!.morale / this.max(q, 'morale') < C.morale.waverAt ? C.morale.waverEff : 1);
-    const dh = this.heightAt(u.x, u.z) - this.heightAt(e.x, e.z);
+    const dh = this.yOf(u) - this.yOf(e);
     const hiA = dh >= C.high.diff ? 1 + C.high.bonus : 1, hiD = -dh >= C.high.diff ? 1 + C.high.bonus : 1;
     const atk = this.military.stat(s.unit, 'attack') * mor(s, u) * hiA;
-    const def = this.military.stat(es.unit, 'defense') * mor(es, e) * hiD * (es.rout ? C.rout.defenseMul : 1);
+    const def = this.military.stat(es.unit, 'defense') * mor(es, e) * hiD * (es.rout ? C.rout.defenseMul : 1) * this.shelter(e);
     const side = this.side(e, u.x, u.z);
     const sideHit = side === 'front' ? 0 : C.flank.hitBonus[side];
     const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (atk - def) * C.hit.perPoint + sideHit));
@@ -416,23 +445,56 @@ export class CombatSystem implements System {
     }
     const first = f.since <= C.firstClash.time && this.reach(s) > this.reach(es) + C.firstClash.minDiff ? C.firstClash.mul : 1;
     const sideDmg = side === 'front' ? 1 : C.flank.damageMul[side];
-    const dmg = Math.max(C.damage.min, atk * C.damage.mul - def * C.damage.defMul) * sideDmg * first * (1 + (Math.random() * 2 - 1) * C.damage.spread);
+    const dmg = Math.max(C.damage.min, atk * C.damage.mul - def * C.damage.defMul) * sideDmg * first * (u.wall ? this.hurtMul(e) : 1) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
     e.soldier.hp -= dmg;
     this.addMorale(es, -(dmg / this.max(es, 'hp')) * C.morale.hurt - (side !== 'front' ? C.flank.morale[side] : 0));
     // 밀리기
     const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
     if (e.soldier.hp > 0) {
-      e.x += (dx / d) * C.react.push; e.z += (dz / d) * C.react.push;
+      this.shove(e, u, dx / d, dz / d);
       if (ef) { ef.react = C.react.recoil; ef.reactKind = 'recoil'; ef.act = -1; e.actT = 0; }
     } else this.fall(e, es, dx / d, dz / d, '전투');
     this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: dmg });
     return dmg;
   }
 
+  /** 맞은 사람을 조금 밀기 (성벽 위는 통로를 따라, 사다리에서는 그대로, 성벽은 뚫지 않는다) */
+  private shove(e: UnitStateData, by: UnitStateData, dx: number, dz: number) {
+    const p = COMBAT.react.push;
+    if (e.climb) return;
+    if (e.wall) { this.topPush(e, by, p); return; }
+    if (this.barrier(e.x, e.z, e.x + dx * (p + 0.3), e.z + dz * (p + 0.3))) return;
+    e.x += dx * p; e.z += dz * p;
+  }
+
+  /** 던지고 쏘는 무기 (수비 활·돌·불화살): 맞으면 피해, 쓰러뜨리기까지 → 피해 (0 = 빗나감) */
+  missile(u: UnitStateData, e: UnitStateData, s: SquadState, w: { attack: number; mul: number; hit: number }): number {
+    const C = COMBAT, es = this.squadOf(e);
+    if (!e.soldier || !es || e.fallen) return 0;
+    const mor = s.members.length && u.soldier ? (u.soldier.morale / this.max(s, 'morale') < C.morale.waverAt ? C.morale.waverEff : 1) : 1;
+    const def = this.military.stat(es.unit, 'defense') * this.shelter(e);
+    const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (w.attack * mor - def) * C.hit.perPoint + w.hit - (e.wall ? FORT_RULES.cover : 0)));
+    if (Math.random() > chance) return 0;
+    const dmg = Math.max(C.damage.min, w.attack * mor * w.mul - def * C.damage.defMul) * this.hurtMul(e) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
+    this.hurt(e, dmg, u.x, u.z);
+    return dmg;
+  }
+  /** 바로 주는 피해 (떨어짐·투석·불): 쓰러뜨리기까지 */
+  hurt(e: UnitStateData, dmg: number, fromX: number, fromZ: number, cause = '전투') {
+    if (!e.soldier || e.fallen) return;
+    const es = this.squadOf(e);
+    e.soldier.hp -= dmg;
+    if (es) this.addMorale(es, -(dmg / this.max(es, 'hp')) * COMBAT.morale.hurt);
+    if (e.soldier.hp > 0) return;
+    const dx = e.x - fromX, dz = e.z - fromZ, d = Math.hypot(dx, dz) || 1;
+    this.fall(e, es, dx / d, dz / d, cause);
+  }
+
   /** 쓰러짐: 부대에서 빠지고, 부상 / 전사 */
   fall(e: UnitStateData, es: SquadState | undefined, dirX: number, dirZ: number, cause: string) {
     const injured = Math.random() < Math.min(1, COMBAT.fall.injured * this.faction.apply('combat.injured', 1));
     e.fallen = { t: 0, injured, dirX, dirZ };
+    e.climb = undefined; e.weapon = undefined; e.fortAct = undefined; e.engine = undefined;
     e.state = 'work'; e.action = 'fall'; e.align = true; e.run = undefined;
     e.fx = e.x - dirX; e.fz = e.z - dirZ;
     this.fighters.delete(e.id);
@@ -563,7 +625,7 @@ export class CombatSystem implements System {
       else if (d <= M.localRadius) allyN += o.members.length;
     }
     const ratio = allyN ? foeN / allyN : 0;
-    if (ratio >= M.outnumberedAt) this.addMorale(s, -(ratio - M.outnumberedAt) * M.outnumberedDrain * dt * 10);
+    if (ratio >= M.outnumberedAt) this.addMorale(s, -(ratio - M.outnumberedAt) * M.outnumberedDrain * dt * 10 * (s.wall ? FORT_DEFENSE.steady : 1));
     if (!near.length && nearest > M.calmRadius) this.addMorale(s, M.recover * dt);
     if (near.length && this.moraleOf(s) <= M.routAt) this.startRout(s, cent);
   }
@@ -609,7 +671,8 @@ export class CombatSystem implements System {
     const speed = this.military.stat(s.unit, 'speed') * R.speed;
     for (const id of s.members) {
       const u = this.unit(id);
-      if (!this.alive(u)) continue;
+      if (!this.alive(u) || u.wall) continue;
+      u.climb = undefined; u.engine = undefined; u.fortAct = undefined; u.weapon = undefined;
       u.state = 'wander'; u.action = 'flee'; u.align = undefined; u.duty = 'military'; u.run = true;
       walk(u, s.x + ((id % 5) - 2) * 1.1, s.z + ((id % 3) - 1) * 1.1, dt * speed);
     }

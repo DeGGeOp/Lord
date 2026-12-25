@@ -12,6 +12,8 @@ import type { Household } from '../entities/Household';
 import type { FieldGrowth, LandParcel } from '../entities/Land';
 import type { PitState } from '../entities/Pit';
 import type { HabitatZone } from '../entities/Habitat';
+import { emptyForts, type FortState } from '../entities/Fort';
+import { emptySiege, type SiegeState } from '../entities/Siege';
 import { LABOR, type BuildLaborRule } from '../data/labor';
 import { DAY } from '../data/daynight';
 
@@ -92,6 +94,10 @@ export class GameState {
   /** 부대 (systems/MilitarySystem) */
   squads: SquadState[] = [];
   nextSquadId = 1;
+  /** 성벽 (systems/FortSystem) */
+  forts: FortState = emptyForts();
+  /** 공성 진·무기 (systems/SiegeSystem) */
+  siege: SiegeState = emptySiege();
 
   constructor(seed: number) {
     this.seed = seed;

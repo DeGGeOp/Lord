@@ -88,7 +88,15 @@ import { RoadRenderer } from './render/RoadRenderer';
 import { VehicleRenderer } from './render/VehicleRenderer';
 import { RoadBar, RoadTool } from './ui/RoadTool';
 import { ROAD_RULES, roadGrade } from './data/roads';
-import { nearestOnPoly, type RoadState } from './entities/Road';
+import { nearestOnPoly, segIntersect, type RoadState } from './entities/Road';
+import { FORT_DEFENSE, FORT_RULES, fortDef } from './data/walls';
+import { emptyForts } from './entities/Fort';
+import { FortSystem } from './systems/FortSystem';
+import { WallTopSystem } from './systems/WallTopSystem';
+import { FortCrew } from './systems/FortCrew';
+import { FortRenderer } from './render/FortRenderer';
+import { LitterView } from './render/LitterView';
+import { FortBar, FortPanel, FortTool } from './ui/FortTool';
 import { localToWorld } from './entities/BuildingLayout';
 import { NatureMesh } from './render/NatureMesh';
 import { PitSystem } from './systems/PitSystem';
@@ -383,7 +391,7 @@ people.malletStage = (u) => {
   return !!kind && Object.values(TOOL_RULE[kind] ?? {}).includes('mallet');
 };
 // 발 높이: 올라선 단(기단·마루·댓돌·방바닥·계단) — 충돌체 바닥 (부재가 나타나야 오른다)
-people.standY = (_u, x, z, ground) => deckAt(x, z) ?? colliders.floorAt(x, z, pits.groundAt(x, z, ground));
+people.standY = (u, x, z, ground) => fortY(u, x, z) ?? deckAt(x, z) ?? colliders.floorAt(x, z, pits.groundAt(x, z, ground));
 // 도끼·곡괭이가 맞는 순간: 나뭇조각 / 돌가루 · 나무가 땅에 닿음: 먼지
 game.bus.on('work:hit', ({ x, y, z, kind }) => people.renderer.dust.burst(x, y, z, kind));
 natureMesh.onLand = (x, y, z) => { for (let i = 0; i < 3; i++) people.renderer.dust.burst(x + (Math.random() - 0.5), y + 0.2, z + (Math.random() - 0.5), 'dust', 2); };
@@ -408,10 +416,11 @@ const roadBar = new RoadBar(toolbars);
 roadBar.onPick = (m) => {
   placer.cancel();
   plotTool.cancel();
+  fortTool.cancel();
   if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
 };
 roadTool.onChange = (m) => roadBar.setActive(m);
-placer.onChange = (on) => { if (!on && veinAuto) { setVeinOverlay(false); veinAuto = false; } if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
+placer.onChange = (on) => { if (!on && veinAuto) { setVeinOverlay(false); veinAuto = false; } if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { roadTool.cancel(); plotTool.cancel(); fortTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
 
 // ── 부지 ─────────────────────────────
 const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
@@ -576,6 +585,7 @@ const plotBar = new PlotBar(toolbars);
 plotBar.onPick = (t) => {
   placer.cancel();
   roadTool.cancel();
+  fortTool.cancel();
   if (plotTool.type === t) plotTool.cancel(); else plotTool.start(t);
 };
 plotBar.onSplit = (on) => plotTool.setSplit(on);
@@ -662,6 +672,7 @@ game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
   terrainMesh.changed(x0, z0, x1, z1);
   pathfinder.refreshTerrain(x0, z0, x1, z1);
   roadView.terrainChanged(x0, z0, x1, z1);
+  fortView.terrainChanged(x0, z0, x1, z1);
   // 광맥 단서 바위: 바뀐 범위에 걸친 광맥이 있으면 높이를 다시 맞춘다
   if (state.veins.some((v) => v.cx + 40 > x0 && v.cx - 40 < x1 && v.cz + 40 > z0 && v.cz - 40 < z1)) cueDirty = true;
 });
@@ -676,6 +687,7 @@ game.bus.on('roads:changed', ({ edges }) => {
   for (const id of edges) {
     const e = roadNet.edge(id);
     if (!e) continue;
+    fortRoad(e);
     const r = roadGrade(e.grade).width / 2 + 0.8;
     for (const n of nature) {
       if (!present(n)) continue;
@@ -894,6 +906,146 @@ game.bus.on('combat:wounded', ({ unit }) => { const u = state.units.find((q) => 
 game.bus.on('combat:routed', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); toast(s?.faction ? '적 부대가 <b>무너져 달아납니다</b>' : '우리 부대가 <b>무너져 달아납니다</b>', 3.5); });
 game.bus.on('combat:rallied', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); if (!s?.faction) toast('달아나던 부대가 다시 모였습니다', 3); });
 game.addSystem(combat);
+// ── 성벽 (data/walls · systems/FortSystem) ─────────────
+const forts = new FortSystem(state, terrain, occupancy, game.bus);
+forts.halls = () => state.buildings.filter((b) => b.defId === 'gwana' && b.status === 'complete').map((b) => ({ x: b.x, z: b.z, faction: b.faction }));
+forts.roads = () => roadNet.roads.edges.map((e) => ({ pts: e.pts, w: roadGrade(e.grade).width }));
+forts.plotAt = (x, z) => !!plots.plotAt(x, z);
+forts.apply = (k, v) => faction.apply(k, v);
+forts.speed = (type) => crew.speed * crew.workRate * faction.apply(`fort.speed.${type}`, 1);
+forts.crewCount = () => {
+  const adults = state.units.filter((u) => u.household != null && !isChild(u) && !u.soldier && !u.fallen).length;
+  return Math.max(FORT_RULES.minCrew, Math.min(FORT_RULES.crew, Math.floor(adults / FORT_RULES.adultsPerCrew))) * faction.apply('fort.crew', 1);
+};
+forts.take = (mat) => {
+  if (crew.autoSupply) return true;
+  const list = Object.entries(mat) as [ResourceId, number][];
+  if (list.some(([r, v]) => stock.availableTotal(r) < v - 1e-6)) return false;
+  for (const [r, v] of list) stock.withdraw(r, v, -1, '성벽 공사');
+  return true;
+};
+game.addSystem(forts);
+const fortView = new FortRenderer(terrain, forts);
+rig.scene.add(fortView.group);
+const researched = (tech?: string) => !tech || state.research.done.includes(tech);
+fortView.liftLevel = () => (researched('crane') ? 2 : researched('pulley') ? 1 : 0);
+game.bus.on('fort:progress', ({ line, seg }) => { if (seg != null && seg >= 0) fortView.changed(line, seg); else fortView.partsChanged(line); });
+game.bus.on('fort:changed', ({ line }) => { fortView.changed(line); fortClear(line); walls.plotsChanged(); });
+/** 성벽·치·해자 자리의 나무·바위를 치운다 */
+function fortClear(id: number) {
+  const l = forts.line(id);
+  if (!l) return;
+  const B = forts.geo(l).box, w = fortDef(l.type).baseW / 2, out = l.moat ? forts.moatSpan(l).b + 1 : l.parts.some((p) => p.kind === 'chi') || l.gates.some((g) => g.ong != null) ? w + 11 : w + 1.5;
+  for (const n of nature) {
+    if (!present(n) || n.x < B.x0 || n.x > B.x1 || n.z < B.z0 || n.z > B.z1) continue;
+    const q = forts.nearest(l, n.x, n.z);
+    if (q.u < out + 0.6 * n.scale && q.u > -w - 1.5 - 0.6 * n.scale && q.d < Math.max(out, w + 1.5) + n.scale) clearNode(n);
+  }
+}
+/** 새 길이 성벽을 지나면 그 자리에 성문을 낸다 */
+function fortRoad(e: { pts: [number, number][] }) {
+  for (const l of [...forts.lines]) {
+    if (l.faction) continue;
+    const g = forts.geo(l);
+    for (let i = 0; i + 1 < e.pts.length; i++) {
+      const [a, b] = [e.pts[i], e.pts[i + 1]];
+      if (Math.max(a[0], b[0]) < g.box.x0 || Math.min(a[0], b[0]) > g.box.x1 || Math.max(a[1], b[1]) < g.box.z0 || Math.min(a[1], b[1]) > g.box.z1) continue;
+      for (let k = 0; k + 1 < g.pts.length; k++) {
+        const h = segIntersect(a[0], a[1], b[0], b[1], g.pts[k][0], g.pts[k][1], g.pts[k + 1][0], g.pts[k + 1][1]);
+        if (!h) continue;
+        const s = (k + h[1]) * g.step;
+        if (l.gates.some((q) => Math.abs(forts.delta(l, q.s, s)) < q.w / 2 + 1)) continue;
+        const err = faction.addFortPart(l.id, 'gate', s);
+        if (!err) toast('길이 성벽을 지나는 곳에 <b>성문</b>을 냅니다', 3);
+        k += 8;
+      }
+    }
+  }
+}
+faction.fort = {
+  build: (plan, type, f) => {
+    const id = forts.commit(plan, type, { faction: f });
+    if (!f) toast(`<b>${fortDef(type).name}</b> ${plan.len.toFixed(0)}m 공사를 시작합니다 — 인부 ${Math.round(forts.crewCount())}명, 약 ${Math.max(1, Math.round(plan.days))}일`, 4.5);
+    return id;
+  },
+  upgrade: (id, type) => (researched(fortDef(type).tech) ? forts.upgrade(id, type) : '아직 연구하지 않음'),
+  add: (id, what, s) => {
+    const l = forts.line(id);
+    if (!l) return '성벽 없음';
+    if (what === 'gate') return forts.addGate(id, s);
+    if (what === 'ongseong') { const g = l.gates.map((q) => ({ q, d: Math.abs(forts.delta(l, q.s, s)) })).sort((a, b) => a.d - b.d)[0]; return g && g.d < 8 ? forts.addOngseong(id, g.q.id) : '성문을 클릭'; }
+    if (what === 'moat') return forts.addMoat(id, false);
+    if (what === 'stakes') return forts.addMoat(id, true);
+    if (what === 'nokgak') return forts.addNokgak(id);
+    return forts.addPart(id, what, s);
+  },
+  gate: (id, g, mode) => forts.setGate(id, g, mode),
+  demolish: (id) => {
+    const l = forts.line(id);
+    if (!l) return;
+    // 지은 몫의 자재 절반을 되찾는다
+    if (!crew.autoSupply && !l.faction) {
+      const back: Partial<Record<ResourceId, number>> = {};
+      for (const seg of l.segs) if (seg.gate == null) for (const [r, v] of Object.entries(fortDef(seg.type).mat) as [ResourceId, number][]) back[r] = (back[r] ?? 0) + v * (seg.s1 - seg.s0) * forts.progressOf(l, seg) * forts.hpRatio(l, seg) * 0.5;
+      const m = forts.at(l, 0);
+      for (const [r, v] of Object.entries(back) as [ResourceId, number][]) { const b = v >= 1 ? stock.nearestSpace(m.x, m.z, r) : null; if (b) stock.ledger.produce(r, stock.deposit(b, r, v), b.uid, '성벽 허물기'); }
+    }
+    forts.remove(id);
+    toast('성벽을 허물었습니다', 3);
+  },
+  stones: (id) => {
+    const l = forts.line(id), S = FORT_DEFENSE.stone;
+    if (!l || fortDef(l.type).topW <= 0) return '올라설 수 있는 성벽에만';
+    if ((l.stones ?? 0) >= S.max) return '돌무더기가 가득 참';
+    const want = Math.min(20, (S.max - (l.stones ?? 0)) / S.perStone);
+    const got = crew.autoSupply ? want : stock.withdraw('stone', Math.min(want, stock.availableTotal('stone')), -1, '던질 돌');
+    if (got < 0.5) return '석재 부족';
+    l.stones = Math.min(S.max, (l.stones ?? 0) + got * S.perStone);
+    fortView.partsChanged(id);
+    return `던질 돌 ${Math.round(got * S.perStone)}개를 성벽 위에 쌓았습니다`;
+  },
+  post: (squad, line, s) => {
+    const q = state.squads.find((x) => x.id === squad), l = forts.line(line);
+    return q && l ? wallTop.post(q, l, s) : '없음';
+  },
+};
+// ── 성벽 위 (systems/WallTopSystem) ─────────────
+const wallTop = new WallTopSystem(state, game.bus, forts, combat, military);
+wallTop.groundAt = (x, z) => terrain.heightAt(x, z);
+military.combatControls = (u) => wallTop.controls(u) || combat.controls(u);
+combat.yOf = (u) => (u.wall || u.climb ? wallTop.yOf(u) : terrain.heightAt(u.x, u.z));
+combat.layer = (a, b, reach) => (forts.lines.length ? wallTop.layer(a, b, reach) : 'ground');
+combat.topStep = (u, e, keep, dist) => { const l = forts.line(u.wall?.f); if (!l || !e.wall) return; const d = forts.along(l, u.wall!.s, e.wall.s); if (d == null) return; wallTop.stepTop(u, forts.wrap(l, e.wall.s - Math.sign(d) * keep), u.wall!.u, dist, 0.05); };
+combat.topPush = (e, by, p) => { const l = forts.line(e.wall?.f); if (!l || !e.wall || e.wall.c != null) return; const d = forts.nearest(l, by.x, by.z).s, a = forts.delta(l, d, e.wall.s); const s = forts.wrap(l, e.wall.s + (Math.sign(a) || 1) * p); if (forts.along(l, e.wall.s, s) != null) { e.wall.s = s; wallTop.place(e); } };
+combat.barrier = (x0, z0, x1, z1) => forts.lines.length > 0 && !!forts.crosses(x0, z0, x1, z1);
+combat.hurtMul = (e) => (forts.lines.length ? wallTop.hurtMul(e) : 1);
+combat.shelter = (u) => { const f = u.faction === 'player' ? undefined : u.faction, e = forts.lines.length ? forts.eupseong(f) : undefined; return e && (u.wall?.f === e.id || forts.inside(e, u.x, u.z)) ? FORT_RULES.insideDefense : 1; };
+game.addSystem(wallTop);
+/** 성벽 위·계단·해자 다리의 발 높이 */
+const fortY = (u: UnitStateData, x: number, z: number): number | null => (u.wall || u.climb ? wallTop.yOf(u) : forts.bridgeY(x, z));
+mover.redirect = (u, x, z) => forts.redirect(u.x, u.z, x, z);
+mover.barrier = (x0, z0, x1, z1) => !!forts.crosses(x0, z0, x1, z1);
+// 성벽 도구 · 공사 인부 (그림만)
+const fortTool = new FortTool(forts, fortView, faction, terrain, labels);
+fortTool.eye = () => cam.camera.position;
+combatSounds.yOf = (u) => combat.yOf(u);
+const fortBar = new FortBar(ui, toolbars);
+fortTool.unlocked = fortBar.unlocked = researched;
+fortBar.techName = (id) => research.item(id)?.name ?? id;
+fortBar.onPick = (m) => { placer.cancel(); roadTool.cancel(); plotTool.cancel(); if (fortTool.mode === m) fortTool.cancel(); else fortTool.start(m); };
+fortBar.onAuto = (on) => { fortTool.autoChi = on; fortBar.setAuto(on); };
+fortBar.onHide = () => fortTool.cancel();
+fortTool.onChange = (m) => fortBar.setActive(m);
+const fortPanel = new FortPanel(ui, forts, faction, (msg) => toast(msg, 3.5));
+fortPanel.unlocked = researched;
+fortPanel.techName = fortBar.techName;
+fortPanel.onClose = () => selectFort(null);
+function selectFort(id: number | null) { fortPanel.show(id); fortView.select(id); }
+const fortCrew = new FortCrew(forts);
+people.extra = () => fortCrew.units;
+fortCrew.onHit = (x, z, kind) => { if (Math.hypot(x - cam.target.x, z - cam.target.z) < 70) people.renderer.dust.burst(x, terrain.heightAt(x, z) + 0.15, z, kind, 1); };
+const litterView = new LitterView(terrain);
+rig.scene.add(litterView.group);
 // ── 경보 · 대피 · 약탈 (적 AI 2단계) ─────────────
 const alarm = new AlarmSystem(state, game.bus);
 const WORK_ROLES = new Set(['gather', 'haul', 'build', 'farm', 'water']);
@@ -1044,7 +1196,15 @@ land.farmSpeedOf = (h) => addons.totals(h).farmSpeed;
 land.farmYieldOf = (h) => addons.totals(h).farmYield;
 farms.points = (p) => land.statePoints(p);
 farms.onWork = (p, w) => land.fieldWork(p, w);
-homes.adjust = (h, v) => classes.adjust(h, v) + addons.satisfaction(h);
+homes.adjust = (h, v) => classes.adjust(h, v) + addons.satisfaction(h) + fortSatisfaction(h);
+/** 읍성 안 가구 만족도 · 읍성민 동원 (공사하는 동안) */
+function fortSatisfaction(h: Household): number {
+  let v = 0;
+  const e = forts.eupseong();
+  if (e) { const p = plots.plot(h.plot); if (p) { const [x, z] = PlotRenderer.center(p); if (forts.inside(e, x, z)) v += FORT_RULES.insideSatisfaction; } }
+  if (forts.sites.length) v += faction.apply('fort.corveeSat', 0);
+  return v;
+}
 homes.birthMul = (h) => classes.birthMul(h);
 homes.extraCapacity = (p) => addons.totalsOf(p.id).capacity;
 foodSys.riceSaving = (h) => addons.totals(h).riceSaving;
@@ -1174,6 +1334,15 @@ panel.hpInfo = (b) => ({ ratio: combat.hpRatio(b), hp: combat.hpOf(b), max: comb
 const squadUi = new SquadInput(ui, state, military, faction, cam, (x, z) => terrain.heightAt(x, z), rig.scene);
 squadUi.pickBuilding = (x, z) => buildings.pick(x, z, state.buildings);
 squadUi.moraleOf = (s) => combat.moraleOf(s);
+squadUi.pickWall = (gx, gz) => { const q = fortTool.pick(gx, gz); return q && !q.line.faction ? { line: q.line.id, s: q.s } : null; };
+squadUi.onWall = (ids, line, s) => {
+  const l = forts.line(line);
+  if (!l) return;
+  ids.forEach((id, i) => {
+    const err = faction.postWall(id, line, forts.wrap(l, s + (i - (ids.length - 1) / 2) * 16));
+    if (err) toast(err, 3); else if (i === 0) toast(fortDef(forts.typeAt(l, s)).topW > 0 ? '성벽 위에 세웁니다 — 등성 계단으로 올라갑니다' : '목책 뒤에 세웁니다 — 말뚝 너머로 찌릅니다', 3);
+  });
+};
 squadUi.engaged = (s) => combat.isEngaged(s);
 cam.rightHook = () => squadUi.active;
 let knowAcc = 0;
@@ -1607,6 +1776,7 @@ const removeAll = () => {
   state.veins = makeVeins();
   cueDirty = true;
   // 흙채취로 판 땅을 메운다
+  forts.reset(); state.forts = emptyForts(); fortView.reset(); fortCrew.reset(); selectFort(null);
   const dug = terrain.clearDug();
   mines.reset();
   if (dug) game.bus.emit('terrain:changed', { x0: dug[0] - 2, z0: dug[1] - 2, x1: dug[2] + 2, z1: dug[3] + 2 });
@@ -2644,7 +2814,7 @@ function loadGame(raw: unknown): string | null {
     reboot({ seed: d.seed || state.seed, map: d.mapSize ?? LEGACY_MAP_SIZE, action: 'load', ...w });
     return '세상을 다시 세우는 중…';
   }
-  placer.cancel(); roadTool.cancel(); plotTool.cancel();
+  placer.cancel(); roadTool.cancel(); fortTool.cancel(); plotTool.cancel();
   removeAll();
   state.faction = d.faction;
   state.region = d.region ?? DEFAULT_REGION;
@@ -2723,7 +2893,7 @@ function loadGame(raw: unknown): string | null {
   safe('잡과', () => exams.cleanLoaded());
   safe('관직', () => { offices.cleanLoaded(); offices.schedule(); });
   safe('연무장', () => military.cleanLoaded());
-  safe('전투', () => combat.cleanLoaded());
+  safe('전투', () => { combat.cleanLoaded(); wallTop.cleanLoaded(); });
   squadUi.cancel();
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
@@ -2736,6 +2906,9 @@ function loadGame(raw: unknown): string | null {
   animals.reset();
   // 흙채취장: 판 칸 깊이·흙빛을 지형에 다시
   gather.applyDig();
+  // 성벽 (예전 저장: 없음) — 해자·점유를 다시
+  state.forts = structuredClone(d.forts ?? emptyForts());
+  safe('성벽', () => { forts.rebuildAll(); fortView.reset(); });
   // 광산: 단계에 맞춰 깎인 마당을 다시 (다음 update)
   mines.reset();
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
@@ -3299,12 +3472,13 @@ dev.onCouple = () => {
  * 기본 모드 = 건물·부지 고르기와 카메라. Esc → resetInput()으로 어떤 모드든 기본으로.
  * 디버그(F3) '입력' 줄에 지금 모드가 보인다.
  */
-type InputMode = 'default' | 'land' | 'place' | 'road' | 'plot' | 'pit' | 'area' | 'gate' | 'plotEdit' | 'squad' | 'squadDrag' | 'research' | 'menu';
+type InputMode = 'default' | 'land' | 'place' | 'road' | 'fort' | 'plot' | 'pit' | 'area' | 'gate' | 'plotEdit' | 'squad' | 'squadDrag' | 'research' | 'menu';
 function inputMode(): InputMode {
   if (pause.isOpen || dialogOpen()) return 'menu';
   if (researchPanel.open) return 'research';
   if (placer.active) return 'place';
   if (roadTool.active) return 'road';
+  if (fortTool.active) return 'fort';
   if (plotTool.active) return 'plot';
   if (pitTool.active) return 'pit';
   if (areaTool.active) return 'area';
@@ -3316,7 +3490,7 @@ function inputMode(): InputMode {
   return 'default';
 }
 function resetInput() {
-  placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel(); areaTool.cancel(); landTool.cancel();
+  placer.cancel(); roadTool.cancel(); fortTool.cancel(); plotTool.cancel(); pitTool.cancel(); areaTool.cancel(); landTool.cancel();
   plotEdit.release();
   if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
   gateDrag = false;
@@ -3340,6 +3514,7 @@ window.addEventListener('keydown', (e) => {
   if (areaTool.key(e)) return;
   if (landTool.key(e)) return;
   if (roadTool.key(e)) return;
+  if (fortTool.key(e)) return;
   if (plotTool.key(e)) return;
   if (placer.key(e)) return;
   if (e.code === 'Tab') e.preventDefault();
@@ -3356,7 +3531,7 @@ window.addEventListener('keydown', (e) => {
     // 어떤 입력 모드든 Esc 한 번이면 기본 모드로 (그다음 Esc: 선택 풀기 → 멈춤 메뉴)
     if (inputMode() !== 'default') resetInput();
     else if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
-    else if (buildings.selected != null || plotPanel.shown != null) { select(null); selectPlot(null); }
+    else if (buildings.selected != null || plotPanel.shown != null || fortPanel.shown != null) { select(null); selectPlot(null); selectFort(null); }
     else pause.toggle();
   }
 });
@@ -3387,12 +3562,12 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   // 문 옮기기: 담장 가까이 눌러 끌기
   else if (gatePlot != null && dragGate(e.clientX, e.clientY, true)) down = null;
   // 부지 고치기: 고른 부지의 핸들
-  else if (gatePlot == null && !placer.active && !roadTool.active && !plotTool.active && !landTool.active && plotPanel.shown != null) {
+  else if (gatePlot == null && !placer.active && !roadTool.active && !fortTool.active && !plotTool.active && !landTool.active && plotPanel.shown != null) {
     const g = cam.pickGround(e.clientX, e.clientY);
     if (g && plotEdit.press(plotPanel.shown, g.x, g.z)) down = null;
   }
   // 부대 상자 고르기 (도구가 없을 때)
-  if (down && !placer.active && !roadTool.active && !plotTool.active && !pitTool.active && !areaTool.active && !landTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
+  if (down && !placer.active && !roadTool.active && !fortTool.active && !plotTool.active && !pitTool.active && !areaTool.active && !landTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
 });
 function dragGate(cx: number, cy: number, start: boolean): boolean {
   const p = gatePlot != null ? plots.plot(gatePlot) : undefined;
@@ -3413,7 +3588,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 0 && squadUi.boxEnd(e.clientX, e.clientY, e.shiftKey)) { down = null; return; }
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !landTool.undo() && !plotTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); plotTool.cancel(); }
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !landTool.undo() && !plotTool.undo() && !fortTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); fortTool.cancel(); plotTool.cancel(); }
     rdown = null;
     return;
   }
@@ -3433,16 +3608,19 @@ renderer.domElement.addEventListener('mouseup', (e) => {
     return;
   }
   if (roadTool.active) { roadTool.click(); return; }
+  if (fortTool.active) { fortTool.click(); return; }
   if (placer.active) { placer.click(e.shiftKey); return; }
   if (squadUi.active && !e.shiftKey) squadUi.selected.clear();
   const p = cam.pickGround(e.clientX, e.clientY);
   const uid = p ? buildings.pick(p.x, p.z, state.buildings) : null;
   select(uid);
   // 건물이 아니면 부지
-  selectPlot(uid == null && p ? plots.plotAt(p.x, p.z)?.id ?? null : null);
+  const fl = uid == null && p ? fortTool.pick(p.x, p.z) : null;
+  selectFort(fl?.line.id ?? null);
+  selectPlot(uid == null && !fl && p ? plots.plotAt(p.x, p.z)?.id ?? null : null);
 });
 
-renderer.domElement.addEventListener('dblclick', () => { roadTool.dblclick(); });
+renderer.domElement.addEventListener('dblclick', () => { roadTool.dblclick(); fortTool.dblclick(); });
 
 const resize = () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -3461,6 +3639,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   landTool.pointer(e.clientX, e.clientY);
   landTool.move(p);
   roadTool.move(p, e.shiftKey);
+  fortTool.move(p);
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
   ecoView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   veinView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
@@ -3632,6 +3811,10 @@ game.addFrameUpdater({
     vehicles.frame(dt, cam.camera);
     roadView.frame(dt);
     wallView.frame(dt);
+    fortCrew.update(dt * game.speed);
+    litterView.frame(fortCrew.shown());
+    fortView.frame(dt);
+    fortPanel.frame(dt);
     occView.frame(dt, cam.target.x, cam.target.z);
     fieldView.frame();
     updateWallStall(dt);
@@ -4338,7 +4521,7 @@ Object.assign(window as object, {
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

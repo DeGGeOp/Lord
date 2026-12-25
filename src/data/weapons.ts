@@ -12,7 +12,7 @@
  */
 export type WeaponKind = 'polearm' | 'oneHand' | 'twoHand' | 'bow' | 'gun';
 export type PoseSetId = 'spear' | 'oneHand' | 'twoHand' | 'bow';
-export type WeaponModel = 'dangpa' | 'chang' | 'club' | 'nat' | 'waegeom' | 'yumi';
+export type WeaponModel = 'dangpa' | 'chang' | 'club' | 'nat' | 'waegeom' | 'yumi' | 'gakgung' | 'dalgu';
 /** 손잡이를 따로 정하는 자세 */
 export type GripPose = 'attention' | 'carry' | 'ready' | 'thrust' | 'flee';
 export interface Grip { main: number; off?: number }
@@ -86,6 +86,19 @@ export const WEAPONS: Record<string, WeaponDef> = {
     grip: { attention: { main: 0.65 }, carry: { main: 0.65 }, ready: { main: 0.65, off: 0.65 }, thrust: { main: 0.65, off: 0.65 }, flee: { main: 0.65 } },
     sound: { swing: 'bow', hit: 'wood', clash: 'wood' },
     arrowSpeed: 38,
+  },
+  /** 각궁 (성벽 수비 공통 활 — 궁수 병종은 아직 없다): 짧고 많이 휜 활 */
+  gakgung: {
+    id: 'gakgung', name: '각궁', kind: 'bow', poseSet: 'bow', model: 'gakgung', length: 1.3, main: 'L',
+    grip: { attention: { main: 0.65 }, carry: { main: 0.65 }, ready: { main: 0.65, off: 0.65 }, thrust: { main: 0.65, off: 0.65 }, flee: { main: 0.65 } },
+    sound: { swing: 'bow', hit: 'wood', clash: 'wood' },
+    arrowSpeed: 42,
+  },
+  /** 달굿대 (성벽 공사 연장 — render/people/fortPoses): 밑동이 위, 굵은 끝이 땅으로 */
+  dalgu: {
+    id: 'dalgu', name: '달굿대', kind: 'twoHand', poseSet: 'twoHand', model: 'dalgu', length: 1.5, main: 'R',
+    grip: { attention: { main: 0.4 }, carry: { main: 0.4 }, ready: { main: 0.42, off: 0.66 }, thrust: { main: 0.42, off: 0.66 }, flee: { main: 0.4 } },
+    sound: { swing: 'swing', hit: 'wood', clash: 'wood' },
   },
 };
 

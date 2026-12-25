@@ -143,11 +143,11 @@ export class MilitarySystem implements System, MilitaryCommands {
     const d = Math.hypot(dx, dz);
     if (d > 1e-3) { s.dirX = dx / d; s.dirZ = dz / d; } else { dx = s.dirX; dz = s.dirZ; }
     if (width) s.width = Math.max(MILITARY.squad.minWidth, Math.min(MILITARY.squad.maxWidth, width));
-    s.x = x; s.z = z; s.ordered = true; s.target = undefined;
+    s.x = x; s.z = z; s.ordered = true; s.target = undefined; s.wall = undefined; s.siege = undefined;
   }
   attack(id: number, kind: 'squad' | 'building', target: number) {
     const s = this.state.squads.find((q) => q.id === id);
-    if (s && !s.rout) { s.target = { kind, id: target }; s.ordered = true; }
+    if (s && !s.rout) { s.target = { kind, id: target }; s.ordered = true; s.wall = undefined; s.siege = undefined; }
   }
   setFlag(id: number, flag: 'hold' | 'noPursuit', on: boolean) {
     const s = this.state.squads.find((q) => q.id === id);
@@ -157,13 +157,14 @@ export class MilitarySystem implements System, MilitaryCommands {
   hold(id: number) {
     const s = this.state.squads.find((q) => q.id === id);
     if (!s) return;
+    if (s.wall) return;
     const c = this.centroid(s);
     s.x = c[0]; s.z = c[1]; s.ordered = true; s.target = undefined;
   }
   returnHome(id: number) {
     const s = this.state.squads.find((q) => q.id === id);
     if (!s) return;
-    s.ordered = false; s.target = undefined;
+    s.ordered = false; s.target = undefined; s.wall = undefined; s.siege = undefined;
     const w = this.waitSpot(s);
     if (w) { s.x = w.x; s.z = w.z; s.dirX = w.dx; s.dirZ = w.dz; }
   }

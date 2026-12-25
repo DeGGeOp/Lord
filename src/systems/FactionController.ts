@@ -5,6 +5,9 @@ import type { FactionDef, Modifier } from '../data/factions/types';
 import haeseo from '../data/factions/haeseo';
 import honam from '../data/factions/honam';
 import laborTest from '../data/factions/labor_test';
+import type { FortId } from '../data/walls';
+import type { EngineId } from '../data/siege';
+import type { FortPlan } from './FortSystem';
 import { PLACEHOLDER_FACTIONS } from '../data/factions/placeholders';
 
 export const FACTIONS: FactionDef[] = [haeseo, honam, ...PLACEHOLDER_FACTIONS, laborTest];
@@ -45,6 +48,25 @@ export class FactionController {
   /** 거점 세우기 (도적 산채 등) */
   world: WorldCommands | null = null;
   placeCamp(faction: string, defId: string, x: number, z: number) { return this.world ? this.world.placeCamp(faction, defId, x, z) : null; }
+
+  /** 성벽 (systems/FortSystem — main이 잇는다). 사람도 AI도 이 길로만 짓고 고친다. 돌려주는 글 = 안 되는 까닭 */
+  fort: FortCommands | null = null;
+  buildFort(plan: FortPlan, type: FortId, faction?: string) { return this.fort?.build(plan, type, faction) ?? -1; }
+  upgradeFort(line: number, type: FortId) { return this.fort ? this.fort.upgrade(line, type) : '성벽 없음'; }
+  addFortPart(line: number, what: FortAdd, s: number) { return this.fort ? this.fort.add(line, what, s) : '성벽 없음'; }
+  setFortGate(line: number, gate: number, mode: 'open' | 'closed' | 'auto') { this.fort?.gate(line, gate, mode); }
+  demolishFort(line: number) { this.fort?.demolish(line); }
+  /** 성벽 위 돌무더기 채우기 (석재) */
+  stockStones(line: number) { return this.fort ? this.fort.stones(line) : '성벽 없음'; }
+  /** 부대를 성벽 위(목책이면 뒤)에 세운다 */
+  postWall(squad: number, line: number, s: number) { return this.fort ? this.fort.post(squad, line, s) : '성벽 없음'; }
+
+  /** 공성 (systems/SiegeSystem — main이 잇는다) */
+  siege: SiegeCommands | null = null;
+  siegeCamp(squads: number[], line: number, s: number) { return this.siege?.camp(squads, line, s) ?? null; }
+  siegeBuild(camp: number, engine: EngineId) { return this.siege ? this.siege.build(camp, engine) : '진 없음'; }
+  siegeTarget(camp: number, s: number, gate?: number) { this.siege?.target(camp, s, gate); }
+  siegeOrder(camp: number, order: 'assault' | 'fire' | 'lift') { return this.siege ? this.siege.order(camp, order) : '진 없음'; }
 
   get faction(): FactionDef | undefined {
     return FACTIONS.find((f) => f.id === this.state.faction);
@@ -101,6 +123,24 @@ export interface MilitaryCommands {
   raise(faction: string, unit: string, n: number, x: number, z: number): number;
   /** 무리를 거두기 (소굴로 돌아가 사람이 보이지 않게) — 거둔 사람 수 */
   gather(squad: number): number;
+}
+
+export type FortAdd = 'gate' | 'chi' | 'stair' | 'mangru' | 'ongseong' | 'moat' | 'stakes' | 'nokgak';
+export interface FortCommands {
+  build(plan: FortPlan, type: FortId, faction?: string): number;
+  upgrade(line: number, type: FortId): string | null;
+  add(line: number, what: FortAdd, s: number): string | null;
+  gate(line: number, gate: number, mode: 'open' | 'closed' | 'auto'): void;
+  demolish(line: number): void;
+  stones(line: number): string | null;
+  post(squad: number, line: number, s: number): string | null;
+}
+export interface SiegeCommands {
+  camp(squads: number[], line: number, s: number): number | null;
+  build(camp: number, engine: EngineId): string | null;
+  target(camp: number, s: number, gate?: number): void;
+  /** assault 총공격 · fire 불화살 켜고 끄기 · lift 진 풀기 */
+  order(camp: number, order: 'assault' | 'fire' | 'lift'): string | null;
 }
 
 /** 세상에 건물 세우기 (세력의 거점 — main이 잇는다: 자리 찾기·다 지은 채로) */

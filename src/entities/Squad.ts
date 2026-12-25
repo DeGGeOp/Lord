@@ -31,6 +31,10 @@ export interface SquadState {
   withdraw?: boolean;
   /** 돌아갈 곳 (연무장이 없는 무리 — 디버그 적 부대·도적) */
   base?: [number, number];
+  /** 성벽 위 자리 (systems/WallTopSystem): 성벽 줄 · 선 위 가운데 */
+  wall?: { f: number; s: number };
+  /** 공성 진 (systems/SiegeSystem) — 진이 이 부대를 맡는다 */
+  siege?: number;
   /** 분대장 (data/military squad.leader 신분 부대원) */
   leader?: number;
 }

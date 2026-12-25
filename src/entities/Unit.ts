@@ -174,6 +174,16 @@ export interface UnitStateData {
   office?: string;
   /** 병종 (포졸 등 — data/units). 있으면 그 병종 외형으로 그리고 일반 노동에서 빠진다 */
   unitType?: string;
+  /** 성벽 위 (systems/WallTopSystem): 성벽 줄 · 선 위 거리 · 바깥쪽으로 비킨 거리 · 계단/사다리 오르는 중 */
+  wall?: { f: number; s: number; u: number; /** 등성 계단 오르내림: 계단 자리 · 0 바닥 ~ 1 꼭대기 */ st?: number; c?: number };
+  /** 공성 사다리·탑을 오르는 중 (systems/SiegeSystem): 무기 id · 오른 거리 (m) · 지금 발 높이 (월드) */
+  climb?: { e: number; d: number; y: number };
+  /** 공성 무기에 붙은 사람 (무기 id) */
+  engine?: number;
+  /** 손에 든 무기를 이것으로 (수비 활 — data/weapons id) */
+  weapon?: string;
+  /** 성벽 공사·공성 동작 (render/people/fortPoses) */
+  fortAct?: string;
   /** 병사 상태: 부대·사기·체력 */
   soldier?: { squad: number; morale: number; hp: number };
   /** 세력 (가구 없는 무리 — 디버그 적 부대·도적). 없으면 플레이어 */

@@ -83,7 +83,7 @@ export function dutyVis(u: UnitStateData, t: number, seed: number, moving: boole
   if (!armed) return undefined;
   const T = MILITARY.train;
   // 무기 (data/units weapons → data/weapons): 같은 자세 함수, 무기 데이터만 다르다. 훈련생은 당파
-  const wid = u.unitType ? weaponIdOf(u.unitType, seed) : 'dangpa';
+  const wid = u.weapon ?? (u.unitType ? weaponIdOf(u.unitType, seed) : 'dangpa');
   const def = weaponDef(wid)!;
   const W = (key: string, pose: (p: Pose) => void): DutyVis => ({ custom: { key, pose }, tool: null, weapon: wid });
   // 약탈 짐을 진 동안은 무기를 허리에 (손이 짐에)

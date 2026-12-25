@@ -1,3 +1,4 @@
+import { FORT_OWNER } from '../data/walls';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { ResourceId } from '../data/resources';
@@ -147,7 +148,9 @@ export class RoadNetwork {
         if (!t.inBounds(px, pz, 3)) { reason ||= '맵 밖'; return true; }
         if (t.isWater(px, pz)) { reason ||= '물을 건널 수 없음 (다리는 나중에)'; return true; }
         if (k === 0 && this.occ.coreNear(px, pz, w)) { reason ||= '건물과 겹침'; return true; }
-        if (this.occ.ownerOf(this.occ.cellOf(px, pz)) < 0) { reason ||= '담장과 겹침'; return true; }
+        const wo = this.occ.ownerOf(this.occ.cellOf(px, pz));
+        // 성벽은 지날 수 있다 (그 자리에 성문이 난다 — main fortRoad)
+        if (wo < 0 && wo > -FORT_OWNER) { reason ||= '담장과 겹침'; return true; }
         const why = this.blockAt(px, pz);
         if (why) { reason ||= why; return true; }
       }

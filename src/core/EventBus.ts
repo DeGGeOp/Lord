@@ -61,6 +61,17 @@ export interface GameEvents {
   'household:arrived': { household: number };
   /** 움막 가구가 새 집으로 옮겼다 (from = 비운 임시 거처 부지) */
   'household:moved': { household: number; from: number };
+  /** 성벽 공정·파손이 바뀜 (seg 없으면 줄 전체) — 겉모습·점유 */
+  'fort:progress': { line: number; seg?: number };
+  /** 성벽 모양이 바뀜 (새로 짓기·허물기·개축) */
+  'fort:changed': { line: number };
+  'fort:breach': { line: number; seg?: number; gate?: number };
+  'fort:gate': { line: number; gate: number; open: boolean };
+  /** 성벽 위 돌 던지기 · 투석기 · 불화살 (그림·소리) */
+  'siege:missile': { kind: 'stone' | 'boulder' | 'fire' | 'arrow'; ax: number; ay: number; az: number; bx: number; by: number; bz: number };
+  'siege:hit': { kind: 'ram' | 'boulder' | 'push' | 'burn'; x: number; y: number; z: number };
+  'siege:engine': { id: number; what: 'made' | 'wreck' | 'down' | 'up' };
+  'siege:phase': { camp: number; phase: string };
   /** 지형 높이가 바뀜 (길 평탄화) */
   'terrain:changed': { x0: number; z0: number; x1: number; z1: number };
 }

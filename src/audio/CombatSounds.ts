@@ -73,10 +73,12 @@ export class CombatSounds {
   }
 
   private unit(id: number) { return this.state.units.find((u) => u.id === id); }
-  private y(u: UnitStateData) { return this.heightAt(u.x, u.z); }
+  /** 사람이 선 높이 (성벽 위 포함 — main) */
+  yOf: ((u: UnitStateData) => number) | null = null;
+  private y(u: UnitStateData) { return this.yOf ? this.yOf(u) : this.heightAt(u.x, u.z); }
   private weapon(u: UnitStateData | undefined): WeaponDef | undefined {
     if (!u) return undefined;
-    return weaponDef(u.unitType ? weaponIdOf(u.unitType, u.seed ?? u.id) : u.duty === 'military' ? 'dangpa' : undefined);
+    return weaponDef(u.weapon ?? (u.unitType ? weaponIdOf(u.unitType, u.seed ?? u.id) : u.duty === 'military' ? 'dangpa' : undefined));
   }
 
   /** 매 프레임: 연무장 북 · 행진 발소리 (부대마다 하나) */

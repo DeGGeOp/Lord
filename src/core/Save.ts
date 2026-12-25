@@ -79,8 +79,11 @@ import { WATER, WELL } from '../data/water';
 /**
  * v23: 팔도 전략 (campaign: 세력·지역 간추린 목록·관계·부대·서찰·전투 보고). 예전 한 지역 저장은 불러올 때
  *      그 지역을 플레이어 땅으로 하는 새 팔도(AI 세력 기본 설정)를 만든다 — main.loadGame.
+ * v24: 성벽(forts: 줄·구간 공정·내구도·성문·치·해자)과 공성(siege: 진·공성 무기). 예전 저장은 성벽 없음.
  */
-export const SAVE_VERSION = 23;
+export const SAVE_VERSION = 24;
+import { migrateForts, type FortState } from '../entities/Fort';
+import { migrateSiege, type SiegeState } from '../entities/Siege';
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
 
 /** 노드 저장 칸 세 번째: 나무 상태 (서 있는 나무는 생략) */
@@ -140,6 +143,9 @@ export interface SaveData {
   threats?: { bandits: boolean; waegu: boolean };
   /** v23: 팔도 전략 */
   campaign?: CampaignState;
+  /** v24: 성벽 · 공성 */
+  forts?: FortState;
+  siege?: SiegeState;
 }
 
 export function serialize(state: GameState): SaveData {
@@ -190,6 +196,8 @@ export function serialize(state: GameState): SaveData {
     waegu: state.waegu ? copy(state.waegu) : undefined,
     threats: { ...state.threats },
     campaign: state.campaign ? copy(state.campaign) : undefined,
+    forts: copy(state.forts),
+    siege: copy(state.siege),
   };
 }
 
@@ -262,6 +270,8 @@ export function migrateSave(raw: unknown): SaveData | null {
     waegu: r.waegu && typeof r.waegu === 'object' ? r.waegu : undefined,
     threats: { bandits: r.threats?.bandits !== false, waegu: r.threats?.waegu !== false },
     campaign: (r.version ?? 1) >= 23 && r.campaign && typeof r.campaign === 'object' ? r.campaign : undefined,
+    forts: migrateForts(r.forts),
+    siege: migrateSiege(r.siege),
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

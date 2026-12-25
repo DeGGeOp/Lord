@@ -163,6 +163,7 @@ function build() {
       new THREE.ConeGeometry(0.04, 0.28, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.14),
       new THREE.CylinderGeometry(0.045, 0.045, 0.09, 8),
     ])!.translate(0, -0.8, 0),
+    rock: new THREE.DodecahedronGeometry(0.085, 0).translate(0, -0.05, 0.02),
     hoeHandle: new THREE.CylinderGeometry(0.018, 0.02, 1.0, 6).translate(0, -0.43, 0),
     hoeBlade: new THREE.BoxGeometry(0.17, 0.02, 0.2).translate(0, 0, 0.09).rotateX(0.35).translate(0, -0.92, 0),
     // 삽: 긴 자루 + 넓적한 날 (날 끝이 둥글다)
@@ -395,6 +396,7 @@ export function addTool(r: Rig, tool: ToolKind) {
     r.add(g.brushTip, smooth, r.handR, 'ink');
     return;
   }
+  if (tool === 'rock') { r.add(g.rock, smooth, r.handR, 'stone'); return; }
   if (tool === 'drumsticks') {
     r.add(g.drumstick, smooth, r.handR, 'lacquer');
     r.add(g.drumstick, smooth, r.handL, 'lacquer');
