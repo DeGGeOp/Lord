@@ -131,7 +131,10 @@ export interface VariantDef {
   /** 예전 id (세이브 호환) */
   aliases?: string[];
   maru?: MaruSpec;
-  /** 면 이름별 창호 (front, back, left, right / ㄱ자: wingInner, wingFront, outer, end) */
+  /**
+   * 면 이름별 창호 (front, back, left, right / ㄱ자: wingInner, wingFront, outer, end).
+   * 칸 순서는 외곽선을 도는 방향이다 — ㄱ자 outer는 날개채 끝(앞)에서 몸채 뒤쪽으로 센다.
+   */
   walls?: Partial<Record<string, BayKind[]>>;
   /** 이 변형만의 칸 너비 [정면, 측면] (ㄱ자: 측면 = 날개채 너비) */
   bay?: [number, number];
@@ -408,6 +411,10 @@ export interface AnnexSpec { defId: string; x: number; z: number; rot: number; v
 export type GableClose = 'pungpan' | 'wall';
 
 export type ResolvedSpec = Required<Omit<HanokSpec, 'palette' | 'walls' | 'bayWidths' | 'openBays' | 'wallBase' | 'stalls' | 'raisedFloor' | 'gentryOpenings' | 'wingRoof' | 'gable' | 'eaves'>> & {
+  /** 건물 크기 배율 (def.sizeScale) — 벽·창호 치수에도 똑같이 곱한다 */
+  scale: number;
+  /** 기와집 창호를 쓰는가 (판벽 건물은 아님) */
+  gentry: boolean;
   raisedFloor: HanokSpec['raisedFloor'];
   wallBase: HanokSpec['wallBase'];
   stalls: HanokSpec['stalls'];
@@ -499,7 +506,9 @@ export function resolveSpec(def: BuildingDef): ResolvedSpec {
     bay: [bay[0] * k, bay[1] * k],
     bayWidths: { front: scl(bw.front), side: scl(bw.side), wing: scl(bw.wing) },
     pillarHeight: (v.pillarHeight ?? S.pillarHeight) * k,
-    pillarRadius: v.pillarRadius ?? (straw ? 0.12 : 0.16),
+    pillarRadius: (v.pillarRadius ?? (straw ? 0.12 : 0.16)) * k,
+    scale: k,
+    gentry: def.openingStyle === 'gentry' && v.walls?.finish !== 'plank',
     foundation: { ...fd, height: fd.height * k, margin: fd.margin * k },
     pitch: v.pitch ?? S.pitch,
     overhang: (v.overhang ?? S.overhang) * k,

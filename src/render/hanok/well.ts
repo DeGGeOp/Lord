@@ -6,7 +6,7 @@ import { getLayout } from '../../entities/BuildingLayout';
 import { siteGeom } from '../../entities/SiteGeom';
 import { wellPosts, wellSpots } from '../../entities/WellGeom';
 import { boxAt, seg } from './geometry';
-import type { HanokModel, PartInput, PartSpec } from './types';
+import type { BayFill, HanokModel, PartInput, PartSpec } from './types';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -169,8 +169,10 @@ export function generateWell(def: BuildingDef, opts: { seed: number; variantId?:
   add({ stage: 'complete', order: 0, geom: 'cyl8', mat: 'wet', matrix: boxAt(0.15, 0.008, 0.25, W.wet.r * 2, 0.012, W.wet.r * 1.8, 0.3), appear: 'fade', buried: false });
 
   const g = siteGeom(L);
+  // 우물 지붕은 기둥 사이를 막지 않는다 (트인 칸)
+  const bays: BayFill[] = [{ id: 'w0', name: '우물 기둥 사이', kind: 'open', fills: ['open'], hole: [0, px * 2, 0.12, top], o: [posts[0][0], posts[0][1]], t: [posts[0][0] > 0 ? -1 : 1, 0], n: [0, 1], posts: ['pillar', 'pillar'] }];
   return {
-    parts, geoms,
+    parts, geoms, bays,
     top: V(0, R.ridgeY + 0.6, 0),
     ridge: V(0, R.ridgeY, 0),
     site: L.site,

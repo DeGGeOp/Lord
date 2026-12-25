@@ -97,6 +97,8 @@ export function primitives(): Record<string, THREE.BufferGeometry> {
   prims = {
     box: finalize(new THREE.BoxGeometry(1, 1, 1)),
     cyl8: finalize(new THREE.CylinderGeometry(0.5, 0.5, 1, 8)),
+    // 기둥: 납작한 면이 벽 쪽(±x, ±z)을 보는 팔각 — 벽·하방 끝이 빈틈없이 닿는다
+    post: finalize(new THREE.CylinderGeometry(0.5, 0.5, 1, 8, 1, false, Math.PI / 8)),
     cyl6: finalize(new THREE.CylinderGeometry(0.5, 0.5, 1, 6)),
     log: finalize(new THREE.CylinderGeometry(0.5, 0.45, 1, 7)),
     plinth: plinthStone(),

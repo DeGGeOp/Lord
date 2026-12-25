@@ -42,7 +42,7 @@ const def: BuildingDef = {
     roof: 'matbae',
     bay: [2.3, 1.65],
     pillarHeight: 2.35 + RAISE,
-    pillarRadius: 0.15,
+    pillarRadius: 0.14,
     foundation: { height: 0.4, margin: 0.4, material: 'stone' },
     raisedFloor: { height: RAISE, guards: true },
     steps: false,

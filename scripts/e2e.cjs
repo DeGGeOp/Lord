@@ -131,6 +131,9 @@ async function clickGwana(p, label) {
     await p.mouse.wheel(0, -400);
     await p.waitForTimeout(300);
 
+    const joint = await p.evaluate(() => { const r = wallJointCheck([4242], true); return { n: r.rows.length, bays: r.rows.reduce((s, x) => s + x['칸'], 0), total: r.total, where: r.where.slice(0, 3) }; });
+    ok(joint.total === 0 && joint.bays > 400, `벽 맞물림 검사 ${joint.n}종 ${joint.bays}칸 경고 ${joint.total}${joint.total ? ': ' + joint.where.join(' / ') : ''}`);
+
     console.log('6. 저장 → 로비 → 불러오기');
     ok((await p.evaluate(() => saveToSlot('1'))) === null, '저장 칸 1에 저장');
     await p.waitForTimeout(1500); // 저장 칸은 IndexedDB에 뒤에서 써진다 (v23)

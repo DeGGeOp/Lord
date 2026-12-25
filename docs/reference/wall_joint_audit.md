@@ -66,3 +66,64 @@
 | **합계** | 426 | 66 | 1 | 10 | 500 | 76 | 358 | 158 | 215 | 10 |
 
 광산·우물·연무장 마당과 마당 부속물은 다른 생성기(`mine`·`well`·`yard`)라 이 표에 없다. 고칠 때 검사에 넣는다.
+
+---
+
+## 고친 뒤 (2026-12-25)
+
+`wallJointCheck()` (F4 → 건물 갤러리 → 벽 맞물림 검사). 다 지은 건물의 부재 좌표만 보고 센다. 허용 오차는 틈·통과 5mm, 같은 평면 1mm (`src/data/wallJoint.ts`).
+
+| 건물/변형 | 칸 | 틈 | 구멍 어긋남 | 구멍 밖 | 겹채움 | 통과 | 같은 평면 | 튀어나옴 | 단면 재질 |
+|---|---|---|---|---|---|---|---|---|---|
+| gotgan/base | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| gotgan_giwa/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| heotgan/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| oeyanggan/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| dwitgan/base | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sadang/base | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| haengrang/base | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| yeonmot/base | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| anchae/ilja | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| anchae/giyeok | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| anchae/digeut | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| anchae/giyeok_barn | 28 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| choga_house/ilja | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| choga_house/giyeok | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| choga_house/nieun | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| choga_house/tong | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| clay_pit/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| fishing_hut/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| granary/base | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| gwana/base | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hunting_lodge/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| lumber_camp/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| mine/copper | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| mine/iron | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| mine/gold | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| quarry/base | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sanchae/base | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sarangchae/ilja3 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sarangchae/numaru4 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sarangchae/giyeok | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sarangchae/gate | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| seodang/base | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| storehouse/base | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| umak/base | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| well/base | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| yeonmu_armory/base | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| yeonmu_barracks/base | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| yeonmu_hall/base | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| **합계** | 443 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+칸이 없는 16종(jangdokdae/base, teotbat/base, dakjang/base, bangat/base, georeum/base, pyeongsang/base, ppaenjul/base, jangjak/base, gamnamu/base, salgu/base, bak/base, meongseok/base, hwagye/base, sonamu/base, maehwa/base, yeonmujang/base)은 벽과 기둥 칸이 없는 마당·장식이다. 우물 지붕과 정자는 '트인 칸'으로 적었다. 벽이 없는 이들의 기둥·지붕 부재끼리는 이 검사가 세지 않는다.
+
+앞의 표와는 항목이 다르다. 앞의 '기둥 옆 홈'과 '벽 위 트임'은 여기서 '틈'·'구멍 어긋남'으로, '기둥 없는 끝'은 '구멍 어긋남'으로 잡는다.
+
+검사가 실제로 잡아내는지도 시험했다: 흙벽을 2cm 옮김, 5cm 앞으로 냄, 하나 뺌, 하나 복제, 기둥 하나 없앰, 채움을 두 번 적음 — 여섯 가지 모두 경고가 나왔다.
+
+### 무엇이 바뀌었나
+- 칸 채움: 두 기둥 안쪽 면·하방 윗면·창방 밑면으로 '칸 구멍'을 재고 (`src/entities/WallFit.ts`) 한 칸에 한 가지로만 채운다.
+- 기둥은 납작한 면이 벽을 향하는 팔각으로 바꾸어 벽 끝이 딱 닿는다. 채움은 기둥·인방보다 1.8cm(건물 크기 배율 적용) 물러난다.
+- 대청 옆 가운데에 안기둥, 부엌 샛문 옆에 문설주, 칸막이 위에 상인방, 하방 밑에 고막이를 더했다.
+- ㄱ자 사랑채 바깥벽의 칸 순서를 바로잡았다.
+- 카메라: 건물 안과 지면 아래로 들어가지 않는다 (`src/render/CameraGuard.ts`, 수치는 `MAP.camera`). 모든 건물 둘레 7,776개 시점에서 0번 들어갔다.

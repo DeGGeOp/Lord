@@ -65,6 +65,15 @@ export class ConstructionDebug {
   onGrainView: (on: boolean) => void = () => {};
   /** 기와 결 검사: 모든 기와 건물·변형의 어긋난 면 수 (콘솔 표) */
   onGrainCheck: () => void = () => {};
+  onJointCheck: () => void = () => {};
+  /** 시점: 저장·불러오기 (불러오기는 목록 값) */
+  onViewSave: () => void = () => {};
+  onViewLoad: (id: string) => void = () => {};
+  setViews(list: [string, string][], pick?: string) {
+    const el = this.el.querySelector<HTMLSelectElement>('[data-view]')!;
+    el.innerHTML = list.map(([id, n]) => `<option value="${id}">${n}</option>`).join('');
+    if (pick) el.value = pick;
+  }
   onResTest: () => void = () => {};
   /** 벌목·채석 장면 (1 = 한 쌍, 3 = 성능: 벌목장 3 + 채석장 3) */
   onForestTest: (n: number) => void = () => {};
@@ -170,6 +179,8 @@ export class ConstructionDebug {
       <div class="dbg-hint">클릭 짓기 · R 회전 · Tab 변형 · Shift+클릭 계속 짓기 · Esc 취소</div>
       <div class="dbg-sec">건물 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
+      <div class="dbg-row"><button class="btn" data-act="jointcheck">벽 맞물림 검사 (모든 건물)</button></div>
+      <div class="dbg-row"><select data-view></select><button class="btn" data-act="viewload">시점 보기</button><button class="btn" data-act="viewsave">지금 시점 저장</button></div>
       <label class="dbg-slider"><span>진행도</span><input type="range" min="0" max="100" value="100" data-gp><b data-gpv>100%</b></label>
       <label class="dbg-slider"><span>소품 재고</span><input type="range" min="0" max="100" value="100" data-stock><b data-stv>100%</b></label>
       <label class="dbg-slider"><span>채석장 저장량</span><input type="range" min="0" max="100" value="50" data-buf><b data-bufv>50%</b></label>
@@ -315,6 +326,9 @@ export class ConstructionDebug {
     this.el.querySelector<HTMLInputElement>('[data-jump]')!.addEventListener('change', (e) => this.onJumpCheck((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-colview]')!.addEventListener('change', (e) => this.onColView((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-grainview]')!.addEventListener('change', (e) => this.onGrainView((e.target as HTMLInputElement).checked));
+    this.el.querySelector('[data-act="jointcheck"]')!.addEventListener('click', () => this.onJointCheck());
+    this.el.querySelector('[data-act="viewsave"]')!.addEventListener('click', () => this.onViewSave());
+    this.el.querySelector('[data-act="viewload"]')!.addEventListener('click', () => this.onViewLoad(this.el.querySelector<HTMLSelectElement>('[data-view]')!.value));
     this.el.querySelector('[data-act="graincheck"]')!.addEventListener('click', () => this.onGrainCheck());
     this.el.querySelector('[data-act="coltest"]')!.addEventListener('click', () => this.onColTest());
     this.el.querySelector('[data-act="restest"]')!.addEventListener('click', () => this.onResTest());

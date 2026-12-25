@@ -6,7 +6,8 @@ import type { StageId } from '../../data/stages';
 import { getLayout, isConvex, offsetPolygon, type Facade, type P2 } from '../../entities/BuildingLayout';
 import { siteGeom } from '../../entities/SiteGeom';
 import { budumakOf } from '../../entities/BuildingColliders';
-import { COLLIDE } from '../../data/colliders';
+import { OPENING, WALL } from '../../data/wallJoint';
+import { baySpan, openingRect, wallDims } from '../../entities/WallFit';
 import { FLOORS } from '../../data/rooms';
 import { boxAt, boxBasis, extrudePolygon, seg, UP } from './geometry';
 import { generateMaru } from './maru';
@@ -15,7 +16,7 @@ import { generateMine } from './mine';
 import { generateYard } from './yard';
 import { generateWell } from './well';
 import { Roof, RoofSet, type EndStyle, type RoofFace } from './roof';
-import type { GenCtx, HanokModel, PartInput, PartSpec, RoofCheck, RoofGrain } from './types';
+import type { BayFill, GenCtx, HanokModel, JointRole, PartInput, PartSpec, RoofCheck, RoofGrain } from './types';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -48,18 +49,6 @@ const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THR
  *
  * 좌표: 건물 로컬, 원점 = 몸채 중심의 지면(터 닦은 높이), +Z = 정면.
  */
-/** 기와집 창호 치수 (m, sizeScale 전) */
-const G_WIN = {
-  /** 창 아래 머름 높이 */
-  meoreum: 0.62,
-  /** 쌍창 높이 */
-  h: 0.9,
-  /** 방문 아래 머름 높이 */
-  doorMeoreum: 0.3,
-  /** 문 위 교창 높이 */
-  gyochang: 0.34,
-};
-
 /**
  * [a, b]에서 blocked(x)가 거짓인 가장 긴 연속 구간 (표본 간격 0.08m, 경계는 이분법으로 다듬음). 없으면 null.
  * 날개채 용마루·도리가 몸채 지붕 경사면에 닿는 곳을 찾는 데 쓴다.
@@ -140,7 +129,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
 
   const straw = s.roof === 'choga';
   const fH = s.foundation.height;
-  const plinthH = 0.22;
+  const plinthH = WALL.plinthH;
   const pr = s.pillarRadius;
   const yBase = fH + plinthH;
   const Yt = yBase + s.pillarHeight;
@@ -162,6 +151,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     palette.wood ??= mix(0x6e4c35, 0x86603f, (v.rope - 0.82) * 3);
   }
 
+  const wd0 = wallDims(s);
   // 부재 치수
   const bh = straw ? 0.3 : 0.4;        // 보 높이
   const bwid = straw ? 0.26 : 0.34;    // 보 너비
@@ -360,7 +350,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     out.normalize();
     const axis = new THREE.Vector3().crossVectors(UP, out).normalize();
     add({
-      stage: 'pillars', order: i, geom: 'cyl8', mat: 'wood', collide: `pil:${i}`,
+      stage: 'pillars', order: i, geom: 'post', mat: 'wood', collide: `pil:${i}`,
       matrix: seg(V(px, yBase, pz), V(px, Yt, pz), pr * 2, pr * 2),
       tint: 0.94 + jitter(0.06), appear: 'tilt',
       pivot: V(px, yBase, pz), axis, angle: 1.25,
@@ -482,7 +472,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       const q = ring[(i + 1) % ring.length];
       add({
         stage: 'frame', order: i, geom: 'box', mat: 'beam',
-        matrix: seg(V(p[0], Yt - 0.15, p[1]), V(q[0], Yt - 0.15, q[1]), 0.16, 0.28),
+        matrix: seg(V(p[0], Yt - WALL.lintel.h / 2, p[1]), V(q[0], Yt - WALL.lintel.h / 2, q[1]), Math.min(WALL.lintel.w * s.scale, wd0.post * 1.6), WALL.lintel.h),
         appear: 'drop', dropH: 1.2,
       });
     });
@@ -802,18 +792,21 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     });
   }
 
-  // ─────────────────────────── 7. 벽 ───────────────────────────
+  // ─────────────────────────── 7. 벽 (칸 채움) ───────────────────────────
+  // 칸마다 구멍(양쪽 기둥 안쪽 면 × 하방 윗면 ~ 창방 밑면)을 구하고, 꼭 한 가지로만 채운다.
+  // 채움은 구멍에 정확히 맞고(틈·겹침 없음), 하방·상인방·문얼굴보다 WALL.setback만큼 들어간다. 치수는 data/wallJoint
+  const wd = wallDims(s);
+  const bays: BayFill[] = [];
   {
     const finish: MatKey = s.walls.finish === 'plaster' ? 'plaster' : 'clay';
     const plank = s.walls.finish === 'plank';
-    const ySill = yFloor;
-    const sillH = 0.18;
-    const y0 = ySill + sillH;
-    const y1 = Yt - 0.29;
-    const thick = 0.14;
+    const { beamT, fillT, ySill, y0, y1 } = wd;
+    const k1 = s.scale;
+    /** 문얼굴 겉면 (벽면 가운데에서) */
+    const face = beamT / 2;
     type Side = { o: THREE.Vector3; t: THREE.Vector3; n: THREE.Vector3; f: Facade };
-    let oSill = 0, oLath = 10000, oClay = 20000, oWin = 40000;
-    // 막돌 벽: 하방 다음, 외엮기·흙벽보다 먼저. 모든 면을 한 켜씩 돌아가며 쌓는다
+    type Hole = [number, number, number, number];
+    let oSill = 0, oLintel = 3000, oLath = 10000, oClay = 20000, oWin = 40000;
     const wb = s.wallBase;
     const yBaseTop = wb ? y0 + wb.height : y0;
     const courseH = wb?.course ?? 0.2;
@@ -822,8 +815,33 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const at = (sd: Side, along: number, y: number, off = 0) =>
       sd.o.clone().addScaledVector(sd.t, along).addScaledVector(sd.n, off).setY(y);
 
+    /** 지금 채우는 칸 (검사용 표식) */
+    let bay: BayFill | undefined;
+    type BoxOpt = Omit<PartInput, 'stage' | 'geom' | 'mat' | 'matrix' | 'order'> & { off?: number };
+    /** 벽면 위 상자: [왼쪽, 오른쪽, 아래, 위] × 두께 (off = 벽 가운데에서 바깥으로) */
+    const box = (sd: Side, order: number, mat: MatKey, role: JointRole, r: Hole, t: number, o: BoxOpt) => {
+      if (r[1] - r[0] < 1e-4 || r[3] - r[2] < 1e-4) return;
+      const { off = 0, ...rest } = o;
+      add({
+        stage: 'walls', order, geom: 'box', mat, joint: bay && { bay: bay.id, role },
+        matrix: boxBasis(at(sd, (r[0] + r[1]) / 2, (r[2] + r[3]) / 2, off), sd.t, sd.n, r[1] - r[0], r[3] - r[2], t), ...rest,
+      });
+    };
+    /** 살 무늬 판 (두께 없음) */
+    const panel = (sd: Side, r: Hole, off: number, pattern: LatticePattern) => add({
+      stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern, joint: bay && { bay: bay.id, role: 'leaf' },
+      matrix: boxBasis(at(sd, (r[0] + r[1]) / 2, (r[2] + r[3]) / 2, off), sd.t, sd.n, r[1] - r[0], r[3] - r[2], 1), appear: 'fade',
+    });
+    /** 이 칸을 무엇으로 채웠는지 적는다. 두 번 채우면 경고 */
+    const fillAs = (kind: string) => {
+      if (!bay) return;
+      bay.fills.push(kind);
+      if (bay.fills.length > 1) console.warn(`[벽 맞물림] ${def.id}/${L.variant.id} ${bay.id}: 한 칸을 두 번 채움 (${bay.fills.join(', ')})`);
+    };
+
     // 기와집 창호 (openingStyle 'gentry'): 분합문·머름·살문·쌍창·교창·바라지문 — 살 무늬는 텍스처 판
-    const gentry = def.openingStyle === 'gentry' && !plank;
+    const gentry = s.gentry;
+    const GO = OPENING.gentry, PO = OPENING.plain;
     const gOpt = def.visual.gentryOpenings ?? {};
     const doorPat: LatticePattern = gOpt.roomDoor ?? 'ttisal';
     const inCells = (cs: { x0: number; x1: number; z0: number; z1: number }[], p: THREE.Vector3) =>
@@ -835,7 +853,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     const inNumaru = (sd: Side, along: number) => !!L.numaru && inCells(L.numaru.cells, at(sd, along, 0, -0.45));
     let oMeo = 36000;
 
-    for (const f of L.facades) {
+    L.facades.forEach((f, fi) => {
       const len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]);
       const sd: Side = {
         f,
@@ -843,101 +861,70 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         t: V((f.b[0] - f.a[0]) / len, 0, (f.b[1] - f.a[1]) / len),
         n: V(f.n[0], 0, f.n[1]),
       };
+      const base = { o: f.a, t: [sd.t.x, sd.t.z] as P2, n: f.n };
+      bay = undefined;
+      // 문설주: 기둥 없는 칸 경계 (하방 밑 ~ 상인방 밑)
+      f.posts?.forEach((p, i) => {
+        if (p !== 'stud') return;
+        bay = { id: `${fi}:p${i}`, name: f.name, kind: 'stud', fills: [], hole: [f.cuts[i] - wd.stud, f.cuts[i] + wd.stud, ySill, y1], ...base, posts: ['stud', 'stud'] };
+        box(sd, oSill++, 'wood', 'post', [f.cuts[i] - wd.stud, f.cuts[i] + wd.stud, ySill, y1], beamT, { appear: 'rise', dropH: 0.5 });
+      });
       for (let i = 0; i < f.kinds.length; i++) {
         const kind = f.kinds[i];
-        const a0 = f.cuts[i] + pr * 0.9, a1 = f.cuts[i + 1] - pr * 0.9;
+        const [a0, a1] = baySpan(s, f, i);
+        const mid = (a0 + a1) / 2;
+        bay = { id: `${fi}:${i}`, name: `${f.name}#${i}`, kind, fills: [], hole: [a0, a1, y0, y1], ...base, posts: [f.posts?.[i] ?? 'pillar', f.posts?.[i + 1] ?? 'pillar'] };
+        bays.push(bay);
         if (kind === 'open') {
           // 대청 정면의 트인 칸: 기와집이면 네 짝 분합문 (닫힘 — 사람이 오면 접혀 열린다 / 데이터로 들어 올려 둔 모습)
-          const mid0 = (a0 + a1) / 2;
-          if (gentry && !f.interior && useBehind(sd, mid0) === 'hall' && !inNumaru(sd, mid0) && !(L.gate && inCells([L.gate], at(sd, mid0, 0, -0.45)))) {
-            add({
-              stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark',
-              matrix: boxBasis(at(sd, mid0, ySill + 0.06), sd.t, sd.n, a1 - a0, 0.12, 0.17), appear: 'drop', dropH: 0.6,
-            });
+          if (gentry && !f.interior && useBehind(sd, mid) === 'hall' && !inNumaru(sd, mid) && !(L.gate && inCells([L.gate], at(sd, mid, 0, -0.45)))) {
+            const h0 = ySill + GO.bunhapSill;
+            bay.hole = [a0, a1, h0, y1];
+            box(sd, oSill++, 'woodDark', 'beam', [a0, a1, ySill, h0], beamT, { appear: 'drop', dropH: 0.6 });
+            fillAs('bunhap');
             if (gOpt.bunhap === 'lifted') liftedDoors(sd, a0, a1);
-            else bunhap(sd, a0, a1, i);
-          }
+            else bunhap(sd, a0, a1, h0);
+          } else fillAs('open');
           continue;
         }
+        // 고막이: 하방 밑 (띄운 바닥이면 없음). 기둥 자리는 주춧돌 속으로 들어간다
+        if (!s.raisedFloor) {
+          const g = WALL.underfill;
+          box(sd, oSill++, straw ? g.choga : g.tile, 'underfill', [f.cuts[i], f.cuts[i + 1], fH, ySill], beamT - 2 * g.inset, { tint: 0.82 + jitter(0.05), appear: 'rise', dropH: 0.2 });
+        }
         // 하방(문지방)
-        add({
-          stage: 'walls', order: oSill++, geom: 'box', mat: 'woodDark', collide: `w:${f.name}:${i}`,
-          matrix: boxBasis(at(sd, (a0 + a1) / 2, ySill + sillH / 2), sd.t, sd.n, a1 - a0, sillH, 0.17),
-          appear: 'drop', dropH: 0.6,
-        });
-        if (kind === 'lifted') { liftedDoors(sd, a0, a1); continue; }
-        if (kind === 'low') { lowWall(sd, a0, a1); continue; }
-        if (wb && (kind === 'wall' || kind === 'window')) rubbleWall(sd, a0, a1);
-        let open: [number, number, number, number] | null = null;
-        const mid = (a0 + a1) / 2;
+        box(sd, oSill++, 'woodDark', 'beam', [a0, a1, ySill, y0], beamT, { collide: `w:${f.name}:${i}`, appear: 'drop', dropH: 0.6 });
+        // 칸막이 상인방: 바깥 벽의 창방 자리 (보 밑까지)
+        if (f.interior) box(sd, oLintel++, 'beam', 'beam', [a0, a1, y1, Yt], beamT, { appear: 'drop', dropH: 0.4 });
+        if (kind === 'lifted') { fillAs('lifted'); liftedDoors(sd, a0, a1); continue; }
+        if (kind === 'low') { fillAs('low'); lowWall(sd, a0, a1); continue; }
         // 기와집: 대청 뒷벽은 두 짝 널판문(바라지문)
         const baraji = gentry && !f.interior && f.name === 'back' && (kind === 'window' || kind === 'wall') && useBehind(sd, mid) === 'hall';
-        if (gentry && baraji) {
-          const w = Math.min(1.5, a1 - a0 - 0.5);
-          open = [mid - w / 2, mid + w / 2, y0, Math.min(y1 - 0.25, y0 + 1.85)];
-        } else if (gentry && kind === 'door') {
-          // 머름 + 두 짝 살문 + 문 위 교창 (문틀이 벽 위 끝까지)
-          const w = Math.min(1.6, a1 - a0 - 0.45);
-          open = [mid - w / 2, mid + w / 2, y0, y1 - 0.04];
-        } else if (gentry && kind === 'window') {
-          // 머름 위 작은 쌍창
-          const w = Math.min(1.3, a1 - a0 - 0.6);
-          open = [mid - w / 2, mid + w / 2, y0, Math.min(y1 - 0.3, y0 + G_WIN.meoreum + G_WIN.h)];
-        } else if (kind === 'door') {
-          const w = Math.min(0.95, a1 - a0 - 0.4);
-          open = [mid - w / 2, mid + w / 2, y0, y1 - 0.32];
-        } else if (kind === 'window') {
-          const w = Math.min(0.85, a1 - a0 - 0.5);
-          const q0 = Math.max(y0 + 0.75, yBaseTop + 0.12);
-          open = [mid - w / 2, mid + w / 2, q0, Math.min(y1 - 0.3, Math.max(q0 + 0.5, y0 + 1.5))];
-        } else if (kind === 'tallDoor') {
-          open = [a0, a1, y0, y1];
-        } else if (kind === 'vent') {
-          const w = Math.max(0.5, a1 - a0 - 0.55);
-          open = [mid - w / 2, mid + w / 2, y1 - 0.62, y1 - 0.14];
-        }
-        const rects: [number, number, number, number][] = [];
+        const ok: BayKind | 'baraji' = baraji ? 'baraji' : kind;
+        const rubble = !!wb && (kind === 'wall' || kind === 'window');
+        const open = openingRect(s, ok, a0, a1, rubble ? yBaseTop : y0);
+        fillAs(open ? ok : plank ? 'plank' : 'wall');
+        // 창호 자리를 뺀 나머지를 조각으로 (서로 맞닿기만 한다)
+        const rects: Hole[] = [];
         if (!open) rects.push([a0, a1, y0, y1]);
         else {
           const [p0, p1, q0, q1] = open;
-          if (p0 - a0 > 0.05) rects.push([a0, p0, y0, y1]);
-          if (a1 - p1 > 0.05) rects.push([p1, a1, y0, y1]);
-          if (q0 - y0 > 0.05) rects.push([p0, p1, y0, q0]);
-          if (y1 - q1 > 0.05) rects.push([p0, p1, q1, y1]);
+          rects.push([a0, p0, y0, y1], [p1, a1, y0, y1], [p0, p1, y0, q0], [p0, p1, q1, y1]);
         }
-        for (const [r0, r1, hh0, h1] of rects) {
-          // 막돌 벽 위로만 흙벽
-          const h0 = kind === 'wall' || kind === 'window' ? Math.max(hh0, yBaseTop) : hh0;
-          if (h1 - h0 < 0.05) continue;
-          if (plank) { plankWall(sd, r0, r1, h0, h1); continue; }
-          // 외엮기: 욋가지를 세로로 촘촘히, 가로로 몇 줄
-          const nV = Math.max(1, Math.floor((r1 - r0) / 0.17));
-          for (let k = 0; k < nV; k++) {
-            const al = r0 + (r1 - r0) * (k + 0.5) / nV;
-            add({
-              stage: 'walls', order: oLath++, geom: 'box', mat: 'lath',
-              matrix: boxBasis(at(sd, al, (h0 + h1) / 2), sd.t, sd.n, 0.035, h1 - h0, 0.035),
-              tint: 0.9 + jitter(0.1), appear: 'grow', growAxis: 'y', pivot: at(sd, al, h0), buried: true,
-            });
-          }
-          const nH = Math.max(1, Math.round((h1 - h0) / 0.45));
-          for (let k = 0; k < nH; k++) {
-            const y = h0 + (h1 - h0) * (k + 0.5) / nH;
-            add({
-              stage: 'walls', order: oLath++, geom: 'box', mat: 'lath',
-              matrix: boxBasis(at(sd, (r0 + r1) / 2, y, 0.025), sd.t, sd.n, r1 - r0, 0.035, 0.03),
-              appear: 'fade', buried: true,
-            });
-          }
-          // 흙벽 바르기 (아래에서 위로)
-          add({
-            stage: 'walls', order: oClay++, geom: 'box', mat: finish,
-            matrix: boxBasis(at(sd, (r0 + r1) / 2, (h0 + h1) / 2), sd.t, sd.n, r1 - r0 + 0.01, h1 - h0, thick),
-            tint: 0.96 + jitter(0.04), appear: 'grow', growAxis: 'y', pivot: at(sd, (r0 + r1) / 2, h0),
-          });
+        // 한 칸의 흙벽은 같은 밝기 (조각 이음매가 보이지 않게)
+        const tint = 0.96 + jitter(0.04);
+        for (const [r0, r1, h0, h1] of rects) {
+          if (r1 - r0 < 1e-3 || h1 - h0 < 1e-3) continue;
+          if (rubble && h0 < yBaseTop) {
+            const top = Math.min(h1, yBaseTop);
+            rubbleWall(sd, [r0, r1, h0, top]);
+            if (h1 > top + 1e-3) mudWall(sd, [r0, r1, top, h1], tint);
+          } else if (plank) plankWall(sd, [r0, r1, h0, h1]);
+          else mudWall(sd, [r0, r1, h0, h1], tint);
         }
-        if (open) { if (gentry && (baraji || kind === 'door' || kind === 'window')) gentryOpening(sd, open, baraji ? 'baraji' : kind, i); else addOpening(sd, open, kind); }
+        if (open) { if (gentry) gentryOpening(sd, open, ok); else addOpening(sd, open, kind, i); }
       }
+      bay = undefined;
       // 현판: 개방 칸 위 처마 밑
       if (f.name === 'front' && s.openBays?.signboard) {
         const k = f.kinds.findIndex((x) => x === 'lifted' || x === 'open');
@@ -956,403 +943,308 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           board(1.2, 0.08, 0.02, 0.055, 'signboard', 2);
         }
       }
-    }
+    });
+    bay = undefined;
 
-    // 칸막이: 정면 칸 경계마다 뒷벽에서 앞쪽까지 낮은 널 칸막이 (자재 창고)
+    // 칸막이: 정면 칸 경계마다 뒷벽에서 앞쪽까지 낮은 널 칸막이 (자재 창고) — 널은 기둥 사이에만 끼운다
     if (s.stalls) {
       const m = L.masses[0];
       const st = s.stalls;
-      const zb = m.rect.z0 + pr + 0.05, zf = m.rect.z1 - (st.front ?? 0.3);
-      const g0 = fH;
+      const zb = m.rect.z0 + wd.post, zf = m.rect.z1 - (st.front ?? 0.3);
+      const g0 = fH, pw = 0.06;
       m.lines.slice(1, -1).forEach((x, i) => {
         if (st.at && !st.at.includes(i)) return;
         const id = `stall:${i}`;
-        for (const z of [zf, (zb + zf) / 2]) {
+        const zm = (zb + zf) / 2;
+        for (const z of [zf, zm]) {
           add({
             stage: 'walls', order: oSill++, geom: 'box', mat: 'wood', collide: id,
-            matrix: boxAt(x, g0 + (st.height + 0.08) / 2, z, 0.12, st.height + 0.08, 0.12),
+            matrix: boxAt(x, g0 + (st.height + 0.08) / 2, z, pw * 2, st.height + 0.08, pw * 2),
             appear: 'rise', dropH: 0.5,
           });
         }
         const nB = Math.max(2, Math.round(st.height / 0.22));
         for (let k = 0; k < nB; k++) {
           const y = g0 + 0.1 + (k + 0.5) * ((st.height - 0.1) / nB);
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'rawWood', collide: id,
-            matrix: boxAt(x, y, (zb + zf) / 2, 0.05, (st.height - 0.1) / nB - 0.03, zf - zb),
-            tint: 0.86 + jitter(0.1), appear: 'drop', dropH: 0.3,
-          });
+          const tint = 0.86 + jitter(0.1);
+          for (const [z0, z1] of [[zb, zm - pw], [zm + pw, zf - pw]]) {
+            add({
+              stage: 'walls', order: oWin++, geom: 'box', mat: 'rawWood', collide: id,
+              matrix: boxAt(x, y, (z0 + z1) / 2, 0.05, (st.height - 0.1) / nB - 0.03, z1 - z0),
+              tint, appear: 'drop', dropH: 0.3,
+            });
+          }
         }
       });
     }
 
-    /** 판벽: 두꺼운 세로 널빤지를 나란히 세운다 (아래에서 위로 올라오듯) */
-    function plankWall(sd: Side, r0: number, r1: number, h0: number, h1: number) {
+    /** 흙벽: 외엮기(욋가지) → 흙 바르기 (아래에서 위로) */
+    function mudWall(sd: Side, r: Hole, tint: number, t = fillT) {
+      const [r0, r1, h0, h1] = r;
+      const lath = Math.min(0.035, t * 0.4);
+      const nV = Math.max(1, Math.floor((r1 - r0) / 0.17));
+      for (let k = 0; k < nV; k++) {
+        const al = r0 + (r1 - r0) * (k + 0.5) / nV;
+        box(sd, oLath++, 'lath', 'core', [al - lath / 2, al + lath / 2, h0, h1], lath, { tint: 0.9 + jitter(0.1), appear: 'grow', growAxis: 'y', pivot: at(sd, al, h0), buried: true });
+      }
+      const nH = Math.max(1, Math.round((h1 - h0) / 0.45));
+      for (let k = 0; k < nH; k++) {
+        const y = h0 + (h1 - h0) * (k + 0.5) / nH;
+        box(sd, oLath++, 'lath', 'core', [r0, r1, y - lath / 2, y + lath / 2], lath * 0.7, { appear: 'fade', buried: true });
+      }
+      box(sd, oClay++, finish, 'fill', r, t, { tint, appear: 'grow', growAxis: 'y', pivot: at(sd, (r0 + r1) / 2, h0) });
+    }
+
+    /** 판벽: 두꺼운 세로 널빤지를 빈틈없이 세우고 (아래에서 위로) 겉에 띠장 두 줄을 덧댄다 */
+    function plankWall(sd: Side, r: Hole) {
+      const [r0, r1, h0, h1] = r;
       const n = Math.max(1, Math.round((r1 - r0) / 0.24));
       const w = (r1 - r0) / n;
       for (let k = 0; k < n; k++) {
-        const al = r0 + w * (k + 0.5);
-        add({
-          stage: 'walls', order: oClay++, geom: 'box', mat: k % 3 === 1 ? 'woodDark' : 'wood',
-          matrix: boxBasis(at(sd, al, (h0 + h1) / 2), sd.t, sd.n, w - 0.012, h1 - h0, 0.09),
-          tint: 0.82 + jitter(0.1), appear: 'grow', growAxis: 'y', pivot: at(sd, al, h0),
-        });
+        const al = r0 + w * k;
+        box(sd, oClay++, k % 3 === 1 ? 'woodDark' : 'wood', 'fill', [al, al + w, h0, h1], fillT, { tint: 0.82 + jitter(0.1), appear: 'grow', growAxis: 'y', pivot: at(sd, al + w / 2, h0) });
       }
-      // 띠장: 가로로 두 줄 덧댄다
+      if (h1 - h0 < 0.6) return;
+      const B = WALL.band;
       for (const f of [0.22, 0.78]) {
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-          matrix: boxBasis(at(sd, (r0 + r1) / 2, h0 + (h1 - h0) * f, 0.06), sd.t, sd.n, r1 - r0, 0.1, 0.05),
-          appear: 'fade',
-        });
+        const y = h0 + (h1 - h0) * f;
+        box(sd, oWin++, 'woodDark', 'trim', [r0, r1, y - B.h / 2, y + B.h / 2], B.t, { off: fillT / 2 + B.t / 2, appear: 'fade' });
       }
     }
 
     /** 낮은 흙벽: 하방 위 허리 높이까지 외를 엮고 흙을 바른 뒤 위에 널 한 장을 얹는다 (위는 트임) */
     function lowWall(sd: Side, a0: number, a1: number) {
-      const h0 = y0, h1 = Math.min(y1, y0 + s.lowWall);
-      const nV = Math.max(1, Math.floor((a1 - a0) / 0.17));
-      for (let k = 0; k < nV; k++) {
-        const al = a0 + (a1 - a0) * (k + 0.5) / nV;
-        add({
-          stage: 'walls', order: oLath++, geom: 'box', mat: 'lath',
-          matrix: boxBasis(at(sd, al, (h0 + h1) / 2), sd.t, sd.n, 0.035, h1 - h0, 0.035),
-          tint: 0.9 + jitter(0.1), appear: 'grow', growAxis: 'y', pivot: at(sd, al, h0), buried: true,
-        });
-      }
-      add({
-        stage: 'walls', order: oClay++, geom: 'box', mat: finish,
-        matrix: boxBasis(at(sd, (a0 + a1) / 2, (h0 + h1) / 2), sd.t, sd.n, a1 - a0 + 0.01, h1 - h0, thick + 0.06),
-        tint: 0.96 + jitter(0.04), appear: 'grow', growAxis: 'y', pivot: at(sd, (a0 + a1) / 2, h0),
-      });
-      add({
-        stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-        matrix: boxBasis(at(sd, (a0 + a1) / 2, h1 + 0.03), sd.t, sd.n, a1 - a0 + 0.02, 0.06, thick + 0.12),
-        appear: 'drop', dropH: 0.3,
-      });
+      const h1 = Math.min(y1, y0 + s.lowWall);
+      if (bay) bay.hole = [a0, a1, y0, h1 + 0.06];
+      mudWall(sd, [a0, a1, y0, h1], 0.96 + jitter(0.04));
+      box(sd, oWin++, 'woodDark', 'fill', [a0, a1, h1, h1 + 0.06], beamT, { appear: 'drop', dropH: 0.3 });
     }
 
-    /** 막돌 쌓기: 크기가 조금씩 다른 돌을 켜마다 엇갈려 놓는다 */
-    function rubbleWall(sd: Side, a0: number, a1: number) {
-      for (let c = 0; c < nCourse; c++) {
-        const yc = y0 + (c + 0.5) * (wb!.height / nCourse);
-        const h = (wb!.height / nCourse) * (0.92 + jitter(0.06));
+    /** 막돌 쌓기: 가운데 흙심을 채우고, 크기가 조금씩 다른 돌을 켜마다 엇갈려 놓는다 */
+    function rubbleWall(sd: Side, r: Hole) {
+      const [a0, a1, h0, h1] = r;
+      box(sd, oStone[0]++, 'clay', 'fill', r, fillT, { tint: 0.7, appear: 'rise', dropH: 0.2 });
+      const depth = 2 * (wd.post - WALL.setback) - 0.03;
+      const n = Math.max(1, Math.round((h1 - h0) / courseH));
+      for (let c = 0; c < n; c++) {
+        const yc = h0 + (c + 0.5) * ((h1 - h0) / n);
+        const h = ((h1 - h0) / n) * (0.9 + jitter(0.05));
         let u = a0 - (c % 2 ? 0.18 : 0);
         while (u < a1 - 0.05) {
           const w = 0.3 + rand() * 0.22;
           const u0 = Math.max(a0, u), u1 = Math.min(a1, u + w);
           if (u1 - u0 > 0.06) {
-            add({
-              stage: 'walls', order: oStone[c]++, geom: 'box', mat: 'fieldstone',
-              matrix: boxBasis(at(sd, (u0 + u1) / 2, yc + jitter(0.015), jitter(0.02)), sd.t, sd.n, u1 - u0 - 0.025, h, 0.3 + jitter(0.03)),
-              tint: 0.8 + jitter(0.14), appear: 'drop', dropH: 0.3,
-            });
+            box(sd, oStone[Math.min(c, nCourse - 1)]++, 'fieldstone', 'stone', [u0 + 0.008, u1 - 0.008, yc - h / 2, yc + h / 2], depth - Math.abs(jitter(0.03)),
+              { off: jitter(0.012), tint: 0.8 + jitter(0.14), appear: 'drop', dropH: 0.3 });
           }
           u += w;
         }
       }
     }
 
-    function addOpening(sd: Side, o: [number, number, number, number], kind: BayKind) {
+    /** 문얼굴: 구멍 가장자리에 맞춘 테두리 (선대는 통으로, 가로대는 그 사이). 안쪽 자리를 돌려준다 */
+    function frame(sd: Side, o: Hole, fw: number, sill: boolean): Hole {
       const [p0, p1, q0, q1] = o;
-      const fw = 0.07;
-      const frame = (a: number, b: number, ya: number, yb: number) =>
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-          matrix: boxBasis(at(sd, (a + b) / 2, (ya + yb) / 2), sd.t, sd.n, b - a, yb - ya, thick + 0.04),
-          appear: 'fade',
-        });
-      frame(p0, p0 + fw, q0, q1);
-      frame(p1 - fw, p1, q0, q1);
-      frame(p0, p1, q1 - fw, q1);
-      if (kind !== 'door' && kind !== 'tallDoor') frame(p0, p1, q0, q0 + fw);
-      const i0 = p0 + fw, i1 = p1 - fw, j0 = q0 + (kind === 'window' || kind === 'vent' ? fw : 0), j1 = q1 - fw;
+      const B: BoxOpt = { tint: gentry ? 0.78 : 1, appear: 'fade' };
+      box(sd, oWin++, 'woodDark', 'frame', [p0, p0 + fw, q0, q1], beamT, B);
+      box(sd, oWin++, 'woodDark', 'frame', [p1 - fw, p1, q0, q1], beamT, B);
+      box(sd, oWin++, 'woodDark', 'frame', [p0 + fw, p1 - fw, q1 - fw, q1], beamT, B);
+      if (sill) box(sd, oWin++, 'woodDark', 'frame', [p0 + fw, p1 - fw, q0, q0 + fw], beamT, B);
+      return [p0 + fw, p1 - fw, sill ? q0 + fw : q0, q1 - fw];
+    }
+
+    function addOpening(sd: Side, o: Hole, kind: BayKind, bayNo: number) {
+      const [i0, i1, j0, j1] = frame(sd, o, PO.frame * k1, kind === 'window' || kind === 'vent');
       // 살창: 세로 나무살만 (창호지 없음 — 바람이 통한다)
       if (kind === 'vent') {
         const nb = Math.max(3, Math.round((i1 - i0) / 0.12));
         for (let k = 1; k < nb; k++) {
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-            matrix: boxBasis(at(sd, i0 + (i1 - i0) * k / nb, (j0 + j1) / 2), sd.t, sd.n, 0.05, j1 - j0, 0.06),
-            appear: 'fade',
-          });
+          const x = i0 + (i1 - i0) * k / nb;
+          box(sd, oWin++, 'woodDark', 'leaf', [x - 0.025, x + 0.025, j0, j1], Math.min(0.05, fillT), { appear: 'fade' });
         }
         return;
       }
       // 여닫이 문: 문짝(창호지·살)은 경첩(i0 쪽)을 축으로 바깥(n)으로 열린다
-      if (kind === 'door') {
-        const id = L.entries.findIndex((en) => en.facade === sd.f.name && Math.hypot(en.p[0] - at(sd, (p0 + p1) / 2, 0).x, en.p[1] - at(sd, (p0 + p1) / 2, 0).z) < 0.8);
-        const h = at(sd, i0, 0);
-        const cross = sd.t.x * sd.n.z - sd.t.z * sd.n.x;
-        if (id >= 0) doorTag = { id, hx: h.x, hz: h.z, sign: -Math.sign(cross || 1) };
-      }
-      let pj0 = j0;
-      if (kind === 'tallDoor') {
-        pj0 = j0 + 0.45;
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-          matrix: boxBasis(at(sd, (i0 + i1) / 2, (j0 + pj0) / 2), sd.t, sd.n, i1 - i0, pj0 - j0, 0.06),
-          appear: 'fade',
-        });
-      }
+      if (kind === 'door') doorTag = hinge(sd, bayNo, i0, false);
       // 판벽 건물의 문: 두꺼운 널문 + 띠쇠 + 큰 자물쇠
       if (plank && kind === 'door') {
+        const t = Math.min(0.07, fillT);
         const nP = Math.max(3, Math.round((i1 - i0) / 0.2));
         for (let k = 0; k < nP; k++) {
           const a = i0 + (i1 - i0) * k / nP, b = i0 + (i1 - i0) * (k + 1) / nP;
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-            matrix: boxBasis(at(sd, (a + b) / 2, (pj0 + j1) / 2), sd.t, sd.n, b - a - 0.01, j1 - pj0, 0.08),
-            tint: 0.85 + jitter(0.1), appear: 'fade',
-          });
+          box(sd, oWin++, 'woodDark', 'leaf', [a, b, j0, j1], t, { tint: 0.85 + jitter(0.1), appear: 'fade' });
         }
         for (const f of [0.18, 0.5, 0.82]) {
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'iron',
-            matrix: boxBasis(at(sd, (i0 + i1) / 2, pj0 + (j1 - pj0) * f, 0.05), sd.t, sd.n, i1 - i0 - 0.04, 0.05, 0.02),
-            appear: 'fade',
-          });
+          const y = j0 + (j1 - j0) * f;
+          box(sd, oWin++, 'iron', 'hardware', [i0 + 0.02, i1 - 0.02, y - 0.025, y + 0.025], 0.02, { off: t / 2 + 0.01, appear: 'fade' });
         }
         // 자물쇠: 문 바깥쪽 가운데 높이, 열쇠 고리와 몸통
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'iron',
-          matrix: boxBasis(at(sd, i1 - 0.12, pj0 + (j1 - pj0) * 0.5, 0.11), sd.t, sd.n, 0.2, 0.12, 0.07),
-          appear: 'fade',
-        });
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'iron',
-          matrix: boxBasis(at(sd, i1 - 0.12, pj0 + (j1 - pj0) * 0.5 + 0.1, 0.11), sd.t, sd.n, 0.12, 0.09, 0.025),
-          appear: 'fade',
-        });
+        const yl = j0 + (j1 - j0) * 0.5;
+        box(sd, oWin++, 'iron', 'hardware', [i1 - 0.22, i1 - 0.02, yl - 0.06, yl + 0.06], 0.07, { off: t / 2 + 0.055, appear: 'fade' });
+        box(sd, oWin++, 'iron', 'hardware', [i1 - 0.18, i1 - 0.06, yl + 0.06, yl + 0.15], 0.025, { off: t / 2 + 0.055, appear: 'fade' });
         doorTag = undefined;
         return;
       }
-      add({
-        stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
-        matrix: boxBasis(at(sd, (i0 + i1) / 2, (pj0 + j1) / 2), sd.t, sd.n, i1 - i0, j1 - pj0, 0.02),
-        appear: 'fade',
-      });
-      latticeLeaves(sd, i0, i1, pj0, j1, kind === 'tallDoor' ? Math.max(2, Math.round((i1 - i0) / 0.6)) : 1, frame);
+      // 키 큰 분합문은 여러 짝 (사이에 선대, 아래는 널)
+      const T = PO.tall;
+      const leaves = kind === 'tallDoor' ? Math.max(2, Math.round((i1 - i0) / T.leaf)) : 1;
+      const mw = leaves > 1 ? T.mullion : 0;
+      const lw = (i1 - i0 - mw * (leaves - 1)) / leaves;
+      for (let q = 0; q < leaves; q++) {
+        const l0 = i0 + q * (lw + mw), l1 = l0 + lw;
+        if (q > 0) box(sd, oWin++, 'woodDark', 'frame', [l0 - mw, l0, j0, j1], beamT, { appear: 'fade' });
+        plainLeaf(sd, [l0, l1, j0, j1], kind === 'tallDoor' ? T.board * k1 : 0);
+      }
       doorTag = undefined;
     }
 
-    /** 띠살: 세로살 촘촘히 + 가로살 세 무리 */
-    function latticeLeaves(sd: Side, i0: number, i1: number, pj0: number, j1: number, leaves: number,
-      frame: (a: number, b: number, ya: number, yb: number) => void) {
-      const lw = (i1 - i0) / leaves;
-      for (let Lf = 0; Lf < leaves; Lf++) {
-        const l0 = i0 + Lf * lw, l1 = l0 + lw;
-        if (Lf > 0) frame(l0 - 0.02, l0 + 0.02, pj0, j1);
-        if (gentry) {
-          add({
-            stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern: doorPat,
-            matrix: boxBasis(at(sd, (l0 + l1) / 2, (pj0 + j1) / 2, 0.03), sd.t, sd.n, l1 - l0 - 0.01, j1 - pj0, 1), appear: 'fade',
-          });
-          continue;
-        }
-        const nV = Math.max(3, Math.round((l1 - l0) / s.lattice));
-        for (let k = 1; k < nV; k++) {
-          const al = l0 + (l1 - l0) * k / nV;
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'lattice',
-            matrix: boxBasis(at(sd, al, (pj0 + j1) / 2, 0.035), sd.t, sd.n, 0.022, j1 - pj0, 0.025),
-            appear: 'fade',
-          });
-        }
-        const hh = j1 - pj0;
-        for (const g of [0.12, 0.5, 0.88]) for (const d of [-0.035, 0, 0.035]) {
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'lattice',
-            matrix: boxBasis(at(sd, (l0 + l1) / 2, pj0 + hh * g + d, 0.04), sd.t, sd.n, l1 - l0, 0.022, 0.025),
-            appear: 'fade',
-          });
-        }
+    /** 띠살 한 짝: 창호지 + 세로살 촘촘히 + 가로살 세 무리. 아래 board 높이까지는 널 */
+    function plainLeaf(sd: Side, r: Hole, board: number) {
+      const [l0, l1, h0, h1] = r;
+      const pj = h0 + board;
+      if (board > 0) box(sd, oWin++, 'woodDark', 'leaf', [l0, l1, h0, pj], Math.min(0.06, fillT), { appear: 'fade' });
+      box(sd, oWin++, 'paper', 'leaf', [l0, l1, pj, h1], 0.012, { appear: 'fade' });
+      if (gentry) { panel(sd, [l0, l1, pj, h1], 0.02, doorPat); return; }
+      const bt = 0.018, o1 = 0.006 + bt / 2;
+      const nV = Math.max(3, Math.round((l1 - l0) / s.lattice));
+      for (let k = 1; k < nV; k++) {
+        const al = l0 + (l1 - l0) * k / nV;
+        box(sd, oWin++, 'lattice', 'lattice', [al - 0.011, al + 0.011, pj, h1], bt, { off: o1, appear: 'fade' });
+      }
+      const hh = h1 - pj;
+      const gap = Math.min(0.035, hh * 0.055);   // 낮은 창은 가로살 무리를 좁혀 문얼굴을 뚫지 않게
+      for (const g of [0.12, 0.5, 0.88]) for (const d of [-gap, 0, gap]) {
+        const y = THREE.MathUtils.clamp(pj + hh * g + d, pj + 0.013, h1 - 0.013);
+        box(sd, oWin++, 'lattice', 'lattice', [l0, l1, y - 0.011, y + 0.011], bt, { off: o1 + 0.006, appear: 'fade' });
       }
     }
 
-    /** 머름: 문·창 아래 낮은 나무 판벽 — 판 + 머름동자(짧은 세로 기둥) + 위 머름중방. 벽 바탕 다음, 창호 앞 */
+    /** 머름: 문·창 아래 낮은 나무 판벽 — 위 머름중방 + 머름동자(짧은 세로 기둥) 사이마다 판 */
     function meoreum(sd: Side, p0: number, p1: number, h0: number, h: number) {
-      add({
-        stage: 'walls', order: oMeo++, geom: 'box', mat: 'wood',
-        matrix: boxBasis(at(sd, (p0 + p1) / 2, h0 + h / 2), sd.t, sd.n, p1 - p0, h, thick + 0.02), tint: 0.78, appear: 'rise', dropH: 0.2,
-      });
+      const rail = 0.07, dw = 0.06;
       const n = Math.max(2, Math.round((p1 - p0) / 0.36));
-      for (let k = 1; k < n; k++) {
-        add({
-          stage: 'walls', order: oMeo++, geom: 'box', mat: 'woodDark',
-          matrix: boxBasis(at(sd, p0 + (p1 - p0) * k / n, h0 + h / 2), sd.t, sd.n, 0.06, h - 0.06, thick + 0.06), tint: 0.9, appear: 'fade',
-        });
+      const top = h0 + h - rail;
+      for (let k = 0; k < n; k++) {
+        const c0 = p0 + (p1 - p0) * k / n, c1 = p0 + (p1 - p0) * (k + 1) / n;
+        box(sd, oMeo++, 'wood', 'fill', [k ? c0 + dw / 2 : c0, k < n - 1 ? c1 - dw / 2 : c1, h0, top], fillT, { tint: 0.78, appear: 'rise', dropH: 0.2 });
+        if (k) box(sd, oMeo++, 'woodDark', 'frame', [c0 - dw / 2, c0 + dw / 2, h0, top], beamT - 0.012, { tint: 0.9, appear: 'fade' });
       }
-      add({
-        stage: 'walls', order: oMeo++, geom: 'box', mat: 'woodDark',
-        matrix: boxBasis(at(sd, (p0 + p1) / 2, h0 + h - 0.035), sd.t, sd.n, p1 - p0 + 0.02, 0.07, thick + 0.08), tint: 0.85, appear: 'fade',
-      });
+      box(sd, oMeo++, 'woodDark', 'frame', [p0, p1, top, h0 + h], beamT, { tint: 0.85, appear: 'fade' });
     }
 
     /** 살문 한 짝: 울거미(테두리) + 뒤에 흰 창호지 + 바깥 살 무늬 판. 궁판이 있으면 아래 1/3은 나무 판 */
-    function salLeaf(sd: Side, c0: number, c1: number, h0: number, h1: number, pat: LatticePattern, gung = 0) {
-      const b = 0.045;
-      const cm = (c0 + c1) / 2;
-      const bar = (a: number, bb: number, ya: number, yb: number) => add({
-        stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-        matrix: boxBasis(at(sd, (a + bb) / 2, (ya + yb) / 2, 0.01), sd.t, sd.n, bb - a, yb - ya, 0.06), tint: 0.82, appear: 'fade',
-      });
-      bar(c0, c0 + b, h0, h1); bar(c1 - b, c1, h0, h1); bar(c0, c1, h1 - b, h1); bar(c0, c1, h0, h0 + b);
+    function salLeaf(sd: Side, r: Hole, pat: LatticePattern, gung = 0) {
+      const c = OPENING.clearance, b = GO.stile * k1;
+      const c0 = r[0] + c, c1 = r[1] - c, h0 = r[2] + c, h1 = r[3] - c;
+      const t = Math.min(0.06, beamT - 0.02);
+      const bar = (a: number, bb: number, ya: number, yb: number) => box(sd, oWin++, 'woodDark', 'leaf', [a, bb, ya, yb], t, { tint: 0.82, appear: 'fade' });
+      const x0 = c0 + b, x1 = c1 - b;
+      bar(c0, x0, h0, h1); bar(x1, c1, h0, h1); bar(x0, x1, h1 - b, h1); bar(x0, x1, h0, h0 + b);
       let s0 = h0 + b;
       if (gung > 0) {
         const gy = h0 + (h1 - h0) * gung;
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'wood',
-          matrix: boxBasis(at(sd, cm, (s0 + gy) / 2), sd.t, sd.n, c1 - c0 - 2 * b, gy - s0, 0.035), tint: 0.75, appear: 'fade',
-        });
-        bar(c0, c1, gy - b / 2, gy + b / 2);
+        box(sd, oWin++, 'wood', 'leaf', [x0, x1, s0, gy - b / 2], 0.035, { tint: 0.75, appear: 'fade' });
+        bar(x0, x1, gy - b / 2, gy + b / 2);
         s0 = gy + b / 2;
       }
-      add({
-        stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
-        matrix: boxBasis(at(sd, cm, (s0 + h1 - b) / 2, -0.012), sd.t, sd.n, c1 - c0 - 2 * b, h1 - b - s0, 0.012), appear: 'fade',
-      });
-      add({
-        stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern: pat,
-        matrix: boxBasis(at(sd, cm, (s0 + h1 - b) / 2, 0.012), sd.t, sd.n, c1 - c0 - 2 * b, h1 - b - s0, 1), appear: 'fade',
-      });
+      box(sd, oWin++, 'paper', 'leaf', [x0, x1, s0, h1 - b], 0.012, { off: -0.008, appear: 'fade' });
+      panel(sd, [x0, x1, s0, h1 - b], 0.012, pat);
     }
 
-    /** 문얼굴: 초가보다 굵고 짙게 길든 문틀 */
-    function gFrame(sd: Side, a: number, b: number, ya: number, yb: number) {
-      add({
-        stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-        matrix: boxBasis(at(sd, (a + b) / 2, (ya + yb) / 2), sd.t, sd.n, b - a, yb - ya, thick + 0.07), tint: 0.78, appear: 'fade',
-      });
+    /** 살문을 폭에 맞춰 두 짝 또는 외짝으로. swing이면 여닫이 */
+    function salPair(sd: Side, r: Hole, pat: LatticePattern, bayNo?: number) {
+      const [i0, i1, h0, h1] = r;
+      const pair = i1 - i0 >= (GO.pairMin - 2 * GO.frame) * k1;
+      const im = (i0 + i1) / 2;
+      if (bayNo !== undefined) doorTag = hinge(sd, bayNo, i0, false);
+      salLeaf(sd, [i0, pair ? im : i1, h0, h1], pat);
+      if (pair) {
+        if (bayNo !== undefined) doorTag = hinge(sd, bayNo, i1, true);
+        salLeaf(sd, [im, i1, h0, h1], pat);
+      }
+      doorTag = undefined;
     }
 
     /** 문 번호와 경첩 (여닫이 — 바깥으로 열린다) */
-    function hinge(sd: Side, mid: number, at0: number, flip: boolean): PartSpec['door'] | undefined {
-      const c = at(sd, mid, 0);
-      const id = L.entries.findIndex((en) => en.facade === sd.f.name && Math.hypot(en.p[0] - c.x, en.p[1] - c.z) < 0.8);
+    function hinge(sd: Side, bayNo: number, at0: number, flip: boolean): PartSpec['door'] | undefined {
+      const id = L.entries.findIndex((en) => en.facade === sd.f.name && en.bay === bayNo && Math.abs((en.p[0] - sd.o.x) * sd.n.x + (en.p[1] - sd.o.z) * sd.n.z) < 0.05
+        && (en.p[0] - sd.o.x) * sd.t.x + (en.p[1] - sd.o.z) * sd.t.z > sd.f.cuts[bayNo] && (en.p[0] - sd.o.x) * sd.t.x + (en.p[1] - sd.o.z) * sd.t.z < sd.f.cuts[bayNo + 1]);
       if (id < 0) return undefined;
       const h = at(sd, at0, 0);
-      const cross = sd.t.x * sd.n.z - sd.t.z * sd.n.x;
-      const sg = -Math.sign(cross || 1);
+      const sg = -Math.sign(sd.t.x * sd.n.z - sd.t.z * sd.n.x || 1);
       return { id, hx: h.x, hz: h.z, sign: flip ? -sg : sg };
     }
 
-    /** 기와집 문·창 (머름 → 문틀 → 문짝·살 판 → 교창) */
-    function gentryOpening(sd: Side, o: [number, number, number, number], kind: BayKind | 'baraji', bay: number) {
+    /** 기와집 문·창 (머름 → 문얼굴 → 문짝·살 판 → 교창) */
+    function gentryOpening(sd: Side, o: Hole, kind: BayKind | 'baraji') {
       const [p0, p1, q0, q1] = o;
-      const fw = 0.1;
-      const mid = (p0 + p1) / 2;
-      if (kind === 'door') {
-        // 머름 위 두 짝 여닫이 살문, 위에 문상방과 교창
-        const hM = G_WIN.doorMeoreum;
-        meoreum(sd, p0, p1, q0, hM);
-        const yTop = q1 - fw - G_WIN.gyochang - fw;
-        gFrame(sd, p0, p0 + fw, q0 + hM, q1); gFrame(sd, p1 - fw, p1, q0 + hM, q1);
-        gFrame(sd, p0, p1, yTop, yTop + fw); gFrame(sd, p0, p1, q1 - fw, q1);
-        // 교창: 가로로 긴 작은 살창 (빛이 든다)
-        add({
-          stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
-          matrix: boxBasis(at(sd, mid, yTop + fw + G_WIN.gyochang / 2, -0.012), sd.t, sd.n, p1 - p0 - 2 * fw, G_WIN.gyochang, 0.012), appear: 'fade',
-        });
-        add({
-          stage: 'walls', order: oWin++, geom: 'panel', mat: 'lattice', pattern: 'gyochang',
-          matrix: boxBasis(at(sd, mid, yTop + fw + G_WIN.gyochang / 2, 0.012), sd.t, sd.n, p1 - p0 - 2 * fw, G_WIN.gyochang, 1), appear: 'fade',
-        });
-        const i0 = p0 + fw, i1 = p1 - fw, h0 = q0 + hM + 0.02, h1 = yTop - 0.01;
-        const im = (i0 + i1) / 2;
-        doorTag = hinge(sd, mid, i0, false);
-        salLeaf(sd, i0, im - 0.005, h0, h1, doorPat);
-        doorTag = hinge(sd, mid, i1, true);
-        salLeaf(sd, im + 0.005, i1, h0, h1, doorPat);
-        doorTag = undefined;
-        return;
-      }
-      if (kind === 'window') {
-        // 머름 위 쌍창 (용자살)
-        const hM = G_WIN.meoreum;
-        meoreum(sd, p0, p1, q0, hM);
-        const w0 = q0 + hM;
-        gFrame(sd, p0, p0 + fw, w0, q1); gFrame(sd, p1 - fw, p1, w0, q1); gFrame(sd, p0, p1, q1 - fw, q1);
-        const i0 = p0 + fw, i1 = p1 - fw, im = (i0 + i1) / 2;
-        salLeaf(sd, i0, im - 0.005, w0 + 0.01, q1 - fw, 'yongja');
-        salLeaf(sd, im + 0.005, i1, w0 + 0.01, q1 - fw, 'yongja');
-        return;
-      }
-      // 바라지문: 대청 뒷벽 두 짝 널판문 (낮은 머름 위, 쇠고리 손잡이)
-      const hM = 0.32;
+      const fw = GO.frame * k1;
+      const bayNo = Number(bay!.id.split(':')[1]);
+      if (kind === 'tallDoor' || kind === 'vent') { addOpening(sd, o, kind, bayNo); return; }
+      const hM = (kind === 'door' ? GO.door.meoreum : kind === 'window' ? GO.window.meoreum : GO.baraji.meoreum) * k1;
       meoreum(sd, p0, p1, q0, hM);
-      gFrame(sd, p0, p0 + fw, q0 + hM, q1); gFrame(sd, p1 - fw, p1, q0 + hM, q1); gFrame(sd, p0, p1, q1 - fw, q1);
-      const i0 = p0 + fw, i1 = p1 - fw, im = (i0 + i1) / 2, h0 = q0 + hM, h1 = q1 - fw;
-      for (const [c0, c1] of [[i0, im], [im, i1]] as const) {
+      const inn = frame(sd, [p0, p1, q0 + hM, q1], fw, false);
+      const [i0, i1, h0, h1] = inn;
+      if (kind === 'door') {
+        // 문상방 위 교창: 가로로 긴 작은 살창 (빛이 든다)
+        const yT = h1 - GO.door.gyochang * k1 - fw;
+        box(sd, oWin++, 'woodDark', 'frame', [i0, i1, yT, yT + fw], beamT, { tint: 0.78, appear: 'fade' });
+        box(sd, oWin++, 'paper', 'leaf', [i0, i1, yT + fw, h1], 0.012, { off: -0.008, appear: 'fade' });
+        panel(sd, [i0, i1, yT + fw, h1], 0.012, 'gyochang');
+        salPair(sd, [i0, i1, h0, yT], doorPat, bayNo);
+        return;
+      }
+      if (kind === 'window') { salPair(sd, inn, 'yongja'); return; }
+      // 바라지문: 대청 뒷벽 두 짝 널판문 (낮은 머름 위, 쇠고리 손잡이)
+      const im = (i0 + i1) / 2, c = OPENING.clearance, t = Math.min(0.06, fillT);
+      for (const [c0, c1] of [[i0 + c, im - c], [im + c, i1 - c]]) {
         const n = 3;
         for (let k = 0; k < n; k++) {
-          const a = c0 + (c1 - c0) * k / n, b = c0 + (c1 - c0) * (k + 1) / n;
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'wood',
-            matrix: boxBasis(at(sd, (a + b) / 2, (h0 + h1) / 2), sd.t, sd.n, b - a - 0.008, h1 - h0, 0.06), tint: 0.7 + jitter(0.06), appear: 'fade',
-          });
+          box(sd, oWin++, 'wood', 'leaf', [c0 + (c1 - c0) * k / n, c0 + (c1 - c0) * (k + 1) / n, h0 + c, h1 - c], t, { tint: 0.7 + jitter(0.06), appear: 'fade' });
         }
         for (const f2 of [0.2, 0.8]) {
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-            matrix: boxBasis(at(sd, (c0 + c1) / 2, h0 + (h1 - h0) * f2, 0.04), sd.t, sd.n, c1 - c0 - 0.04, 0.07, 0.03), appear: 'fade',
-          });
+          const y = h0 + (h1 - h0) * f2;
+          box(sd, oWin++, 'woodDark', 'trim', [c0 + 0.02, c1 - 0.02, y - 0.035, y + 0.035], 0.02, { off: t / 2 + 0.01, appear: 'fade' });
         }
+        const hx = c0 < im - 0.1 ? im - 0.1 : im + 0.1, hy = h0 + (h1 - h0) * 0.5;
         add({
           stage: 'walls', order: oWin++, geom: 'cyl8', mat: 'iron',
-          matrix: seg(at(sd, c0 === i0 ? im - 0.1 : im + 0.1, h0 + (h1 - h0) * 0.5, 0.04), at(sd, c0 === i0 ? im - 0.1 : im + 0.1, h0 + (h1 - h0) * 0.5, 0.075), 0.09, 0.09),
-          appear: 'fade',
+          matrix: seg(at(sd, hx, hy, t / 2), at(sd, hx, hy, t / 2 + 0.03), 0.09, 0.09), appear: 'fade',
         });
       }
-      void bay;
     }
 
     /** 분합문 (닫힘): 네 짝 큰 문, 아래 1/3 궁판 + 위 촘촘한 정자살. 왼쪽 두 짝·오른쪽 두 짝이 각각 접혀 열린다 */
-    function bunhap(sd: Side, a0: number, a1: number, bay: number) {
-      const h0 = ySill + 0.12, h1 = y1;
-      const fw = 0.1;
-      gFrame(sd, a0, a1, h1 - 0.02, h1 + fw);
+    function bunhap(sd: Side, a0: number, a1: number, h0: number) {
+      const fw = GO.frame * k1;
+      const bayNo = Number(bay!.id.split(':')[1]);
+      box(sd, oWin++, 'woodDark', 'frame', [a0, a1, y1 - fw, y1], beamT, { tint: 0.78, appear: 'fade' });
       const lw = (a1 - a0) / 4;
-      const mid = (a0 + a1) / 2;
       for (let k = 0; k < 4; k++) {
-        const c0 = a0 + k * lw + 0.006, c1 = c0 + lw - 0.012;
-        doorTag = hinge(sd, mid, k < 2 ? a0 : a1, k >= 2);
-        salLeaf(sd, c0, c1, h0, h1 - 0.02, 'jeongja', 0.33);
+        doorTag = hinge(sd, bayNo, k < 2 ? a0 : a1, k >= 2);
+        salLeaf(sd, [a0 + k * lw, a0 + (k + 1) * lw, h0, y1 - fw], 'jeongja', 0.33);
       }
       doorTag = undefined;
-      void bay;
     }
 
     /** 들어열개: 분합문을 접어 들쇠에 걸어 올린 모습 (칸이 활짝 열려 안쪽 대청이 보인다) */
     function liftedDoors(sd: Side, a0: number, a1: number) {
       const yP = Yt - 0.42;
-      const dep = 0.95;
+      const dep = 0.95, off = face + 0.02;
       const leaves = Math.max(2, Math.round((a1 - a0) / 0.75));
       const lw = (a1 - a0) / leaves;
+      const flat = (mat: MatKey, c0: number, c1: number, y: number, h: number, d: number, back: number) => add({
+        stage: 'walls', order: oWin++, geom: 'box', mat,
+        matrix: boxBasis(at(sd, (c0 + c1) / 2, y, -back), sd.t, sd.n, c1 - c0, h, d), appear: 'fade',
+      });
       for (let k = 0; k < leaves; k++) {
         const c0 = a0 + k * lw + 0.02, c1 = c0 + lw - 0.04;
         for (const layer of [0, 1]) {
           const y = yP - layer * 0.075;
-          // 문짝 테두리
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'woodDark',
-            matrix: boxBasis(at(sd, (c0 + c1) / 2, y, -dep / 2 - 0.1), sd.t, sd.n, c1 - c0, 0.06, dep),
-            appear: 'fade',
-          });
-          // 아랫면 창호지와 살
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'paper',
-            matrix: boxBasis(at(sd, (c0 + c1) / 2, y - 0.032, -dep / 2 - 0.1), sd.t, sd.n, c1 - c0 - 0.1, 0.01, dep - 0.1),
-            appear: 'fade',
-          });
+          flat('woodDark', c0, c1, y, 0.06, dep, dep / 2 + off);                                  // 문짝 테두리
+          flat('paper', c0 + 0.05, c1 - 0.05, y - 0.0335, 0.007, dep - 0.1, dep / 2 + off);      // 아랫면 창호지
         }
-        for (let q = 1; q < 4; q++) {
-          add({
-            stage: 'walls', order: oWin++, geom: 'box', mat: 'lattice',
-            matrix: boxBasis(at(sd, (c0 + c1) / 2, yP - 0.11, -0.1 - (dep * q) / 4), sd.t, sd.n, c1 - c0 - 0.06, 0.015, 0.02),
-            appear: 'fade',
-          });
-        }
+        for (let q = 1; q < 4; q++) flat('lattice', c0 + 0.03, c1 - 0.03, yP - 0.12, 0.015, 0.02, off + (dep * q) / 4);
       }
       // 들쇠: 서까래에서 내려온 쇠고리
       for (const u of [a0 + 0.3, a1 - 0.3]) {
@@ -1368,7 +1260,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
       for (const sx of [1, -1]) {
         const yE = Ypp - 2 * rr - 0.02, yR = roof0.H - 2 * rr - 0.02;
         const pts = [V(0, Yt, D / 2), V(0, yE, D / 2), V(0, yR, 0), V(0, yE, -D / 2), V(0, Yt, -D / 2)];
-        const g = extrudePolygon(pts, V(1, 0, 0), thick);
+        const g = extrudePolygon(pts, V(1, 0, 0), wd.fillT);
         add({
           stage: 'walls', order: 29000 + (sx > 0 ? 0 : 1), geom: custom(g), mat: finish,
           matrix: new THREE.Matrix4().makeTranslation(sx * W / 2, 0, 0), appear: 'fade',
@@ -1380,7 +1272,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
   // ─────────────── 실내 바닥 (벽 단계: 흙벽 다음, 창호 전) ───────────────
   // 방: 구들장 → 흙 → 장판 / 부엌: 낮은 흙바닥 + 부뚜막·아궁이 / 헛간: 다진 흙. 대청·트인 칸은 마루
   {
-    const e = COLLIDE.wallHalf + 0.02;
+    const e = wd.beamT / 2;   // 바닥 끝 = 하방 안쪽 면
     const R = FLOORS.room;
     let oStone = 25000, oEarth = 26000, oPaper = 27000, oKitchen = 28000;
     L.rooms.forEach((rm, g) => {
@@ -2256,6 +2148,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     pileOrigin: V(site.x0 + 0.45, 0, site.z1 - 0.7),
     grain,
     ridgeCheck,
+    bays,
     roofCheck: straw ? undefined : rc,
     roofs,
     roofTops: roofs.map((r) => r.warp(r.H) - Ye),

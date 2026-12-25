@@ -29,7 +29,7 @@ export interface RoomPlan { use: RoomUse; bays: number[] }
 export type PartitionKind = 'kitchen' | 'door' | 'wall' | 'tallDoor';
 export interface PartitionPlan { between: [number, number]; kind: PartitionKind }
 /** 부엌 벽 샛문 폭 (칸막이 한 칸, 문짝은 이보다 좁다) */
-export const KITCHEN_DOOR_BAY = 1.1;
+export const KITCHEN_DOOR_BAY = 1.25;
 
 /** 칸막이 창호: 두 칸 용도 쌍 → 칸막이 종류 (문 = 작은 방문) */
 export const PARTITION: Record<string, PartitionKind | 'none'> = {

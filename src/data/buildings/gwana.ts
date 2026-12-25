@@ -28,7 +28,7 @@ const def: BuildingDef = {
     // 관아: 겹처마(부연)에 막새
     eaves: { buyeon: true },
     pillarHeight: 3.1,
-    pillarRadius: 0.18,
+    pillarRadius: 0.165,
     foundation: { height: 0.9, margin: 1.0, material: 'stone' },
     // 어칸(가운데)을 넓게
     bayWidths: { front: [2.7, 2.7, 3.6, 2.7, 2.7] },

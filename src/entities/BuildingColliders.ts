@@ -5,6 +5,7 @@ import { DOOR_KINDS, propSize, type Facade, type Layout, type P2, type Rect } fr
 import { siteGeom } from './SiteGeom';
 import { MINE } from '../data/mine';
 import { hutRect, mineDims } from './MineGeom';
+import { baySpan, doorGap, wallDims } from './WallFit';
 
 /**
  * 건물 충돌체 (건물 로컬, 순수 계산). 생성기가 같은 id를 부재에 붙이고(PartSpec.collide),
@@ -189,10 +190,12 @@ export function buildingColliders(L: Layout): ColliderSet {
     const P = (u: number): P2 => [f.a[0] + t[0] * u, f.a[1] + t[1] * u];
     f.kinds.forEach((k, i) => {
       if (k === 'open' || k === 'lifted' || k === 'tallDoor') return;
-      const a0 = f.cuts[i] + pr * 0.9, a1 = f.cuts[i + 1] - pr * 0.9;
+      // 문설주 쪽은 경계 가운데까지 막는다 (기둥 쪽은 기둥 원이 막는다)
+      const [b0, b1] = baySpan(s, f, i);
+      const a0 = f.posts?.[i] === 'stud' ? f.cuts[i] : b0, a1 = f.posts?.[i + 1] === 'stud' ? f.cuts[i + 1] : b1;
       const id = `w:${f.name}:${i}`;
       if (k === 'door') {
-        const mid = (a0 + a1) / 2, w = Math.min(0.95, a1 - a0 - 0.4);
+        const mid = (b0 + b1) / 2, w = doorGap(s, f, i);
         if (mid - w / 2 - a0 > 0.05) shapes.push({ id, k: 'seg', a: P(a0), b: P(mid - w / 2), hw: C.wallHalf });
         if (a1 - mid - w / 2 > 0.05) shapes.push({ id, k: 'seg', a: P(mid + w / 2), b: P(a1), hw: C.wallHalf });
       } else shapes.push({ id, k: 'seg', a: P(a0), b: P(a1), hw: C.wallHalf });
@@ -204,7 +207,7 @@ export function buildingColliders(L: Layout): ColliderSet {
   // 칸막이 (자재 창고) — 생성기 7. 벽의 stalls와 같은 자리
   if (s.stalls && L.masses[0]) {
     const m = L.masses[0];
-    const zb = m.rect.z0 + pr + 0.05, zf = m.rect.z1 - (s.stalls.front ?? 0.3);
+    const zb = m.rect.z0 + wallDims(s).post, zf = m.rect.z1 - (s.stalls.front ?? 0.3);
     m.lines.slice(1, -1).forEach((x, i) => shapes.push({ id: `stall:${i}`, k: 'seg', a: [x, zb], b: [x, zf], hw: C.wallHalf }));
   }
 
@@ -415,7 +418,7 @@ export function budumakOf(L: Layout, g: number): { c: P2; t: P2; n: P2 } | null 
         if (DOOR_KINDS.includes(f.kinds[i]) || f.kinds[i] === 'open') continue;
         const uu = (f.cuts[i] + f.cuts[i + 1]) / 2;
         if (f.cuts[i + 1] - f.cuts[i] < B.w + 0.3) continue;
-        const d = COLLIDE.wallHalf + B.d / 2 + 0.02;
+        const d = wallDims(L.spec).beamT / 2 + B.d / 2;
         const c: P2 = [f.a[0] + t[0] * uu + n[0] * d, f.a[1] + t[1] * uu + n[1] * d];
         if (!inRoom(c)) continue;
         const roomSide = L.rooms.findIndex((r) => r && r.use === 'room' && (() => { const q: P2 = [c[0] - n[0] * (d + 0.3), c[1] - n[1] * (d + 0.3)]; return q[0] > r.rect.x0 && q[0] < r.rect.x1 && q[1] > r.rect.z0 && q[1] < r.rect.z1; })());

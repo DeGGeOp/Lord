@@ -43,6 +43,9 @@ import { Game } from './core/Game';
 import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
 import { accepts, bufferOf, gatherOf, pickVariant, storageOf, variantsOf } from './data/buildings/types';
+import { CameraGuard } from './render/CameraGuard';
+import { DEBUG_VIEWS } from './data/debugViews';
+import { jointCheck, jointSum } from './render/hanok/jointCheck';
 import { generateHanok, RIDGE_GAP_TOL } from './render/hanok/HanokGenerator';
 import type { RoofGrain } from './render/hanok/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
@@ -375,6 +378,7 @@ rig.scene.add(arrowFx.mesh);
 const waeguShip = new WaeguShipFx();
 rig.scene.add(waeguShip.group);
 const combatSounds = new CombatSounds(state, game.bus, sound, arrowFx, (x, z) => terrain.heightAt(x, z));
+cam.guard = new CameraGuard(state, (uid) => { const m = buildings.visual(uid)?.model; return m && m.ridge.y + 0.5; });
 cam.setMaxDistance(terrain.size * MAP.camera.maxDistanceK);
 cam.panSpeed = MAP.camera.panSpeed;
 const roadView = new RoadRenderer(terrain, roadNet);
@@ -2651,6 +2655,72 @@ function roofGrainCheck(seeds = [1, 7, 42]) {
     + sum('선자연없는귀') + sum('덮인끝합각') + sum('단면벗어남') + sum('회첨각어긋남');
   return { rows, where, bad: sum('어긋난면'), ridgeOver: sum('마루들뜸'), joint };
 }
+/** 부재 맞물림 검사: 모든 건물·변형의 벽·창호·기둥 맞물림을 센다 (콘솔 표 + 반환, 모두 0이어야 한다) */
+function wallJointCheck(seeds = [1, 4242], quiet = false) {
+  const rows: Record<string, string | number>[] = [];
+  const where: string[] = [];
+  let total = 0;
+  for (const def of Registry.buildings()) for (const v of variantsOf(def)) {
+    const row: Record<string, string | number> = { 건물: def.name, 변형: v.name ?? v.id, id: `${def.id}/${v.id}`, 칸: 0, 틈: 0, 구멍어긋남: 0, 구멍밖: 0, 겹채움: 0, 통과: 0, 같은평면: 0, 튀어나옴: 0, 단면재질: 0 };
+    for (const seed of seeds) {
+      const r = jointCheck(generateHanok(def, { seed, padDepth: 0.3, variantId: v.id }));
+      const add = (k: string, n: number) => { row[k] = (row[k] as number) + n; };
+      row.칸 = r.bays;
+      add('틈', r.gap); add('구멍어긋남', r.hole); add('구멍밖', r.out); add('겹채움', r.multi); add('통과', r.overlap); add('같은평면', r.plane); add('튀어나옴', r.proud); add('단면재질', r.single);
+      total += jointSum(r);
+      if (seed === seeds[0]) for (const w of r.where.slice(0, 8)) where.push(`${def.id}/${v.id} ${w}`);
+    }
+    rows.push(row);
+  }
+  if (!quiet) console.table(rows);
+  if (total) console.warn(`[벽 맞물림 검사] 경고 ${total}건\n` + where.slice(0, 60).join('\n'));
+  else if (!quiet) console.info(`[벽 맞물림 검사] ${rows.length}종 모두 통과`);
+  return { rows, where, total };
+}
+dev.onJointCheck = () => {
+  const r = wallJointCheck();
+  labels.flash(`<b>벽 맞물림 검사</b><span>${r.rows.length}종 · 경고 ${r.total}</span>`, r.total ? 'warn' : 'info', cam.target.clone(), 3);
+};
+// 디버그 시점: 정해 둔 자리(data/debugViews) + 직접 저장한 자리 (이 브라우저에만)
+const VIEW_KEY = 'sangryang.debugViews';
+type SavedView = { name: string; eye: number[]; to: number[] };
+const savedViews = (): SavedView[] => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? '[]') as SavedView[]; } catch { return []; } };
+const listViews = (pick?: string) => dev.setViews([...DEBUG_VIEWS.map((v, i): [string, string] => [`p${i}`, v.name]), ...savedViews().map((v, i): [string, string] => [`s${i}`, `저장: ${v.name}`])], pick);
+/** 정해 둔 시점으로 (그 건물이 없으면 false) */
+function debugView(i: number): boolean {
+  const v = DEBUG_VIEWS[i];
+  const b = v && state.buildings.find((x) => x.defId === v.def && (x.variantId ?? 'base') === v.variant);
+  if (!b) return false;
+  const L = getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
+  const f = L.facades.filter((x) => (v.facade === 'part' ? x.name.startsWith('part') : x.name === v.facade))[v.nth ?? 0];
+  if (!f) return false;
+  const len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), t = [(f.b[0] - f.a[0]) / len, (f.b[1] - f.a[1]) / len];
+  const at = (out: number, along: number, y: number) => {
+    const u = f.cuts[v.cut] + along;
+    const [x, z] = localToWorld(f.a[0] + t[0] * u + f.n[0] * out, f.a[1] + t[1] * u + f.n[1] * out, b.x, b.z, b.rot);
+    return new THREE.Vector3(x, b.baseY + y, z);
+  };
+  const to = at(0, v.look[0], v.look[1]);
+  cam.lookAt(to.x, to.z);
+  cam.setView({ distance: MAP.camera.minDistance }, true);
+  cam.pin(at(...v.eye), to);
+  return true;
+}
+dev.onViewSave = () => {
+  const eye = cam.camera.position, to = eye.clone().add(cam.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(6));
+  const list = savedViews();
+  list.push({ name: `${list.length + 1}번 (${eye.x.toFixed(0)}, ${eye.z.toFixed(0)})`, eye: eye.toArray(), to: to.toArray() });
+  localStorage.setItem(VIEW_KEY, JSON.stringify(list));
+  listViews(`s${list.length - 1}`);
+};
+dev.onViewLoad = (id) => {
+  const i = Number(id.slice(1));
+  if (id[0] === 's') {
+    const v = savedViews()[i];
+    if (v) cam.pin(new THREE.Vector3().fromArray(v.eye), new THREE.Vector3().fromArray(v.to));
+  } else if (!debugView(i)) labels.flash('<b>시점</b><span>그 건물이 없습니다 — 먼저 건물 갤러리를 펼치세요</span>', 'warn', cam.target.clone(), 3);
+};
+listViews();
 dev.onGrainCheck = () => {
   const r = roofGrainCheck();
   labels.flash(`<b>기와 결·마루·연결부 검사</b><span>${r.rows.length}종 · 어긋난 면 ${r.bad} · 마루 들뜸 ${r.ridgeOver} · 연결부·박공 경고 ${r.joint}</span>`, r.bad || r.ridgeOver || r.joint ? 'warn' : 'info', cam.target.clone(), 3);
@@ -2699,6 +2769,7 @@ let gallery: number[] = [];
 dev.onGallery = () => {
   // 갤러리를 열 때마다 '문 앞 마루' 규칙을 모든 건물·변형에 대해 검사 (위반은 콘솔 경고)
   validateDoorMaru(Registry.buildings());
+  setTimeout(() => wallJointCheck([4242], true), 0);   // 벽 맞물림도 (경고가 있을 때만 콘솔에)
   placer.cancel();
   removeAll();
   haul.enabled = false; carts.enabled = false;
@@ -4917,7 +4988,7 @@ Object.assign(window as object, {
   buildingsView: buildings,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
-  labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
+  labor, buildCrew, roofGrainCheck, wallJointCheck, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {

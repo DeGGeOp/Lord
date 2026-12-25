@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/rng';
+import { MAP } from '../data/map';
 import { Terrain } from '../world/Terrain';
 
 const NO_KEYS = new Set<string>();
@@ -38,12 +39,12 @@ export class CameraController {
   private mouse = { x: -1, y: -1, inside: false };
   private drag: { button: number; x: number; y: number } | null = null;
   private limits: CameraLimits = {
-    minDistance: 6, maxDistance: 320,
+    minDistance: MAP.camera.minDistance, maxDistance: 320,
     minPitch: THREE.MathUtils.degToRad(22), maxPitch: THREE.MathUtils.degToRad(80),
   };
 
   constructor(private terrain: Terrain, private dom: HTMLElement) {
-    this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 9000);
+    this.camera = new THREE.PerspectiveCamera(45, 1, MAP.camera.near, 9000);
     this.bind();
     this.apply();
   }
@@ -87,6 +88,7 @@ export class CameraController {
       e.preventDefault();
       if (!this.input) return;
       if (this.wheelHook?.(e.deltaY)) return;
+      this.pinned = null;
       const f = Math.exp(e.deltaY * 0.0012);
       this.goal.distance = clamp(this.goal.distance * f, this.limits.minDistance, this.limits.maxDistance);
     }, { passive: false });
@@ -129,7 +131,30 @@ export class CameraController {
     this.camera.updateProjectionMatrix();
   }
 
+  /** 카메라 충돌 (render/CameraGuard). 없으면 지면만 지킨다 */
+  guard: {
+    exit(t: THREE.Vector3, d: THREE.Vector3, dist: number): number;
+    floor(x: number, z: number, t: THREE.Vector3): number;
+  } | null = null;
+  /** 충돌로 더 물러난 거리·올라간 높이 (나갈 때는 바로, 돌아올 때는 천천히) */
+  private push = 0;
+  private lift = 0;
+  private readonly dir = new THREE.Vector3();
+
+  /** 디버그 시점: 카메라를 이 자리에 붙박는다 (충돌 무시). 키·마우스로 움직이면 풀린다 */
+  private pinned: { eye: THREE.Vector3; to: THREE.Vector3 } | null = null;
+  pin(eye: THREE.Vector3, to: THREE.Vector3) { this.pinned = { eye: eye.clone(), to: to.clone() }; }
+  unpin() { this.pinned = null; }
+
   update(dt: number) {
+    if (this.pinned) {
+      if (this.input && (this.drag || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((c) => this.keys.has(c)))) this.pinned = null;
+      else {
+        this.camera.position.copy(this.pinned.eye);
+        this.camera.lookAt(this.pinned.to);
+        return;
+      }
+    }
     const k = this.input ? this.keys : NO_KEYS;
     const speed = this.goal.distance * 1.1 * this.panSpeed * dt;
     let right = 0, fwd = 0;
@@ -166,14 +191,18 @@ export class CameraController {
     this.target.y += (groundY - this.target.y) * (1 - Math.exp(-dt * 6));
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const cam = this.camera.position;
-    cam.set(
-      this.target.x + Math.sin(this.yaw) * cp * this.distance,
-      this.target.y + sp * this.distance,
-      this.target.z + Math.cos(this.yaw) * cp * this.distance,
-    );
+    this.dir.set(Math.sin(this.yaw) * cp, sp, Math.cos(this.yaw) * cp);
+    const back = 1 - Math.exp(-dt * 4);
+    const need = this.guard ? this.guard.exit(this.target, this.dir, this.distance) - this.distance : 0;
+    this.push = need > this.push ? need : this.push + (need - this.push) * back;
+    cam.copy(this.target).addScaledVector(this.dir, this.distance + this.push);
     // 지형 뚫고 들어가지 않게
-    const floor = Math.max(this.terrain.heightAt(cam.x, cam.z), 0) + 3;
+    const floor = Math.max(this.terrain.heightAt(cam.x, cam.z), 0) + MAP.camera.minHeight;
     if (cam.y < floor) cam.y = floor;
+    // 다른 건물 위로 넘어가기
+    const up = this.guard ? Math.max(0, this.guard.floor(cam.x, cam.z, this.target) - cam.y) : 0;
+    this.lift = up > this.lift ? up : this.lift + (up - this.lift) * back;
+    cam.y += this.lift;
     this.camera.lookAt(this.target);
   }
 

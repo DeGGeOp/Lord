@@ -42,7 +42,7 @@ const def: BuildingDef = {
     // 측면 2칸 = 뒤 2.7 + 앞 2.4 (처음 2.3 + 2.3보다 약 11% 깊게)
     bayWidths: { side: [2.7, 2.4] },
     pillarHeight: 3.05,
-    pillarRadius: 0.2,
+    pillarRadius: 0.185,
     foundation: { height: 0.95, margin: 1.15, material: 'stone' },
     overhang: 1.35,
     steps: true,

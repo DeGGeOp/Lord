@@ -1,4 +1,5 @@
 import { mulberry32 } from '../core/rng';
+import { doorGap, wallDims } from './WallFit';
 import { wellLayout } from './WellGeom';
 import { mineLayout } from './MineGeom';
 import { yardLayout } from './YardGeom';
@@ -44,6 +45,8 @@ export interface Facade {
   /** a에서 잰 칸 경계 거리 (0과 전체 길이 포함) */
   cuts: number[];
   kinds: BayKind[];
+  /** 칸 경계마다 선 것: 기둥 / 문설주 (기둥이 없는 자리) — cuts와 같은 길이 */
+  posts?: ('pillar' | 'stud')[];
   interior: boolean;
 }
 
@@ -734,7 +737,8 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     const bays = maruSpec.bays ?? (nb >= 5 ? [1, 2, 3].map((k) => k + Math.floor((nb - 5) / 2)) : [Math.floor(nb / 2)]);
     const b0 = Math.min(...bays), b1 = Math.max(...bays);
     const r = main.rect;
-    const rect: Rect = { x0: main.lines[b0] + 0.09, x1: main.lines[b1 + 1] - 0.09, z0: r.z0 + 0.09, z1: r.z1 - 0.09 };
+    const wi = wallDims(spec).beamT / 2;   // 마루 끝 = 하방 안쪽 면
+    const rect: Rect = { x0: main.lines[b0] + wi, x1: main.lines[b1 + 1] - wi, z0: r.z0 + wi, z1: r.z1 - wi };
     maru.push({ kind: 'daecheong', rect, along: rect.x1 - rect.x0 >= rect.z1 - rect.z0 ? 'x' : 'z' });
     // 대청 양옆 칸막이 (분합문)
     for (const [x, nx] of [[main.lines[b0], 1], [main.lines[b1 + 1], -1]] as const) {
@@ -907,7 +911,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
   }
 
   /* 11. 방·칸막이·드나드는 곳 */
-  const { rooms, entries } = planRooms(def, variant, cells, masses, facades, maru, plan.shape === 'L' ? sx : 1, pr, entrance.p);
+  const { rooms, entries } = planRooms(def, variant, spec, pillars, cells, masses, facades, maru, plan.shape === 'L' ? sx : 1, pr, entrance.p);
   // 기와집 대청 정면의 트인 칸 = 닫힌 분합문 (누마루·대문간 제외, 들어 올려 둔 모습이면 그냥 트임)
   if (def.openingStyle === 'gentry' && def.visual.walls?.finish !== 'plank' && def.visual.gentryOpenings?.bunhap !== 'lifted') {
     const inR = (c: Rect, q: P2) => q[0] > c.x0 && q[0] < c.x1 && q[1] > c.z0 && q[1] < c.z1;
@@ -940,7 +944,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
  * 칸막이 벽은 partitions에 적은 방 사이에만 선다 (없으면 용도가 다른 이웃 방 사이만, data/rooms PARTITION).
  * 한 방 안의 칸 사이에는 벽이 없다 (안쪽 칸막이 선엔 원래 기둥이 없다). 바깥 문에서 닿지 않는 방은 이웃 칸막이에 문을 낸다.
  */
-function planRooms(def: BuildingDef, variant: VariantDef, cells: (Rect & { open: boolean })[], masses: Mass[], facades: Facade[], maru: MaruZone[], sx: number, pr: number, front: P2) {
+function planRooms(def: BuildingDef, variant: VariantDef, spec: ResolvedSpec, pillars: P2[], cells: (Rect & { open: boolean })[], masses: Mass[], facades: Facade[], maru: MaruZone[], sx: number, pr: number, front: P2) {
   const main = masses[0];
   const nMain = main.lines.length - 1;
   const wings = masses.slice(1);
@@ -1061,10 +1065,11 @@ function planRooms(def: BuildingDef, variant: VariantDef, cells: (Rect & { open:
     let a = p.a, b = p.b;
     let cuts = [0, len];
     let kinds: BayKind[] = [kind === 'kitchen' ? 'wall' : kind];
-    if (kind === 'kitchen' && len > KITCHEN_DOOR_BAY + 1.2) {
+    const bayW = KITCHEN_DOOR_BAY * spec.scale;
+    if (kind === 'kitchen' && len > bayW + 1.2) {
       // 부엌 벽: 정면(출입구) 쪽 끝에 작은 샛문, 나머지는 아궁이가 붙는 벽
       if (Math.hypot(b[0] - front[0], b[1] - front[1]) < Math.hypot(a[0] - front[0], a[1] - front[1])) [a, b] = [b, a];
-      cuts = [0, KITCHEN_DOOR_BAY, len];
+      cuts = [0, bayW, len];
       kinds = ['door', 'wall'];
     } else if (kind === 'kitchen') kinds = ['door'];
     pFacades.push({ name: `part${p.r1}_${p.r2}`, a, b, n, cuts, kinds, interior: true });
@@ -1105,6 +1110,20 @@ function planRooms(def: BuildingDef, variant: VariantDef, cells: (Rect & { open:
   }
   facades.push(...pFacades);
 
+  // 칸 경계마다 기둥이 있어야 벽이 맞물린다: 칸 모서리 자리면 안기둥을 세우고, 칸 중간(샛문 옆)이면 문설주
+  for (const f of facades) {
+    const t = dir(f.a, f.b);
+    f.posts = f.cuts.map((u) => {
+      const p: P2 = [f.a[0] + t[0] * u, f.a[1] + t[1] * u];
+      const at = (q: P2) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.01;
+      if (pillars.some(at)) return 'pillar';
+      const c = cells.flatMap((c): P2[] => [[c.x0, c.z0], [c.x1, c.z0], [c.x0, c.z1], [c.x1, c.z1]]).find(at);
+      if (!c) return 'stud';
+      pillars.push(c);
+      return 'pillar';
+    });
+  }
+
   // 드나드는 곳: 바깥 면의 문·트인 칸 + 칸막이 문
   const entries: Entry[] = [];
   const zoneAt = (q: P2) => maru.find((z) => z.kind !== 'daecheong' && q[0] > z.rect.x0 - 0.02 && q[0] < z.rect.x1 + 0.02 && q[1] > z.rect.z0 - 0.02 && q[1] < z.rect.z1 + 0.02);
@@ -1115,7 +1134,7 @@ function planRooms(def: BuildingDef, variant: VariantDef, cells: (Rect & { open:
       const m = (f.cuts[i] + f.cuts[i + 1]) / 2;
       const p: P2 = [f.a[0] + t[0] * m, f.a[1] + t[1] * m];
       const bw = f.cuts[i + 1] - f.cuts[i];
-      const width = k === 'door' ? Math.min(0.95, bw - 0.4) : bw - pr * 2;
+      const width = k === 'door' ? doorGap(spec, f, i) : bw - pr * 2;
       const at = (d: number): P2 => [p[0] + f.n[0] * d, p[1] + f.n[1] * d];
       const room = roomAt(...at(-0.3));
       if (room < 0) return;

@@ -30,7 +30,7 @@ const def: BuildingDef = {
     roof: 'paljak',
     eaves: { buyeon: true },
     pillarHeight: 3.0,
-    pillarRadius: 0.17,
+    pillarRadius: 0.155,
     // 높은 기단과 가운데 돌계단
     foundation: { height: 0.95, margin: 1.05, material: 'stone' },
     steps: true,

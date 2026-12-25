@@ -52,8 +52,32 @@ export interface PartSpec {
   stockRank?: number;
   /** 충돌체 id (entities/BuildingColliders) — 이 부재가 나타나면 그 충돌체가 켜진다 */
   collide?: string;
+  /** 벽 맞물림 표식 (칸 id, 역할) — render/hanok/jointCheck가 쓴다 */
+  joint?: { bay: string; role: JointRole };
   /** 여닫이 문짝: 문 번호(L.entries), 경첩 자리(로컬 x·z), 여는 방향 부호 — 병합하지 않고 따로 움직인다 */
   door?: { id: number; hx: number; hz: number; sign: number };
+}
+
+/**
+ * 벽 부재의 역할: post 문설주 · beam 하방·상인방 · fill 채움(흙벽·판벽·머름판) · core 욋가지 · stone 막돌 겉돌 ·
+ * frame 문얼굴 · leaf 문짝·살창 · lattice 살 · trim 띠장 · hardware 쇠붙이 · underfill 고막이
+ */
+export type JointRole = 'post' | 'beam' | 'fill' | 'core' | 'stone' | 'frame' | 'leaf' | 'lattice' | 'trim' | 'hardware' | 'underfill';
+
+/** 칸 하나의 채움 기록 */
+export interface BayFill {
+  id: string;
+  name: string;
+  kind: string;
+  /** 무엇으로 채웠나 — 꼭 하나여야 한다 (트인 칸은 'open') */
+  fills: string[];
+  /** 칸 구멍 [왼쪽, 오른쪽, 아래, 위] (벽면 좌표) */
+  hole: [number, number, number, number];
+  /** 벽면 기준: 시작점, 길이 방향, 바깥 방향 (건물 좌표 x·z) */
+  o: [number, number];
+  t: [number, number];
+  n: [number, number];
+  posts: ['pillar' | 'stud', 'pillar' | 'stud'];
 }
 
 /** 생성 중 부재 추가 (matrix 생략 시 단위 행렬) */
@@ -96,6 +120,8 @@ export interface HanokModel {
   ridgeCheck?: { n: number; over: number; max: number; worst?: string; worstAt?: [number, number, number] };
   /** 지붕 연결부·박공 검사 (기와 지붕만) — 항목별 경고 수와 예시 자리 */
   roofCheck?: RoofCheck;
+  /** 칸마다 채운 것 (벽 맞물림 검사) */
+  bays?: BayFill[];
   /** 지붕 골격 (디버그·검사용) */
   roofs?: import('./roof').Roof[];
 }

@@ -29,7 +29,13 @@ export const MAP = {
   treesPer10k: 139,
   rocksPer10k: 18.2,
   /** 카메라: 가장 멀리 (맵 한 변 × 배율), 이동 속도 배율 (멀수록 빠르게) */
-  camera: { maxDistanceK: 1.05, panSpeed: 1 },
+  camera: {
+    maxDistanceK: 1.05, panSpeed: 1,
+    /** 가장 가까이: 보는 자리까지 거리 (m), 지면에서 높이 (m), 이보다 가까운 면은 그리지 않는 거리 (m) */
+    minDistance: 6, minHeight: 3, near: 0.5,
+    /** 건물 충돌: 벽·지붕에서 띄우는 거리, 이 거리부터 지붕 위로 넘어가기 시작 (m) */
+    guard: { margin: 0.9, soft: 1.6 },
+  },
 };
 
 /** 예전 세이브(맵 크기 기록 없음)의 맵 크기 */

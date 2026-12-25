@@ -1014,7 +1014,7 @@ const GENS: Record<PropKind, PropGen> = {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) c.part({ geom: 'cyl8', mat: 'wood', matrix: seg(V(sx * s / 2, G, sz * s / 2), V(sx * s / 2, G + h, sz * s / 2), 0.17, 0.17), appear: 'rise', dropH: 0.8 });
     c.part({ geom: 'box', mat: 'floor', matrix: boxAt(0, G + fl, 0, s + 0.2, 0.08, s + 0.2), appear: 'drop', dropH: 0.4 });
     for (const sx of [-1, 1]) c.part({ geom: 'box', mat: 'beam', matrix: boxAt(sx * s / 2, G + h, 0, 0.14, 0.18, s + 0.3), appear: 'drop', dropH: 0.5 });
-    for (const sz of [-1, 1]) c.part({ geom: 'box', mat: 'beam', matrix: boxAt(0, G + h, sz * s / 2, s + 0.3, 0.18, 0.14), appear: 'drop', dropH: 0.5 });
+    for (const sz of [-1, 1]) c.part({ geom: 'box', mat: 'beam', matrix: boxAt(0, G + h, sz * s / 2, s - 0.14, 0.18, 0.14), appear: 'drop', dropH: 0.5 });
     const roof = new THREE.Matrix4().makeRotationY(Math.PI / 4); roof.scale(V((s + 1.6) * 1.42, 1.25, (s + 1.6) * 1.42)); roof.setPosition(0, G + h + 0.7, 0);
     c.part({ geom: 'cone', mat: 'tileDark', matrix: roof, appear: 'drop', dropH: 0.6 });
     c.part({ geom: 'cyl8', mat: 'ridgePlaster', matrix: new THREE.Matrix4().makeScale(0.22, 0.3, 0.22).setPosition(0, G + h + 1.3, 0), appear: 'fade' });

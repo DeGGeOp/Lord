@@ -6,8 +6,8 @@ import { ORES, type OreId } from '../../data/ores';
 import { getLayout } from '../../entities/BuildingLayout';
 import { siteGeom } from '../../entities/SiteGeom';
 import { hutPosts, hutRect, mineDims } from '../../entities/MineGeom';
-import { boxAt, seg } from './geometry';
-import type { HanokModel, PartInput, PartSpec } from './types';
+import { boxAt, boxBasis, seg } from './geometry';
+import type { BayFill, HanokModel, PartInput, PartSpec } from './types';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -164,17 +164,29 @@ export function generateMine(def: BuildingDef, opts: { seed: number; variantId?:
   hutPosts().forEach(([x, z], i) => {
     add({ stage: 'mine_hut', order: i, geom: 'plinth', mat: 'fieldstone', matrix: boxAt(x, 0.06, z, 0.3, 0.12, 0.3), appear: 'drop', dropH: 0.3 });
     const h = z > (hr.z0 + hr.z1) / 2 ? Hu.eave : Hu.eave;
-    add({ stage: 'mine_hut', order: 20 + i, geom: 'cyl8', mat: 'wood', matrix: boxAt(x, 0.12 + h / 2, z, 0.16, h, 0.16), appear: 'tilt', pivot: V(x, 0.12, z), axis: V(1, 0, 0), angle: 1.0, collide: `pil:${i}` });
+    add({ stage: 'mine_hut', order: 20 + i, geom: 'post', mat: 'wood', matrix: boxAt(x, 0.12 + h / 2, z, Hu.post * 2, h, Hu.post * 2), appear: 'tilt', pivot: V(x, 0.12, z), axis: V(1, 0, 0), angle: 1.0, collide: `pil:${i}` });
   });
   const wallH = 1.05;
   const walls: [[number, number], [number, number]][] = [[[hr.x0, hr.z0], [hr.x1, hr.z0]], [[hr.x0, hr.z0], [hr.x0, hr.z1]], [[hr.x1, hr.z0], [hr.x1, hr.z1 - 0.9]]];
-  walls.forEach(([a, b], i) => add({ stage: 'mine_hut', order: 50 + i, geom: 'box', mat: 'clay', tint: 0.94 + rand() * 0.08, matrix: seg(V(a[0], wallH / 2, a[1]), V(b[0], wallH / 2, b[1]), 0.12, wallH, V(0, 1, 0)).multiply(new THREE.Matrix4()), appear: 'grow', pivot: V((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2), growAxis: 'y', collide: 'hwall' }));
-  // 벽 seg는 길이 축이 y — 낮은 벽 모양으로 다시: 가로 세로를 바로잡는다
-  for (let i = parts.length - 3; i < parts.length; i++) {
-    const [a, b] = walls[i - (parts.length - 3)];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    parts[i].matrix = boxAt((a[0] + b[0]) / 2, wallH / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) > 0.01 ? len : 0.14, wallH, Math.abs(b[0] - a[0]) > 0.01 ? 0.14 : len);
-  }
+  // 기둥 사이마다 흙벽 한 칸 (기둥 납작한 면에 꼭 맞춘다). 앞쪽 트인 끝에는 문설주
+  const bays: BayFill[] = [];
+  const face = Hu.post * Math.cos(Math.PI / 8), wt = Hu.post * 2 * Math.sin(Math.PI / 8);
+  walls.forEach(([a, b], i) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]), t: [number, number] = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], n: [number, number] = [t[1], -t[0]];
+    const us = hutPosts().filter(([x, z]) => Math.abs((x - a[0]) * t[1] - (z - a[1]) * t[0]) < 0.01).map(([x, z]) => (x - a[0]) * t[0] + (z - a[1]) * t[1]).filter((u) => u > -0.01 && u < len + 0.01).sort((p, q) => p - q);
+    const ends = us.map((u) => ({ u, half: face, stud: false }));
+    if (len - us[us.length - 1] > 0.05) ends.push({ u: len, half: wt / 2, stud: true });
+    const at = (u: number, y: number) => V(a[0] + t[0] * u, y, a[1] + t[1] * u);
+    const T = V(t[0], 0, t[1]), N = V(n[0], 0, n[1]);
+    ends.forEach((e, k) => {
+      if (e.stud) add({ stage: 'mine_hut', order: 48, geom: 'box', mat: 'wood', matrix: boxBasis(at(e.u, (wallH + 0.06) / 2), T, N, wt, wallH + 0.06, wt), appear: 'rise', dropH: 0.3 });
+      if (!k) return;
+      const u0 = ends[k - 1].u + ends[k - 1].half, u1 = e.u - e.half, um = (u0 + u1) / 2, id = `h${i}:${k}`;
+      bays.push({ id, name: `작업막 벽${i}#${k}`, kind: 'low', fills: ['wall'], hole: [u0, u1, 0, wallH], o: a, t, n, posts: ['pillar', e.stud ? 'stud' : 'pillar'] });
+      add({ stage: 'mine_hut', order: 50 + i * 4 + k, geom: 'box', mat: 'clay', tint: 0.94 + rand() * 0.08, matrix: boxBasis(at(um, wallH / 2), T, N, u1 - u0, wallH, wt - 0.012), joint: { bay: id, role: 'fill' }, appear: 'grow', pivot: at(um, 0), growAxis: 'y', collide: 'hwall' });
+      add({ stage: 'mine_hut', order: 70 + i * 4 + k, geom: 'box', mat: 'woodDark', matrix: boxBasis(at(um, wallH + 0.03), T, N, u1 - u0, 0.06, wt), appear: 'drop', dropH: 0.2 });
+    });
+  });
   const cx = (hr.x0 + hr.x1) / 2, cz = (hr.z0 + hr.z1) / 2, ov = 0.4;
   const ridgeY = Hu.ridge, eaveY = Hu.eave + 0.12;
   for (const sz of [-1, 1]) {
@@ -234,7 +246,7 @@ export function generateMine(def: BuildingDef, opts: { seed: number; variantId?:
 
   const sg = siteGeom(L);
   return {
-    parts, geoms,
+    parts, geoms, bays,
     top: V(0, H + 1.4, wallZ + 0.5),
     ridge: V(0, H, wallZ),
     site: L.site,

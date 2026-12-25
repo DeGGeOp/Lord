@@ -26,7 +26,7 @@ const def: BuildingDef = {
     roof: 'paljak',
     eaves: { buyeon: true },
     pillarHeight: 3.1,
-    pillarRadius: 0.19,
+    pillarRadius: 0.175,
     foundation: { height: 1.05, margin: 1.0, material: 'stone' },
     steps: true,
     bayWidths: { front: [2.6, 2.8, 3.2, 2.8, 2.6], side: [2.5, 2.3] },

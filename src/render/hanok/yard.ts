@@ -6,7 +6,7 @@ import { siteGeom } from '../../entities/SiteGeom';
 import { yardHalf } from '../../entities/YardGeom';
 import { boxAt } from './geometry';
 import { generateProps } from './props';
-import type { HanokModel, PartInput, PartSpec } from './types';
+import type { BayFill, HanokModel, PartInput, PartSpec } from './types';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -45,8 +45,11 @@ export function generateYard(def: BuildingDef, opts: { seed: number; variantId?:
   generateProps(ctx, L.props, opts.seed);
 
   const g = siteGeom(L);
+  // 정자는 네 면이 모두 트인 칸
+  const bays: BayFill[] = L.props.filter((q) => q.def.kind === 'pavilion').flatMap((q, i) => ([[0, 1], [0, -1], [1, 0], [-1, 0]] as [number, number][]).map((n, k): BayFill =>
+    ({ id: `y${i}:${k}`, name: `정자 ${k + 1}면`, kind: 'open', fills: ['open'], hole: [0, 2.4, 0, 2.3], o: [q.x, q.z], t: [n[1], -n[0]], n, posts: ['pillar', 'pillar'] })));
   return {
-    parts, geoms,
+    parts, geoms, bays,
     top: V(0, 4, 0),
     ridge: V(0, 2, 0),
     site: L.site,
