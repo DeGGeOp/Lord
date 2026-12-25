@@ -24,7 +24,7 @@ import { readSlot, writeSlot } from './core/SaveSlots';
 import { Campaign } from './campaign/Campaign';
 import { CampaignMap } from './ui/CampaignMap';
 import { GateFx, type GateMark } from './render/GateFx';
-import { createCampaign, housingOf, stepRegion } from './campaign/sim';
+import { createCampaign, foodNeed, foodOf, housingOf, stepRegion } from './campaign/sim';
 import { gatePos, findPath } from './campaign/geo';
 import { regionsOf, rel, enemiesOf } from './campaign/diplomacy';
 import { headcount } from './campaign/battle';
@@ -4213,13 +4213,13 @@ function campaignTest(years = 10, seed = 4242) {
   const sim = new Campaign(c);
   sim.noOver = true;
   sim.maxHours = 1e9;
-  const rows: { year: number; ms: number; factions: { id: string; regions: number; pop: number; garrison: number; tech: number; weary: number }[]; wars: number; armies: number; battles: number }[] = [];
+  const rows: { year: number; ms: number; factions: { id: string; regions: number; pop: number; garrison: number; tech: number; weary: number; food: number }[]; wars: number; armies: number; battles: number }[] = [];
   for (let y = 1; y <= years; y++) {
     const ty = performance.now();
     sim.advance(y * CAMPAIGN.year);
     rows.push({
       year: y, ms: Math.round(performance.now() - ty),
-      factions: Object.values(c.factions).map((f) => { const rr = regionsOf(c, f.id); return { id: f.id, regions: rr.length, pop: Math.round(rr.reduce((a, r) => a + r.pop, 0)), garrison: Math.round(rr.reduce((a, r) => a + r.garrison, 0)), tech: f.tech.length, weary: Math.round(f.weary) }; }),
+      factions: Object.values(c.factions).map((f) => { const rr = regionsOf(c, f.id); return { id: f.id, regions: rr.length, pop: Math.round(rr.reduce((a, r) => a + r.pop, 0)), garrison: Math.round(rr.reduce((a, r) => a + r.garrison, 0)), tech: f.tech.length, weary: Math.round(f.weary), food: Math.round(rr.reduce((a, r) => a + foodOf(r.res), 0) / Math.max(1e-6, rr.reduce((a, r) => a + foodNeed(r), 0))) }; }),
       wars: c.relations.filter((r) => r.state === 'war').length, armies: c.armies.length, battles: c.reports.length,
     });
   }
@@ -4291,7 +4291,7 @@ function campaignDebug(act: string): boolean {
       dialog({
         title: `AI만 10년 (${(r.ms / 1000).toFixed(1)}초 · 하루 ${r.msPerDay.toFixed(2)}ms)`, wide: true,
         body: `<table class="dbg-table"><tr><th>해</th>${last.factions.map((f) => `<th>${region(f.id).name}</th>`).join('')}<th>전쟁</th><th>전투</th></tr>
-          ${r.rows.map((y) => `<tr><td>${y.year}</td>${y.factions.map((f) => `<td>${f.regions ? `${f.regions}곳 ${f.pop}명 병${f.garrison}` : '-'}</td>`).join('')}<td>${y.wars}</td><td>${y.battles}</td></tr>`).join('')}</table>
+          ${r.rows.map((y) => `<tr><td>${y.year}</td>${y.factions.map((f) => `<td>${f.regions ? `${f.regions}곳 ${f.pop}명 병${f.garrison} 쌀${f.food}일` : '-'}</td>`).join('')}<td>${y.wars}</td><td>${y.battles}</td></tr>`).join('')}</table>
           <p>무너진 세력: ${r.fallen.join('·') || '없음'}</p><ul class="cm-log">${r.log.map((l) => `<li>${l}</li>`).join('')}</ul>`,
         buttons: [{ label: '닫기', primary: true }],
       });

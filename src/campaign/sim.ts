@@ -71,6 +71,24 @@ const canPay = (res: Res, cost: Res) => Object.entries(cost).every(([k, v]) => (
 const pay = (res: Res, cost: Res) => { for (const [k, v] of Object.entries(cost)) res[k as ResourceId] = (res[k as ResourceId] ?? 0) - (v ?? 0); };
 export const add = (res: Res, k: ResourceId, v: number) => { res[k] = (res[k] ?? 0) + v; };
 export const foodOf = (res: Res) => ABSTRACT.foods.reduce((a, f) => a + (res[f] ?? 0), 0);
+/** 하루 먹는 양 (백성 + 병사 유지) */
+export const foodNeed = (rs: RegionSim) => rs.pop * ABSTRACT.eat + rs.garrison * ABSTRACT.soldierRice;
+/** 먹을거리 일자리가 다 찼을 때 한 해 평균 하루 소출 (논밭은 철 배율 평균) */
+export function foodCapacity(rs: RegionSim): number {
+  const sy = ABSTRACT.seasonYield.reduce((a, b) => a + b, 0) / ABSTRACT.seasonYield.length;
+  let v = 0;
+  for (const b of rs.buildings) {
+    if (!b.done) continue;
+    if (b.defId.startsWith('field:')) {
+      const F = ABSTRACT.fields[b.defId.slice(6) as 'paddy' | 'dryfield'];
+      v += ((b.area ?? 0) / F.perWorker) * (ABSTRACT.workSec / F.workPerM2) * F.perM2 * sy;
+    } else {
+      const J = ABSTRACT.jobs[b.defId];
+      if (J) for (const f of ABSTRACT.foods) v += J.workers * (J.out[f] ?? 0);
+    }
+  }
+  return v;
+}
 export const sumRes = (res: Res) => Object.values(res).reduce((a: number, v) => a + (v ?? 0), 0);
 
 // ── 캠페인 만들기 ──
@@ -144,7 +162,7 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
     jobs.set(k, j);
   }
   let free = Math.max(0, rs.pop * ABSTRACT.adultFrac - rs.garrison);
-  const hungry = foodOf(rs.res) < rs.pop * ABSTRACT.eat * ABSTRACT.foodDays;
+  const hungry = foodOf(rs.res) < foodNeed(rs) * ABSTRACT.priorityDays;
   if (hungry) for (const k of ABSTRACT.foodJobs) {
     const j = jobs.get(k);
     if (!j) continue;
@@ -153,7 +171,9 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
   }
   // 남은 일꾼: 무게 × 빈자리 비율로 (여러 번 나눠 넘치는 몫을 돌린다). 넘치게 쌓인 것을 내는 일은 무게를 줄인다
   const outOf = (k: string): ResourceId[] => k.startsWith('field:') ? [ABSTRACT.fields[k.slice(6) as 'paddy' | 'dryfield'].out] : Object.keys(ABSTRACT.jobs[k]?.out ?? {}) as ResourceId[];
-  const sat = (k: string) => outOf(k).every((r) => (rs.res[r] ?? 0) > ABSTRACT.saturate);
+  // 넘침: 자재는 saturate, 먹을거리는 먹을 것 전체가 foodEnoughDays일치 넘을 때 (쌀 400에서 멈추면 비축이 안 된다)
+  const foodFull = foodOf(rs.res) > foodNeed(rs) * ABSTRACT.foodEnoughDays;
+  const sat = (k: string) => outOf(k).every((r) => (ABSTRACT.foods.includes(r) ? foodFull : (rs.res[r] ?? 0) > ABSTRACT.saturate));
   const capOf = (k: string, j: { slots: number }) => (sat(k) ? j.slots * ABSTRACT.saturateW : j.slots);
   for (let pass = 0; pass < 3 && free > 1e-6; pass++) {
     let wsum = 0;
@@ -221,9 +241,12 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
   // 굶주림: 모자란 몫만큼 (전부 모자라면 하루 starve) — 병사는 먼저 먹는다고 보고 백성만 준다
   const want = rs.pop * ABSTRACT.eat * days + rs.garrison * ABSTRACT.soldierRice * days;
   if (need > 1e-6) rs.pop = Math.max(1, rs.pop - rs.pop * ABSTRACT.starve * days * Math.min(1, need / Math.max(1e-6, want)));
-  else if (opts.grow && foodOf(rs.res) > rs.pop * ABSTRACT.eat * ABSTRACT.foodDays) {
+  else if (opts.grow) {
+    // 비축이 foodDays일치면 0, reserveDays일치면 다 — 쌓아 둔 만큼만 는다
+    const stockDays = foodOf(rs.res) / Math.max(1e-6, foodNeed(rs));
+    const k = Math.min(1, Math.max(0, (stockDays - ABSTRACT.foodDays) / (ABSTRACT.reserveDays - ABSTRACT.foodDays)));
     const room = housing(rs) - rs.pop;
-    if (room > 0) rs.pop += Math.min(room, Math.max(ABSTRACT.minGrow, rs.pop * ABSTRACT.growth) * days);
+    if (room > 0 && k > 0) rs.pop += Math.min(room, Math.max(ABSTRACT.minGrow, rs.pop * ABSTRACT.growth) * k * days);
   }
   // 짓는 중인 건물
   const crew = 1 + Math.max(0, rs.pop * ABSTRACT.adultFrac - rs.garrison) / 20;
@@ -236,8 +259,8 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
 // ── AI 관리자 (하루 한 번) ──
 /** 목표 관리자: 지금 가장 급한 것 */
 export function pickGoal(f: FactionSim, rs: RegionSim, atWar: boolean): string {
-  const foodDays = foodOf(rs.res) / Math.max(1, rs.pop * ABSTRACT.eat);
-  if (foodDays < 5) return '먹을거리';
+  const foodDays = foodOf(rs.res) / Math.max(1, foodNeed(rs));
+  if (foodDays < 5 || (foodDays < ABSTRACT.reserveDays && foodCapacity(rs) < foodNeed(rs))) return '먹을거리';
   if (atWar) return '전쟁';
   if (rs.pop >= housing(rs) - 1) return '집';
   if (rs.garrison < garrisonWant(f, rs, false) * 0.6) return '방비';
@@ -263,7 +286,9 @@ export function pickBuild(f: FactionSim, rs: RegionSim, goal: string, rnd: () =>
   const land = LANDS[rs.id];
   // 논·밭: 일할 어른 몫까지만, 먹을 것이 넉넉하면 짓지 않는다
   const fieldSlots = rs.buildings.reduce((a, b) => a + (b.defId.startsWith('field:') ? (b.area ?? 0) / ABSTRACT.fields[b.defId.slice(6) as 'paddy' | 'dryfield'].perWorker : 0), 0);
-  const fieldOk = fieldSlots < rs.pop * ABSTRACT.adultFrac * ABSTRACT.farmShare && foodOf(rs.res) < rs.pop * ABSTRACT.eat * ABSTRACT.foodEnoughDays;
+  const need = foodNeed(rs);
+  const fieldOk = fieldSlots < rs.pop * ABSTRACT.adultFrac * ABSTRACT.farmShare
+    && foodCapacity(rs) < need * (1 + ABSTRACT.foodSurplus) && foodOf(rs.res) < need * ABSTRACT.foodEnoughDays;
   const roomy = housing(rs) - rs.pop > ABSTRACT.houseSpare;
   const ok = (defId: string) => {
     if (LIMITS[defId] != null && count(defId) >= LIMITS[defId]) return false;

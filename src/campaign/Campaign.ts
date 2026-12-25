@@ -4,7 +4,7 @@ import { CAMPAIGN, ARMY, BATTLE, OCCUPY, ROUTES, ROUTE_KIND_NAME, otherEnd } fro
 import { DIPLOMACY } from '../data/diplomacy';
 import { STRATEGIES } from '../data/ai/strategies';
 import { region as regionDef } from '../data/regions';
-import { aiDay, research, stepRegion, garrisonWant, add, foodOf } from './sim';
+import { aiDay, research, stepRegion, garrisonWant, add, foodOf, foodNeed } from './sim';
 import { diplomacyDay, declareWar, makePeace, rel, atWar, enemiesOf, regionsOf, acceptsPeace, alive, warReason, type DipEvents } from './diplomacy';
 import { findPath, routeById, routeDays, isWinter, adjacent } from './geo';
 import { autoResolve, headcount, type Side } from './battle';
@@ -366,5 +366,5 @@ export class Campaign {
     return c.armies.filter((a) => a.owner === c.player || seen.has(a.at) || (a.to != null && seen.has(a.to)) || (a.from != null && seen.has(a.from)));
   }
   routeText(id: string) { const r = routeById(id)!; return `${r.name} · ${ROUTE_KIND_NAME[r.kind]} ${Math.round(routeDays(r, this.c.last))}일`; }
-  foodDays(rs: RegionSim) { return foodOf(rs.res) / Math.max(1, rs.pop * 0.517); }
+  foodDays(rs: RegionSim) { return foodOf(rs.res) / Math.max(1, foodNeed(rs)); }
 }

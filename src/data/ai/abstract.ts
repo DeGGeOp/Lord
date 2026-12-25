@@ -43,9 +43,20 @@ export const ABSTRACT = {
     paddy: { workPerM2: 8, perM2: 0.05, out: 'rice' as ResourceId, perWorker: 260, straw: 0.4 },
     dryfield: { workPerM2: 6, perM2: 0.04, out: 'veg' as ResourceId, perWorker: 220, straw: 0.2 },
   },
-  /** 논·밭 일자리 한도: 어른 가운데 이만큼 (넘게 짓지 않는다) · 먹을 것이 이 날 수만큼 쌓이면 더 짓지 않는다 */
-  farmShare: 0.5,
-  foodEnoughDays: 60,
+  /**
+   * 논·밭 짓기: 한 해 평균 소출(일꾼이 다 찼을 때)이 먹는 양 × (1 + foodSurplus)에 못 미치면 더 짓는다.
+   * 어른 가운데 farmShare까지만 논밭 일자리. 먹을 것이 foodEnoughDays만큼 쌓이면 더 짓지 않는다.
+   * (예전: 어른의 절반·60일 — 사람이 늘수록 겨울마다 바닥나 비축이 0이었다)
+   */
+  farmShare: 0.75,
+  foodSurplus: 0.5,
+  foodEnoughDays: 240,
+  /**
+   * 비축: 먹을 것이 priorityDays일치 아래면 먹을거리 일에 먼저 일꾼을 보낸다.
+   * 사람 늘기는 비축이 foodDays일치일 때 0, reserveDays일치일 때 다 (겨울 30일 + 넉넉히).
+   */
+  priorityDays: 40,
+  reserveDays: 90,
   /** 연무장이 없을 때 관아 포졸 (하루 몇 명 · 원하는 수의 몇 할까지) */
   levyPerDay: 0.3,
   levyShare: 0.5,
@@ -54,7 +65,7 @@ export const ABSTRACT = {
    * 첫 집을 짓는다). 한 명 하루 양. 벌목장이 생기면 그쪽 일자리로 간다.
    */
   forage: { wood: 1.2, stone: 0.6, clay: 0.6, straw: 0.4 } as Partial<Record<ResourceId, number>>,
-  /** 쌓인 양이 이만큼 넘는 자원을 내는 일에는 일꾼을 덜 보낸다 (무게 × saturateW) */
+  /** 쌓인 양이 이만큼 넘는 자재를 내는 일에는 일꾼을 덜 보낸다 (무게 × saturateW). 먹을거리는 foodEnoughDays로 본다 */
   saturate: 400,
   saturateW: 0.1,
   /** 모자란 자재 → 그것을 내는 건물 */
@@ -70,7 +81,7 @@ export const ABSTRACT = {
    */
   growth: 0.006,
   minGrow: 0.08,
-  foodDays: 8,
+  foodDays: 30,
   starve: 0.03,
   /** 논·밭 한 종류가 이만큼 넘으면 새로 놓지 않고 가장 작은 것을 넓힌다 (목록이 길어지지 않게) · 한 뙈기 최대 넓이 */
   fieldPieces: 10,
