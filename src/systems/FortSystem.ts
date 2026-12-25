@@ -772,7 +772,7 @@ export class FortSystem implements System {
         flush(run); run = null;
         const q = this.gate(l, s.gate)!, P = fortProfile(fortDef(t));
         if (q.stage >= 1) for (const k of [-1, 1]) put(8, 0.12, [this.off(l, q.s + k * (q.w / 2 + 0.3), P.outBase - 0.2), this.off(l, q.s + k * (q.w / 2 + 0.3), P.inBase + 0.2)]);
-        if (blk) put(9, 0.3, [this.off(l, q.s - q.w / 2, 0), this.off(l, q.s + q.w / 2, 0)]);
+        if (blk) { const u = this.doorU(l, q.s); put(9, 0.25, [this.off(l, q.s - q.w / 2, u), this.off(l, q.s + q.w / 2, u)]); }
         // 옹성: 반원 (한쪽 옆이 트였다)
         if (q.ong != null && q.ong > 0.2) { const o = this.ongLine(l, q); if (o.length > 1) put(10, 0.9, o); }
         continue;
@@ -792,6 +792,8 @@ export class FortSystem implements System {
     this.sealed.set(l.id, sealed);
     this.runCache.delete(l.id);
   }
+  /** 문짝이 달린 자리 (바깥쪽 가까이) */
+  doorU(l: FortLine, s: number) { const D = fortDef(this.typeAt(l, s)); return D.topW > 0 ? fortProfile(D).outTop - 1.2 : 0; }
   /** 옹성 선: 성문 앞 반원, 왼쪽(−s)이 트였다 */
   ongLine(l: FortLine, g: FortGate): P2[] {
     const R = FORT_PARTS.ongseong.r, P = fortProfile(fortDef(l.type)), p = this.at(l, g.s), out: P2[] = [];

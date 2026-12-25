@@ -89,9 +89,16 @@ import { VehicleRenderer } from './render/VehicleRenderer';
 import { RoadBar, RoadTool } from './ui/RoadTool';
 import { ROAD_RULES, roadGrade } from './data/roads';
 import { nearestOnPoly, segIntersect, type RoadState } from './entities/Road';
-import { FORT_DEFENSE, FORT_RULES, fortDef } from './data/walls';
+import { FORT_DEFENSE, FORT_RULES, fortDef, type FortId } from './data/walls';
+import type { FortLine } from './entities/Fort';
 import { emptyForts } from './entities/Fort';
-import { FortSystem } from './systems/FortSystem';
+import { FortSystem, fortProfile } from './systems/FortSystem';
+import { SiegeSystem } from './systems/SiegeSystem';
+import { SiegeRenderer } from './render/SiegeRenderer';
+import { SiegePanel } from './ui/SiegePanel';
+import { emptySiege } from './entities/Siege';
+import type { SquadState } from './entities/Squad';
+import { ENGINES, SIEGE, type EngineId } from './data/siege';
 import { WallTopSystem } from './systems/WallTopSystem';
 import { FortCrew } from './systems/FortCrew';
 import { FortRenderer } from './render/FortRenderer';
@@ -1012,7 +1019,7 @@ faction.fort = {
 // ── 성벽 위 (systems/WallTopSystem) ─────────────
 const wallTop = new WallTopSystem(state, game.bus, forts, combat, military);
 wallTop.groundAt = (x, z) => terrain.heightAt(x, z);
-military.combatControls = (u) => wallTop.controls(u) || combat.controls(u);
+military.combatControls = (u) => wallTop.controls(u) || siege.controls(u) || combat.controls(u);
 combat.yOf = (u) => (u.wall || u.climb ? wallTop.yOf(u) : terrain.heightAt(u.x, u.z));
 combat.layer = (a, b, reach) => (forts.lines.length ? wallTop.layer(a, b, reach) : 'ground');
 combat.topStep = (u, e, keep, dist) => { const l = forts.line(u.wall?.f); if (!l || !e.wall) return; const d = forts.along(l, u.wall!.s, e.wall.s); if (d == null) return; wallTop.stepTop(u, forts.wrap(l, e.wall.s - Math.sign(d) * keep), u.wall!.u, dist, 0.05); };
@@ -1020,7 +1027,74 @@ combat.topPush = (e, by, p) => { const l = forts.line(e.wall?.f); if (!l || !e.w
 combat.barrier = (x0, z0, x1, z1) => forts.lines.length > 0 && !!forts.crosses(x0, z0, x1, z1);
 combat.hurtMul = (e) => (forts.lines.length ? wallTop.hurtMul(e) : 1);
 combat.shelter = (u) => { const f = u.faction === 'player' ? undefined : u.faction, e = forts.lines.length ? forts.eupseong(f) : undefined; return e && (u.wall?.f === e.id || forts.inside(e, u.x, u.z)) ? FORT_RULES.insideDefense : 1; };
+// ── 공성 (data/siege · systems/SiegeSystem) ─────────────
+const siege = new SiegeSystem(state, game.bus, forts, combat, military, wallTop);
+siege.groundAt = (x, z) => terrain.heightAt(x, z);
+siege.slopeAt = (x, z) => terrain.slopeAt(x, z);
+siege.isWater = (x, z) => terrain.isWater(x, z);
+siege.inBounds = (x, z) => terrain.inBounds(x, z, 6);
+siege.trees = (x, z, r) => nature.filter((n) => n.kind === 'tree' && present(n) && n.state !== 'stump' && n.state !== 'sapling' && Math.abs(n.x - x) < r && Math.abs(n.z - z) < r && Math.hypot(n.x - x, n.z - z) < r);
+siege.fell = (id) => { const n = nature[id]?.id === id ? nature[id] : nature.find((q) => q.id === id); if (!n || n.kind !== 'tree') return; n.state = 'stump'; n.amount = 0; n.logs = 0; n.cuts = undefined; n.grow = 0; game.bus.emit('tree:changed', { id, what: 'stump' }); people.renderer.dust.burst(n.x, terrain.heightAt(n.x, n.z) + 0.3, n.z, 'dust', 2); };
+siege.hasTech = (f, tech) => (!f || f === 'player' ? researched(tech) : aiTech(f, tech));
+/** AI 세력이 아는 연구 (팔도 세력 데이터 — 없으면 디버그 부대라 다 안다) */
+let aiTech: (f: string, tech: string) => boolean = () => true;
+siege.thatched = (x, z, r) => state.buildings.filter((b) => b.status === 'complete' && Math.abs(b.x - x) < r && Math.abs(b.z - z) < r && Registry.building(b.defId).visual.roof === 'choga');
+siege.goalOf = (l) => { const f = l.faction ?? undefined, own = state.buildings.filter((b) => (b.faction ?? undefined) === f && forts.inside(l, b.x, b.z)); return own.find((b) => b.defId === 'gwana') ?? own[0]; };
+siege.notify = (msg, sec) => toast(msg, sec ?? 4);
+siege.onLift = (c, why) => { if (c.raid || (c.auto && why !== '성벽이 사라짐')) for (const id of c.squads) { const q = state.squads.find((x) => x.id === id); if (q && !q.rout) { q.target = undefined; q.withdraw = true; } } if (c.faction && c.faction !== 'player') toast(`적이 <b>공성을 그만두었습니다</b> (${why})`, 4); };
+siege.onEnter = (c) => toast(c.faction && c.faction !== 'player' ? '<b>성이 뚫렸습니다!</b> 적이 성안으로 들어옵니다' : '<b>성이 뚫렸습니다!</b> 우리 부대가 성안으로 들어갑니다', 5);
+wallTop.ladders = (f) => siege.ladders(f);
+wallTop.onPush = (id) => siege.pushed(id);
+wallTop.engines = (f) => { const c = siege.camps.filter((q) => q.fort === f).map((q) => q.id); return siege.engines.filter((e) => c.includes(e.camp) && e.state !== 'wreck').map((e) => ({ id: e.id, x: e.x, z: e.z, ram: e.kind === 'dangcha' && e.state === 'act', wheels: e.kind !== 'bije', hit: (d: number, fire: number) => siege.hit(e, d, fire) })); };
+combat.busy = (u) => siege.busy(u);
+combat.cover = (u) => siege.cover(u);
+faction.siege = {
+  camp: (ids, line, s) => {
+    const l = forts.line(line), sq = ids.map((id) => state.squads.find((q) => q.id === id)).filter((q): q is SquadState => !!q);
+    if (!l || !sq.length) return null;
+    const near = l.gates.map((g) => ({ g, d: Math.abs(forts.delta(l, g.s, s)) })).sort((a, b) => a.d - b.d)[0];
+    const id = siege.startCamp(sq, l, s, {});
+    const c = siege.camp(id ?? undefined);
+    if (c && near && near.d < 5) c.gate = near.g.id;
+    return id;
+  },
+  build: (c, k) => { const q = siege.camp(c); return q ? siege.order(q, k) : '진 없음'; },
+  target: (c, s, gate) => { const q = siege.camp(c); if (q) { q.s = s; q.gate = gate; } },
+  order: (c, o) => {
+    const q = siege.camp(c);
+    if (!q) return '진 없음';
+    if (o === 'assault') return siege.assault(q);
+    if (o === 'fire') { q.fire = !q.fire; return q.fire ? '총공격 때 불화살을 쏩니다' : '불화살을 쏘지 않습니다'; }
+    siege.lift(q); return '진을 거두었습니다';
+  },
+  burn: (sq, e) => { const s = state.squads.find((q) => q.id === sq); return s ? siege.burn(s, e) : '부대 없음'; },
+};
+game.addSystem(siege);
 game.addSystem(wallTop);
+const siegeView = new SiegeRenderer(siege, forts, arrowFx);
+siegeView.groundAt = (x, z) => terrain.heightAt(x, z);
+siegeView.fires = () => {
+  const out: { x: number; y: number; z: number; s: number }[] = [];
+  for (const l of forts.lines) {
+    if (!forts.burning(l)) continue;
+    for (const g of l.gates) if (g.burn) { const p = forts.at(l, g.s), D = fortDef(forts.typeAt(l, g.s)), u = D.topW > 0 ? fortProfile(D).outTop - 1.1 : 0.1; for (const v of [-0.9, 0.1, 1]) out.push({ x: p.x + p.nx * u + p.tx * v, y: p.gy + 0.4 + Math.abs(v), z: p.z + p.nz * u + p.tz * v, s: 1 }); }
+    for (const q of l.segs) if (q.burn) for (const k of [0.2, 0.5, 0.8]) { const p = forts.at(l, q.s0 + (q.s1 - q.s0) * k); out.push({ x: p.x, y: p.gy + 0.7 + k, z: p.z, s: 1.1 }); }
+  }
+  for (const uid of siege.roofs.keys()) { const b = state.building(uid); if (b) for (const [dx, dz] of [[-1, 0.4], [0.8, -0.5], [0, 0.9]]) out.push({ x: b.x + dx, y: terrain.heightAt(b.x, b.z) + 2.5, z: b.z + dz, s: 1.2 }); }
+  return out;
+};
+rig.scene.add(siegeView.group);
+game.bus.on('siege:missile', (m) => { siegeView.shoot(m); if (m.kind === 'fire') sound.play('bowRelease', m.ax, m.ay, m.az); if (m.kind === 'stone') sound.play('swing', m.ax, m.ay, m.az, 0.6); if (m.kind === 'boulder') sound.play('swing', m.ax, m.ay, m.az, 1.5, 0.6); });
+game.bus.on('siege:hit', ({ kind, x, y, z }) => {
+  const near = Math.hypot(x - cam.target.x, z - cam.target.z) < 110;
+  if (kind === 'ram') { sound.play('ram', x, y, z); for (const l of forts.lines) for (const g of l.gates) { const p = forts.at(l, g.s); if (Math.hypot(p.x - x, p.z - z) < 4) fortView.hitGate(g.id); } if (near) people.renderer.dust.burst(x, y, z, 'dust', 1); }
+  else if (kind === 'boulder') { sound.play('crash', x, y, z); if (near) people.renderer.dust.burst(x, y, z, 'dust', 4); }
+  else if (kind === 'push') sound.play('crash', x, y, z, 0.6, 1.4);
+  else sound.play('hitWood', x, y, z, 0.6);
+});
+game.bus.on('siege:engine', ({ id, what }) => { const e = siege.engine(id); if (!e) return; if (what === 'wreck') { sound.play('crash', e.x, terrain.heightAt(e.x, e.z) + 1, e.z); if (Math.hypot(e.x - cam.target.x, e.z - cam.target.z) < 110) people.renderer.dust.burst(e.x, terrain.heightAt(e.x, e.z) + 0.6, e.z, 'dust', 5); } });
+game.bus.on('siege:phase', ({ camp, phase }) => { const c = siege.camp(camp); if (c && phase === 'prep' && c.faction && c.faction !== 'player') toast('적이 성벽 앞에 <b>진을 치고 공성 무기를 만들기</b> 시작했습니다', 5); if (c && phase === 'assault' && c.faction && c.faction !== 'player') toast('적의 <b>총공격</b>이 시작되었습니다', 4); });
+game.bus.on('fort:breach', ({ line, gate }) => { const l = forts.line(line); if (l) toast(gate != null ? (l.faction ? '적의 <b>성문이 부서졌습니다</b>' : '<b>성문이 부서졌습니다!</b>') : l.faction ? '적의 성벽 한 구간이 <b>무너졌습니다</b>' : '성벽 한 구간이 <b>무너졌습니다!</b>', 5); });
 /** 성벽 위·계단·해자 다리의 발 높이 */
 const fortY = (u: UnitStateData, x: number, z: number): number | null => (u.wall || u.climb ? wallTop.yOf(u) : forts.bridgeY(x, z));
 mover.redirect = (u, x, z) => forts.redirect(u.x, u.z, x, z);
@@ -1044,6 +1118,19 @@ function selectFort(id: number | null) { fortPanel.show(id); fortView.select(id)
 const fortCrew = new FortCrew(forts);
 people.extra = () => fortCrew.units;
 fortCrew.onHit = (x, z, kind) => { if (Math.hypot(x - cam.target.x, z - cam.target.z) < 70) people.renderer.dust.burst(x, terrain.heightAt(x, z) + 0.15, z, kind, 1); };
+const siegePanel = new SiegePanel(ui, siege, forts, faction, (m) => toast(m, 3.5));
+siegePanel.unlocked = researched;
+siegePanel.techName = fortBar.techName;
+siegePanel.onLook = (x, z) => { cam.lookAt(x, z); cam.setView({ distance: 60 }); };
+siegePanel.onBurn = (c) => {
+  const e = siege.engines.filter((q) => q.camp === c.id && q.state !== 'wreck' && q.kind !== 'bije').sort((a, b) => (a.state === 'build' ? 1 : 0) - (b.state === 'build' ? 1 : 0))[0];
+  if (!e) return '태울 만한 무기가 없음';
+  const ids = [...squadUi.selected].filter((id) => state.squads.some((q) => q.id === id && !q.faction));
+  if (!ids.length) return '먼저 부대를 고르세요';
+  let err: string | null = null;
+  for (const id of ids) err = faction.burnEngine(id, e.id) ?? err;
+  return err;
+};
 const litterView = new LitterView(terrain);
 rig.scene.add(litterView.group);
 // ── 경보 · 대피 · 약탈 (적 AI 2단계) ─────────────
@@ -1334,10 +1421,19 @@ panel.hpInfo = (b) => ({ ratio: combat.hpRatio(b), hp: combat.hpOf(b), max: comb
 const squadUi = new SquadInput(ui, state, military, faction, cam, (x, z) => terrain.heightAt(x, z), rig.scene);
 squadUi.pickBuilding = (x, z) => buildings.pick(x, z, state.buildings);
 squadUi.moraleOf = (s) => combat.moraleOf(s);
-squadUi.pickWall = (gx, gz) => { const q = fortTool.pick(gx, gz); return q && !q.line.faction ? { line: q.line.id, s: q.s } : null; };
+squadUi.pickWall = (gx, gz) => { const q = fortTool.pick(gx, gz); return q ? { line: q.line.id, s: q.s } : null; };
+squadUi.pickEngine = (gx, gz) => { const e = siege.engines.find((q) => q.state !== 'wreck' && siege.camp(q.camp)?.faction && Math.hypot(q.x - gx, q.z - gz) < 3.6); return e ? e.id : null; };
+squadUi.onEngine = (ids, id) => { let ok = false; for (const q of ids) ok = !faction.burnEngine(q, id) || ok; toast(ok ? '부대가 공성 무기를 태우러 나갑니다' : '지금은 나갈 수 없습니다', 3); };
 squadUi.onWall = (ids, line, s) => {
   const l = forts.line(line);
   if (!l) return;
+  if (l.faction) {
+    // 적의 성벽: 진을 친다 / 목표를 바꾼다
+    const had = siege.camps.some((c) => c.fort === line && !c.faction);
+    const id = faction.siegeCamp(ids, line, s);
+    if (id != null) toast(had ? '공성 목표를 바꿨습니다' : '성벽 앞에 <b>진을 칩니다</b> — 공성 패널에서 무기를 고르세요', 4);
+    return;
+  }
   ids.forEach((id, i) => {
     const err = faction.postWall(id, line, forts.wrap(l, s + (i - (ids.length - 1) / 2) * 16));
     if (err) toast(err, 3); else if (i === 0) toast(fortDef(forts.typeAt(l, s)).topW > 0 ? '성벽 위에 세웁니다 — 등성 계단으로 올라갑니다' : '목책 뒤에 세웁니다 — 말뚝 너머로 찌릅니다', 3);
@@ -1776,7 +1872,7 @@ const removeAll = () => {
   state.veins = makeVeins();
   cueDirty = true;
   // 흙채취로 판 땅을 메운다
-  forts.reset(); state.forts = emptyForts(); fortView.reset(); fortCrew.reset(); selectFort(null);
+  siegeTowns.length = 0; clipLog.length = 0; siege.reset(); state.siege = emptySiege(); siegeView.reset(); forts.reset(); state.forts = emptyForts(); fortView.reset(); fortCrew.reset(); selectFort(null);
   const dug = terrain.clearDug();
   mines.reset();
   if (dug) game.bus.emit('terrain:changed', { x0: dug[0] - 2, z0: dug[1] - 2, x1: dug[2] + 2, z1: dug[3] + 2 });
@@ -2893,7 +2989,7 @@ function loadGame(raw: unknown): string | null {
   safe('잡과', () => exams.cleanLoaded());
   safe('관직', () => { offices.cleanLoaded(); offices.schedule(); });
   safe('연무장', () => military.cleanLoaded());
-  safe('전투', () => { combat.cleanLoaded(); wallTop.cleanLoaded(); });
+  safe('전투', () => { combat.cleanLoaded(); wallTop.cleanLoaded(); siege.cleanLoaded(); });
   squadUi.cancel();
   state.foodGrace = d.foodGrace ?? 0;
   // 생태: 저장된 구역 (예전 세이브는 새로 만들어 가득 채운 채)
@@ -2908,6 +3004,7 @@ function loadGame(raw: unknown): string | null {
   gather.applyDig();
   // 성벽 (예전 저장: 없음) — 해자·점유를 다시
   state.forts = structuredClone(d.forts ?? emptyForts());
+  state.siege = structuredClone(d.siege ?? emptySiege());
   safe('성벽', () => { forts.rebuildAll(); fortView.reset(); });
   // 광산: 단계에 맞춰 깎인 마당을 다시 (다음 update)
   mines.reset();
@@ -3217,7 +3314,144 @@ dev.aiInfo = () => {
 };
 dev.threats = () => state.threats;
 dev.onThreat = (k, on) => { state.threats[k] = on; toast(`${k === 'bandits' ? '도적' : '왜구'} ${on ? '켬' : '끔'}`, 2); };
+/**
+ * 성벽 지킴이 (1초마다)
+ * - 성 안 건물을 노리는 AI 부대가 닫을 수 있는 성벽에 막히면: 도적·왜구는 낮은 성벽만 비제로, 다른 세력은 진을 치고 공성 무기를 만든다.
+ * - 적이 다가오면 AI 수비 부대는 성벽 위로 올라가고, 물러가면 내려온다.
+ */
+/** 이 건물을 감싼, 우리와 다른 편의 닫을 수 있는 성 */
+const wallAround = (b: { x: number; z: number; faction?: string }) => forts.lines.find((l) => (l.faction ?? undefined) === (b.faction ?? undefined) && forts.closable(l) && forts.inside(l, b.x, b.z));
+const wallMinH = (l: FortLine) => l.segs.reduce((a, q) => (q.gate != null ? a : Math.min(a, fortDef(q.from ?? q.type).height)), 99);
+const RAIDERS = ['bandit', 'waegu'];
+bandits.guarded = waegu.guarded = (b) => { const l = wallAround(b); return !!l && wallMinH(l) > SIEGE.raiderMaxH; };
+let fwT = 0;
+const postT = new Map<number, number>();
+game.addSystem({
+  name: 'fortWatch',
+  update(dt: number) {
+    if (!forts.lines.length || (fwT += dt) < 1) return;
+    const step = fwT; fwT = 0;
+    // 막힌 공격 부대
+    for (const s of state.squads) {
+      const f = s.faction ?? 'player';
+      if (f === 'player' || f === 'enemy' || s.siege != null || s.rout || s.withdraw || s.target?.kind !== 'building' || !s.members.length) continue;
+      const b = state.building(s.target.id), l = b && wallAround(b);
+      if (!b || !l || !hostile(l.faction, f)) continue;
+      const [x, z] = military.centroid(s);
+      if (forts.inside(l, x, z)) continue;
+      const n = forts.nearest(l, x, z);
+      if (n.d > 95) continue;
+      const raid = RAIDERS.includes(f);
+      if (raid && wallMinH(l) > SIEGE.raiderMaxH) {
+        // 넘을 수 없다: 성 밖의 다른 곳을 털거나 돌아간다
+        const o = state.buildings.filter((q) => !q.faction && q.status === 'complete' && !forts.lines.some((k) => forts.inside(k, q.x, q.z)) && Registry.building(q.defId).role.type !== 'den').sort((p, q) => Math.hypot(p.x - x, p.z - z) - Math.hypot(q.x - x, q.z - z))[0];
+        if (o) { s.target = { kind: 'building', id: o.uid }; toast(`${f === 'bandit' ? '도적' : '왜구'}이 <b>성벽을 넘지 못해</b> 성 밖의 ${Registry.building(o.defId).name}(으)로 갑니다`, 4); }
+        else { s.target = undefined; s.withdraw = true; toast(`${f === 'bandit' ? '도적' : '왜구'}이 <b>성벽을 넘지 못하고</b> 돌아갑니다`, 4); }
+        continue;
+      }
+      const c = siege.camps.find((q) => q.fort === l.id && q.faction === f);
+      if (c) { siege.addTo(c, [s]); continue; }
+      // 옹성 없는 성문이 가까우면 그 옆으로
+      const g = l.gates.map((q) => ({ q, d: Math.abs(forts.delta(l, q.s, n.s)) })).filter((q) => q.d < 45 && !q.q.ong).sort((p, q) => p.d - q.d)[0];
+      const at = g ? forts.wrap(l, g.q.s + (forts.delta(l, g.q.s, n.s) >= 0 ? 14 : -14)) : n.s;
+      siege.startCamp([s], l, at, { faction: f, auto: true, raid, goal: b.uid });
+    }
+    // AI 수비: 성벽 위로 / 내려오기
+    for (const l of forts.lines) {
+      if (!l.faction) continue;
+      const g = forts.geo(l), cx = (g.box.x0 + g.box.x1) / 2, cz = (g.box.z0 + g.box.z1) / 2, R = Math.hypot(g.box.x1 - g.box.x0, g.box.z1 - g.box.z0) / 2;
+      let foe: [number, number] | null = null, fd = Infinity;
+      for (const s of state.squads) if (hostile(s.faction, l.faction) && s.members.length && !s.rout) { const c = military.centroid(s), d = Math.hypot(c[0] - cx, c[1] - cz); if (d < R + 110 && d < fd) { fd = d; foe = c; } }
+      const own = state.squads.filter((s) => s.faction === l.faction && s.members.length && !s.rout && s.siege == null);
+      if (foe && forts.closable(l) && !forts.inside(l, foe[0], foe[1])) { postT.set(l.id, 0); wallTop.autoPost(l, own.filter((s) => !s.target && !siege.sortie(s.id)), foe); }
+      else if (own.some((s) => s.wall?.f === l.id)) { const t = (postT.get(l.id) ?? 0) + step; postT.set(l.id, t); if (t > (forts.closable(l) ? 25 : 2)) for (const s of own) if (s.wall?.f === l.id) { wallTop.leave(s); military.returnHome(s.id); s.hold = true; } }
+    }
+  },
+});
+
+/** 공성 시험: 세 마을(목책·토성·석축 읍성)을 나란히 세운다 — 무기를 골라 한 마을씩 친다 */
+interface SiegeTown { type: FortId; line: number; x: number; z: number; def: number[]; hall?: number }
+const siegeTowns: SiegeTown[] = [];
+const SIEGE_TOWNS: { type: FortId; r: number; full: boolean }[] = [{ type: 'mokchaek', r: 27, full: false }, { type: 'toseong', r: 30, full: false }, { type: 'seokseong', r: 36, full: true }];
+function siegeTest(types: FortId[] = SIEGE_TOWNS.map((t) => t.type), side: string | undefined = undefined): SiegeTown[] {
+  const spots: { x: number; z: number; d: number }[] = [], half = MAP.size / 2 - 90;
+  for (let x = -half; x <= half; x += 12) for (let z = -half; z <= half; z += 12) {
+    if (forts.around(x, z, true) || state.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < 70)) continue;
+    let hi = -1e9, lo = 1e9, ok = true;
+    for (let a = 0; a < 12 && ok; a++) for (const r of [0, 22, 44, 66]) { const qx = x + Math.cos(a * 0.524) * r, qz = z + Math.sin(a * 0.524) * r, h = terrain.heightAt(qx, qz); if (terrain.isWater(qx, qz)) { ok = false; break; } if (r <= 44) { hi = Math.max(hi, h); lo = Math.min(lo, h); } }
+    if (ok && hi - lo < 7) spots.push({ x, z, d: Math.hypot(x - cam.target.x, z - cam.target.z) + (hi - lo) * 25 });
+  }
+  spots.sort((a, b) => a.d - b.d);
+  const out: SiegeTown[] = [];
+  for (const t of SIEGE_TOWNS) {
+    if (!types.includes(t.type)) continue;
+    for (const c of spots) {
+      if ([...siegeTowns, ...out].some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 150)) continue;
+      const pl = forts.autoRing(c.x, c.z, t.r, t.type, { faction: side, autoChi: t.full, rmax: t.r + 8 });
+      if (!pl || !pl.ok) continue;
+      const id = forts.commit(pl, t.type, { faction: side, done: true }), l = forts.line(id)!;
+      if (t.full) { forts.addMoat(id, true); if (l.gates[0]) forts.addOngseong(id, l.gates[0].id); }
+      forts.finish(l); l.stones = FORT_DEFENSE.stone.start; fortView.changed(id);
+      const homes = [[0, 0], [11, 3], [-10, 5], [2, -12]].map(([dx, dz], i) => placeDone('choga_house', c.x + dx, c.z + dz, i * 0.7, 700 + i)).filter((b): b is BuildingState => !!b);
+      for (const b of homes) b.faction = side;
+      out.push({ type: t.type, line: id, x: c.x, z: c.z, def: [], hall: homes[0]?.uid });
+      break;
+    }
+  }
+  siegeTowns.push(...out);
+  return out;
+}
+/** 시험 공격: 이 마을을 무기 목록으로 친다 (수비 부대는 성벽 위로) */
+function siegeAttack(t: SiegeTown, kinds: EngineId[], o: { men?: number; guard?: number; build?: boolean; go?: boolean; def?: string; att?: string; at?: number } = {}): number | null {
+  const l = forts.line(t.line);
+  if (!l) return null;
+  const def = o.def ?? 'player', att = o.att ?? 'enemy', g = l.gates[0], s = o.at ?? forts.wrap(l, (g?.s ?? 0) + (l.gates[0]?.ong ? 30 : 16));
+  const p = forts.at(l, s), w = forts.off(l, s, 50), mk = () => ({ ...newPerson('migrant'), sex: 'm' as const });
+  if (o.guard !== 0) {
+    const d = military.spawnBand(o.guard ?? 10, t.x, t.z, def, 'podol', mk), q = state.squads.find((x) => x.id === d)!;
+    t.def.push(d);
+    wallTop.post(q, l, s);
+  }
+  let men = o.men ?? 24;
+  const ids: number[] = [];
+  for (let i = 0; men > 0; i++) { const n = Math.min(12, men); men -= n; ids.push(military.spawnBand(n, w[0] + p.tx * (i * 9 - 5) + p.nx * 4, w[1] + p.tz * (i * 9 - 5) + p.nz * 4, att, 'podol', mk)); }
+  const sq = ids.map((id) => state.squads.find((q) => q.id === id)).filter((q): q is SquadState => !!q);
+  const id = siege.startCamp(sq, l, s, { faction: att, goal: t.hall, ready: o.build ? [] : kinds, wood: 200 }), c = siege.camp(id ?? undefined);
+  if (!c) return null;
+  if (o.build) c.queue = [...kinds];
+  if (g) c.gate = g.id;
+  if (l.type === 'mokchaek' && kinds.length === 0) c.fire = true;
+  if (o.go !== false && !o.build) siege.assault(c);
+  return c.id;
+}
+/** 무기·사다리가 성벽을 뚫는 프레임 찾기 (디버그 창이 열렸을 때) */
+let clipT = 0;
+const clipLog: string[] = [];
+function siegeClip(dt: number) {
+  if (!siegeTowns.length || !siege.engines.length || (clipT += dt) < 0.4) return;
+  clipT = 0;
+  for (const w of siege.clipCheck()) if (!clipLog.includes(w) && clipLog.length < 200) { clipLog.push(w); console.warn(`[공성 뚫림] ${w}`); }
+}
+/** 고증 대조: 게임 치수와 조사 문서 (docs/reference/fortress.md) */
+const siegeAct = (kinds: EngineId[], build = false) => {
+  if (!siegeTowns.length && !siegeTest().length) { toast('성을 세울 평평한 땅이 없습니다', 3); return; }
+  for (const t of siegeTowns) siegeAttack(t, kinds, { build });
+  const t = siegeTowns[0]; cam.lookAt(t.x, t.z); cam.setView({ distance: 110 });
+  toast(`세 마을을 <b>${kinds.map((k) => ENGINES[k].name).join('·') || '불화살과 맨손'}</b>(으)로 칩니다`, 4);
+};
+let townAt = 0;
+
 dev.onWar = (act) => {
+  if (act.startsWith('sg:')) {
+    const k = act.slice(3);
+    if (k === 'scene') { const n = siegeTowns.length || siegeTest().length; const t = siegeTowns[0]; if (t) { cam.lookAt(t.x, t.z); cam.setView({ distance: 130 }); } toast(n ? `성 ${n}곳: 목책 · 토성 · 석축 읍성(옹성·치·해자)` : '성을 세울 평평한 땅이 없습니다', 4); }
+    else if (k === 'next') { const t = siegeTowns[++townAt % Math.max(1, siegeTowns.length)]; if (t) { cam.lookAt(t.x, t.z); cam.setView({ distance: 110 }); } }
+    else if (k === 'clip') toast(clipLog.length ? `뚫림 경고 ${clipLog.length}개: ${clipLog.slice(-3).join(' / ')}` : `뚫림 경고 0개 (무기 ${siege.engines.length}대 검사)`, 5);
+    else if (k === 'make') siegeAct(['unje', 'dangcha'], true);
+    else if (k === 'fire') siegeAct([]);
+    else siegeAct(k.split('+') as EngineId[]);
+    return;
+  }
   if (campaignDebug(act)) return;
   const c = cam.target, band = (n: number, x: number, z: number, f: string) => military.spawnBand(n, x, z, f, 'podol', () => ({ ...newPerson('migrant'), sex: 'm' as const }));
   const face = (id: number, dx: number, dz: number) => { const s = state.squads.find((q) => q.id === id); if (s) { s.dirX = dx; s.dirZ = dz; } };
@@ -3815,6 +4049,9 @@ game.addFrameUpdater({
     litterView.frame(fortCrew.shown());
     fortView.frame(dt);
     fortPanel.frame(dt);
+    siegeView.frame(dt * Math.max(0.0001, game.speed));
+    siegePanel.frame(dt);
+    siegeClip(dt);
     occView.frame(dt, cam.target.x, cam.target.z);
     fieldView.frame();
     updateWallStall(dt);
@@ -4521,7 +4758,7 @@ Object.assign(window as object, {
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

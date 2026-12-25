@@ -19,6 +19,7 @@ interface Post {
   hit: boolean;
   cd: number;
   foe?: number;
+  eng?: number;
   ladder?: number;
   /** 밀기까지 */
   push: number;
@@ -46,7 +47,7 @@ export class WallTopSystem implements System {
   ladders: (f: number) => Ladder[] = () => [];
   onPush: (engine: number, by: UnitStateData) => void = () => {};
   /** 공성 무기를 불화살로 노리기: 자리와 때리기 */
-  engines: (f: number) => { id: number; x: number; z: number; hit: (dmg: number, fire: boolean) => void }[] = () => [];
+  engines: (f: number) => { id: number; x: number; z: number; ram: boolean; wheels: boolean; hit: (dmg: number, fire: number) => void }[] = () => [];
   groundAt: (x: number, z: number) => number = () => 0;
 
   constructor(private state: GameState, private bus: EventBus, private fort: FortSystem, private combat: CombatSystem, private mil: MilitarySystem) {}
@@ -299,17 +300,17 @@ export class WallTopSystem implements System {
     if (p.cd > 0) { if (u.weapon === D.bow.weapon) { u.action = 'guard'; } else calm(); return; }
     const foe = this.pick(s, u, l, su);
     if (!foe) { p.cd = 0.4 + Math.random() * 0.4; calm(); return; }
-    p.foe = foe.id; p.t = 0; p.hit = false;
+    p.foe = foe.eng ? undefined : foe.id; p.eng = foe.eng ? foe.id : undefined; p.t = 0; p.hit = false;
     p.act = foe.stone ? 'throw' : 'bow';
     u.fx = foe.x; u.fz = foe.z;
   }
 
   /** 노릴 적: 돌이 닿으면 돌, 아니면 활 (성벽에 붙은 적·성문 앞 적 먼저) */
-  private pick(s: SquadState, u: UnitStateData, l: FortLine, su: number): { id: number; x: number; z: number; stone: boolean } | null {
+  private pick(s: SquadState, u: UnitStateData, l: FortLine, su: number): { id: number; x: number; z: number; stone: boolean; eng?: boolean } | null {
     const D = FORT_DEFENSE, h = fortDef(this.fort.typeAt(l, su)).topW > 0 ? fortDef(this.fort.typeAt(l, su)).height : 0;
     let R = D.bow.range + h * D.bow.perHeight;
     if (l.parts.some((q) => q.kind === 'mangru' && q.prog >= 1 && Math.abs(this.fort.delta(l, su, q.s)) < FORT_PARTS.mangru.r)) R *= FORT_PARTS.mangru.rangeMul;
-    let best: { id: number; x: number; z: number; stone: boolean } | null = null, bs = Infinity;
+    let best: { id: number; x: number; z: number; stone: boolean; eng?: boolean } | null = null, bs = Infinity;
     for (const e of this.state.squads) {
       if (!hostile(e.faction, s.faction)) continue;
       for (const id of e.members) {
@@ -322,6 +323,14 @@ export class WallTopSystem implements System {
         const sc = d + (stone ? -20 : 0) + (v.climb ? -10 : 0) + ((id * 7 + u.id * 13) % 10) * 0.6;
         if (sc < bs) { bs = sc; best = { id, x: v.x, z: v.z, stone }; }
       }
+    }
+    // 공성 무기: 불화살로 태우고, 성벽 아래까지 온 것은 돌로 (사람보다 뒤, 성문을 치는 당차는 먼저)
+    for (const e of this.engines(l.id)) {
+      if (!e.wheels) continue;
+      const d = Math.hypot(e.x - u.x, e.z - u.z);
+      if (d > R) continue;
+      const stone = h > 0 && d < D.stone.range + 1 && (l.stones ?? 0) >= 1, sc = d + (e.ram ? -16 : u.id % 3 === 0 ? -14 : 5) + ((e.id * 5 + u.id * 11) % 10);
+      if (sc < bs) { bs = sc; best = { id: e.id, x: e.x, z: e.z, stone, eng: true }; }
     }
     return best;
   }
@@ -342,13 +351,15 @@ export class WallTopSystem implements System {
       return;
     }
     const e = p.foe != null ? this.unit(p.foe) : undefined;
-    if (e && !e.fallen) { u.fx = e.x; u.fz = e.z; }
+    const E = p.eng != null ? this.engines(l.id).find((q) => q.id === p.eng) : undefined;
+    if (e && !e.fallen) { u.fx = e.x; u.fz = e.z; } else if (E) { u.fx = E.x; u.fz = E.z; }
     if (p.act === 'throw') {
       const T = 1.5, k = p.t / T;
       u.fortAct = 'throw'; u.actT = k; u.action = undefined; u.weapon = undefined;
       if (!p.hit && k >= 0.5) {
         p.hit = true;
-        if (e && !e.fallen && (l.stones ?? 0) >= 1) {
+        if (E && (l.stones ?? 0) >= 1) { l.stones = (l.stones ?? 0) - 1; E.hit(D.stone.attack * 1.2, 0); this.bus.emit('siege:missile', { kind: 'stone', ax: u.x, ay: this.yOf(u) + 1.6, az: u.z, bx: E.x, by: this.groundAt(E.x, E.z) + 2, bz: E.z }); }
+        else if (e && !e.fallen && (l.stones ?? 0) >= 1) {
           l.stones = (l.stones ?? 0) - 1;
           const y = this.yOf(u) + 1.6, ey = this.yOf(e) + 1.1;
           const dmg = this.combat.missile(u, e, s, { attack: D.stone.attack, mul: D.stone.mul, hit: 0.12 });
@@ -370,7 +381,9 @@ export class WallTopSystem implements System {
         const h = Math.max(0, this.yOf(u) - this.yOf(e));
         const dmg = this.combat.missile(u, e, s, { attack: D.bow.attack, mul: D.bow.mul, hit: Math.min(0.25, h * 0.02) + (h > 1 ? D.bow.hitBonus : 0) });
         this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: dmg });
-        // 불화살: 가까운 공성 무기 (목책이 아닌 곳에서도)
+      } else if (E) {
+        E.hit(D.bow.attack, D.bow.fire);
+        this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: this.yOf(u) + 1.3, az: u.z, bx: E.x + (Math.random() - 0.5), by: this.groundAt(E.x, E.z) + 1.2 + Math.random(), bz: E.z + (Math.random() - 0.5) });
       }
     }
     if (k >= (S.windup + S.recover) * sp) { p.act = 'none'; u.action = 'guard'; p.cd = D.bow.interval * (0.8 + Math.random() * 0.5) - (S.windup + S.recover) - D.bow.draw; }

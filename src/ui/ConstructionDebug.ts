@@ -232,6 +232,12 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-war="bstat">도적 상태</button><button class="btn" data-war="waegu">왜구 (칼·창 8 + 활 6) 대 포졸 10</button></div>
       <div class="dbg-grid"><button class="btn" data-war="hp30">고른 건물 내구도 30%</button><button class="btn" data-war="hp0">고른 건물 무너뜨리기</button></div>
       <div class="dbg-grid"><button class="btn" data-war="clear">적 모두 지우기</button><button class="btn" data-war="morale">적 사기 바닥 (패주)</button></div>
+      <div class="dbg-sec">공성 테스트 <span class="muted">(목책 · 토성 · 석축 읍성)</span></div>
+      <div class="dbg-grid"><button class="btn" data-war="sg:scene">세 마을 세우기</button><button class="btn" data-war="sg:next">다음 마을 보기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="sg:bije+bije">비제로 치기</button><button class="btn" data-war="sg:unje">운제로 치기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="sg:nucha">공성탑으로 치기</button><button class="btn" data-war="sg:dangcha">당차로 치기</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="sg:tuseokgi+tuseokgi">투석기로 치기</button><button class="btn" data-war="sg:fire">불화살 · 맨손</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="sg:make">현장 제작부터 (운제·당차)</button><button class="btn" data-war="sg:clip">뚫림 검사 결과</button></div>
       <div class="dbg-sec">AI <span class="muted">(지역 위협 — 도적·왜구 · 외교 대상 아님)</span></div>
       <div class="dbg-ai" data-aiinfo></div>
       <label class="dbg-row chk"><span>도적 켜기</span><input type="checkbox" data-threat="bandits"></label>

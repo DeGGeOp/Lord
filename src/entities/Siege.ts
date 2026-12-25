@@ -53,8 +53,9 @@ export interface SiegeCamp {
   /** 목표 구간 (선 위 자리) · 성문 */
   s: number;
   gate?: number;
-  /** 시작한 때 (게임 초) · 불화살 쓰기 */
+  /** 시작한 때 (게임 초) · 불화살 쓰기 · 처음 인원 */
   t: number;
+  men0?: number;
   fire?: boolean;
   /** 해자 메우는 중인 구간 */
   /** 베는 나무 노드 · 진행 */

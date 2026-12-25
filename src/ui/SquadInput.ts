@@ -158,6 +158,9 @@ export class SquadInput {
   /** 이 화면 자리의 성벽 (main: fort) · 부대 세우기 */
   pickWall: (gx: number, gz: number, sx: number, sy: number) => { line: number; s: number } | null = () => null;
   onWall: (ids: number[], line: number, s: number) => void = () => {};
+  /** 적의 공성 무기 태우러 가기 */
+  pickEngine: (gx: number, gz: number) => number | null = () => null;
+  onEngine: (ids: number[], engine: number) => void = () => {};
   rightUp(x: number, y: number, ctrl = false): boolean {
     const r = this.rFrom;
     this.rFrom = null;
@@ -167,6 +170,8 @@ export class SquadInput {
     if (!ids.length) return true;
     // 성벽 위·뒤에 세우기 (우리 성벽을 오른쪽 클릭 — 끌면 그 길이만큼은 아니고 끈 가운데)
     const w = Math.hypot(x - r.x, y - r.y) <= 12 && g ? this.pickWall(g.x, g.z, x, y) : null;
+    const en = Math.hypot(x - r.x, y - r.y) <= 12 && g ? this.pickEngine(g.x, g.z) : null;
+    if (en != null) { this.onEngine(ids, en); return true; }
     if (w) { this.onWall(ids, w.line, w.s); return true; }
     // 공격: 적 부대 위 / 적 건물 위 (Ctrl이면 아무 건물이나)
     if (Math.hypot(x - r.x, y - r.y) <= 12) {

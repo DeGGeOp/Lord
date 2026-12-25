@@ -90,12 +90,14 @@ export class WaeguSystem implements System {
   private hq(): BuildingState | undefined {
     return this.state.buildings.find((b) => !b.faction && b.status === 'complete' && Registry.building(b.defId).role.type === 'hq');
   }
-  /** 노릴 창고: 재고 값 − 지키는 병사 */
+  /** 넘을 수 없는 성벽 안 (main) */
+  guarded: (b: BuildingState) => boolean = () => false;
+  /** 노릴 창고: 재고 값 − 지키는 병사 (높은 성벽 안은 뺀다) */
   pickTarget(): BuildingState | null {
     const T = WAEGU.target;
     let best: BuildingState | null = null, bs = -Infinity;
     for (const b of this.state.buildings) {
-      if (b.faction || b.status !== 'complete' || !b.store) continue;
+      if (b.faction || b.status !== 'complete' || !b.store || this.guarded(b)) continue;
       const loot = this.value(b.store);
       if (loot < 1) continue;
       const s = loot * T.lootWeight - this.soldierCount(b.x, b.z, T.guardRadius) * T.guardPenalty;
@@ -161,7 +163,7 @@ export class WaeguSystem implements System {
     const soldiers = this.soldierCount();
     if (!force && soldiers >= n * WAEGU.postponeRatio) return this.later(`병사가 많아 미룸 (병사 ${soldiers} · 왜구 ${n})`, WAEGU.postponeDays);
     const tg = this.pickTarget();
-    if (!tg) return this.later('노릴 창고 없음', WAEGU.postponeDays);
+    if (!tg) return this.later(this.state.buildings.some((b) => !b.faction && b.store && this.guarded(b)) ? '창고가 모두 높은 성벽 안 — 포기' : '노릴 창고 없음', WAEGU.postponeDays);
     const at = this.pickLanding(tg);
     if (!at) return this.later('배 댈 바닷가를 못 찾음', WAEGU.postponeDays);
     W.raid = { ...at, phase: 'arrive', t: 0, squads: [], target: tg.uid, loot: {}, men: n };

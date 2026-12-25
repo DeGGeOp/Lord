@@ -75,6 +75,8 @@ export class CombatSystem implements System {
   /** 성벽에서 오는 피해 배율 (치·옹성) · 읍성 안 방어 배율 */
   hurtMul: (e: UnitStateData) => number = () => 1;
   shelter: (u: UnitStateData) => number = () => 1;
+  /** 공성 무기 안에 숨은 정도 (화살·돌이 막힐 확률) */
+  cover: (e: UnitStateData) => number = () => 0;
   /** 다른 시스템이 맡은 사람 (공성 무기 미는 사람·사다리 오르는 사람) — 싸울 상대를 찾지 않는다 */
   busy: (u: UnitStateData) => boolean = () => false;
   /** 물 (도망칠 곳 고르기 — 물로는 달아나지 않는다) */
@@ -474,7 +476,7 @@ export class CombatSystem implements System {
     const mor = s.members.length && u.soldier ? (u.soldier.morale / this.max(s, 'morale') < C.morale.waverAt ? C.morale.waverEff : 1) : 1;
     const def = this.military.stat(es.unit, 'defense') * this.shelter(e);
     const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (w.attack * mor - def) * C.hit.perPoint + w.hit - (e.wall ? FORT_RULES.cover : 0)));
-    if (Math.random() > chance) return 0;
+    if (Math.random() > chance || Math.random() < this.cover(e)) return 0;
     const dmg = Math.max(C.damage.min, w.attack * mor * w.mul - def * C.damage.defMul) * this.hurtMul(e) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
     this.hurt(e, dmg, u.x, u.z);
     return dmg;
@@ -499,6 +501,7 @@ export class CombatSystem implements System {
     e.fx = e.x - dirX; e.fz = e.z - dirZ;
     this.fighters.delete(e.id);
     // 지고 가던 약탈 짐은 떨어뜨린다 (가까운 창고로 되돌림)
+    if (es?.siege != null && e.carry?.res === 'clay') e.carry = undefined; // 해자 메우던 흙
     if (e.carry && e.faction && e.faction !== 'player') { this.onDropLoot(e, e.carry.res, e.carry.amt); e.carry = undefined; }
     if (!injured) this.onDeath(e, cause);
     this.bus.emit('combat:fell', { unit: e.id, injured });

@@ -67,7 +67,7 @@ export const ENGINES: Record<EngineId, EngineDef> = {
   /** 당차: 지붕 덮은 수레 안에 매단 통나무로 성문을 친다 */
   dangcha: {
     id: 'dangcha', name: '당차', desc: '지붕 아래 매단 통나무로 성문을 치는 공성차', tech: 'siege_tools', crew: 8, wheels: 4, speed: 0.45, maxSlope: 0.28, hp: 760, wet: 0.45, w: 2.2, len: 5,
-    wood: 26, labor: 800, use: 'ram', hit: { every: 3.4, dmg: 110 }, cover: 0.8,
+    wood: 26, labor: 800, use: 'ram', hit: { every: 3.4, dmg: 150 }, cover: 0.8,
     stages: [{ id: 'base', name: '바퀴와 바닥 틀', share: 0.25 }, { id: 'frame', name: '틀과 도리', share: 0.25 }, { id: 'ram', name: '통나무 매달기', share: 0.25 }, { id: 'roof', name: '지붕 덮기 (젖은 가죽)', share: 0.25 }],
   },
   /** 분온차: 지붕 덮은 이동식 엄폐 수레 — 해자 메우기 */
@@ -79,7 +79,7 @@ export const ENGINES: Record<EngineId, EngineDef> = {
   /** 투석기: 여러 사람이 줄을 당겨 돌을 던진다 (견인식 — 추정) */
   tuseokgi: {
     id: 'tuseokgi', name: '투석기', desc: '사람들이 줄을 당겨 돌을 던진다. 목책은 금세, 석축은 아주 오래 걸려 무너진다', tech: 'catapult', crew: 9, wheels: 4, speed: 0.4, maxSlope: 0.25, hp: 380, wet: 0.1, w: 2.6, len: 4.2,
-    wood: 26, labor: 850, use: 'throw', shot: { every: 11, dmg: 260, min: 26, max: 72, spread: 1.6, men: 34, menR: 1.6 }, cover: 0,
+    wood: 26, labor: 850, use: 'throw', shot: { every: 13, dmg: 220, min: 26, max: 72, spread: 1.6, men: 34, menR: 1.6 }, cover: 0,
     stages: [{ id: 'base', name: '바퀴와 바닥 틀', share: 0.3 }, { id: 'post', name: '받침 기둥', share: 0.25 }, { id: 'arm', name: '던지는 장대', share: 0.25 }, { id: 'rope', name: '당김줄과 돌 주머니', share: 0.2 }],
   },
   /** 화포: 이번에는 자리만 (발전표 '화포') */
@@ -106,16 +106,18 @@ export const SIEGE = {
   /** 해자 메우기: 한 짐(사람 왕복) 초 · 한 짐이 채우는 몫 (한 구간) · 분온차가 있으면 배율 · 막힘이 풀리는 정도 */
   fill: { load: 7, perLoad: 0.045, cover: 1.8, done: 0.95 },
   /** 병사가 맨 무기로 성문·목책 치기: 피해 = 공격 × mul · 불화살: 사거리 · 주기 · 불붙을 확률 (× 성벽 fire.catch) */
-  hand: { mul: 0.75, interval: 1.7, reach: 2.2 },
-  fire: { range: 20, interval: 5, chance: 0.16, gateChance: 0.07, burnSec: 45, spread: 0.02, engine: 0.2 },
+  hand: { mul: 0.75, interval: 1.7, reach: 2.2, gateMul: 0.45 },
+  fire: { range: 20, interval: 5, chance: 0.16, gateChance: 0.07, burnSec: 45, spread: 0.02, engine: 0.2, roofPerSec: 0.012 },
+  /** 투석 돌이 나는 시간 = base + 거리 / speed */
+  boulder: { base: 0.5, speed: 20 },
   /** 당차·성문: 옹성 안에 든 적 피해는 data/walls FORT_PARTS.ongseong.insideMul */
   /** 수비병이 나와 태우기: 한 사람 한 번 피해 · 주기 */
-  burn: { dmg: 16, interval: 1.6 },
+  burn: { dmg: 16, interval: 1.6, fire: 0.08 },
   /** 성벽 위로 올라간 병사: 이만큼 모이면 성문을 열러 내려간다 · 안에서 문 여는 초 */
   topGather: 5,
   openGate: 6,
-  /** AI: 싸울 사람당 공성 무기 수 · 준비가 이만큼 끝나면 총공격 · 준비 한도 (초) */
-  ai: { perMan: 1 / 9, maxEngines: 5, prepMax: 900, think: 1.5 },
+  /** AI: 싸울 사람당 공성 무기 수 · 최대 수 · 준비 한도 (초) · 처음 인원의 이 몫 아래로 줄면 물러남 */
+  ai: { perMan: 1 / 9, maxEngines: 5, prepMax: 900, think: 1.5, giveUp: 0.35 },
   /** 도적·왜구: 낮은 성벽(이 높이까지)만 비제로 넘는다 */
   raiderMaxH: 2.8,
   /** 성벽 종류마다 AI가 고르는 무기 (앞에서부터) */

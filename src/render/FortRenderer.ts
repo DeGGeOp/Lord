@@ -9,24 +9,26 @@ type V3 = [number, number, number];
 const C = FORT_LOOK.colors;
 /** 정점색은 선형 공간 */
 const lin = (c: number): V3 => { const k = new THREE.Color(c); return [k.r, k.g, k.b]; };
-const COL = Object.fromEntries(Object.entries(C).map(([k, v]) => [k, lin(v)])) as Record<keyof typeof C, V3>;
+export const COL = Object.fromEntries(Object.entries(C).map(([k, v]) => [k, lin(v)])) as Record<keyof typeof C, V3>;
 const mul = (c: V3, k: number): V3 => [c[0] * k, c[1] * k, c[2] * k];
 const mix = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 /** 자리마다 늘 같은 난수 */
 export const h3 = (a: number, b: number, c = 0) => { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return x - Math.floor(x); };
 
 /** 면을 쌓는 버퍼 (정점색 · 평평한 음영) */
-class Buf {
+export class Buf {
   pos: number[] = [];
   col: number[] = [];
   tri(a: V3, b: V3, c: V3, k: V3) { this.pos.push(...a, ...b, ...c); for (let i = 0; i < 3; i++) this.col.push(...k); }
   quad(a: V3, b: V3, c: V3, d: V3, k: V3) { this.tri(a, b, c, k); this.tri(a, c, d, k); }
   /** 상자: 가운데 바닥 o, 축 x·y·z(단위), 크기 */
   box(o: V3, x: V3, y: V3, z: V3, sx: number, sy: number, sz: number, k: V3) {
+    // 면이 늘 바깥을 보게: 축이 왼손 차례면 x를 거꾸로
+    if ((x[1] * y[2] - x[2] * y[1]) * z[0] + (x[2] * y[0] - x[0] * y[2]) * z[1] + (x[0] * y[1] - x[1] * y[0]) * z[2] < 0) x = [-x[0], -x[1], -x[2]];
     const p = (a: number, b: number, c: number): V3 => [o[0] + x[0] * a * sx + y[0] * b * sy + z[0] * c * sz, o[1] + x[1] * a * sx + y[1] * b * sy + z[1] * c * sz, o[2] + x[2] * a * sx + y[2] * b * sy + z[2] * c * sz];
     const a = p(-0.5, 0, -0.5), b = p(0.5, 0, -0.5), c = p(0.5, 0, 0.5), d = p(-0.5, 0, 0.5), e = p(-0.5, 1, -0.5), f = p(0.5, 1, -0.5), g = p(0.5, 1, 0.5), h = p(-0.5, 1, 0.5);
     const t = mul(k, 1.06), s = mul(k, 0.94);
-    this.quad(a, b, f, e, k); this.quad(d, c, g, h, k); this.quad(a, d, h, e, s); this.quad(b, c, g, f, s); this.quad(e, f, g, h, t); this.quad(a, b, c, d, s);
+    this.quad(b, a, e, f, k); this.quad(d, c, g, h, k); this.quad(a, d, h, e, s); this.quad(c, b, f, g, s); this.quad(h, g, f, e, t); this.quad(a, b, c, d, s);
   }
   mesh(mat: THREE.Material): THREE.Mesh | null {
     if (!this.pos.length) return null;
@@ -726,7 +728,7 @@ export class FortRenderer {
         const key = `${type}${g.charred || g.burn ? 'c' : ''}`;
         if (d && d.group.userData.key !== key) { this.group.remove(d.group); d = undefined; }
         if (!d) { d = this.makeDoor(D.topW > 0 ? D.height * FORT_LOOK.gateH : D.height * 0.95, g.w, !!g.charred || !!g.burn); d.group.userData.key = key; d.k = g.open ? 1 : 0; this.doors.set(g.id, d); this.group.add(d.group); }
-        const p = this.fort.at(l, g.s), P = fortProfile(D), u = D.topW > 0 ? P.outTop - 1.2 : 0;
+        const p = this.fort.at(l, g.s), u = this.fort.doorU(l, g.s);
         d.group.position.set(p.x + p.nx * u, p.gy, p.z + p.nz * u);
         d.group.rotation.y = Math.atan2(p.nx, p.nz);
         d.k += Math.max(-dt / 1.1, Math.min(dt / 1.1, (g.open ? 1 : 0) - d.k));

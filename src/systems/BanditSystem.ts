@@ -136,10 +136,12 @@ export class BanditSystem implements System {
   }
 
   /** 목표 고르기: 약한 창고 / 고립된 건물 — 점수와 이유 */
+  /** 넘을 수 없는 성벽 안 (main) */
+  guarded: (b: BuildingState) => boolean = () => false;
   pickTarget(): { b: BuildingState; why: string; score: number } | null {
     const R = BANDITS.raid, den = this.denBuilding();
     if (!den) return null;
-    const mine = this.state.buildings.filter((b) => !b.faction && b.status === 'complete' && Registry.building(b.defId).role.type !== 'den');
+    const mine = this.state.buildings.filter((b) => !b.faction && b.status === 'complete' && Registry.building(b.defId).role.type !== 'den' && !this.guarded(b));
     let best: { b: BuildingState; why: string; score: number } | null = null;
     for (const b of mine) {
       const loot = b.store ? this.value(b.store) : 0;
@@ -163,7 +165,7 @@ export class BanditSystem implements System {
     const soldiers = this.soldierCount();
     if (!force && soldiers >= n * R.postponeRatio) return later(`병사가 많아 미룸 (병사 ${soldiers} · 도적 ${n})`);
     const tg = this.pickTarget();
-    if (!tg) return later('노릴 곳 없음');
+    if (!tg) return later(this.state.buildings.some((b) => !b.faction && this.guarded(b)) ? '모두 높은 성벽 안 — 포기' : '노릴 곳 없음');
     const [x, z] = this.doorOf(den);
     const s = this.faction.raiseBand(BANDITS.faction, BANDITS.unit, n, x, z);
     if (s < 0) return later('무리를 못 모음');

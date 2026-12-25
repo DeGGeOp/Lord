@@ -220,9 +220,9 @@ export const FORT_DEFENSE = {
   /** 판정 간격 (초) */
   tick: 0.35,
   /** 활: 성벽 수비는 누구나 활을 쏜다 (병종 활이 없을 때의 공통 수비 활) — 사거리 · 높이 1m당 사거리 덤 · 공격력 · 주기 · 높은 곳 명중 덤 */
-  bow: { weapon: 'gakgung', range: 26, perHeight: 2, attack: 5.2, interval: 4.2, draw: 0.9, hitBonus: 0.08, mul: 1.7 },
+  bow: { weapon: 'gakgung', range: 26, perHeight: 2, attack: 5.5, interval: 4.2, draw: 0.9, hitBonus: 0.08, mul: 2.4, fire: 0.09 },
   /** 돌: 성벽 바깥 면에서 이 거리 안의 적에게 던진다. 돌무더기(line.stones)를 쓴다 · 석재 1 = perStone개 */
-  stone: { range: 6.5, attack: 7, interval: 3.6, mul: 2.6, perStone: 4, max: 400, start: 60 },
+  stone: { range: 6.5, attack: 8, interval: 3.6, mul: 4, perStone: 4, max: 400, start: 60 },
   /** 사다리 밀기: 꼭대기 곁(near m)의 수비병이 every초마다 한 번 (확률은 data/siege push) */
   push: { near: 2.4, every: 3.2 },
   /** 통로 한 줄 너비 · 계단 오르는 빠르기 (m/s, 부대 속도 배율에 곱) */

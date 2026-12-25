@@ -66,6 +66,8 @@ export class FactionController {
   siegeCamp(squads: number[], line: number, s: number) { return this.siege?.camp(squads, line, s) ?? null; }
   siegeBuild(camp: number, engine: EngineId) { return this.siege ? this.siege.build(camp, engine) : '진 없음'; }
   siegeTarget(camp: number, s: number, gate?: number) { this.siege?.target(camp, s, gate); }
+  /** 성문을 나가 적의 공성 무기를 태운다 */
+  burnEngine(squad: number, engine: number) { return this.siege ? this.siege.burn(squad, engine) : '무기 없음'; }
   siegeOrder(camp: number, order: 'assault' | 'fire' | 'lift') { return this.siege ? this.siege.order(camp, order) : '진 없음'; }
 
   get faction(): FactionDef | undefined {
@@ -141,6 +143,7 @@ export interface SiegeCommands {
   target(camp: number, s: number, gate?: number): void;
   /** assault 총공격 · fire 불화살 켜고 끄기 · lift 진 풀기 */
   order(camp: number, order: 'assault' | 'fire' | 'lift'): string | null;
+  burn(squad: number, engine: number): string | null;
 }
 
 /** 세상에 건물 세우기 (세력의 거점 — main이 잇는다: 자리 찾기·다 지은 채로) */

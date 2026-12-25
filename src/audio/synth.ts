@@ -91,6 +91,22 @@ export function synth(id: SfxId, v: number, sr: number): Float32Array {
       thump(o, sr, 180, 90, 0.04, 0.4);
       break;
     }
+    case 'ram': {
+      // 통나무가 성문을 치는 소리: 낮은 쿵 + 나무 울림
+      o = buf(sr, 0.7);
+      thump(o, sr, 95, 42, 0.16, 1);
+      ring(o, sr, 210 * j(0.1), [1, 1.62, 2.4, 3.3], 0.09, 0.45, r);
+      noise(o, sr, 'bp', () => 900, 0.9, att(0.001, 0.05), 0.5, r);
+      break;
+    }
+    case 'crash': {
+      // 돌이 부딪고 무너지는 소리
+      o = buf(sr, 1.0);
+      thump(o, sr, 120, 45, 0.12, 0.9);
+      noise(o, sr, 'bp', () => 700, 0.6, att(0.002, 0.22), 0.8, r);
+      ring(o, sr, 480 * j(0.3), [1, 1.4, 2.1], 0.05, 0.3, r);
+      break;
+    }
     case 'clashMetal': {
       o = buf(sr, 0.7);
       ring(o, sr, 1150 * j(0.2), [1, 1.51, 2.27, 2.93, 3.87], 0.16 * j(0.3), 0.55, r);

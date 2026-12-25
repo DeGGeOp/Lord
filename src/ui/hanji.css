@@ -252,6 +252,19 @@ html, body {
 .fortpanel .btn.small { font-size: 11px; padding: 1px 6px; white-space: nowrap; }
 .fortpanel .bp-row > span:first-child { white-space: nowrap; flex-shrink: 0; margin-right: 8px; }
 
+/* 공성 진 패널 (오른쪽 아래) */
+.siegepanel { position: absolute; right: 12px; bottom: 74px; width: 292px; max-height: 56vh; overflow-y: auto; padding: 8px 12px; pointer-events: auto; font-size: 13px; }
+.siegepanel.hidden { display: none; }
+.siegepanel .bp-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 700; }
+.siegepanel .bp-row { display: flex; justify-content: space-between; }
+.siegepanel .sg-card + .sg-card { border-top: 1px solid rgba(60,45,25,.25); margin-top: 8px; padding-top: 8px; }
+.siegepanel .sg-list { list-style: none; margin: 4px 0; padding: 0; }
+.siegepanel .sg-list li { display: flex; justify-content: space-between; border-bottom: 1px dotted rgba(60,45,25,.2); padding: 1px 0; }
+.siegepanel .sg-make { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; }
+.siegepanel .btn.small { font-size: 11.5px; padding: 1px 7px; white-space: nowrap; }
+.siegepanel .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.siegepanel .seg { display: flex; gap: 3px; }
+
 /* 부지 패널 */
 .ppanel .seg { display: flex; gap: 3px; }
 .ppanel .bp-row > span:first-child { white-space: nowrap; flex-shrink: 0; margin-right: 8px; }

@@ -3,7 +3,7 @@
  * 이전 프로젝트(DeGGeOp Sound.ts)의 생각을 옮김: 묶음별 동시 재생 상한·최소 간격, 카메라에서 가까운 것 먼저,
  * 멀리서 나는 싸움은 낱소리 대신 전투 소음 배경으로, 마스터 압축기.
  */
-export type SfxId = 'whoosh' | 'swing' | 'hitBody' | 'hitWood' | 'clashMetal' | 'clashWood' | 'parry' | 'fall' | 'shout' | 'step' | 'drum' | 'bowRelease' | 'arrow';
+export type SfxId = 'whoosh' | 'swing' | 'hitBody' | 'hitWood' | 'clashMetal' | 'clashWood' | 'parry' | 'fall' | 'shout' | 'step' | 'drum' | 'bowRelease' | 'arrow' | 'ram' | 'crash';
 
 export interface SfxDef {
   /** 변형 수 (만들 때 무작위로 조금씩 다르게) */
@@ -47,6 +47,8 @@ export const SOUND = {
     step: { variants: 6, vol: 0.22, volJitter: 0.25, pitchJitter: 0.15, cap: 4, minGap: 0.06 },
     drum: { variants: 4, vol: 0.7, volJitter: 0.1, pitchJitter: 0.04, cap: 2, minGap: 0.12 },
     bowRelease: { variants: 4, vol: 0.4, volJitter: 0.2, pitchJitter: 0.1, cap: 4, minGap: 0.05 },
+    ram: { variants: 4, vol: 0.9, volJitter: 0.1, pitchJitter: 0.06, cap: 2, minGap: 0.2 },
+    crash: { variants: 4, vol: 0.85, volJitter: 0.15, pitchJitter: 0.1, cap: 3, minGap: 0.12 },
     arrow: { variants: 4, vol: 0.25, volJitter: 0.2, pitchJitter: 0.1, cap: 4, minGap: 0.05 },
   } as Record<SfxId, SfxDef>,
 };
