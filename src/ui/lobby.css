@@ -191,6 +191,17 @@ body.in-lobby .title-card { display: none; }
 .cm-flag .lbl { fill: #f3ead2; stroke: #4e321d; stroke-width: 1.2; }
 .cm-flag .nm { font-family: var(--font-title); font-size: 17px; fill: #2a1e14; text-anchor: middle; }
 .cm-flag .pop { font-size: 15px; fill: #3b2716; text-anchor: middle; paint-order: stroke; stroke: #efdfb8; stroke-width: 4; }
+.cm-wall path { fill: #8a8174; stroke: #2a1e14; stroke-width: 1.5; }
+.cm-wall path.mokchaek, .cm-wall path.mokchaekEarth { fill: #8a6238; }
+.cm-wall path.toseong { fill: #b08a55; }
+.cm-siege { pointer-events: none; }
+.cm-siege .ring { fill: none; stroke: #b3261e; stroke-width: 3; stroke-dasharray: 7 5; animation: cm-siege-spin 14s linear infinite; }
+@keyframes cm-siege-spin { to { stroke-dashoffset: -120; } }
+.cm-siege .band { fill: #b3261e; stroke: #2a1e14; stroke-width: 1.2; }
+.cm-siege text { font-size: 13px; font-weight: bold; fill: #fff6df; text-anchor: middle; }
+.cm-siege .bar0 { fill: rgba(42, 30, 20, 0.55); }
+.cm-siege .bar1 { fill: #ffd24a; }
+.cm-siegebox { border: 1.5px solid #b3261e; border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: rgba(179, 38, 30, 0.06); }
 .cm-army { cursor: pointer; }
 .cm-army rect { stroke: #2a1e14; stroke-width: 2; }
 .cm-army.mine rect { stroke: #fff6df; }

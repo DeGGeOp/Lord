@@ -327,6 +327,8 @@ export class FortSystem implements System {
     return l.closed && l.segs.every((s) => { if (s.gate != null) { const g = this.gate(l, s.gate); return !!g && g.stage >= 3 && g.hp !== 0 && g.manual !== 'open' && !g.forced; } return this.blocks(l, s); });
   }
   /** 읍성 (관아를 감싼 닫힌 성) */
+  /** 관아를 품은 다 지은 닫힌 성 (읍성) 찾기 */
+  private findEupseongs() { this.eupseongs = this.lines.filter((l) => l.closed && this.progress(l) > 0.98 && this.halls().some((h) => (h.faction ?? undefined) === (l.faction ?? undefined) && this.inside(l, h.x, h.z))); }
   eupseong(faction?: string): FortLine | undefined { return this.eupseongs.find((l) => (l.faction ?? undefined) === faction); }
 
   /**
@@ -402,7 +404,7 @@ export class FortSystem implements System {
 
   // ── 계획 ──
 
-  plan(ctrl: P2[], type: FortId, opts: { autoChi?: boolean; faction?: string; free?: boolean } = {}): FortPlan {
+  plan(ctrl: P2[], type: FortId, opts: { autoChi?: boolean; faction?: string; free?: boolean; gates?: number; steep?: number } = {}): FortPlan {
     const R = FORT_RULES, d = fortDef(type);
     const c = ctrl.slice();
     const closed = c.length >= 4 && Math.hypot(c[0][0] - c[c.length - 1][0], c[0][1] - c[c.length - 1][1]) <= R.closeDist;
@@ -419,7 +421,7 @@ export class FortSystem implements System {
     const bad = pts.map(([x, z], i): string | null => {
       if (!this.terrain.inBounds(x, z, 12)) return '지도 밖';
       if (this.terrain.isWater(x, z)) return '물을 건널 수 없음';
-      if (this.terrain.slopeAt(x, z) > R.maxSlope) return '너무 가파름';
+      if (this.terrain.slopeAt(x, z) > R.maxSlope * (opts.steep ?? 1)) return '너무 가파름';
       if (!opts.free) {
         if (!hall) return '관아가 있어야 지을 수 있음';
         if (Math.hypot(x - hall.x, z - hall.z) > R.hallRadius) return '관아에서 너무 멂';
@@ -455,6 +457,15 @@ export class FortSystem implements System {
       let best = room, bz = -Infinity;
       for (let i = 0; i < pts.length; i++) { const s = i * g.step; if (bad[i] || s < room || s > len - room) continue; if (pts[i][1] > bz) { bz = pts[i][1]; best = s; } }
       gates.push(best);
+    }
+    // AI 고을: 성문 수를 맞춰 고르게 (길이 없는 쪽에도)
+    for (let k = 1, base = gates[0]; closed && opts.gates && gates.length < opts.gates && k < opts.gates; k++) {
+      const s0 = (base + (k * len) / opts.gates) % len;
+      for (const ds of [0, 6, -6, 12, -12]) {
+        const s = Math.max(room, Math.min(len - room, s0 + ds)), i = Math.min(pts.length - 1, Math.round(s / g.step));
+        if (bad[i] || gates.some((q) => Math.abs(q - s) < w + 14)) continue;
+        gates.push(s); break;
+      }
     }
     gates.sort((a, b) => a - b);
     const chis: number[] = [];
@@ -530,6 +541,7 @@ export class FortSystem implements System {
     if (l.nokgak != null) l.nokgak = 1;
     if (fortDef(l.type).topW > 0) l.stones ??= 120;
     this.touch(l);
+    this.findEupseongs();
     this.bus.emit('fort:changed', { line: l.id });
   }
 
@@ -820,7 +832,7 @@ export class FortSystem implements System {
     if (this.dirty.size) { for (const id of this.dirty) { const l = this.line(id); if (l) this.sync(l); } this.dirty.clear(); this.eupT = 9; }
     if ((this.eupT += dt) >= 2) {
       this.eupT = 0;
-      this.eupseongs = this.lines.filter((l) => l.closed && this.progress(l) > 0.98 && this.halls().some((h) => (h.faction ?? undefined) === (l.faction ?? undefined) && this.inside(l, h.x, h.z)));
+      this.findEupseongs();
     }
   }
 
@@ -1043,10 +1055,10 @@ export class FortSystem implements System {
   // ── 자동 성 (AI 지역 · 시험 장면) ──
 
   /** 관아 둘레를 도는 닫힌 성 계획: 물·가파른 곳·건물을 피해 반지름을 고른다 */
-  autoRing(cx: number, cz: number, r0: number, type: FortId, opts: { faction?: string; autoChi?: boolean; rmax?: number } = {}): FortPlan | null {
+  autoRing(cx: number, cz: number, r0: number, type: FortId, opts: { faction?: string; autoChi?: boolean; rmax?: number; gates?: number; steep?: number } = {}): FortPlan | null {
     const hw = fortDef(type).baseW / 2 + 1;
     const okAt = (x: number, z: number) => {
-      if (!this.terrain.inBounds(x, z, 16) || this.terrain.isWater(x, z) || this.terrain.slopeAt(x, z) > FORT_RULES.maxSlope * 0.8 || this.plotAt(x, z)) return false;
+      if (!this.terrain.inBounds(x, z, 16) || this.terrain.isWater(x, z) || this.terrain.slopeAt(x, z) > FORT_RULES.maxSlope * 0.8 * (opts.steep ?? 1) || this.plotAt(x, z)) return false;
       for (const [a, b] of [[0, 0], [hw, 0], [-hw, 0], [0, hw], [0, -hw]]) if (this.occ.ownerOf(this.occ.cellOf(x + a, z + b)) !== 0) return false;
       return true;
     };
@@ -1064,7 +1076,7 @@ export class FortSystem implements System {
       for (let it = 0; it < 2; it++) for (let k = 0; k < N; k++) { const m = (rs[(k + N - 1) % N] + rs[(k + 1) % N]) / 2; if (Math.abs(rs[k] - m) > 7) { const c = m + Math.sign(rs[k] - m) * 7, a = (k / N) * Math.PI * 2; if (okAt(cx + Math.cos(a) * c, cz + Math.sin(a) * c)) rs[k] = c; } }
       const ctrl: P2[] = rs.map((r, k) => [cx + Math.cos((k / N) * Math.PI * 2) * r, cz + Math.sin((k / N) * Math.PI * 2) * r]);
       ctrl.push([ctrl[0][0], ctrl[0][1]]);
-      const p = this.plan(ctrl, type, { faction: opts.faction, autoChi: opts.autoChi, free: true });
+      const p = this.plan(ctrl, type, { faction: opts.faction, autoChi: opts.autoChi, free: true, gates: opts.gates, steep: opts.steep });
       if (p.ok) return p;
     }
     return null;

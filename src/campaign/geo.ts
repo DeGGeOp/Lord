@@ -61,7 +61,8 @@ export function coarseTerrain(region: string, seed: number): Terrain {
 /** 거친 지형에서 고른 관아 자리 (시작 자리 후보 첫째) */
 export function hallSite(region: string, seed: number): [number, number] {
   const t = coarseTerrain(region, seed);
-  return startCandidates(t)[0] ?? [0, 0];
+  for (const k of [1, 1.4, 2, 3]) { const c = startCandidates(t, k)[0]; if (c) return c; }
+  return [0, 0];
 }
 
 /**

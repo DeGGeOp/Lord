@@ -83,6 +83,10 @@ export const ARMY = {
   /** 병사 한 명이 하루에 먹는 군량 (쌀) · 출정할 때 기본으로 지고 가는 날 수 */
   ration: 0.6,
   rationDays: 12,
+  /** AI: 성벽이 있는 고을을 칠 때 군량 배율 · 떠나는 고을에 남겨 둘 먹을 것 (며칠치) · 원군은 공격군의 이 몫 이상일 때 보낸다 */
+  siegeRations: 1.8,
+  keepDays: 20,
+  reliefMin: 0.8,
   /** 군량이 떨어지면 하루에 이 비율씩 달아난다 · 사기가 lowMorale 아래면 그 절반씩 */
   desertNoFood: 0.06,
   lowMorale: 0.3,

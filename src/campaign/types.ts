@@ -1,6 +1,8 @@
 import type { ResourceId } from '../data/resources';
 import type { CampaignSettings } from '../data/ai/difficulty';
 import type { DipState } from '../data/diplomacy';
+import type { FortId } from '../data/walls';
+import type { EngineId } from '../data/siege';
 
 export type Res = Partial<Record<ResourceId, number>>;
 
@@ -15,6 +17,45 @@ export interface AbsBuilding {
   left?: number;
   /** 논·밭 넓이 (m², defId가 field:*) */
   area?: number;
+}
+
+/** 성벽 공사 하나: 벽 쌓기(개축) · 해자 · 옹성 · 치 (진척 0~1) */
+export interface WallWork { kind: 'wall' | 'moat' | 'ong' | 'chi'; type?: FortId; p: number; wait?: boolean }
+/** 고을을 두른 성벽 (간추림). len 0이면 아직 터만 잡음 */
+export interface WallSim {
+  type: FortId;
+  /** 다 쌓은 둘레 (m) · 터 둘레 */
+  len: number;
+  span: number;
+  /** 평균 내구도 0~1 · 성문 수 · 치 수 · 옹성 · 해자 */
+  hp: number;
+  gates: number;
+  chi: number;
+  ong: boolean;
+  moat: boolean;
+  work?: WallWork;
+}
+/** 포위 (비활성 지역): 공격 부대가 진을 치고 무기를 만들며 굶기기를 기다린다 */
+export interface SiegeSim {
+  army: number;
+  by: string;
+  since: number;
+  men0: number;
+  /** 만든 무기 · 만들 차례 · 지금 만드는 것의 노동 진척 (0~1) · 가진 목재 */
+  engines: Partial<Record<EngineId, number>>;
+  queue: EngineId[];
+  p: number;
+  wood: number;
+  /** 해자 메운 정도 0~1 */
+  fill: number;
+  /** 성 밖에 남은 먹을 것 */
+  out: Res;
+  /** 먹을 것이 떨어진 날 수 */
+  hunger: number;
+  /** AI가 굶기기로 정했나 (아니면 무기가 되는 대로 총공격) · 지금 이길 셈 · 계획 글 */
+  starve?: boolean;
+  odds?: number;
+  note?: string;
 }
 
 /** 지역 하나 (비활성일 때 이것이 그 지역의 전부, 활성일 때는 떠날 때 다시 쓴다) */
@@ -49,6 +90,9 @@ export interface RegionSim {
   takenAt?: number;
   /** 간추린 목록으로 처음 활성이 될 때 쓴 관아 자리 (자연물을 같게 다시 만든다 — 그 뒤 통째 저장을 불러올 때도) */
   boot?: [number, number];
+  /** 고을 성벽 · 지금 포위당함 */
+  wall?: WallSim;
+  siege?: SiegeSim;
 }
 
 export interface FactionSim {
@@ -110,7 +154,7 @@ export interface Army {
   to?: string;
   t?: number;
   /** 목적: 공격할 지역 · 돌아가기 · 지키기 */
-  goal: 'attack' | 'return' | 'hold' | 'supply';
+  goal: 'attack' | 'return' | 'hold' | 'supply' | 'siege';
   target?: string;
   /** 보급 수레 짐 */
   cargo?: Res;
@@ -118,6 +162,9 @@ export interface Army {
   desert?: number;
   /** 마지막에 지나온 길 (관문으로 들어올 때) */
   came?: string;
+  /** 포위하다가 실제 지도로 들어갈 때 가져가는 무기 · 메운 해자 */
+  engines?: EngineId[];
+  fill?: number;
 }
 
 /** 활성 지역 지도에 들어와 실제로 싸우는 부대 (적의 침입 · 플레이어의 공성) */
@@ -135,6 +182,9 @@ export interface LiveForce {
   since: number;
   defStart?: number;
   back?: number;
+  /** 포위하던 부대가 들어올 때: 이미 만든 무기 · 메운 해자 */
+  engines?: EngineId[];
+  fill?: number;
 }
 
 export interface Letter {

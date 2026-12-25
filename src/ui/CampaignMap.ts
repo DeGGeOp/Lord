@@ -13,6 +13,10 @@ import { rel, regionsOf, relationFactors, alive } from '../campaign/diplomacy';
 import { headcount } from '../campaign/battle';
 import { housing, foodOf } from '../campaign/sim';
 import { RES_BY_ID } from '../data/resources';
+import { ENGINES, ENGINE_ORDER, type EngineId } from '../data/siege';
+import { SIEGE_WAR } from '../data/siegeWar';
+import { walled, wallText } from '../campaign/walls';
+import { engineText, foodDaysOf, insideDays, oddsReady, odds } from '../campaign/siege';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const el = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) => {
@@ -31,6 +35,11 @@ export interface CampaignMapHooks {
   supply(to: string, rice: number): void;
   /** 머무는 부대로 공격 (자동 전투 / 직접 지휘) */
   assault(armyId: number, mode: 'auto' | 'live'): void;
+  /** 머무는 부대로 포위 시작 · 포위당한 우리 고을에서 나가 싸우기 / 무기 태우기 */
+  besiege(armyId: number): void;
+  sortie(region: string, burn: boolean): void;
+  /** 지금 보는 지역(실제 지도)에서 벌어지는 포위: 성 안 먹을 것 며칠치 · 무기 진척 글 (없으면 null) */
+  liveSiege(): { days: number; text: string; p: number } | null;
   /** 열리고 닫힘 (입력 모드) */
   shown(on: boolean): void;
 }
@@ -117,7 +126,8 @@ export class CampaignMap {
       g.innerHTML = `<line x1="0" y1="8" x2="0" y2="-36" class="pole"/><path d="M0,-36 L30,-30 L0,-22 Z" class="cloth"/>
         <circle r="17" class="disc"/><text class="ch" y="7">${r.name[0]}</text>
         <rect x="-30" y="22" width="60" height="22" rx="4" class="lbl"/><text class="nm" y="38">${r.name}</text>
-        <text class="pop" y="62"></text>`;
+        <text class="pop" y="62"></text>
+        <g class="cm-wall"></g><g class="cm-siege"></g>`;
       g.addEventListener('click', () => this.clickRegion(r.id));
       flags.appendChild(g);
       this.flags.set(r.id, g);
@@ -178,6 +188,7 @@ export class CampaignMap {
       (f.querySelector('.ch') as SVGElement).textContent = rs.owner ? c.factions[rs.owner]?.name[0] ?? '?' : '무';
       (f.querySelector('.pop') as SVGElement).textContent = `인구 ${Math.round(rs.pop)}${rs.unrest > 0.05 ? ' · 불안' : ''}`;
       f.classList.toggle('active', id === c.active);
+      this.drawWar(cp, rs, f);
     }
     const letters = c.letters.filter((l) => l.ask).length;
     this.top.innerHTML = `<b class="cm-title">팔도 지도</b><span class="cm-date">${dateText(c.last)}</span>
@@ -188,6 +199,36 @@ export class CampaignMap {
     this.side.innerHTML = this.tab === 'region' ? this.regionHtml(cp, this.sel ?? c.active)
       : this.tab === 'dip' ? this.dipHtml(cp) : this.tab === 'list' ? this.listHtml(cp)
         : this.tab === 'letters' ? this.lettersHtml(cp) : this.tab === 'reports' ? this.reportsHtml(cp) : this.armyHtml(cp);
+  }
+
+  /** 성벽 표시(깃발 아래 성가퀴) · 포위 표시(붉은 띠에 남은 식량 날수와 공성 무기 진척) — 아는 지역만 */
+  private drawWar(cp: Campaign, rs: RegionSim, f: SVGGElement) {
+    const known = this.known(cp, rs.id), w = walled(rs);
+    const wall = f.querySelector('.cm-wall') as SVGGElement, sg = f.querySelector('.cm-siege') as SVGGElement;
+    const wk = known && w ? w.type : '';
+    if (wall.dataset.k !== wk) {
+      wall.dataset.k = wk;
+      wall.innerHTML = wk ? `<path class="${wk}" d="M-20,14 v-7 h5 v3 h5 v-3 h5 v3 h5 v-3 h5 v3 h5 v-3 h5 v3 h5 v7 z"/>` : '';
+    }
+    const live = rs.id === cp.c.active ? this.hooks.liveSiege() : null, S = rs.siege;
+    let t = '';
+    if (live) t = this.siegeMark(live.days, live.p, live.text);
+    else if (S && known) {
+      const total = S.queue.length + Object.values(S.engines).reduce((a, n) => a + (n ?? 0), 0);
+      const p = total ? (total - S.queue.length + S.p) / total : 1;
+      t = this.siegeMark(insideDays(rs), p * (0.5 + 0.5 * S.fill), S.note ?? '');
+    }
+    if (sg.dataset.k !== t) { sg.dataset.k = t; sg.innerHTML = t; }
+  }
+  private siegeMark(days: number, p: number, title: string) {
+    return `<title>${title}</title><circle r="27" class="ring"/><rect x="-46" y="-60" width="92" height="21" rx="4" class="band"/><text y="-45">포위 · 식량 ${Math.max(0, Math.floor(days))}일</text>
+      <rect x="-46" y="-38" width="92" height="5" class="bar0"/><rect x="-46" y="-38" width="${(92 * Math.min(1, p)).toFixed(0)}" height="5" class="bar1"/>`;
+  }
+  /** 자세히 아는 지역: 내 땅 · 지금 지역 · 이웃 · 우리 부대가 있는 곳 */
+  private known(cp: Campaign, id: string) {
+    const c = cp.c;
+    return c.regions[id].owner === c.player || id === c.active || c.armies.some((a) => a.owner === c.player && !a.route && a.at === id)
+      || ROUTES.some((q) => (q.a === id || q.b === id) && regionsOf(c, c.player).some((p) => p.id === (q.a === id ? q.b : q.a)));
   }
 
   private drawArmies() {
@@ -226,7 +267,7 @@ export class CampaignMap {
     const bnames: Record<string, string> = { gwana: '관아', umak: '움막', choga_house: '초가집', 'field:paddy': '논', 'field:dryfield': '밭', lumber_camp: '벌목장', quarry: '채석장', fishing_hut: '낚시터', hunting_lodge: '사냥막', granary: '식량 창고', storehouse: '자재 창고', seodang: '서당', yeonmujang: '연무장', clay_pit: '흙채취장', mine: '광산' };
     const blist = [...counts].map(([k, n]) => `${bnames[k] ?? k} ${n}`).join(' · ');
     const top = ['rice', 'wood', 'stone', 'fish', 'meat', 'veg'].map((k) => `${RES_BY_ID[k as keyof typeof RES_BY_ID]?.name ?? k} ${Math.round(rs.res[k as keyof typeof rs.res] ?? 0)}`).join(' · ');
-    const known = mine || id === c.active || ROUTES.some((q) => (q.a === id || q.b === id) && regionsOf(c, c.player).some((p) => p.id === (q.a === id ? q.b : q.a)));
+    const known = this.known(cp, id);
     let acts = '';
     if (mine && id !== c.active) {
       acts += `<button class="dlg-btn primary" data-act="switch">이 지역으로 가기</button>`;
@@ -246,9 +287,33 @@ export class CampaignMap {
       <div class="cm-row"><span>건물</span><span>${blist}</span></div>
       <div class="cm-row"><span>쌓인 것</span><span>${top}</span></div>
       ${rs.unrest > 0.02 ? `<div class="cm-row"><span>민심</span><span>불안 ${Math.round(rs.unrest * 100)}% (생산 줄어듦)</span></div>` : ''}
-      <div class="cm-row"><span>관아</span><span>내구도 ${Math.round(rs.hallHp * 100)}%</span></div>` : `<p class="cm-hint">멀리 있어 자세한 것은 모릅니다 (이웃 지역만 보입니다)</p>`}
+      <div class="cm-row"><span>관아</span><span>내구도 ${Math.round(rs.hallHp * 100)}%</span></div>
+      <div class="cm-row"><span>성벽</span><span>${wallText(rs.wall)}</span></div>
+      ${this.siegeHtml(cp, rs)}` : `<p class="cm-hint">멀리 있어 자세한 것은 모릅니다 (이웃 지역만 보입니다)</p>`}
       <div class="cm-row"><span>길</span><span>${ROUTES.filter((q) => q.a === id || q.b === id).map((q) => `${rname(q.a === id ? q.b : q.a)} (${cp.routeText(q.id)})`).join('<br>')}</span></div>
       <div class="cm-acts">${acts}</div>`;
+  }
+  /** 포위 상황 (지역 패널 · 부대 패널이 같이 쓴다) */
+  private siegeHtml(cp: Campaign, rs: RegionSim): string {
+    const c = cp.c, S = rs.siege;
+    const live = rs.id === c.active ? this.hooks.liveSiege() : null;
+    if (live) return `<div class="cm-siegebox"><b>공성 중</b><div class="cm-row"><span>성 안 먹을 것</span><b>${Math.floor(live.days)}일치</b></div><div class="cm-row"><span>공성 무기</span><span>${live.text}</span></div></div>`;
+    if (!S) return '';
+    const a = c.armies.find((x) => x.id === S.army), mine = S.by === c.player, ours = rs.owner === c.player;
+    const o = a ? odds(c, cp.sideOf(a), rs, { engines: S.engines, fill: S.fill, men: headcount(a.units) }) : 0;
+    const has = (k: EngineId) => !ENGINES[k].soon && (!ENGINES[k].tech || !!c.factions[c.player]?.tech.includes(ENGINES[k].tech!));
+    const next = S.queue.length ? `${ENGINES[S.queue[0]].name} ${Math.round(S.p * 100)}%${S.queue.length > 1 ? ` · 뒤에 ${S.queue.slice(1).map((k) => ENGINES[k].name).join('·')}` : ''}` : '없음';
+    return `<div class="cm-siegebox"><b>포위 ${Math.floor(c.last - S.since)}일째</b> — ${c.factions[S.by]?.name ?? S.by} ${a ? Math.round(headcount(a.units)) : 0}명
+      <div class="cm-row"><span>성 안 먹을 것</span><b>${insideDays(rs) < 0.5 ? `떨어짐 (${Math.floor(S.hunger)}일째 굶주림)` : `${Math.floor(insideDays(rs))}일치`}</b></div>
+      ${a && (mine || ours) ? `<div class="cm-row"><span>공격군 군량</span><span>약 ${Math.floor(foodDaysOf(a, 1 - SIEGE_WAR.forage))}일치 (성 밖에서 구해 먹음 포함)</span></div>` : ''}
+      <div class="cm-row"><span>만든 무기</span><span>${engineText(S)}</span></div>
+      <div class="cm-row"><span>만드는 중</span><span>${next}</span></div>
+      ${rs.wall?.moat ? `<div class="cm-row"><span>해자 메움</span><span>${Math.round(S.fill * 100)}%</span></div>` : ''}
+      <div class="cm-row"><span>${mine ? '이길 셈' : '적의 이길 셈'}</span><b>${o.toFixed(2)} ${o >= SIEGE_WAR.assaultReady ? '(칠 만함)' : o >= SIEGE_WAR.assaultLast ? '(아슬아슬)' : '(어려움)'}</b></div>
+      ${mine ? `<div class="cm-acts">${ENGINE_ORDER.filter(has).map((k) => `<button class="dlg-btn small" data-act="mk" data-k="${k}" data-r="${rs.id}" title="${ENGINES[k].desc}">+ ${ENGINES[k].name}</button>`).join('')}</div>
+        <div class="cm-acts"><button class="dlg-btn primary" data-act="sg-live" data-r="${rs.id}">직접 지휘로 총공격</button><button class="dlg-btn" data-act="sg-auto" data-r="${rs.id}">자동 전투로 총공격</button><button class="dlg-btn" data-act="sg-lift" data-r="${rs.id}">포위를 푼다</button></div>` : ''}
+      ${ours ? `<div class="cm-acts"><button class="dlg-btn" data-act="sg-sortie" data-r="${rs.id}">성문을 열고 나가 싸운다</button><button class="dlg-btn" data-act="sg-burn" data-r="${rs.id}">밤에 나가 무기를 태운다</button></div>
+        <p class="cm-hint">다른 지역에서 이리로 출정시키면 원군이 되어 진을 앞뒤에서 칩니다. [이 지역으로 가기]로 직접 지킬 수도 있습니다.</p>` : ''}</div>`;
   }
   private dispatchForm(cp: Campaign, rs: RegionSim) {
     const c = cp.c;
@@ -300,7 +365,7 @@ export class CampaignMap {
     const n = headcount(a.units);
     const units = Object.entries(a.units).map(([u, k]) => `${UNITS[u]?.name ?? u} ${Math.round(k)}`).join(' · ');
     const where = a.route ? `${rname(a.from!)} → ${rname(a.to!)} (${routeById(a.route)?.name}, ${Math.round(a.t! * 100)}%)` : rname(a.at);
-    const goal = { attack: '공격', return: '돌아가기', hold: '머물기', supply: '보급' }[a.goal];
+    const goal = { attack: '공격', return: '돌아가기', hold: '머물기', supply: '보급', siege: '포위' }[a.goal];
     const others = c.armies.filter((b) => b !== a && b.owner === a.owner && !b.route && !a.route && b.at === a.at);
     return `<h2 class="cm-h">부대 <small style="color:${c.factions[a.owner]?.color}">${c.factions[a.owner]?.name}</small></h2>
       <div class="cm-row"><span>병사</span><b>${Math.round(n)}명</b></div><div class="cm-row"><span>병종</span><span>${units}</span></div>
@@ -312,7 +377,9 @@ export class CampaignMap {
         <button class="dlg-btn" data-act="home">돌아가기</button>
         ${n >= ARMY.minSize * 2 && !a.route ? '<button class="dlg-btn" data-act="split">반으로 나누기</button>' : ''}
         ${others.length ? '<button class="dlg-btn" data-act="merge">같은 곳 부대와 합치기</button>' : ''}
-        ${!a.route && c.regions[a.at].owner !== a.owner && (!c.regions[a.at].owner || rel(c, a.owner, c.regions[a.at].owner!).state === 'war') ? `<button class="dlg-btn primary" data-act="live">직접 지휘</button><button class="dlg-btn" data-act="auto">자동 전투</button>` : ''}</div>` : ''}`;
+        ${!a.route && c.regions[a.at].owner !== a.owner && (!c.regions[a.at].owner || rel(c, a.owner, c.regions[a.at].owner!).state === 'war') ? `<button class="dlg-btn primary" data-act="live">직접 지휘</button><button class="dlg-btn" data-act="auto">자동 전투</button>${walled(c.regions[a.at]) && !c.regions[a.at].siege ? '<button class="dlg-btn primary" data-act="siege">포위</button>' : ''}` : ''}</div>
+        ${!a.route && walled(c.regions[a.at]) && c.regions[a.at].owner !== a.owner && !c.regions[a.at].siege ? `<p class="cm-hint">성벽: ${wallText(c.regions[a.at].wall)}<br>이길 셈 — 지금 ${odds(c, cp.sideOf(a), c.regions[a.at], { engines: {}, fill: 0, men: n }).toFixed(2)} · 공성 무기를 갖추면 ${oddsReady(c, cp.sideOf(a), c.regions[a.at]).toFixed(2)}</p>` : ''}` : ''}
+      ${a.goal === 'siege' ? this.siegeHtml(cp, c.regions[a.at]) : ''}`;
   }
 
   private onSide(e: Event) {
@@ -338,6 +405,12 @@ export class CampaignMap {
     if ((act === 'yes' || act === 'no' || act === 'read') && b.dataset.l) cp.answer(Number(b.dataset.l), act === 'yes');
     const a = c.armies.find((x) => x.id === this.selArmy);
     if (a && (act === 'live' || act === 'auto')) { this.hooks.assault(a.id, act); if (act === 'live') return; }
+    const rs = b.dataset.r ? c.regions[b.dataset.r] : undefined, S = rs?.siege;
+    if (a && act === 'siege') this.hooks.besiege(a.id);
+    if (rs && S && act === 'mk') cp.queueEngine(rs, b.dataset.k as EngineId);
+    if (rs && S && (act === 'sg-live' || act === 'sg-auto')) { this.hooks.assault(S.army, act === 'sg-live' ? 'live' : 'auto'); if (act === 'sg-live') return; }
+    if (rs && S && act === 'sg-lift') cp.liftSiege(rs, '우리 부대가 진을 거두었습니다');
+    if (rs && S && (act === 'sg-sortie' || act === 'sg-burn')) this.hooks.sortie(rs.id, act === 'sg-burn');
     if (a && act === 'pick') this.picking = !this.picking;
     if (a && act === 'home') { const h = regionsOf(c, a.owner).sort((x, y) => (x.id === c.active ? -1 : y.id === c.active ? 1 : 0))[0]; if (h) cp.order(a, h.id, 'return'); }
     if (a && act === 'split') {

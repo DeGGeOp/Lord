@@ -23,7 +23,7 @@ export function power(c: CampaignState | null, s: Side): number {
     p += n * (atk * BATTLE.atkW + def * BATTLE.defW) * (d.hp / 100);
   }
   const f = s.faction && c ? c.factions[s.faction] : undefined;
-  const mil = (f?.tech ?? []).filter((t) => ['militia_drill', 'bow_shop', 'gunpowder', 'musket', 'cannon', 'beacon', 'fortress'].includes(t)).length;
+  const mil = (f?.tech ?? []).filter((t) => ['militia_drill', 'bow_shop', 'gunpowder', 'musket', 'cannon', 'beacon'].includes(t)).length;
   return p * s.hp * (0.5 + 0.5 * s.morale) * s.mul * (1 + mil * TECH_MIL);
 }
 export const headcount = (u: Record<string, number>) => Object.values(u).reduce((a, n) => a + n, 0);
@@ -41,8 +41,8 @@ export interface BattleResult {
   bPower: number;
 }
 
-/** 자동 전투: rounds번 주고받는다. 힘 비율만큼 잃고, 사기가 꺾이면 진다 */
-export function autoResolve(c: CampaignState | null, a: Side, b: Side, seed: number): BattleResult {
+/** 자동 전투: rounds번 주고받는다. 힘 비율(steep제곱)만큼 잃고, 사기가 꺾이면 진다. 성벽 싸움은 다른 손실 값(data/siegeWar battle)을 쓴다 */
+export function autoResolve(c: CampaignState | null, a: Side, b: Side, seed: number, o: { rate: number; steep: number; rounds: number } = { rate: BATTLE.lossRate, steep: 1, rounds: BATTLE.rounds }): BattleResult {
   const rnd = mulberry32(seed >>> 0);
   const A = { ...a, units: { ...a.units } }, B = { ...b, units: { ...b.units } };
   const a0 = headcount(A.units), b0 = headcount(B.units);
@@ -51,10 +51,10 @@ export function autoResolve(c: CampaignState | null, a: Side, b: Side, seed: num
   const lose = (s: typeof A, frac: number) => {
     for (const k of Object.keys(s.units)) s.units[k] = Math.max(0, s.units[k] * (1 - frac));
   };
-  for (; r < BATTLE.rounds; r++) {
+  for (; r < o.rounds; r++) {
     const pa = power(c, A) * (1 + (rnd() * 2 - 1) * BATTLE.luck), pb = power(c, B) * (1 + (rnd() * 2 - 1) * BATTLE.luck);
     if (pa <= 0.01 || pb <= 0.01) break;
-    const fa = Math.min(0.9, BATTLE.lossRate * (pb / pa)), fb = Math.min(0.9, BATTLE.lossRate * (pa / pb));
+    const fa = Math.min(0.9, o.rate * (pb / pa) ** o.steep), fb = Math.min(0.9, o.rate * (pa / pb) ** o.steep);
     lose(A, fa); lose(B, fb);
     A.morale = Math.max(0, A.morale - fa * BATTLE.moralePerLoss);
     B.morale = Math.max(0, B.morale - fb * BATTLE.moralePerLoss);

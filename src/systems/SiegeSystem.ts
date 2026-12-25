@@ -92,6 +92,8 @@ export class SiegeSystem implements System {
   // ── 진 ──
 
   /** 진을 친다 → 진 id (안 되면 null) */
+  /** AI 진이 총공격할까: go 친다 · wait 굶기며 기다린다 · leave 물러난다 (main이 팔도 셈으로 잇는다) */
+  mayAssault: (c: SiegeCamp, l: FortLine) => 'go' | 'wait' | 'leave' = () => 'go';
   startCamp(squads: SquadState[], l: FortLine, s: number, o: { faction?: string; auto?: boolean; raid?: boolean; goal?: number; ready?: EngineId[]; wood?: number; fire?: boolean } = {}): number | null {
     if (!squads.length) return null;
     const old = this.camps.find((c) => c.fort === l.id && squads.some((q) => q.siege === c.id));
@@ -191,7 +193,7 @@ export class SiegeSystem implements System {
   }
 
   /** 해자를 메워야 할 구간들 */
-  private toFill(c: SiegeCamp, l: FortLine): number[] {
+  toFill(c: SiegeCamp, l: FortLine): number[] {
     if (!l.moat) return [];
     const out = new Set<number>(), L = this.fort.geo(l).len;
     const add = (s: number, w: number) => { for (const d of [-w, 0, w]) { let q = s + d; if (l.closed) q = this.fort.wrap(l, q); else q = Math.max(0, Math.min(L - 0.01, q)); const i = this.fort.segAt(l, q); if (this.fort.moatOpen(l, i) > 1 - SIEGE.fill.done) out.add(i); } };
@@ -346,7 +348,13 @@ export class SiegeSystem implements System {
       } else if (!making.length) { c.queue.shift(); } // 벨 나무가 없다
     }
     this.guard(c, l, men.slice(k), dt);
-    if (c.auto && ((!c.queue.length && !making.length) || c.t > SIEGE.ai.prepMax)) { c.queue = []; this.phase(c, this.toFill(c, l).length ? 'fill' : 'assault'); }
+    // AI: 다 만들었으면 총공격 — 이길 만하지 않으면 진을 친 채 굶기기를 기다린다 (mayAssault, 팔도의 이길 셈)
+    if (c.auto && ((!c.queue.length && !making.length) || c.t > SIEGE.ai.prepMax)) {
+      if (Math.floor(c.t) === Math.floor(c.t - dt)) return; // 셈은 1초에 한 번
+      const go = this.mayAssault(c, l);
+      if (go === 'go') { c.queue = []; this.phase(c, this.toFill(c, l).length ? 'fill' : 'assault'); }
+      else if (go === 'leave') this.lift(c, '군량이 떨어짐');
+    }
   }
 
   /** 진 앞에 줄지어 서기 */
@@ -441,7 +449,8 @@ export class SiegeSystem implements System {
 
   /** 무기에 사람 붙이기 → 남은 사람 */
   private staff(e: SiegeEngine, men: { u: UnitStateData; s: SquadState }[]) {
-    const d = engineDef(e.kind), hold = e.kind === 'bije' && (e.state === 'act' || e.state === 'raise');
+    // 걸어 놓은 사다리·다리는 둘이 붙들고 나머지는 오른다
+    const d = engineDef(e.kind), hold = d.use === 'ladder' && (e.state === 'act' || (e.kind === 'bije' && e.state === 'raise'));
     const need = hold ? 2 : d.crew;
     e.crew = e.crew.filter((id) => { const u = this.unit(id); return !!u && !u.fallen && u.engine === e.id && !u.climb; });
     while (e.crew.length > need) { const u = this.unit(e.crew.pop()!); if (u) { u.engine = undefined; u.fortAct = undefined; u.align = undefined; } }
@@ -512,7 +521,9 @@ export class SiegeSystem implements System {
     const total = men.filter(({ u }) => u.wall).length;
     const climbing = this.engines.some((e) => e.camp === c.id && engineDef(e.kind).use === 'ladder' && e.state === 'act');
     const key = c.id;
-    if (total >= SIEGE.topGather || (total > 0 && !climbing)) this.plan.set(key, 1);
+    // 다섯이 모이거나, 더 오를 사람이 없으면 내려가 성문을 연다
+    const more = climbing && men.some(({ u }) => !u.wall && (u.climb != null || (u.engine == null && !this.fort.inside(l, u.x, u.z))));
+    if (total >= SIEGE.topGather || (total > 0 && !more)) this.plan.set(key, 1);
     if (!total) this.plan.delete(key);
     const down = this.plan.has(key);
     // 통로에 남은 적

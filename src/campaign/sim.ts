@@ -16,6 +16,8 @@ import haeseo from '../data/factions/haeseo';
 import honam from '../data/factions/honam';
 import { PLACEHOLDER_FACTIONS } from '../data/factions/placeholders';
 import { Registry } from '../core/Registry';
+import { SIEGE_WAR } from '../data/siegeWar';
+import { wallDay, wallMats } from './walls';
 import { mulberry32 } from '../core/rng';
 import { coarseTerrain, hallSite } from './geo';
 
@@ -92,7 +94,7 @@ export function foodCapacity(rs: RegionSim): number {
 export const sumRes = (res: Res) => Object.values(res).reduce((a: number, v) => a + (v ?? 0), 0);
 
 // ── 캠페인 만들기 ──
-const hash = (a: number, b: number) => (Math.imul(a ^ 0x9e3779b9, 2654435761) + b * 40503) >>> 0;
+export const hash = (a: number, b: number) => (Math.imul(a ^ 0x9e3779b9, 2654435761) + b * 40503) >>> 0;
 
 function jitter(w: Record<string, number>, rnd: () => number): Record<string, number> {
   const o: Record<string, number> = {};
@@ -173,7 +175,9 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
   const outOf = (k: string): ResourceId[] => k.startsWith('field:') ? [ABSTRACT.fields[k.slice(6) as 'paddy' | 'dryfield'].out] : Object.keys(ABSTRACT.jobs[k]?.out ?? {}) as ResourceId[];
   // 넘침: 자재는 saturate, 먹을거리는 먹을 것 전체가 foodEnoughDays일치 넘을 때 (쌀 400에서 멈추면 비축이 안 된다)
   const foodFull = foodOf(rs.res) > foodNeed(rs) * ABSTRACT.foodEnoughDays;
-  const sat = (k: string) => outOf(k).every((r) => (ABSTRACT.foods.includes(r) ? foodFull : (rs.res[r] ?? 0) > ABSTRACT.saturate));
+  // 성벽 공사에 드는 자재는 그만큼 더 쌓는다 (토성 270m면 흙 1900)
+  const wallNeed = wallMats(rs);
+  const sat = (k: string) => outOf(k).every((r) => (ABSTRACT.foods.includes(r) ? foodFull : (rs.res[r] ?? 0) > ABSTRACT.saturate + (wallNeed[r] ?? 0)));
   const capOf = (k: string, j: { slots: number }) => (sat(k) ? j.slots * ABSTRACT.saturateW : j.slots);
   for (let pass = 0; pass < 3 && free > 1e-6; pass++) {
     let wsum = 0;
@@ -206,7 +210,9 @@ export const TECH_MIL = 0.04;
 
 export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number, day: number, opts: { grow: boolean } = { grow: true }) {
   const labor = rs.owner && c ? c.factions[rs.owner]?.labor ?? null : null;
-  const jobs = allocate(rs, labor);
+  // 포위당하면 성 밖의 일(논밭·벌목·채석·고기잡이)이 모두 멈춘다
+  const S = rs.siege;
+  const jobs = S ? new Map<string, { slots: number; got: number }>() : allocate(rs, labor);
   const mul = prodMul(c, rs);
   const season = seasonOf(day);
   for (const [k, j] of jobs) {
@@ -241,12 +247,17 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
   // 굶주림: 모자란 몫만큼 (전부 모자라면 하루 starve) — 병사는 먼저 먹는다고 보고 백성만 준다
   const want = rs.pop * ABSTRACT.eat * days + rs.garrison * ABSTRACT.soldierRice * days;
   if (need > 1e-6) rs.pop = Math.max(1, rs.pop - rs.pop * ABSTRACT.starve * days * Math.min(1, need / Math.max(1e-6, want)));
-  else if (opts.grow) {
+  else if (opts.grow && !S) {
     // 비축이 foodDays일치면 0, reserveDays일치면 다 — 쌓아 둔 만큼만 는다
     const stockDays = foodOf(rs.res) / Math.max(1e-6, foodNeed(rs));
     const k = Math.min(1, Math.max(0, (stockDays - ABSTRACT.foodDays) / (ABSTRACT.reserveDays - ABSTRACT.foodDays)));
     const room = housing(rs) - rs.pop;
     if (room > 0 && k > 0) rs.pop += Math.min(room, Math.max(ABSTRACT.minGrow, rs.pop * ABSTRACT.growth) * k * days);
+  }
+  if (S) {
+    // 성 안 먹을 것이 떨어지면 민심이 나빠지고 병사가 달아난다 (항복은 campaign/siege)
+    if (need > 1e-6) { S.hunger += days; rs.unrest = Math.min(1, rs.unrest + SIEGE_WAR.hungerUnrest * days); rs.garrison *= 1 - SIEGE_WAR.hungerDesert * days; }
+    return;
   }
   // 짓는 중인 건물
   const crew = 1 + Math.max(0, rs.pop * ABSTRACT.adultFrac - rs.garrison) / 20;
@@ -308,6 +319,11 @@ export function pickBuild(f: FactionSim, rs: RegionSim, goal: string, rnd: () =>
     opts.push({ defId, w, area: defId.startsWith('field:') ? 160 + Math.floor(rnd() * 120) : undefined });
   }
   opts.sort((a, b) => b.w - a.w);
+  // 성벽 공사가 자재를 기다리면 그것을 내는 곳부터 (흙 → 흙채취장, 돌 → 채석장)
+  if (rs.wall?.work?.wait) for (const [r, v] of Object.entries(wallMats(rs))) {
+    const pid = ABSTRACT.producer[r as ResourceId];
+    if (pid && (rs.res[r as ResourceId] ?? 0) < (v ?? 0) && !pid.startsWith('field:') && count(pid) < 1 && ok(pid) && canPay(rs.res, costOf(pid))) return { defId: pid };
+  }
   for (const o of opts.slice(0, 3)) {
     const cost = costOf(o.defId);
     if (canPay(rs.res, cost)) return o;
@@ -393,6 +409,8 @@ const TRAIN_PER_DAY = 0.8;
 export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boolean, day: number) {
   const rnd = mulberry32(hash(c.seed, Math.floor(day * 24) + rs.id.length * 131));
   f.goal = pickGoal(f, rs, atWar);
+  if (rs.siege) return null;
+  const built = wallDay(f, rs, atWar);
   const pick = pickBuild(f, rs, f.goal, rnd);
   // 논·밭: 뙈기가 넉넉하면 가장 작은 것을 넓힌다
   if (pick?.defId.startsWith('field:')) {
@@ -400,7 +418,7 @@ export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boo
     if (rs.buildings.filter((b) => b.defId === pick.defId).length >= ABSTRACT.fieldPieces && same.length) {
       same.sort((a, b) => (a.area ?? 0) - (b.area ?? 0))[0].area! += pick.area ?? 200;
       trainGarrison(f, rs, atWar, 1);
-      return;
+      return built;
     }
   }
   if (pick) {
@@ -411,6 +429,7 @@ export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boo
     }
   }
   trainGarrison(f, rs, atWar, 1);
+  return built;
 }
 
 /** 병사 힘 (자동 전투·관찰) */
