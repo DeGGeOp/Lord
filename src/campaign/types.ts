@@ -165,7 +165,7 @@ export interface Army {
   cargo?: Res;
   /** 탈영 셈 누적 */
   desert?: number;
-  /** 마지막에 지나온 길 (관문으로 들어올 때) */
+  /** 마지막에 지나온 길 (길목으로 들어올 때) */
   came?: string;
   /** 포위하다가 실제 지도로 들어갈 때 가져가는 무기 · 메운 해자 */
   engines?: EngineId[];

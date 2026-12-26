@@ -26,7 +26,6 @@ export class RegionSelect {
   private tags = new Map<string, SVGGElement>();
   private startBtn: HTMLButtonElement;
   private info: HTMLElement;
-  private mapSel: HTMLSelectElement;
   private sizeSel: HTMLSelectElement;
   private worldEl: HTMLElement;
 
@@ -44,8 +43,7 @@ export class RegionSelect {
           <label>유예 <select data-k="graceDays"><option value="0">없음</option><option value="60">반 년</option><option value="120" selected>1년</option><option value="240">2년</option></select></label>
           <label class="chk"><input type="checkbox" data-k="bandits" checked> 도적</label>
           <label class="chk"><input type="checkbox" data-k="waegu" checked> 왜구</label>
-          <label>지도 <select class="world-map"><option value="region">지역별 지도</option><option value="korea">한반도 한 장 (시험)</option></select></label>
-          <label>지도 크기 <select class="world-size" disabled>${WORLD_SIZES.map((s) => `<option value="${s.id}"${s.id === WORLD_DEFAULT ? ' selected' : ''}>${sizeLabel(s)}</option>`).join('')}</select></label>
+          <label>지도 크기 <select class="world-size">${WORLD_SIZES.map((s) => `<option value="${s.id}"${s.id === WORLD_DEFAULT ? ' selected' : ''}>${sizeLabel(s)}</option>`).join('')}</select></label>
           <div class="world-info"></div>
         </div>
         <div class="region-bar">
@@ -73,14 +71,12 @@ export class RegionSelect {
         const v = q instanceof HTMLInputElement && q.type === 'checkbox' ? q.checked : k === 'aiCount' || k === 'graceDays' ? Number(q.value) : q.value;
         (set as unknown as Record<string, unknown>)[k] = v;
       });
-      if (this.korea) set.world = this.sizeSel.value;
+      set.world = this.sizeSel.value;
       set.tune = settings.worldTune;
       this.hooks.onStart(this.chosen, seed, set);
     });
-    this.mapSel = el.querySelector('.world-map') as HTMLSelectElement;
     this.sizeSel = el.querySelector('.world-size') as HTMLSelectElement;
     this.worldEl = el.querySelector('.world-info') as HTMLElement;
-    this.mapSel.addEventListener('change', () => this.showWorld());
     this.sizeSel.addEventListener('change', () => this.showWorld());
     this.showWorld();
     (el.querySelector('.region-map') as HTMLElement).appendChild(this.buildMap());
@@ -165,13 +161,8 @@ export class RegionSelect {
     this.showInfo(REGIONS.find((r) => r.id === id) ?? null);
   }
 
-  private get korea() { return this.mapSel.value === 'korea'; }
-  /** 지도 크기 옆 정보: 길이·넓이·이웃까지 걷는 시간·불러오기·부담. 한반도 지도를 고를 때만 (성능도 그때 한 번 잰다) */
+  /** 지도 크기 옆 정보: 길이·넓이·이웃까지 걷는 시간·불러오기·부담. (성능은 처음 한 번 잰다) */
   private showWorld() {
-    const on = this.korea;
-    this.sizeSel.disabled = !on;
-    this.startBtn.textContent = '시작';
-    if (!on) { this.worldEl.innerHTML = '<span class="note">지도 크기는 한반도 한 장 지도에만 적용됩니다</span>'; return; }
     const p = perfResult(), best = recommend(p), s = worldSize(this.sizeSel.value), i = worldInfo(s, this.chosen);
     for (const o of this.sizeSel.options) { const w = worldSize(o.value); o.textContent = sizeLabel(w) + (w.id === best.id ? ' · 추천' : ''); }
     const name = REGIONS.find((r) => r.id === this.chosen)?.name;
@@ -181,7 +172,7 @@ export class RegionSelect {
       <div>${name ? `걸어서: ${i.walks.map((w) => `${w.name} ${walkText(w.days)}${w.sea ? '(뱃길)' : ''}`).join(' · ')}` : '지역을 고르면 이웃 지역까지 걷는 시간을 보여줍니다'}</div>
       <div>첫 불러오기 약 ${loadSeconds(s, p)}초 · 성능 부담 <b class="burden b${s.burden}">${BURDEN[s.burden]}</b></div>
       ${s.warn ? `<div class="warn">${s.warn}</div>` : ''}
-      <div class="note">시험판: 고른 지역의 고을을 한반도 지도 위에서 꾸립니다. <a href="?korea=${s.den}${this.chosen ? `&region=${this.chosen}` : ''}">땅만 둘러보기</a></div>`;
+      <div class="note">아홉 지역이 한 장의 땅으로 이어집니다. <a href="?korea=${s.den}${this.chosen ? `&region=${this.chosen}` : ''}">땅만 둘러보기</a></div>`;
   }
 
   private showInfo(r: RegionDef | null) {

@@ -1,5 +1,4 @@
-import { Noise2D, clamp, lerp, mulberry32, smoothstep } from '../core/rng';
-import type { LandParams, Side } from '../data/land';
+import { Noise2D, clamp, lerp, smoothstep } from '../core/rng';
 
 export interface TerrainOptions {
   seed: number;
@@ -7,8 +6,6 @@ export interface TerrainOptions {
   size: number;
   /** 높이맵 격자 간격(m) */
   cell: number;
-  /** 지역 지형 성격 (없으면 예전 지형 — 예전 세이브·로비) */
-  land?: LandParams;
   /** 큰 세상 (world/WorldTerrain): 높이를 한꺼번에 만들지 않는다 */
   paged?: boolean;
 }
@@ -52,11 +49,8 @@ export class Terrain {
   readonly seed: number;
   private noise: Noise2D;
   private riverPhase: number;
-  readonly land?: LandParams;
   /** 강·개울 (첫째가 큰 강 — riverX) */
   readonly ways: Waterway[] = [];
-  /** 바다에 뜬 작은 섬 [x, z, 반지름] */
-  private islets: [number, number, number][] = [];
   constructor(opts: TerrainOptions) {
     this.size = opts.size;
     this.cell = opts.cell;
@@ -68,7 +62,6 @@ export class Terrain {
     this.heights = new Float32Array(N);
     this.dug = new Float32Array(N);
     this.soil = new Float32Array(N);
-    this.land = opts.land;
     if (opts.paged) return;
     this.planWater();
     this.generate();
@@ -79,53 +72,22 @@ export class Terrain {
   /** 물줄기 자리 정하기 (예전 지형 = 남북 큰 강 하나, x = 맵의 16%) */
   private planWater() {
     const s = this.size, h = this.half;
-    const L = this.land;
     const full = (axis: 'ns' | 'ew', off: number, w: number, k: number, phase: number): Waterway => ({ axis, off, amp: 1, phase, w, t0: -h - 60, t1: h + 60, stream: false, k });
-    if (!L) { this.ways.push(full('ns', s * 0.16, 1, 0, this.riverPhase)); return; }
-    const rand = mulberry32(this.seed ^ 0x51ab);
-    // 큰 강: 첫째는 남북 (바다가 동·서면 바다 반대쪽으로 비킨다), 둘째부터는 엇갈린 축·자리
-    const seaX = L.sea?.side === 'e' ? -1 : L.sea?.side === 'w' ? 1 : 0;
-    const offs = [0.16, -0.22, 0.3, -0.05];
-    for (let i = 0; i < L.rivers; i++) {
-      const axis: 'ns' | 'ew' = i === 0 ? 'ns' : rand() < 0.5 ? 'ew' : 'ns';
-      let o = offs[i % offs.length] + (rand() - 0.5) * 0.06;
-      if (i === 0 && seaX) o = Math.abs(o) * seaX * 0.6;
-      const r = full(axis, o * s, L.riverWidth * (i === 0 ? 1 : 0.8), i, rand() * Math.PI * 2);
-      r.amp = 0.7 + rand() * 0.5;
-      this.ways.push(r);
-    }
-    // 개울: 맵 가장자리(산)에서 내려와 안쪽에서 끝난다
-    for (let i = 0; i < L.streams; i++) {
-      const axis: 'ns' | 'ew' = rand() < 0.5 ? 'ns' : 'ew';
-      const from = rand() < 0.5 ? -1 : 1;
-      const end = from * (0.05 - rand() * 0.25) * s;
-      const w: Waterway = { axis, off: (rand() * 0.7 - 0.35) * s, amp: 0.35 + rand() * 0.3, phase: rand() * Math.PI * 2, w: 0.55, t0: 0, t1: 0, stream: true, k: 10 + i };
-      if (from < 0) { w.t0 = -h - 60; w.t1 = end; } else { w.t0 = end; w.t1 = h + 60; }
-      this.ways.push(w);
-    }
-    // 작은 섬: 바다 쪽에 흩어 놓는다 (만든 뒤 땅이면 자연스레 언덕)
-    for (let i = 0, tries = 0; i < L.islets && tries < 200; tries++) {
-      const x = (rand() * 2 - 1) * (h - 30), z = (rand() * 2 - 1) * (h - 30);
-      const c = this.seaDepth(x, z);
-      if (c < 35 || c > 170) continue;
-      this.islets.push([x, z, 10 + rand() * 18]);
-      i++;
-    }
+    this.ways.push(full('ns', s * 0.16, 1, 0, this.riverPhase));
   }
 
-  // ── 마을이 쓰는 둘레 (지역 지도는 맵 전체, 한반도 한 장은 고을 둘레 — world/WorldTerrain) ──
-  /** 마을 둘레 반폭·한 변 (m): 자연물·광맥·서식 구역·도적·관문이 놓이는 범위 */
+  // ── 마을이 쓰는 둘레 (로비 마을은 맵 전체, 한반도 지도는 고을 둘레 — world/WorldTerrain) ──
+  /** 마을 둘레 반폭·한 변 (m): 자연물·광맥·서식 구역·도적이 놓이는 범위 */
   get homeHalf(): number { return this.half; }
   get homeSize(): number { return this.homeHalf * 2; }
   /** 이 자리 수면 높이 (한반도 한 장의 강은 바다보다 높다) */
   waterY(_x: number, _z: number): number { return WATER_LEVEL; }
   /** 검은 돌(현무암) 고장인가 */
-  get darkRock(): boolean { return !!this.land?.darkRock; }
+  get darkRock(): boolean { return false; }
   /** 바다가 닿는 고장인가 (왜구) */
-  get coastal(): boolean { return !!(this.land?.sea || this.land?.island); }
+  get coastal(): boolean { return false; }
   /** 꺾은선으로 흐르는 강 (한반도 한 장): 줄기마다 [x, z, 폭] — 없으면 ways를 쓴다 */
   channels(): { name: string; stream: boolean; pts: [number, number, number][] }[] | null { return null; }
-
   /** 물줄기 중심 (축 위 t에서) — [가로 좌표] */
   private wayCenter(w: Waterway, t: number): number {
     const s = this.size;
@@ -140,12 +102,6 @@ export class Terrain {
     if (w.stream) wd *= smoothstep(w.t0, w.t0 + 50, t) * smoothstep(w.t1, w.t1 - 50, t) * 0.7;
     return wd;
   }
-  /** 물줄기까지 거리와 그 자리 폭 */
-  private wayDist(w: Waterway, x: number, z: number): [number, number] {
-    const t = w.axis === 'ns' ? z : x, q = w.axis === 'ns' ? x : z;
-    if (t < w.t0 || t > w.t1) return [Infinity, 0];
-    return [Math.abs(q - this.wayCenter(w, t)), this.wayWidth(w, t)];
-  }
   /** 물줄기 위 한 점 [x, z, 폭] (서식 구역·물결) */
   wayPoint(w: Waterway, t: number): [number, number, number] {
     const c = this.wayCenter(w, t);
@@ -153,16 +109,7 @@ export class Terrain {
   }
 
   /** 바다 안쪽으로 들어간 거리 (m, 양수 = 바다, 음수 = 뭍). 바다가 없으면 -Infinity */
-  seaDepth(x: number, z: number): number {
-    const L = this.land;
-    if (!L || (!L.sea && !L.island)) return -Infinity;
-    const s = this.size, h = this.half;
-    const wob = this.noise.fbm(x * 0.004 + 5.1, z * 0.004 + 9.3, 3) * s * 0.055;
-    if (L.island) return Math.hypot(x, z) - L.island * s + wob;
-    const { side, width } = L.sea!;
-    const along = side === 'e' ? x : side === 'w' ? -x : side === 's' ? z : -z;
-    return along - (h - width * s) + wob;
-  }
+  seaDepth(_x: number, _z: number): number { return -Infinity; }
   /** 해변 세기 0~1 (물가 띠, 모래·자갈) */
   beachAt(x: number, z: number): number {
     const c = this.seaDepth(x, z);
@@ -182,7 +129,6 @@ export class Terrain {
   }
 
   private rawHeight(x: number, z: number): number {
-    if (this.land) return this.landHeight(x, z, this.land);
     const n = this.noise;
     const s = this.size;
     const nx = x / s, nz = z / s;
@@ -212,72 +158,6 @@ export class Terrain {
     const flood = smoothstep(w + 40, w + 8, dRiver);
     h = lerp(h, Math.min(h, 1.4 + hills * 0.3), flood * bank);
 
-    return h;
-  }
-
-  /** 지역 지형: 예전 지형과 같은 뼈대에 산 비율·높이·안쪽 산줄기·강 여러 개·개울·바다·섬을 더한다 */
-  private landHeight(x: number, z: number, L: LandParams): number {
-    const n = this.noise;
-    const s = this.size;
-    const nx = x / s, nz = z / s;
-    const hills = (n.fbm(x * 0.012, z * 0.012, 4) * 2.6 + n.fbm(x * 0.05, z * 0.05, 2) * 0.35) * L.hills;
-    let h = 2.2 + hills;
-
-    // 가장자리 산맥: 산 비율이 클수록 안쪽까지 (bias 쪽이 더 높게)
-    const r = Math.sqrt(nx * nx + nz * nz) * 2;
-    const warp = n.fbm(x * 0.006 + 13, z * 0.006 - 7, 3) * 0.3;
-    const sideV = (side: Side) => (side === 'n' ? -nz : side === 's' ? nz : side === 'e' ? nx : -nx);
-    const bias = smoothstep(-0.1, 0.5, sideV(L.bias)) * 0.25;
-    const r0 = lerp(0.62, 0.12, L.mountain);
-    let mask = smoothstep(r0, r0 + 0.53, r + warp + bias);
-    // 안쪽 산줄기
-    if (L.highland > 0) {
-      const ridge = n.fbm(x * 0.0042 + 71, z * 0.0042 - 23, 3) * 0.5 + 0.5;
-      mask = Math.max(mask, smoothstep(0.62 - L.highland * 0.3, 0.78 - L.highland * 0.25, ridge) * L.highland);
-    }
-    // 물줄기 둘레는 골짜기 (큰 강은 넓게, 개울은 좁게)
-    const near: { d: number; w: number; stream: boolean }[] = [];
-    for (const w of this.ways) {
-      const [d, wd] = this.wayDist(w, x, z);
-      if (d === Infinity) continue;
-      if (w.stream) mask *= smoothstep(3, 34, d - wd);
-      else mask *= smoothstep(10 * Math.max(0.7, w.w), 55 * Math.max(0.7, w.w), d);
-      near.push({ d, w: wd, stream: w.stream });
-    }
-    // 바다 쪽은 산을 걷어 낮은 해안으로
-    const sea = this.seaDepth(x, z);
-    if (sea > -Infinity) mask *= smoothstep(-10, -130, sea);
-
-    const peaks = n.ridge(x * 0.0065 + 3.3, z * 0.0065 - 1.1, 5);
-    h += mask * (peaks * 78 * L.peak + n.fbm(x * 0.02, z * 0.02, 3) * 8);
-    // 섬: 가운데가 높은 화산
-    if (L.island) {
-      const R = L.island * s * 0.85, d = Math.hypot(x, z);
-      if (d < R) h += Math.pow(1 - d / R, 1.7) * 95 * L.peak * (1 + n.fbm(x * 0.01, z * 0.01, 2) * 0.25);
-    }
-
-    // 강·개울 바닥
-    for (const q of near) {
-      if (q.w <= 0.05) continue;
-      if (q.stream) {
-        const bank = smoothstep(q.w * 0.6, q.w + 6, q.d);
-        h = lerp(-1.1, h, bank);
-      } else {
-        const bank = smoothstep(q.w * 0.55, q.w + 14, q.d);
-        h = lerp(-2.2, h, bank);
-        const flood = smoothstep(q.w + 40, q.w + 8, q.d);
-        h = lerp(h, Math.min(h, 1.4 + hills * 0.3), flood * bank);
-      }
-    }
-    // 바다: 해변(낮고 평평) → 물속
-    if (sea > -Infinity) {
-      h = lerp(h, Math.min(h, 0.9 + hills * 0.15), smoothstep(-34, -6, sea));
-      h = lerp(h, -4.5, smoothstep(2, 40, sea));
-      for (const [ix, iz, ir] of this.islets) {
-        const d = Math.hypot(x - ix, z - iz);
-        if (d < ir * 1.6) h = Math.max(h, lerp(-4.5, 4 + ir * 0.25, smoothstep(ir * 1.6, ir * 0.3, d)));
-      }
-    }
     return h;
   }
 

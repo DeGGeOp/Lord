@@ -1,10 +1,7 @@
-import { bootParams } from '../core/Boot';
-
 /**
  * 맵 크기 (데이터).
- * - size: 한 변 길이(m). 맵은 (-size/2 .. size/2). 예전(v12 전) 세이브는 480m
+ * - size: 한 변 길이(m). 맵은 (-size/2 .. size/2)
  * - cell: 지형 높이맵 격자 간격(m)
- * 개발용: 주소에 ?map=480 을 붙이면 그 크기로 (측정·비교용)
  */
 export const MAP = {
   size: 960,
@@ -37,11 +34,3 @@ export const MAP = {
     guard: { margin: 0.9, soft: 1.6 },
   },
 };
-
-/** 예전 세이브(맵 크기 기록 없음)의 맵 크기 */
-export const LEGACY_MAP_SIZE = 480;
-
-/** 이번 세상의 맵 크기 (core/Boot: 세이브 불러오기·개발용 주소 값이 먼저) */
-export function mapSize(): number {
-  return bootParams().map ?? MAP.size;
-}

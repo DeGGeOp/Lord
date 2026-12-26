@@ -1,13 +1,13 @@
 import { jo } from '../core/josa';
 import type { Army, CampaignState, RegionSim, BattleReport } from './types';
-import { CAMPAIGN, ARMY, BATTLE, MARCH, OCCUPY, ROUTES, ROUTE_KIND_NAME, otherEnd } from '../data/campaign';
+import { CAMPAIGN, ARMY, BATTLE, MARCH, OCCUPY } from '../data/campaign';
 import { DIPLOMACY } from '../data/diplomacy';
 import { STRATEGIES } from '../data/ai/strategies';
 import { region as regionDef } from '../data/regions';
 import { aiDay, research, stepRegion, garrisonWant, add, foodOf, foodNeed } from './sim';
 import { diplomacyDay, declareWar, makePeace, rel, atWar, enemiesOf, regionsOf, acceptsPeace, alive, warReason, type DipEvents } from './diplomacy';
 import { tune, worldSize } from '../data/worldSizes';
-import { findPath, routeById, routeDays, isWinter, adjacent, armyAt, legOf, MARCH_ID, marchAt, marchOf, openLand } from './geo';
+import { findPath, routeDays, isWinter, adjacent, armyAt, legOf, MARCH_ID, marchAt, marchOf, openLand } from './geo';
 import { autoResolve, headcount, type Side } from './battle';
 import { SIEGE_WAR } from '../data/siegeWar';
 import { ENGINES, type EngineId } from '../data/siege';
@@ -22,7 +22,7 @@ const engineText = (e: Partial<Record<EngineId, number>>) => { const t = (Object
 
 /** 지역 지도(활성)와 잇는 고리 — main이 채운다 */
 export interface LiveHooks {
-  /** 활성 지역에 부대가 닿았다 → 관문으로 들여보낸다 (true면 지도에서 치운다) */
+  /** 활성 지역에 부대가 닿았다 → 길목으로 들여보낸다 (true면 지도에서 치운다) */
   armyArrives(a: Army): boolean;
   /** 알림 (비활성 지역 소식 포함) */
   notify(text: string, region?: string): void;
@@ -160,7 +160,7 @@ export class Campaign {
   /** 부대 세우기 (병사·군량은 부른 쪽이 이미 빼 두었다) */
   raiseArmy(owner: string, at: string, units: Record<string, number>, food: number, goal: Army['goal'], target?: string, commander?: string, pos?: [number, number]): Army {
     const a: Army = { id: this.c.nextArmyId++, owner, units, hp: 1, morale: 1, food, at, goal, target, commander };
-    if (openLand()) a.pos = pos ?? openLand()!.hallAt(at);
+    a.pos = pos ?? openLand().hallAt(at);
     this.c.armies.push(a);
     if (target) this.order(a, target, goal);
     return a;
@@ -168,28 +168,18 @@ export class Campaign {
   /** 목적지로 길 잡기 (다음 길에 오른다) */
   order(a: Army, target: string, goal: Army['goal']) {
     a.goal = goal; a.target = target;
-    const here = openLand() ? armyAt(a) : null;
-    if (here) a.pos = [here.x, here.z];
+    const here = armyAt(a);
+    a.pos = [here.x, here.z];
     a.warned = undefined;
-    const from = here ? a.at : a.route ? (a.t! > 0.5 ? a.to! : a.from!) : a.at;
-    if (a.route) { a.at = from; a.route = undefined; a.from = undefined; a.to = undefined; a.t = undefined; }
+    if (a.route) { a.route = undefined; a.from = undefined; a.to = undefined; a.t = undefined; }
     this.nextLeg(a);
   }
   private nextLeg(a: Army) {
     if (!a.target) return;
-    const land = openLand();
-    if (land) {
-      a.pos ??= land.hallAt(a.at);
-      const p = land.march(a.pos[0], a.pos[1], a.target);
-      if (!p || (p.sea && isWinter(this.c.last))) { a.goal = 'hold'; return; }
-      a.route = MARCH_ID; a.from = a.at; a.to = a.target; a.t = 0;
-      return;
-    }
-    if (a.at === a.target) return;
-    const path = findPath(a.at, a.target, this.c.last);
-    if (!path?.length) { a.goal = 'hold'; return; }
-    const r = path[0];
-    a.route = r.id; a.from = a.at; a.to = otherEnd(r, a.at); a.t = 0;
+    a.pos ??= openLand().hallAt(a.at);
+    const p = openLand().march(a.pos[0], a.pos[1], a.target);
+    if (!p || (p.sea && isWinter(this.c.last))) { a.goal = 'hold'; return; }
+    a.route = MARCH_ID; a.from = a.at; a.to = a.target; a.t = 0;
   }
   armySpeed(a: Army) { return a.commander ? ARMY.commanderSpeed : 1; }
   /** 부대 자리 (지도) — 지역이면 그 지역, 길 위면 [from, to, t] */
@@ -212,30 +202,24 @@ export class Campaign {
       if (!r) { a.route = undefined; a.goal = 'hold'; continue; }
       const days = routeDays(r, c.last);
       if (!Number.isFinite(days)) continue; // 겨울 뱃길: 기다린다
-      if (isWinter(c.last) && r.winter > 1) this.shrink(a, ARMY.winterLoss * dt * (openLand() ? (r.winter - 1) * 2 : 1) * (a.owner === ARMY.coldFaction ? ARMY.coldResist : 1));
+      if (isWinter(c.last) && r.winter > 1) this.shrink(a, ARMY.winterLoss * dt * (r.winter - 1) * 2 * (a.owner === ARMY.coldFaction ? ARMY.coldResist : 1));
       a.t! += (dt / days) * this.armySpeed(a) * (a.goal === 'supply' ? ARMY.cartSpeed : 1);
       // 마주친 적 부대 (같은 길, 엇갈림)
       for (const b of c.armies) {
         if (b === a || !b.route || !atWar(c, a.owner, b.owner)) continue;
-        if (openLand()) {
-          const p = armyAt(a)!, q = armyAt(b)!;
-          if (Math.hypot(p.x - q.x, p.z - q.z) < Math.max(MARCH.meet, openLand()!.cell)) { this.fieldBattle(a, b, `${rname(a.at)} 땅`); break; }
-          continue;
-        }
-        if (b.route !== a.route) continue;
-        const pb = b.from === a.from ? b.t! : 1 - b.t!;
-        if (Math.abs(pb - a.t!) < 0.08) { this.fieldBattle(a, b, `${r.name}`); break; }
+        const p = armyAt(a), q = armyAt(b);
+        if (Math.hypot(p.x - q.x, p.z - q.z) < Math.max(MARCH.meet, openLand().cell)) { this.fieldBattle(a, b, `${rname(a.at)} 땅`); break; }
       }
-      if (c.armies.includes(a) && a.route === MARCH_ID) this.onLand(a);
+      if (c.armies.includes(a) && a.route) this.onLand(a);
       if (!c.armies.includes(a) || !a.route || a.t! < 1) continue; // 싸움에 져서 길을 잃었으면 다음 셈에
-      if (openLand()) a.pos = a.to === c.active ? [armyAt(a)!.x, armyAt(a)!.z] : openLand()!.hallAt(a.to!);
+      a.pos = a.to === c.active ? [armyAt(a).x, armyAt(a).z] : openLand().hallAt(a.to!);
       a.came = a.route; a.at = a.to!; a.route = undefined; a.from = undefined; a.to = undefined; a.t = undefined;
       this.arrive(a);
     }
   }
   /** 땅 위를 걷는 부대: 국경을 넘었나 · 적이 다가오나 · 다스리는 고을의 지도에 들어섰나 */
   private onLand(a: Army) {
-    const c = this.c, land = openLand()!, p = marchOf(a)!, h = armyAt(a)!, id = land.regionId(p.reg[Math.min(p.reg.length - 1, h.i)]);
+    const c = this.c, land = openLand(), p = marchOf(a)!, h = armyAt(a), id = land.regionId(p.reg[Math.min(p.reg.length - 1, h.i)]);
     const n = Math.round(headcount(a.units)), left = Math.max(0, p.days * (1 - a.t!));
     if (id && id !== a.at) {
       a.at = id;
@@ -257,19 +241,18 @@ export class Campaign {
       const q = marchAt(p, h.m + MARCH.alert * tune(worldSize(c.settings.world), 'borderAlert'), 'm'), f = land.regionId(p.reg[Math.min(p.reg.length - 1, q.i + 1)]);
       if (f && this.isPlayer(c.regions[f].owner)) { a.warned = f; this.log(`국경 경보 — <b>${name(c, a.owner)}</b> 군사 ${n}명이 ${jo(rname(f), '로')} 다가옵니다`, f); }
     }
-    if (a.to === c.active && land.inside(c.active, h.x, h.z)) a.t = 1;
+    // 작은 지도에서는 이웃 고을도 이 둘레 안에 있을 수 있다 → 제 땅을 벗어난 뒤부터
+    if (a.to === c.active && a.at === c.active && land.inside(c.active, h.x, h.z)) a.t = 1;
   }
   /** 이 길로 군사를 보내도 되는가: 화친 중인 다른 세력의 땅을 지나지 않는다 (AI) */
   private wayOpen(f: string, from: string, to: string): boolean {
     const land = openLand();
-    if (!land) return true;
     const p = land.march(...land.hallAt(from), to);
     return !!p && [...new Set(p.reg)].every((n) => { const id = land.regionId(n), o = id ? this.c.regions[id].owner : null; return !o || o === f || id === to || atWar(this.c, f, o); });
   }
-  /** 가져갈 군량의 날 수: 땅 위 길이면 실제 일수에 맞춰 (오가고 싸울 몫까지) */
+  /** 가져갈 군량의 날 수: 실제 일수에 맞춰 (오가고 싸울 몫까지) */
   rationDays(from: string, to: string): number {
-    if (!openLand()) return ARMY.rationDays;
-    const d = findPath(from, to, this.c.last)?.reduce((s, r) => s + routeDays(r, this.c.last), 0) ?? 0;
+    const r = findPath(from, to, this.c.last), d = r ? routeDays(r, this.c.last) : 0;
     return Math.max(ARMY.rationMin, Math.ceil(d * ARMY.rationTrip + ARMY.rationStay));
   }
   /** 포위 중인 부대는 성 밖에 남은 먹을 것을 구해 먹는다 (하루 군량의 SIEGE_WAR.forage까지) */
@@ -447,7 +430,7 @@ export class Campaign {
       if (rs.siege) continue;
       const spare = this.spare(f, rs);
       if (spare < ARMY.minSize + 2) continue;
-      const targets = Object.values(c.regions).filter((t) => t.owner && foes.includes(t.owner) && !t.siege && findPath(rs.id, t.id, c.last)?.length && (adjacent(rs.id, t.id) || st.military.stance === 'aggressive') && this.wayOpen(f, rs.id, t.id));
+      const targets = Object.values(c.regions).filter((t) => t.owner && foes.includes(t.owner) && !t.siege && findPath(rs.id, t.id, c.last) && (adjacent(rs.id, t.id) || st.military.stance === 'aggressive') && this.wayOpen(f, rs.id, t.id));
       if (!targets.length) continue;
       // 이길 셈: 성벽이 있으면 맞는 무기를 다 갖췄을 때 (굶기기는 병사가 1.2배일 때만)
       const me: Side = { faction: f, units: { [BATTLE.garrisonUnit]: spare }, hp: 1, morale: 1, mul: 1 };
@@ -488,7 +471,7 @@ export class Campaign {
       const foe = c.armies.find((a) => a.id === t.siege!.army);
       if (!foe) continue;
       for (const rs of regionsOf(c, f)) {
-        if (rs === t || rs.siege || !findPath(rs.id, t.id, c.last)?.length) continue;
+        if (rs === t || rs.siege || !findPath(rs.id, t.id, c.last)) continue;
         const n = this.spare(f, rs);
         if (n < Math.max(ARMY.minSize, headcount(foe.units) * ARMY.reliefMin - t.garrison * 0.5)) continue;
         const take = this.pack(rs, n * ARMY.ration * this.rationDays(rs.id, t.id));
@@ -541,16 +524,13 @@ export class Campaign {
     for (const a of c.armies) if (a.owner === c.player) { seen.add(a.at); if (a.to) seen.add(a.to); }
     const near = new Set(seen);
     for (let k = 0; k < ARMY.vision; k++) {
-      if (openLand()) for (const id of near) for (const b of openLand()!.neighbors(id)) seen.add(b);
-      else for (const r of ROUTES) { if (near.has(r.a)) seen.add(r.b); if (near.has(r.b)) seen.add(r.a); }
+      for (const id of near) for (const b of openLand().neighbors(id)) seen.add(b);
     }
     return c.armies.filter((a) => a.owner === c.player || seen.has(a.at) || (a.to != null && seen.has(a.to)) || (a.from != null && seen.has(a.from)));
   }
   /** 이 지역에서 이웃으로 가는 길들 (글) */
   waysText(id: string): string[] {
-    if (!openLand()) return ROUTES.filter((q) => q.a === id || q.b === id).map((q) => `${rname(q.a === id ? q.b : q.a)} (${this.routeText(q.id)})`);
-    return openLand()!.neighbors(id).map((b) => { const p = findPath(id, b, this.c.last); return `${rname(b)} (${p ? `${p[0].name} · ${routeDays(p[0], this.c.last).toFixed(1)}일` : '겨울 뱃길 막힘'})`; });
+    return openLand().neighbors(id).map((b) => { const p = findPath(id, b, this.c.last); return `${rname(b)} (${p ? `${p.name} · ${routeDays(p, this.c.last).toFixed(1)}일` : '겨울 뱃길 막힘'})`; });
   }
-  routeText(id: string) { const r = routeById(id)!; return `${r.name} · ${ROUTE_KIND_NAME[r.kind]} ${Math.round(routeDays(r, this.c.last))}일`; }
   foodDays(rs: RegionSim) { return foodOf(rs.res) / Math.max(1, foodNeed(rs)); }
 }

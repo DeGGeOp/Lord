@@ -94,18 +94,18 @@ async function clickGwana(p, label) {
   try {
     // --part game | korea | sizes: 서로 기대지 않는 세 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
     const part = arg('--part', 'all');
-    // open = game과 같은 차례를 한반도 한 장 지도에서
+    // game = 기본 크기(1/50) · open = 같은 차례를 가장 작은 지도(1/100)의 다른 지역에서
     if (part === 'game' || part === 'open') {
     const open = part === 'open';
-    console.log(open ? '1. 로비 → 새 게임 (한반도 한 장)' : '1. 로비 → 새 게임');
+    console.log(open ? '1. 로비 → 새 게임 (작게)' : '1. 로비 → 새 게임');
     await p.goto(URL);
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);
     await p.getByText('새 게임', { exact: true }).click();
     await p.waitForSelector('.korea-region', { timeout: 30000 });
-    await p.locator('.korea-tag').first().click();
+    await p.locator('.korea-tag').nth(open ? 6 : 0).click();
     ok(await p.locator('.region-start').isEnabled(), '지역 이름표를 눌러 지역을 고름');
-    if (open) await p.selectOption('.world-map', 'korea');
+    if (open) await p.selectOption('.world-size', 'small');
     await p.locator('.region-start').click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '새 게임이 열림');
     await p.waitForTimeout(2000);
@@ -122,12 +122,9 @@ async function clickGwana(p, label) {
     console.log('3. 관아 클릭 → 패널');
     await clickGwana(p, '새 게임');
 
-    if (open) {
-      ok(await p.evaluate(() => state.open === 50 && !!korea && state.nodes.length > 1000 && state.veins.length > 0 && state.habitats.length > 3), '한반도 지도 위에 나무·광맥·서식 구역이 있음');
-    } else {
+    ok(await p.evaluate((den) => state.open === den && !!korea && state.nodes.length > 600 && state.veins.length > 0 && state.habitats.length > 3, open ? 100 : 50), '한반도 지도 위에 나무·광맥·서식 구역이 있음');
     const pg = await p.evaluate(() => pagedTest());
     ok(pg.cells > 0 && !pg.cellDiff && pg.found > 40 && !pg.pathDiff, `땅 격자를 조각으로 나눠도 막힌 칸과 길찾기가 같음 (${JSON.stringify(pg)})`);
-    }
 
     console.log('4. HUD 단추');
     await p.locator('[data-s="2"]').click();
@@ -208,10 +205,26 @@ async function clickGwana(p, label) {
     const hl = await p.evaluate(() => {
       const hill = ['gwanbuk', 'gwandong'].includes(state.region), min = plots.minArea('commoner');
       // 고갯길 방어: 관문 앞의 지키는 병사 · 관문에서 먼 병사
-      const ps = window.world ? world.land.places.find((q) => q.kind === 'pass') : null, g = ps ? { x: ps.x - world.home.ox, z: ps.z - world.home.oz } : gates().find((q) => !q.sea), at = (x, z) => combat.shelter({ x, z, faction: undefined });
+      const ps = world.land.places.find((q) => q.kind === 'pass'), g = { x: ps.x - world.home.ox, z: ps.z - world.home.oz }, at = (x, z) => combat.shelter({ x, z, faction: undefined });
       return { hill, min, near: g ? at(g.x, g.z) : null, far: g ? at(g.x > 0 ? g.x - 400 : g.x + 400, g.z > 0 ? g.z - 400 : g.z + 400) : null };
     });
     ok(hl.hill ? hl.min === 64 && hl.near > 1.05 && hl.far === 1 : hl.min === 80 && (hl.near ?? 1) === 1, `부지 최소 넓이·고갯길 방어가 지역에 맞음 (민가 ${hl.min}㎡ · 관문 앞 ×${hl.near} · 멀리 ×${hl.far})`);
+
+    console.log('5-4. 행군과 국경');
+    const mc = await p.evaluate(() => {
+      const C = camp(), c = C.c, sp = game.speed; game.speed = 0; while (!world.marches.step(1e9));
+      const ids = Object.keys(c.regions); let ways = 0;
+      for (const a of ids) for (const b of ids) if (a !== b && world.march(...world.hallAt(a), b)) ways++;
+      const foe = world.neighbors(c.active).find((r) => c.regions[r].owner && r !== 'jeju'), o = c.regions[foe].owner;
+      const over = C.crossed; C.aiDeclare(o, c.player);
+      const a = C.raiseArmy(o, foe, { podol: 12 }, 200, 'attack', c.active), from = armyAt(a); let far = 0, h = 0;
+      C.hooks.armyArrives = () => true;   // 실제 병사로 바뀌는 것은 여기서 보지 않는다
+      for (; h < 24 * 25 && c.armies.includes(a); h++) { C.advance(c.last + 1 / 24 + 1e-6); while (C.pending) C.advance(c.last); if (a.route) { const q = armyAt(a); far = Math.max(far, Math.hypot(q.x - from.x, q.z - from.z)); } }
+      const r = { ways, foe, days: +(h / 24).toFixed(1), far: Math.round(far), crossed: C.crossed - over, here: a.at === c.active, warn: c.log.some((l) => l.text.includes('국경')) };
+      c.armies = c.armies.filter((x) => x !== a); game.speed = sp; return r;
+    });
+    ok(mc.ways === 72, `아홉 고을 사이에 모두 걸어갈 길이 있음 (${mc.ways}/72)`);
+    ok(mc.crossed >= 1 && mc.here && mc.warn && mc.days > 0.1 && mc.days < 25, `적 부대가 땅 위를 걸어 국경을 넘고 고을에 닿음 (${JSON.stringify(mc)})`);
 
     console.log('6. 저장 → 로비 → 불러오기');
     ok((await p.evaluate(() => saveToSlot('1'))) === null, '저장 칸 1에 저장');
@@ -221,12 +234,14 @@ async function clickGwana(p, label) {
     await p.waitForTimeout(1500);
     await p.getByText('게임 불러오기', { exact: true }).click();
     const slotText = await p.locator('.slot').first().innerText();
-    ok(slotText.includes('지도 크게 (1/50)'), `불러오기 목록에 지도 크기 (${slotText.replace(/\s+/g, ' ')})`);
+    ok(slotText.includes(open ? '지도 작게 (1/100)' : '지도 크게 (1/50)'), `불러오기 목록에 지도 크기 (${slotText.replace(/\s+/g, ' ')})`);
     await p.locator('.slot').first().click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '불러온 게임이 열림');
     await p.waitForTimeout(2000);
     ok((await p.evaluate(() => earth.list.length)) === ew.n && (await p.evaluate(() => earth.list.every((w) => w.benches.every((b) => { const c = b.poly.reduce((a, q) => [a[0] + q[0] / b.poly.length, a[1] + q[1] / b.poly.length], [0, 0]); return Math.abs(terrain.heightAt(c[0], c[1]) - b.y) < 0.05; })))), `불러온 뒤에도 비탈 공사 ${ew.n}곳이 그대로 평평함`);
     await clickGwana(p, '불러온 게임');
+    const old = await p.evaluate(() => { const d = JSON.parse(JSON.stringify(serialize(state))); delete d.open; d.version = 24; return loadGame(d); });
+    ok(/지도 구조가 바뀌어/.test(old ?? ''), `예전 지도의 저장은 까닭을 알리고 불러오지 않음 (${old})`);
 
     }
     if (part === 'korea') {
@@ -279,9 +294,8 @@ async function clickGwana(p, label) {
     await p.waitForTimeout(1500);
     await p.getByText('새 게임', { exact: true }).click();
     await p.waitForSelector('.korea-region', { timeout: 30000 });
-    ok(await p.locator('.world-size').inputValue() === 'large' && await p.locator('.world-size').isDisabled(), '지도 크기 기본값은 크게, 지역별 지도에서는 잠김');
+    ok(await p.locator('.world-size').inputValue() === 'large' && await p.locator('.world-size').isEnabled(), '지도 크기 기본값은 크게');
     await p.evaluate(() => document.querySelectorAll('.korea-tag')[3].dispatchEvent(new MouseEvent('click', { bubbles: true })));   // 경기
-    await p.selectOption('.world-map', 'korea', { timeout: 60000 });
     const seen = [];
     for (const id of ['small', 'normal', 'large', 'huge']) { await p.selectOption('.world-size', id); seen.push(await p.evaluate(() => ({ t: document.querySelector('.world-info').innerText, warn: !!document.querySelector('.world-info .warn') }))); }
     ok(new Set(seen.map((q) => q.t)).size === 4 && seen.every((q) => /남북 .*경기 .*걸어서.*첫 불러오기.*성능 부담/s.test(q.t)) && seen.map((q) => q.warn).join() === 'false,false,false,true', '크기마다 길이·넓이·걷는 시간·부담이 다르고, 아주 크게에만 경고');

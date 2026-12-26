@@ -1,4 +1,4 @@
-import { otherEnd, ROUTES } from '../data/campaign';
+import { LINKS } from '../data/campaign';
 import { DAY } from '../data/daynight';
 import { ECONOMY } from '../data/economy';
 import { KOREA } from '../data/koreaWorld';
@@ -19,7 +19,7 @@ export function worldInfo(size: WorldSize, region: string | null): WorldInfo {
     ns: KOREA.realLength * k, ew: REAL.width * k,
     land: Object.values(REAL.km2).reduce((s, v) => s + v, 0) * k * k,
     region: region ? REAL.km2[region] * k * k : 0,
-    walks: a < 0 ? [] : ROUTES.filter((r) => r.a === region || r.b === region).map((r) => { const id = otherEnd(r, region!), b = REGIONS.findIndex((x) => x.id === id); return { id, name: REGIONS[b].name, days: days(b), sea: r.kind === 'sea' }; }),
+    walks: a < 0 ? [] : LINKS.filter((r) => r[0] === region || r[1] === region).map((r) => { const id = r[0] === region ? r[1] : r[0], b = REGIONS.findIndex((x) => x.id === id); return { id, name: REGIONS[b].name, days: days(b), sea: r[2] === 'sea' }; }),
   };
 }
 /** 게임 속 걷는 시간 글 */

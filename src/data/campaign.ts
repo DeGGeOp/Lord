@@ -3,11 +3,9 @@
  *
  * 두 층: 지금 보는 지역 한 곳(활성)은 지금까지처럼 사람 하나하나까지 모두 돌리고,
  * 나머지 지역(비활성)은 실제 건물·가구·자원 목록을 가진 채 게임 한 시간마다 간추려 셈한다 (data/ai/abstract).
- * 지역 사이는 길 그래프(ROUTES)로 잇는다 — 뭍길 · 나루(강 건너기) · 뱃길. 길마다 걸리는 날과 겨울 영향이 있다.
+ * 지역 사이는 한반도 지도의 실제 땅으로 이어진다 — 고개·나루·뱃길을 지나는 길을 지형에서 찾는다 (korea/Marches).
  */
-export type RouteKind = 'land' | 'river' | 'sea';
-/** 관문이 서는 방향 (지도 가장자리) */
-export type Dir = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+export type RouteKind = 'land' | 'sea';
 
 export interface RouteDef {
   id: string;
@@ -32,37 +30,18 @@ export const CAMPAIGN = {
   tick: 1 / 24,
   /** 한 프레임에 셈할 수 있는 지역 수 (밀린 시간은 다음 프레임에 — 2ms 안) */
   regionsPerFrame: 3,
-  /** 관문: 지도 가장자리에서 이만큼 안쪽 (m) · 물·비탈을 피해 가장자리를 따라 찾는 폭 */
-  gate: { inset: 26, search: 260, step: 8, maxSlope: 0.3 },
-  /** 뱃길 관문(나루터): 바다 깊이 −10 m 뭍 */
-  dockDepth: -10,
-  /** AI 배치용 지형: 이 격자(m)로 다시 만든다 (실제 2 m보다 거칠고 빠르다) */
-  aiTerrainCell: 6,
+  /** 고을 둘레(WORLD.home) 가장자리에서 이만큼 안쪽에 들면 부대가 실제 병사가 된다 (m) */
+  homeInset: 26,
   /** 날마다 지도 알림 줄에 남기는 수 */
   logMax: 60,
 };
 
-/**
- * 길 그래프. 실제 지리를 따라 이웃 도를 잇는다 (옛 큰길 이름은 대략).
- * 제주는 뱃길로만 닿는다. 관북 길은 겨울에 크게 느려진다.
- */
-export const ROUTES: RouteDef[] = [
-  { id: 'buk-seo', a: 'gwanbuk', b: 'gwanseo', kind: 'land', days: 9, winter: 2, name: '개마 고갯길' },
-  { id: 'buk-dong', a: 'gwanbuk', b: 'gwandong', kind: 'land', days: 8, winter: 1.8, name: '철령 길' },
-  { id: 'seo-hae', a: 'gwanseo', b: 'haeseo', kind: 'river', days: 5, winter: 1.3, name: '대동강 나루' },
-  { id: 'hae-gyeong', a: 'haeseo', b: 'gyeonggi', kind: 'river', days: 4, winter: 1.3, name: '임진 나루' },
-  { id: 'gyeong-dong', a: 'gyeonggi', b: 'gwandong', kind: 'land', days: 6, winter: 1.5, name: '관동 큰길' },
-  { id: 'gyeong-ho', a: 'gyeonggi', b: 'hoseo', kind: 'land', days: 4, winter: 1.2, name: '삼남 큰길' },
-  { id: 'dong-ho', a: 'gwandong', b: 'hoseo', kind: 'land', days: 6, winter: 1.5, name: '죽령 길' },
-  { id: 'dong-yeong', a: 'gwandong', b: 'yeongnam', kind: 'land', days: 7, winter: 1.4, name: '동해 바닷길(뭍)' },
-  { id: 'ho-yeong', a: 'hoseo', b: 'yeongnam', kind: 'land', days: 5, winter: 1.4, name: '새재 길' },
-  { id: 'ho-nam', a: 'hoseo', b: 'honam', kind: 'river', days: 4, winter: 1.2, name: '금강 나루' },
-  { id: 'nam-yeong', a: 'honam', b: 'yeongnam', kind: 'land', days: 6, winter: 1.3, name: '팔량치 길' },
-  { id: 'nam-ju', a: 'honam', b: 'jeju', kind: 'sea', days: 5, winter: 0, name: '제주 뱃길' },
-  { id: 'yeong-ju', a: 'yeongnam', b: 'jeju', kind: 'sea', days: 7, winter: 0, name: '남해 뱃길' },
+/** 이웃 지역 짝 (새 게임 화면의 걷는 시간 어림 · sea = 뱃길로만 닿는 섬). 게임 안의 이웃은 지도의 국경에서 셈한다 */
+export const LINKS: [string, string, 'sea'?][] = [
+  ['gwanbuk', 'gwanseo'], ['gwanbuk', 'gwandong'], ['gwanseo', 'haeseo'], ['haeseo', 'gyeonggi'], ['gyeonggi', 'gwandong'], ['gyeonggi', 'hoseo'],
+  ['gwandong', 'hoseo'], ['gwandong', 'yeongnam'], ['hoseo', 'yeongnam'], ['hoseo', 'honam'], ['honam', 'yeongnam'],
+  ['honam', 'jeju', 'sea'], ['yeongnam', 'jeju', 'sea'],
 ];
-
-export const ROUTE_KIND_NAME: Record<RouteKind, string> = { land: '뭍길', river: '나루', sea: '뱃길' };
 
 /** 세력 깃발 색 (진한 색 — 지도 칠하기). 지역 바탕색(data/regions mapColor)과 따로 */
 export const FACTION_COLORS: Record<string, string> = {
@@ -72,17 +51,12 @@ export const FACTION_COLORS: Record<string, string> = {
 /** 주인 없는 고을 (AI 세력 수를 줄였을 때) 색 */
 export const NEUTRAL_COLOR = '#b9ad94';
 
-/** 이 지역에 닿는 길들 */
-export const routesOf = (region: string) => ROUTES.filter((r) => r.a === region || r.b === region);
-export const otherEnd = (r: RouteDef, region: string) => (r.a === region ? r.b : r.a);
-
 /**
- * 부대 (지도 위 말). 출정한 병사는 지역 지도에서 빠져 말 하나가 되고, 길을 따라 하루하루 나아간다.
+ * 부대. 출정한 병사는 고을 둘레를 벗어나면 행군 줄 하나가 되고, 땅 위 길을 따라 하루하루 나아간다.
  */
 export const ARMY = {
-  /** 병사 한 명이 하루에 먹는 군량 (쌀) · 출정할 때 기본으로 지고 가는 날 수 */
+  /** 병사 한 명이 하루에 먹는 군량 (쌀) */
   ration: 0.6,
-  rationDays: 12,
   /** 땅 위 행군의 군량 날 수 = 가는 날 × rationTrip + rationStay (적어도 rationMin) */
   rationTrip: 2,
   rationStay: 4,

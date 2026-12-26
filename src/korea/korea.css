@@ -55,3 +55,4 @@
 .campaign-screen.docked .campaign-top { grid-column: 1; flex-wrap: wrap; }
 .campaign-screen.docked .cm-tabs { flex-wrap: wrap; justify-content: flex-start; }
 .map-view .squad-flag { display: none; }
+.town-pin.war i { box-shadow: 0 0 0 2px #b0241a; } .town-pin.war { color: #8c1c14; }

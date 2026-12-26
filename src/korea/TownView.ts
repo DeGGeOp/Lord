@@ -43,7 +43,7 @@ export class TownView {
   private towns = new Map<string, Town>();
   private looks = [Registry.appearance(POPULATION.looks.adult.m), Registry.appearance(POPULATION.looks.adult.f)];
   private v = new THREE.Vector3();
-  constructor(private w: OpenWorld, private state: () => CampaignState | null, private onPick: (region: string) => void) {
+  constructor(private w: OpenWorld, private state: () => CampaignState | null, private onPick: (region: string) => void, private note: (rs: RegionSim) => { text: string; title: string; war: boolean }) {
     this.labels.className = 'town-labels passthrough';
   }
   /** 관아 자리 (내 고을 좌표) */
@@ -87,9 +87,9 @@ export class TownView {
       let e = this.pins.get(rs.id);
       if (!e) { e = document.createElement('div'); e.className = 'town-pin'; e.addEventListener('click', () => this.onPick(rs.id)); this.labels.appendChild(e); this.pins.set(rs.id, e); }
       const [x, z] = this.hall(rs); this.v.set(x, 0, z).project(cam);
-      const f = rs.owner ? c.factions[rs.owner] : undefined, text = `${Math.round(rs.pop)}명${rs.siege ? ' · 포위' : ''}`;
+      const f = rs.owner ? c.factions[rs.owner] : undefined, n = this.note(rs), text = `${Math.round(rs.pop)}명${n.text}`, k = text + rs.owner + n.title + n.war;
       e.style.transform = `translate(${((this.v.x * 0.5 + 0.5) * innerWidth).toFixed(1)}px,${((0.5 - this.v.y * 0.5) * innerHeight).toFixed(1)}px) translate(-9px,-50%)`;
-      if (e.dataset.t !== text + rs.owner) { e.dataset.t = text + rs.owner; e.innerHTML = `<i style="background:${f ? FACTION_COLORS[f.id] : NEUTRAL_COLOR}"></i>${text}`; e.title = `${regionDef(rs.id).name} — ${f ? f.name : '주인 없는 고을'}`; e.classList.toggle('mine', !!f?.player); }
+      if (e.dataset.t !== k) { e.dataset.t = k; e.innerHTML = `<i style="background:${f ? FACTION_COLORS[f.id] : NEUTRAL_COLOR}"></i>${text}`; e.title = `${regionDef(rs.id).name} — ${f ? f.name : '주인 없는 고을'}${n.title}`; e.classList.toggle('war', n.war); e.classList.toggle('mine', !!f?.player); }
     }
   }
   /** 1초마다: 없어진 건물 치우기 · 공사 진행 · 성벽 · 사람 수 · 이름표 */

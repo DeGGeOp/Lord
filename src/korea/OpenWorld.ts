@@ -1,4 +1,4 @@
-import { CAMPAIGN, ROUTES } from '../data/campaign';
+import { CAMPAIGN, LINKS } from '../data/campaign';
 import { Marches } from './Marches';
 import { REGIONS } from '../data/regions';
 import { WORLD_SIZES, worldSize } from '../data/worldSizes';
@@ -64,7 +64,7 @@ export class OpenWorld implements CoarseWorld {
     return v;
   }
   owns(region: string, x: number, z: number) { const w = this.towns[region]; return this.regionId(this.t.regionAt(x + w.ox, z + w.oz)) === region; }
-  inside(region: string, x: number, z: number) { const w = this.towns[region], H = WORLD.home / 2 - CAMPAIGN.gate.inset; return Math.abs(x - w.ox) < H && Math.abs(z - w.oz) < H; }
+  inside(region: string, x: number, z: number) { const w = this.towns[region], H = WORLD.home / 2 - CAMPAIGN.homeInset; return Math.abs(x - w.ox) < H && Math.abs(z - w.oz) < H; }
   regionId(n: number) { return REGIONS[n - 1]?.id ?? null; }
   /** 국경을 맞댄 지역: 지역 격자에서 이웃한 칸이 충분히 많은 짝 (섬은 뱃길로 이어진 곳) */
   private borders() {
@@ -72,7 +72,7 @@ export class OpenWorld implements CoarseWorld {
     for (let j = 0; j + 1 < h; j++) for (let i = 0; i + 1 < w; i++) { const a = reg[j * w + i]; if (!a || a > 9) continue; for (const b of [reg[j * w + i + 1], reg[(j + 1) * w + i]]) if (b && b < 10 && b !== a) { const k = Math.min(a, b) * 16 + Math.max(a, b); n.set(k, (n.get(k) ?? 0) + 1); } }
     const add = (a: string, b: string) => { (this.near[a] ??= []).push(b); (this.near[b] ??= []).push(a); };
     for (const [k, c] of n) if (c >= 12) add(REGIONS[(k >> 4) - 1].id, REGIONS[(k & 15) - 1].id);
-    for (const r of ROUTES) if (r.kind === 'sea') add(r.a, r.b);
+    for (const [a, b, sea] of LINKS) if (sea) add(a, b);
   }
   coarse(region: string): WorldTerrain {
     if (region === this.region) return this.terrain;

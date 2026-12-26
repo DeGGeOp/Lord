@@ -264,7 +264,7 @@ export class ConstructionDebug {
       <div class="dbg-sec">팔도 AI 세력 <span class="muted">(전략·외교·부대)</span></div>
       <div class="dbg-ai" data-campinfo></div>
       <div class="dbg-grid"><button class="btn" data-war="cmap">팔도 지도 열기</button><button class="btn" data-war="cwar">이웃 AI가 선전포고</button></div>
-      <div class="dbg-grid"><button class="btn" data-war="carmy">적 부대 12명이 이리로</button><button class="btn" data-war="cgate">관문 보기 (차례로)</button></div>
+      <div class="dbg-grid"><button class="btn" data-war="carmy">적 부대 12명이 이리로</button><button class="btn" data-war="cgate">길목 보기 (차례로)</button></div>
       <div class="dbg-grid"><button class="btn" data-war="ctest">AI만 10년 시험 (따로 셈)</button><button class="btn" data-war="ccal">보정: 간추린 셈 대 실제</button></div>
       <div class="dbg-sec">광맥·광산 <span class="muted">(구리·철·금)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="veincheck">광맥 생성 검사 (${VEIN.checkRuns} 시드)</button><button class="btn" data-act="minescene">광산 장면 (3곳 × 5명)</button></div>

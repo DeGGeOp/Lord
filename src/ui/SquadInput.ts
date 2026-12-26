@@ -244,7 +244,7 @@ export class SquadInput {
         <button class="btn" data-sq="hold">제자리</button><button class="btn" data-sq="home">연무장으로</button>
         <button class="btn${ss.every((s) => s.hold) ? ' on' : ''}" data-sq="keep" title="자리 곁의 적만 치고 진형을 지킨다">진형 유지</button>
         <button class="btn${ss.every((s) => s.noPursuit) ? ' on' : ''}" data-sq="nopursue" title="달아나는 적을 쫓지 않는다">추격 금지</button>
-        ${this.onMarch ? '<button class="btn" data-sq="march" title="관문으로 나가 팔도 지도에서 다른 지역으로 (군량을 챙긴다)">출정</button>' : ''}
+        ${this.onMarch ? '<button class="btn" data-sq="march" title="길목으로 나가 땅 위 길로 다른 지역에 (군량을 챙긴다)">출정</button>' : ''}
         <button class="btn" data-sq="clear">고르기 풀기</button>
         <span class="muted">오른쪽 클릭: 이동 · 적 부대 위 오른쪽 클릭: 공격 · Ctrl+오른쪽 클릭: 건물 공격 · 오른쪽 끌기: 앞줄 폭·방향 · Ctrl+A: 모두</span>`;
       if (this.bar.innerHTML !== html) this.bar.innerHTML = html;

@@ -1,15 +1,14 @@
 import { traitsOf } from '../data/regionTraits';
 import { jo } from '../core/josa';
-import { KOREA_SHAPES, KOREA_VIEW } from '../data/koreaMap';
 import { REGIONS, region as regionDef } from '../data/regions';
-import { ROUTES, ROUTE_KIND_NAME, NEUTRAL_COLOR, ARMY, CAMPAIGN } from '../data/campaign';
+import { ARMY, CAMPAIGN } from '../data/campaign';
 import { DIPLOMACY, DIP_STATES } from '../data/diplomacy';
 import { STRATEGIES } from '../data/ai/strategies';
 import { UNITS } from '../data/units';
 import { dateText } from '../core/SaveSlots';
 import type { Campaign } from '../campaign/Campaign';
 import type { Army, RegionSim } from '../campaign/types';
-import { adjacent, legOf, regionPoint } from '../campaign/geo';
+import { adjacent, legOf } from '../campaign/geo';
 import { rel, regionsOf, relationFactors, alive } from '../campaign/diplomacy';
 import { headcount } from '../campaign/battle';
 import { housing, foodOf } from '../campaign/sim';
@@ -19,12 +18,6 @@ import { SIEGE_WAR } from '../data/siegeWar';
 import { walled, wallText } from '../campaign/walls';
 import { engineText, foodDaysOf, insideDays, oddsReady, odds } from '../campaign/siege';
 
-const SVG = 'http://www.w3.org/2000/svg';
-const el = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) => {
-  const e = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
-  return e;
-};
 const rname = (id: string) => regionDef(id).name;
 
 export interface CampaignMapHooks {
@@ -43,23 +36,18 @@ export interface CampaignMapHooks {
   liveSiege(): { days: number; text: string; p: number } | null;
   /** 열리고 닫힘 (입력 모드) */
   shown(on: boolean, map?: boolean): void;
-  /** 한반도 한 장: 지도 화면 대신 땅 위 지도 보기를 쓴다 (옆 패널만 띄운다) */
-  land?: { look(region: string): void };
+  /** 그 고을 땅으로 카메라를 옮긴다 */
+  look(region: string): void;
 }
 
 type Tab = 'region' | 'dip' | 'list' | 'letters' | 'reports' | 'army';
 
 /**
- * 팔도 지도 (M · HUD [팔도 지도]). 지역 선택 화면의 옛 지도를 다시 쓴다.
- * 지역을 주인 색으로 칠하고 깃발·사람 수를 얹는다. 플레이어와 전쟁 중인 세력 땅은 붉은 테두리.
- * 길(뭍길 실선 · 나루 점선 · 뱃길 물결 점선), 부대 말(보이는 것만). 지도를 보는 동안에도 시간이 흐른다.
+ * 팔도 패널 (M · HUD [팔도 지도]): 지역·외교·목록·서찰·전투 보고·부대. 지도 자체는 땅 위 지도 보기가 맡고
+ * (고을 표 korea/TownView · 부대 깃발 korea/ArmyView) 이 패널은 그 옆에 뜬다. 보는 동안에도 시간이 흐른다.
  */
 export class CampaignMap {
   readonly el: HTMLElement;
-  private svg: SVGSVGElement;
-  private paths = new Map<string, SVGPathElement>();
-  private flags = new Map<string, SVGGElement>();
-  private armyLayer: SVGGElement;
   private side: HTMLElement;
   private top: HTMLElement;
   private sel: string | null = null;
@@ -72,19 +60,14 @@ export class CampaignMap {
 
   constructor(private cp: () => Campaign | null, private hooks: CampaignMapHooks) {
     const root = document.createElement('div');
-    root.className = 'campaign-screen gone';
+    root.className = 'campaign-screen docked gone';
     root.innerHTML = `
       <div class="campaign-sheet hanji">
         <div class="campaign-top"></div>
-        <div class="campaign-map"></div>
         <div class="campaign-side"></div>
       </div>`;
     this.top = root.querySelector('.campaign-top') as HTMLElement;
     this.side = root.querySelector('.campaign-side') as HTMLElement;
-    this.svg = this.buildMap();
-    this.armyLayer = el('g', { class: 'cm-armies' });
-    this.svg.appendChild(this.armyLayer);
-    (root.querySelector('.campaign-map') as HTMLElement).appendChild(this.svg);
     this.top.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-tab],[data-close]') as HTMLElement | null;
       if (!b) return;
@@ -97,47 +80,8 @@ export class CampaignMap {
       const t = e.target as HTMLInputElement;
       if (t.dataset.out != null) { const o = this.side.querySelector('[data-outv]'); if (o) o.textContent = t.value; }
     });
-    root.classList.toggle('docked', !!hooks.land);
     document.body.appendChild(root);
     this.el = root;
-  }
-
-  private buildMap(): SVGSVGElement {
-    const pad = 24;
-    const svg = el('svg', { viewBox: `${-pad} ${-pad} ${KOREA_VIEW.w + pad * 2} ${KOREA_VIEW.h + pad * 2}` });
-    svg.classList.add('korea', 'cm-svg');
-    const land = el('g'), routes = el('g', { class: 'cm-routes' }), flags = el('g', { class: 'cm-flags' });
-    for (const r of REGIONS) {
-      const sh = KOREA_SHAPES[r.id];
-      if (!sh) continue;
-      const p = el('path', { d: sh.d, class: 'cm-region' });
-      p.addEventListener('click', () => this.clickRegion(r.id));
-      land.appendChild(p);
-      this.paths.set(r.id, p);
-    }
-    for (const r of ROUTES) {
-      const [ax, ay] = regionPoint(r.a), [bx, by] = regionPoint(r.b);
-      const mx = (ax + bx) / 2 + (by - ay) * 0.08, my = (ay + by) / 2 - (bx - ax) * 0.08;
-      const path = el('path', { d: `M${ax},${ay} Q${mx},${my} ${bx},${by}`, class: `cm-route ${r.kind}` });
-      const t = el('title'); t.textContent = `${r.name} (${ROUTE_KIND_NAME[r.kind]} ${r.days}일${r.winter <= 0 ? ' · 겨울에 막힘' : r.winter > 1 ? ` · 겨울 ×${r.winter}` : ''})`;
-      path.appendChild(t);
-      routes.appendChild(path);
-    }
-    for (const r of REGIONS) {
-      const [x, y] = regionPoint(r.id);
-      const sx = r.id === 'jeju' ? 58 : 0;
-      const g = el('g', { class: 'cm-flag', transform: `translate(${x + sx} ${y})` });
-      g.innerHTML = `<line x1="0" y1="8" x2="0" y2="-36" class="pole"/><path d="M0,-36 L30,-30 L0,-22 Z" class="cloth"/>
-        <circle r="17" class="disc"/><text class="ch" y="7">${r.name[0]}</text>
-        <rect x="-30" y="22" width="60" height="22" rx="4" class="lbl"/><text class="nm" y="38">${r.name}</text>
-        <text class="pop" y="62"></text>
-        <g class="cm-wall"></g><g class="cm-siege"></g>`;
-      g.addEventListener('click', () => this.clickRegion(r.id));
-      flags.appendChild(g);
-      this.flags.set(r.id, g);
-    }
-    svg.append(land, routes, flags);
-    return svg;
   }
 
   /** 이 지역 패널을 바로 연다 (땅 위 고을 이름표) */
@@ -152,7 +96,6 @@ export class CampaignMap {
   update(dt: number) {
     if (!this.on) return;
     this.acc += dt;
-    this.drawArmies();
     if (this.acc < 0.5) return;
     this.acc = 0;
     this.render(true);
@@ -181,23 +124,6 @@ export class CampaignMap {
     const cp = this.cp();
     if (!cp) return;
     const c = cp.c;
-    // 칠하기
-    for (const [id, p] of this.paths) {
-      const rs = c.regions[id];
-      const col = rs.owner ? c.factions[rs.owner]?.color ?? NEUTRAL_COLOR : NEUTRAL_COLOR;
-      p.style.setProperty('--fill', col);
-      p.classList.toggle('war', !!rs.owner && rs.owner !== c.player && rel(c, c.player, rs.owner).state === 'war');
-      p.classList.toggle('mine', rs.owner === c.player);
-      p.classList.toggle('active', id === c.active);
-      p.classList.toggle('sel', id === this.sel);
-      const f = this.flags.get(id)!;
-      (f.querySelector('.cloth') as SVGElement).style.fill = col;
-      (f.querySelector('.disc') as SVGElement).style.fill = col;
-      (f.querySelector('.ch') as SVGElement).textContent = rs.owner ? c.factions[rs.owner]?.name[0] ?? '?' : '무';
-      (f.querySelector('.pop') as SVGElement).textContent = `인구 ${Math.round(rs.pop)}${rs.unrest > 0.05 ? ' · 불안' : ''}`;
-      f.classList.toggle('active', id === c.active);
-      this.drawWar(cp, rs, f);
-    }
     const letters = c.letters.filter((l) => l.ask).length;
     this.top.innerHTML = `<b class="cm-title">팔도 지도</b><span class="cm-date">${dateText(c.last)}</span>
       <span class="cm-tabs">
@@ -209,58 +135,23 @@ export class CampaignMap {
         : this.tab === 'letters' ? this.lettersHtml(cp) : this.tab === 'reports' ? this.reportsHtml(cp) : this.armyHtml(cp);
   }
 
-  /** 성벽 표시(깃발 아래 성가퀴) · 포위 표시(붉은 띠에 남은 식량 날수와 공성 무기 진척) — 아는 지역만 */
-  private drawWar(cp: Campaign, rs: RegionSim, f: SVGGElement) {
-    const known = this.known(cp, rs.id), w = walled(rs);
-    const wall = f.querySelector('.cm-wall') as SVGGElement, sg = f.querySelector('.cm-siege') as SVGGElement;
-    const wk = known && w ? w.type : '';
-    if (wall.dataset.k !== wk) {
-      wall.dataset.k = wk;
-      wall.innerHTML = wk ? `<path class="${wk}" d="M-20,14 v-7 h5 v3 h5 v-3 h5 v3 h5 v-3 h5 v3 h5 v-3 h5 v3 h5 v7 z"/>` : '';
-    }
-    const live = rs.id === cp.c.active ? this.hooks.liveSiege() : null, S = rs.siege;
-    let t = '';
-    if (live) t = this.siegeMark(live.days, live.p, live.text);
-    else if (S && known) {
-      const total = S.queue.length + Object.values(S.engines).reduce((a, n) => a + (n ?? 0), 0);
-      const p = total ? (total - S.queue.length + S.p) / total : 1;
-      t = this.siegeMark(insideDays(rs), p * (0.5 + 0.5 * S.fill), S.note ?? '');
-    }
-    if (sg.dataset.k !== t) { sg.dataset.k = t; sg.innerHTML = t; }
-  }
-  private siegeMark(days: number, p: number, title: string) {
-    return `<title>${title}</title><circle r="27" class="ring"/><rect x="-46" y="-60" width="92" height="21" rx="4" class="band"/><text y="-45">포위 · 식량 ${Math.max(0, Math.floor(days))}일</text>
-      <rect x="-46" y="-38" width="92" height="5" class="bar0"/><rect x="-46" y="-38" width="${(92 * Math.min(1, p)).toFixed(0)}" height="5" class="bar1"/>`;
+  /** 땅 위 고을 표에 붙는 글: 성벽 · 불안 · 포위(성 안 먹을 것 며칠치) · 우리와 전쟁 중 — 자세한 것은 아는 지역만 */
+  note(rs: RegionSim): { text: string; title: string; war: boolean } {
+    const cp = this.cp();
+    if (!cp) return { text: '', title: '', war: false };
+    const c = cp.c, known = this.known(cp, rs.id), out: string[] = [], tip: string[] = [], S = rs.siege;
+    const live = rs.id === c.active ? this.hooks.liveSiege() : null;
+    if (known && walled(rs)) tip.push(wallText(rs.wall));
+    if (rs.unrest > 0.05) out.push('불안');
+    if (live) { out.push(`포위 · 식량 ${Math.max(0, Math.floor(live.days))}일`); tip.push(live.text); }
+    else if (S) { out.push(known ? `포위 · 식량 ${Math.max(0, Math.floor(insideDays(rs)))}일` : '포위'); if (known && S.note) tip.push(S.note); }
+    return { text: out.map((q) => ` · ${q}`).join(''), title: tip.map((q) => `\n${q}`).join(''), war: !!rs.owner && rs.owner !== c.player && rel(c, c.player, rs.owner).state === 'war' };
   }
   /** 자세히 아는 지역: 내 땅 · 지금 지역 · 이웃 · 우리 부대가 있는 곳 */
   private known(cp: Campaign, id: string) {
     const c = cp.c;
     return c.regions[id].owner === c.player || id === c.active || c.armies.some((a) => a.owner === c.player && !a.route && a.at === id)
       || regionsOf(c, c.player).some((p) => adjacent(p.id, id));
-  }
-
-  private drawArmies() {
-    const cp = this.cp();
-    if (!cp) return;
-    const c = cp.c;
-    const vis = cp.visibleArmies();
-    this.armyLayer.innerHTML = '';
-    const stack = new Map<string, number>();
-    for (const a of vis) {
-      let x: number, y: number;
-      if (a.route) {
-        const [ax, ay] = regionPoint(a.from!), [bx, by] = regionPoint(a.to!);
-        x = ax + (bx - ax) * a.t!; y = ay + (by - ay) * a.t!;
-      } else {
-        const k = stack.get(a.at) ?? 0; stack.set(a.at, k + 1);
-        [x, y] = regionPoint(a.at); x += 34 + k * 26; y -= 10;
-      }
-      const col = c.factions[a.owner]?.color ?? '#555';
-      const g = el('g', { class: `cm-army${a.id === this.selArmy ? ' sel' : ''}${a.owner === c.player ? ' mine' : ''}`, transform: `translate(${x} ${y})` });
-      g.innerHTML = `<rect x="-14" y="-11" width="28" height="22" rx="5" style="fill:${col}"/><text y="5">${a.goal === 'supply' ? '짐' : Math.round(headcount(a.units))}</text>`;
-      g.addEventListener('click', (e) => { e.stopPropagation(); this.selArmy = a.id; this.tab = 'army'; this.render(); });
-      this.armyLayer.appendChild(g);
-    }
   }
 
   // ── 옆 패널 ──
@@ -276,7 +167,7 @@ export class CampaignMap {
     const blist = [...counts].map(([k, n]) => `${bnames[k] ?? k} ${n}`).join(' · ');
     const top = ['rice', 'wood', 'stone', 'fish', 'meat', 'veg'].map((k) => `${RES_BY_ID[k as keyof typeof RES_BY_ID]?.name ?? k} ${Math.round(rs.res[k as keyof typeof rs.res] ?? 0)}`).join(' · ');
     const known = this.known(cp, id);
-    let acts = this.hooks.land ? `<button class="dlg-btn" data-act="look">땅에서 보기</button>` : '';
+    let acts = `<button class="dlg-btn" data-act="look">땅에서 보기</button>`;
     if (mine && id !== c.active) {
       acts += `<button class="dlg-btn primary" data-act="switch">이 지역으로 가기</button>`;
       if (rs.garrison >= ARMY.minSize) acts += this.dispatchForm(cp, rs);
@@ -373,7 +264,7 @@ export class CampaignMap {
     const mine = a.owner === c.player;
     const n = headcount(a.units);
     const units = Object.entries(a.units).map(([u, k]) => `${UNITS[u]?.name ?? u} ${Math.round(k)}`).join(' · ');
-    const where = a.route ? `${rname(a.from!)} → ${rname(a.to!)} (${legOf(a)?.name ?? '길 위'}, ${Math.round(a.t! * 100)}%${this.hooks.land ? ` · 지금 ${rname(a.at)} 땅` : ''})` : rname(a.at);
+    const where = a.route ? `${rname(a.from!)} → ${rname(a.to!)} (${legOf(a)?.name ?? '길 위'}, ${Math.round(a.t! * 100)}%${` · 지금 ${rname(a.at)} 땅`})` : rname(a.at);
     const goal = { attack: '공격', return: '돌아가기', hold: '머물기', supply: '보급', siege: '포위' }[a.goal];
     const others = c.armies.filter((b) => b !== a && b.owner === a.owner && !b.route && !a.route && b.at === a.at);
     return `<h2 class="cm-h">부대 <small style="color:${c.factions[a.owner]?.color}">${c.factions[a.owner]?.name}</small></h2>
@@ -397,7 +288,7 @@ export class CampaignMap {
     if (!b || !cp) return;
     const c = cp.c;
     const act = b.dataset.act!;
-    if (act === 'look' && this.sel) { this.hooks.land?.look(this.sel); return; }
+    if (act === 'look' && this.sel) { this.hooks.look(this.sel); return; }
     if (act === 'switch' && this.sel) { this.hooks.switchTo(this.sel); return; }
     if (act === 'go' && b.dataset.r) { this.hooks.switchTo(b.dataset.r); return; }
     if (act === 'dispatch' && this.sel) {

@@ -375,12 +375,12 @@ export class Pathfinder {
    * 먼 길: 굵은 격자 A*로 큰 경로 → leg(m)마다 끊은 점을 0.5m 격자 A*로 잇는다.
    * 한 구간이라도 못 이으면 null (부르는 쪽이 0.5m 격자 전체로 다시).
    */
-  private viaCoarse(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Pt[] | null {
+  private viaCoarse(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean, wide = 1): Pt[] | null {
     const P = MOVEMENT.path, K = P.coarse * this.cell, all = this.coarseGrid().n, W = WORLD.coarse, far = Math.hypot(tx - sx, tz - sz);
     if (this.big && far > W.maxDist) return null;
     const cOf = (x: number, z: number) => [Math.min(all - 1, Math.max(0, Math.floor((x + this.half) / K))), Math.min(all - 1, Math.max(0, Math.floor((z + this.half) / K)))];
     // 큰 지도는 출발·도착을 감싸는 상자 안에서만 찾는다 (칸 번호는 상자 왼쪽 위 (oi, oj)에서)
-    const [si0, sj0] = cOf(sx, sz), [ti0, tj0] = cOf(tx, tz), pad = this.big ? Math.ceil((W.pad + far * W.padK) / K) : all;
+    const [si0, sj0] = cOf(sx, sz), [ti0, tj0] = cOf(tx, tz), pad = this.big ? Math.ceil(((W.pad + far * W.padK) * wide) / K) : all;
     const oi = Math.max(0, Math.min(si0, ti0) - pad), oj = Math.max(0, Math.min(sj0, tj0) - pad);
     const n = Math.max(Math.min(all, Math.max(si0, ti0) + pad + 1) - oi, Math.min(all, Math.max(sj0, tj0) + pad + 1) - oj);
     const si = si0 - oi, sj = sj0 - oj, ti = ti0 - oi, tj = tj0 - oj;
@@ -429,7 +429,8 @@ export class Pathfinder {
         push(nc, ng + h(ni, nj));
       }
     }
-    if (!found) return null;
+    // 상자 안에 길이 없으면(멀리 돌아가는 산골) 한 번 넓혀 본다
+    if (!found) return this.big && wide === 1 ? this.viaCoarse(sx, sz, tx, tz, mode, useRoads, W.widen) : null;
     const chain: Pt[] = [];
     for (let c = t0; c !== -1; c = par[c]) chain.push([-this.half + ((c % n) + oi + 0.5) * K, -this.half + (((c / n) | 0) + oj + 0.5) * K]);
     chain.reverse();

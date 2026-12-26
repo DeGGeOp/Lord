@@ -117,7 +117,7 @@ export function newFaction(id: string, player: boolean, seed: number): FactionSi
 /** 시작 마을 (플레이어와 같은 시작 조건): 관아 + 움막 다섯 + 가구 다섯 + 시작 자원 + 지역 덤 */
 export function startRegion(id: string, owner: string | null, seed: number): RegionSim {
   const C = START_CONDITIONS;
-  const hall = hallSite(id, seed);
+  const hall = hallSite(id);
   const bonus = regionDef(id).startBonus;
   const res: Res = { ...C.stock };
   for (const [k, v] of Object.entries(bonus)) add(res, k as ResourceId, v ?? 0);
@@ -346,8 +346,8 @@ export interface AbsSpot { x: number; z: number; extra?: Res }
 
 /** 배치 관리자: 거친 지형(시드로 다시 만든 높이맵)에서 관아 둘레를 돌며 빈 평지 */
 export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }, rnd: () => number, tech: readonly string[] = []): AbsSpot | null {
-  const t = coarseTerrain(rs.id, rs.seed), land = openLand();
-  const slope = (x: number, z: number) => (land ? land.slope(rs.id, x, z) : t.isWater(x, z) ? Infinity : t.slopeAt(x, z));
+  const t = coarseTerrain(rs.id), land = openLand();
+  const slope = (x: number, z: number) => land.slope(rs.id, x, z);
   const r = radiusOf(b);
   const nearWater = b.defId === 'fishing_hut';
   const a0 = rnd() * Math.PI * 2;
@@ -386,7 +386,7 @@ export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }
     for (let i = 0; i < n; i++) {
       const a = a0 + (i / n) * Math.PI * 2;
       let x = rs.hall[0] + Math.cos(a) * ring, z = rs.hall[1] + Math.sin(a) * ring;
-      if (land) { x = Math.round(x / 2) * 2; z = Math.round(z / 2) * 2; }
+      x = Math.round(x / 2) * 2; z = Math.round(z / 2) * 2;
       if (Math.abs(x) > t.homeHalf - 40 || Math.abs(z) > t.homeHalf - 40) continue;
       if (hit(x, z)) continue;   // 가장 싼 검사부터
       if (slope(x, z) > max) continue;
