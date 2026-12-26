@@ -9,6 +9,8 @@ export const WORLD = {
   cell: 2,
   /** 고을 둘레 한 변 (m, 자연물 타일 128m의 짝수 배): 나무·바위가 자원으로, 광맥·서식 구역·도적이 놓이는 범위 */
   home: 1024,
+  /** 다른 고을을 지도 위에 세우는 거리(m): 세우기 · 버리기 · 사람 · 이보다 멀리서 내려다보면 감춤. 보이는 사람은 인구의 몫(최대 수) */
+  towns: { show: 1100, drop: 1700, people: 300, maxZoom: 1500, folkShare: 0.4, maxFolk: 26, maxGuards: 18 },
   heightPages: 1500,
   /** 길찾기 조각(32m)을 들고 있는 수 — 넘으면 오래 안 쓴 것부터 버린다 */
   pathPages: 1200,

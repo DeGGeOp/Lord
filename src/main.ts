@@ -1,3 +1,4 @@
+import type { TownView } from './korea/TownView';
 import { EARTH_RULES, SWIDDEN } from './data/earthworks';
 import { emptyEarth } from './entities/Earthwork';
 import type { Podium } from './entities/PodiumGeom';
@@ -389,6 +390,9 @@ const water = world ? null : buildWater(terrain);
 if (terrainMesh && water) rig.scene.add(terrainMesh.group, water);
 /** 장면의 0이 놓인 지도 자리 = 고을 원점 */
 const koreaAt = new THREE.Vector3(world?.home.ox ?? 0, 0, world?.home.oz ?? 0);
+/** 다른 고을들 (한반도 한 장) */
+let towns: TownView | null = null;
+const TV = world ? (await import('./korea/TownView')).TownView : null!;
 const korea = world ? new (await import('./korea/KoreaScene')).KoreaScene(world.raw, world.land, { go: (x, z) => descend(x - world.home.ox, z - world.home.oz), look: (x, z) => { cam.ease = 5; cam.lookAt(x - world.home.ox, z - world.home.oz); } }, 150) : null;
 if (korea) rig.scene.add(korea.group);
 const natureMesh = new NatureMesh(terrain, nature);
@@ -4256,7 +4260,13 @@ function setupOpenView(k: KoreaScene, w: OpenWorld) {
   // 고을 둘레의 숲은 자원으로 그린다. 그 밖은 화면용 — 건물·길이 놓이면 치운다
   const home = (x: number, z: number) => Math.abs(x - ox) < H && Math.abs(z - oz) < H;
   k.nature.skip = (x, z, s) => x >= ox - H && z >= oz - H && x + s <= ox + H && z + s <= oz + H;
-  k.nature.hidden = (x, z) => home(x, z) || occupancy.blockedNear(x - ox, z - oz, 1.2, ['core', 'eave', 'clear', 'road', 'wall']);
+  // 다른 고을: 간추린 셈의 건물·사람을 제자리에
+  const tv = new TV(w, () => cp?.c ?? null, (id) => campaignMap.open(id));
+  tv.onRaise = (x, z, r) => k.nature.rehide(x + ox - r, z + oz - r, x + ox + r, z + oz + r);
+  k.nature.hidden = (x, z) => home(x, z) || occupancy.blockedNear(x - ox, z - oz, 1.2, ['core', 'eave', 'clear', 'road', 'wall']) || tv.blocks(x - ox, z - oz);
+  rig.scene.add(tv.group, tv.people.group);
+  ui.prepend(tv.labels);
+  towns = tv;
   clearTrees = (b) => { if (b.x0 < -H || b.x1 > H || b.z0 < -H || b.z1 > H) k.nature.rehide(b.x0 + ox - 2, b.z0 + oz - 2, b.x1 + ox + 2, b.z1 + oz + 2); };
   natureMesh.fade(KOREA.nature.clumpFar * 0.86, KOREA.nature.clumpFar);
 }
@@ -4268,6 +4278,7 @@ function koreaFrame(dt: number) {
   korea!.frame(dt, cam, koreaAt, rig.scene.fog as THREE.Fog, rig.sky);
   rig.sun.castShadow = cam.distance < 700;
   document.body.classList.toggle('map-view', mapView());
+  towns?.update(dt, dt * game.speed, cam.camera, cam.target, cam.distance, mapView());
 }
 // ── 프레임 ───────────────────────────
 game.addFrameUpdater({
@@ -5170,7 +5181,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
-  korea, world, descend,
+  korea, world, descend, get towns() { return towns; }, get cpLive() { return cp; },
   pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, gateList: () => gates, gateFx, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,

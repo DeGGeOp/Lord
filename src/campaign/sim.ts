@@ -437,7 +437,7 @@ export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boo
     if (at) {
       pay(rs.res, costOf(pick.defId));
       if (at.extra) pay(rs.res, at.extra);
-      rs.buildings.push({ defId: pick.defId, x: at.x, z: at.z, rot: rnd() * Math.PI * 2, done: false, left: buildDays(pick.defId), area: pick.area });
+      rs.buildings.push({ defId: pick.defId, x: at.x, z: at.z, rot: Math.atan2(rs.hall[0] - at.x, rs.hall[1] - at.z) + (rnd() - 0.5) * 0.6, done: false, left: buildDays(pick.defId), area: pick.area });
     }
   }
   trainGarrison(f, rs, atWar, 1);

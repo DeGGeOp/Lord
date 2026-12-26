@@ -137,6 +137,8 @@ export class CampaignMap {
     return svg;
   }
 
+  /** 이 지역 패널을 바로 연다 (땅 위 고을 이름표) */
+  open(id: string) { this.sel = id; this.selArmy = null; this.tab = 'region'; this.show(); }
   show() { if (!this.cp()) return; this.on = true; this.el.classList.remove('gone'); this.sel ??= this.cp()!.c.active; this.render(); this.hooks.shown(true); }
   hide() { this.on = false; this.picking = false; this.el.classList.add('gone'); this.hooks.shown(false); }
   toggle() { if (this.on) this.hide(); else this.show(); }
