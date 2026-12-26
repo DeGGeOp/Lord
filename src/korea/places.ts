@@ -1,3 +1,5 @@
+import { mulberry32 } from '../core/rng';
+import { OCCUPY_RULES } from '../data/occupancy';
 import { FERRIES, ISLANDS, KOREA, PASSES, PEAKS } from '../data/koreaWorld';
 import { KoreaTerrain, lonLat, type KoreaVectors, type Pad } from './KoreaTerrain';
 
@@ -77,6 +79,32 @@ export function findSites(t: KoreaTerrain, v: KoreaVectors): Pad[] {
     if (best === -Infinity) by = Math.max(2, t.heightAt(bx, bz));
     return { x: bx, z: bz, r, y: by };
   });
+}
+
+/** 지역마다 '건물을 지을 수 있는 땅' 비율: 지금 게임의 배치 기준(경사·터와의 높이 차·물)으로 무작위 자리에 초가집 터를 놓아 본다 */
+export function buildableShare(t: KoreaTerrain, v: KoreaVectors): number[] {
+  const { w, d, tries } = KOREA.buildTest, step = 3, ok = v.ids.map(() => 0), n = v.ids.map(() => 0), rand = mulberry32(KOREA.seed);
+  // 지역마다 제 칸(실제 1km²)에서 고르게 뽑는다
+  const cells = v.ids.map((): number[] => []);
+  t.p.reg.forEach((r, k) => { if (r > 0 && r < 10) cells[r - 1].push(k); });
+  cells.forEach((list, i) => {
+    for (let q = 0; q < tries; q++) {
+      const k = list[Math.floor(rand() * list.length)], cx = ((k % t.p.w) + rand() - 0.5 + t.p.x0) * t.km, cz = (Math.floor(k / t.p.w) + rand() - 0.5 + t.p.z0) * t.km;
+      if (t.coast(cx, cz) < 0) continue;   // 바닷가 칸의 바다 쪽
+      n[i]++;
+      const a = rand() * Math.PI, c = Math.cos(a), s = Math.sin(a), hs: number[] = [];
+      let fail = false;
+      for (let u = -w / 2; u <= w / 2 && !fail; u += step) for (let e = -d / 2; e <= d / 2; e += step) {
+        const x = cx + u * c - e * s, z = cz + u * s + e * c, h = t.heightAt(x, z);
+        if (h < 0.3 || t.river(x, z).edge < 1 || Math.hypot(t.heightAt(x + 1, z) - h, t.heightAt(x, z + 1) - h) > OCCUPY_RULES.maxSlope) { fail = true; break; }
+        hs.push(h);
+      }
+      if (fail) continue;
+      const pad = hs.reduce((m, h) => m + h, 0) / hs.length;
+      if (hs.every((h) => Math.abs(h - pad) <= OCCUPY_RULES.maxHeightDiff)) ok[i]++;
+    }
+  });
+  return ok.map((o, i) => o / Math.max(1, n[i]));
 }
 
 /** 크기 안마다 보고하는 표 */

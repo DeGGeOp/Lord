@@ -9,8 +9,9 @@ export const KOREA_SIZES: KoreaSize[] = [
   { id: '150', name: '작게', scale: 1 / 150 },
   { id: '100', name: '중간', scale: 1 / 100 },
   { id: '70', name: '크게', scale: 1 / 70 },
+  { id: '50', name: '매우 크게', scale: 1 / 50 },   // 테스트용
 ];
-export const KOREA_DEFAULT = '100';
+export const KOREA_DEFAULT = '50';
 
 export const KOREA = {
   seed: 20261226,
@@ -47,6 +48,8 @@ export const KOREA = {
   map: { from: 0.14, to: 0.34, max: 1.62, landDistance: 95 },
   /** 국경 띠: 폭(m), 짙기 / 지역 색 짙기 */
   border: { width: 7, alpha: 0.42, tint: 0.34 },
+  /** 지을 수 있는 땅 재기: 초가집 터(m)를 지역마다 이만큼 무작위로 놓아 본다 (경사·높이 차 기준은 게임 배치와 같은 OCCUPY_RULES) */
+  buildTest: { w: 12, d: 9, tries: 1500 },
   fast: 4,
   /** 걷는 거리 어림: 두 지역 가운데 사이 곧은 거리 × 이 값 (길이 굽는 만큼) */
   detour: 1.25,

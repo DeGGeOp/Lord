@@ -17,7 +17,7 @@ import { KoreaTerrain, loadKorea, prepare, type Pad } from './KoreaTerrain';
 import { makeUniforms, seaMaterial, terrainMaterial } from './look';
 import { NatureView } from './NatureView';
 import { Labels, markerMesh, Minimap, rangeMesh } from './Overlay';
-import { findPlaces, findSites, sizeTable } from './places';
+import { findPlaces, findSites, buildableShare, sizeTable } from './places';
 import { RiverView } from './RiverView';
 import { TileTree } from './TileTree';
 import { Villages } from './Villages';
@@ -65,7 +65,7 @@ function buildWorld(size: KoreaSize) {
   world.add(tiles.group, nature.group, rivers.group, range, marks, vill.group, sea); scene.add(vill.people.group);
   const labels = new Labels(t, raw.v, places, (x, z) => descend(x, z)), mini = new Minimap(t, (x, z) => { cam.ease = 5; cam.lookAt(x, z); });
   ui.append(labels.el, mini.el);
-  return { size, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
+  return { size, land: null as number[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
     dispose() {
       w.dispose(); tiles.dispose(); nature.dispose(); rivers.dispose(); vill.dispose();
       world.clear(); scene.remove(vill.people.group); labels.el.remove(); mini.el.remove();
@@ -107,7 +107,7 @@ const hint = document.createElement('div'); hint.className = 'korea-hint hanji';
 let table: HTMLElement | null = null;
 function drawPanel() {
   panel.innerHTML = `<h2>한반도 지도 초안</h2><div class="sub">건물과 사람 크기는 그대로, 땅만 줄였습니다</div>
-    <h3>크기</h3><div class="row">${KOREA_SIZES.map((s) => `<button data-size="${s.id}" class="${s.id === W.size.id ? 'on' : ''}">${s.name}<br>1/${s.id}</button>`).join('')}</div>
+    <h3>크기</h3><div class="row two">${KOREA_SIZES.map((s) => `<button data-size="${s.id}" class="${s.id === W.size.id ? 'on' : ''}">${s.name} 1/${s.id}</button>`).join('')}</div>
     <div class="row" style="grid-template-columns:1fr 1fr;margin-top:4px"><button data-table>넓이·거리 표</button><button data-map>전체 지도 (M)</button></div>
     <h3>지역으로 가기</h3><div class="row">${REGIONS.map((r, i) => `<button data-go="${i}">${r.name}</button>`).join('')}</div>
     <h3>보기</h3>
@@ -139,12 +139,15 @@ function toggleTable() {
   if (table) { table.remove(); table = null; return; }
   const el = document.createElement('div'); el.className = 'korea-table hanji'; table = el;
   const T = KOREA_SIZES.map((s) => tableOf(s)), now = tableOf(W.size, W.prep.pads);
-  el.innerHTML = `<div style="float:right"><button data-x>닫기</button></div><h3>세 크기 견주기</h3>
+  const land = (W.land ??= buildableShare(W.t, raw.v));
+  el.innerHTML = `<div style="float:right"><button data-x>닫기</button></div><h3>크기 견주기</h3>
     <table><tr><th></th>${KOREA_SIZES.map((s) => `<th>${s.name} 1/${s.id}</th>`).join('')}</tr>
     ${[['남북 길이', T.map((r) => `${n1(r.ns)} km`)], ['동서 길이 (섬까지)', T.map((r) => `${n1(r.ew)} km`)], ['땅 넓이', T.map((r) => `${n1(r.land)} km²`)], ['지금 게임 지도의', T.map((r) => `${n1(r.vsGame, 0)}배`)], ['Manor Lords 지도의', T.map((r) => `${n1(r.vsML)}배`)]].map(([a, b]) => `<tr><td>${a as string}</td>${(b as string[]).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}
     ${REGIONS.map((g, i) => `<tr><td>${g.name}</td>${T.map((r) => `<td>${n1(r.regions[i].km2, 2)} km² <span class="note">(게임 지도 ${n1(r.regions[i].vsGame)}장)</span></td>`).join('')}</tr>`).join('')}</table>
     <h3>${W.size.name} (1/${W.size.id}): 지역 가운데 사이를 걷는 시간</h3>
     <table><tr><th></th>${REGIONS.map((r) => `<th>${r.name}</th>`).join('')}</tr>${REGIONS.map((r, i) => `<tr><td>${r.name}</td>${now.walks[i].map((c, j) => `<td>${i === j ? '·' : walkText(c.days)}</td>`).join('')}</tr>`).join('')}</table>
+    <h3>${W.size.name} (1/${W.size.id}): 초가집을 지을 수 있는 땅</h3>
+    <table><tr>${REGIONS.map((r) => `<th>${r.name}</th>`).join('')}</tr><tr>${land.map((v, i) => `<td>${n1(v * 100, 0)}% <span class="note">${n1(v * now.regions[i].km2, 2)}km²</span></td>`).join('')}</tr></table>
     <div class="note">걷는 빠르기 초당 ${ECONOMY.walkSpeed}m, 하루 ${DAY.length / 60}분(1배속), 길이 굽는 만큼 ${KOREA.detour}배. 제주는 뱃길 없이 거리만 셌습니다. Manor Lords 지도는 개발자가 말한 약 ${KOREA.compare.manorLords}km²로 어림했습니다.</div>`;
   el.querySelector('[data-x]')!.addEventListener('click', toggleTable);
   ui.append(el);
@@ -208,7 +211,7 @@ function stats() {
   const i = renderer.info.render, mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
   return { fps: Math.round(fps), cpuMs: Math.round(cpu * 10) / 10, calls: i.calls, tris: i.triangles, ...W.tiles.stats, tileMB: Math.round(W.tiles.memoryMB), trees: W.nature.instances, heapMB: mem ? Math.round(mem.usedJSHeapSize / 1e6) : 0, loadMs: Math.round(firstReady), dataMs: Math.round(tData), buildMs: Math.round(W.buildMs), pending: W.w.pending, geos: renderer.info.memory.geometries };
 }
-/** 성능 재기: 세 크기 × 가까이·중간·지도 — 지금 이 컴퓨터에서 */
+/** 성능 재기: 네 크기 × 가까이·중간·지도 — 지금 이 컴퓨터에서 */
 async function bench() {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), out: string[] = [], back = W.size;
   for (const s of KOREA_SIZES) {
@@ -241,4 +244,4 @@ cam.lookAt(0, L() * 0.015); cam.setView({ distance: L() * WHOLE, yaw: 0, pitch: 
 requestAnimationFrame(loop);
 for (let k = 0; k < 200 && !W.tiles.ready; k++) await new Promise((r) => setTimeout(r, 30));
 loading.done();
-Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });
+Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });

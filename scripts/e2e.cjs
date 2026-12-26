@@ -154,8 +154,8 @@ async function clickGwana(p, label) {
     ok(kr.sites === 9 && kr.seoul === 4 && kr.sea < 0 && kr.north === 10, `아홉 지역의 마을 자리·한양은 경기·동해는 바다·북쪽 너머 (${JSON.stringify(kr)})`);
     await p.evaluate(() => { const s = korea.W.prep.pads[6]; korea.descend(s.x, s.z); });
     ok(await p.waitForFunction(() => korea.cam.distance < 130, null, { timeout: 90000 }).then(() => true, () => false), '지도에서 고른 곳(호남)으로 내려감');
-    await p.click('[data-size="70"]', { noWaitAfter: true });
-    ok(await p.waitForFunction(() => korea.W.size.id === '70' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 크게(1/70)로 바꿈');
+    await p.click('[data-size="50"]', { noWaitAfter: true });
+    ok(await p.waitForFunction(() => korea.W.size.id === '50' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 매우 크게(1/50)로 바꿈');
   } catch (e) {
     ok(false, `예외: ${e.message}`);
   }
