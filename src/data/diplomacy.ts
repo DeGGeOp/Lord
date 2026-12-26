@@ -42,7 +42,9 @@ export const DIPLOMACY = {
    * 전쟁 생각 점수 = (−관계) × relW + 힘 차이(내 힘/그 힘 − 1) × powerW + 이웃 보너스 − 이미 하는 전쟁 수 × busyW,
    * × 전략 warLust × 설정 공격성. threshold를 넘으면 (이유를 하나 골라) 선전포고.
    */
-  war: { relW: 0.6, powerW: 30, neighbor: 10, busyW: 35, threshold: 40, checkDays: 5, minPeaceDays: 30 },
+  war: { relW: 0.6, powerW: 30, neighbor: 10, busyW: 35, threshold: 40, checkDays: 5, minPeaceDays: 30,
+    /** 멀수록 덜 친다 (한반도 한 장 지도에서만): 1/50 기준 행군 일수가 nearDays를 넘는 하루마다 뺀다 */
+    nearDays: 6, dayW: 2 },
   /** 선전포고 이유 (조건을 만족하는 첫 이유) — 플레이어는 이유 없이도 할 수 있지만 벌점 */
   reasons: [
     { id: 'border', name: '국경 다툼', text: '경계를 두고 다툰 땅을 되찾겠다' },

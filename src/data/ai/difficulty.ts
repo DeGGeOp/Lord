@@ -30,6 +30,10 @@ export interface CampaignSettings {
   graceDays: number;
   bandits: boolean;
   waegu: boolean;
+  /** 한반도 한 장 지도의 크기 id (data/worldSizes). 없으면 지역별 지도 */
+  world?: string;
+  /** false면 크기에 맞춘 전쟁 시기 보정을 끈다 */
+  tune?: boolean;
 }
 
 export const DEFAULT_SETTINGS: CampaignSettings = {

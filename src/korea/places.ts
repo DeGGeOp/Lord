@@ -1,6 +1,7 @@
 import { mulberry32 } from '../core/rng';
 import { OCCUPY_RULES } from '../data/occupancy';
 import { FERRIES, ISLANDS, KOREA, PASSES, PEAKS } from '../data/koreaWorld';
+import { settleGrow } from '../data/worldSizes';
 import { SETTLE_ZONES } from '../data/settlements';
 import { KoreaTerrain, lonLat, zoneRegion, type KoreaRaw, type KoreaVectors, type Pad } from './KoreaTerrain';
 
@@ -85,7 +86,7 @@ function bestSite(t: KoreaTerrain, region: number, q: Search, r: number): Pad | 
 /** 지대 하나에서 가장 좋은 마을 터 */
 export function siteInZone(t: KoreaTerrain, raw: KoreaRaw, i: number, r: number = KOREA.siteR): Pad | null {
   const q = SETTLE_ZONES[i], p = q.p.map(([a, b]) => geo(t, a, b)), x = p.reduce((s, c) => s + c[0], 0) / p.length, z = p.reduce((s, c) => s + c[1], 0) / p.length;
-  const R = Math.max(...p.map((c) => Math.hypot(c[0] - x, c[1] - z))) + q.r * 1.7 * t.km;
+  const R = Math.max(...p.map((c) => Math.hypot(c[0] - x, c[1] - z))) + q.r * 1.7 * t.km * settleGrow(t.km / 1000);
   return bestSite(t, zoneRegion(raw, i), { x, z, R, ok: (a, b) => t.settleAt(a, b) > 0.35 && t.zoneAt(a, b) === i + 1 }, r);
 }
 /** 지역마다 시작 자리: 감영이 있던 정착 지대, 없으면 그 지역의 다른 지대, 그래도 없으면 지역 한가운데 */

@@ -83,8 +83,10 @@ import { WATER, WELL } from '../data/water';
  * v25: 비탈 다루기 (earth: 축대·땅 깎기·계단식 논밭의 터·벽·공정), 화전 부지(plots[].swid: 태우기 단계·땅심), 높은 기단(buildings[].podium).
  * v26: 형식은 같다. 관북·관동에 산비탈 나무가 늘었으므로(뒤 번호), 예전 저장은 건물·길·부지와 겹친 새 나무를 치운다.
  *      (v25) 예전 저장은 모두 없음 — 이미 있던 논·밭은 비탈이어도 그대로 둔다.
+ * v27: 지도 크기 (world: 크기 id·축소 분모). 없는 저장은 '크게(1/50)'로 본다.
  */
-export const SAVE_VERSION = 26;
+export const SAVE_VERSION = 27;
+import { worldSize } from '../data/worldSizes';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
 import { migrateForts, type FortState } from '../entities/Fort';
 import { migrateSiege, type SiegeState } from '../entities/Siege';
@@ -103,6 +105,8 @@ export interface SaveData {
   faction?: string;
   /** 지역 id (없으면 예전 세이브 → 경기) */
   region?: string;
+  /** v27: 지도 크기 id · 축소 비율의 분모 */
+  world?: { size: string; den: number };
   /** 시작 조건 버전 (data/startConditions — 없으면 v14 전 시작) */
   startVersion?: number;
   buildings: BuildingState[];
@@ -154,6 +158,8 @@ export interface SaveData {
   siege?: SiegeState;
 }
 
+const defaultWorld = () => { const s = worldSize(); return { size: s.id, den: s.den }; };
+
 export function serialize(state: GameState): SaveData {
   const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
   return {
@@ -164,6 +170,7 @@ export function serialize(state: GameState): SaveData {
     nextUnitId: state.nextUnitId,
     faction: state.faction,
     region: state.region,
+    world: state.world ? { ...state.world } : defaultWorld(),
     startVersion: state.startVersion,
     buildings: copy(state.buildings),
     units: copy(state.units),
@@ -248,6 +255,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextUnitId: r.nextUnitId ?? Math.max(0, ...units.map((u) => u.id)) + 1,
     faction: r.faction,
     region: typeof r.region === 'string' ? r.region : undefined,
+    world: r.world && typeof r.world.size === 'string' && r.world.den > 0 ? { size: r.world.size, den: r.world.den } : defaultWorld(),
     startVersion: typeof r.startVersion === 'number' ? r.startVersion : undefined,
     // v3 전: rot 0~3 (90° 단위) → 라디안
     buildings: ((r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings)

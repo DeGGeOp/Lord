@@ -1,5 +1,6 @@
 import { Noise2D, clamp, lerp, smoothstep } from '../core/rng';
 import { KOREA } from '../data/koreaWorld';
+import { settleGrow } from '../data/worldSizes';
 import { LAND_CURVE, LAND_RULES, SETTLE_ZONES } from '../data/settlements';
 
 /** 변환 도구(tools/korea/build.py)가 낸 줄기 자료 */
@@ -132,7 +133,8 @@ function shapeLand(raw: KoreaRaw, macro: Float32Array, rough: Float32Array, scal
   const { w, h, ids } = raw.v, n = w * h, C = LAND_CURVE, reg = raw.reg;
   const home = (k: number) => reg[k] > 0 && reg[k] < 10;
   const rule = (r: number) => LAND_RULES[ids[r - 1]];
-  const { settle, zone } = settleMask(raw, (r) => rule(r)?.grow ?? 1);
+  const more = settleGrow(scale);   // 작은 지도: 지대와 골짜기 바닥을 더 넓게
+  const { settle, zone } = settleMask(raw, (r) => (rule(r)?.grow ?? 1) * more);
   // 지역 값은 국경에서 턱이 지지 않게 섞는다
   const soft = (f: (r: number) => number, other: number) => {
     const a = new Float32Array(n), m = new Float32Array(n);
@@ -141,7 +143,7 @@ function shapeLand(raw: KoreaRaw, macro: Float32Array, rough: Float32Array, scal
     for (let k = 0; k < n; k++) x[k] = y[k] > 0.001 ? x[k] / y[k] : other;
     return x;
   };
-  const hk = soft((r) => rule(r).heightK, KOREA.heightK), ridge = soft((r) => rule(r).ridge, 1), vk = soft((r) => rule(r).valley, 0);
+  const hk = soft((r) => rule(r).heightK, KOREA.heightK), ridge = soft((r) => rule(r).ridge, 1), vk = soft((r) => rule(r).valley * more, 0);
   // 강 골짜기: 물이 많이 모일수록 넓은 바닥
   const valley = new Float32Array(n);
   for (const r of raw.v.rivers) for (let q = 0; q + 1 < r.p.length; q++) {

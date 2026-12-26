@@ -1,4 +1,4 @@
-import { listSlots, slotName, SLOTS, type SlotMeta } from '../core/SaveSlots';
+import { listSlots, slotName, SLOTS, worldText, type SlotMeta } from '../core/SaveSlots';
 
 /** 한지 대화 상자 (로비·멈춤 메뉴가 같이 쓴다) */
 export interface DialogButton {
@@ -92,7 +92,7 @@ export function slotDialog(mode: 'load' | 'save', onPick: (slot: string) => void
     const btn = document.createElement('button');
     btn.className = 'slot';
     if ('empty' in r) btn.innerHTML = `<b>${slotName(r.slot)}</b><span class="slot-empty">빈 칸</span>`;
-    else btn.innerHTML = `<b>${slotName(r.slot)}</b><span>${regionName(r.region)} · ${r.date} · 인구 ${r.population}명</span><small>${when(r.savedAt)} 저장</small>`;
+    else btn.innerHTML = `<b>${slotName(r.slot)}</b><span>${regionName(r.region)} · 지도 ${worldText(r)} · ${r.date} · 인구 ${r.population}명</span><small>${when(r.savedAt)} 저장</small>`;
     btn.addEventListener('click', () => {
       const go = () => { d?.close(); onPick(r.slot); };
       if (mode === 'save' && !('empty' in r)) confirmDialog('덮어쓰기', `${slotName(r.slot)}에 덮어쓸까요?`, '덮어쓰기', go);

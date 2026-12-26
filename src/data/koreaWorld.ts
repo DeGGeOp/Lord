@@ -3,16 +3,7 @@
  * 크기는 scale(축소 비율) 하나로 정한다: 지형·강 폭·국경·시작 자리가 모두 이 값에서 다시 만들어진다.
  * 건물과 사람은 줄지 않는다 (1유닛 = 1m).
  */
-export interface KoreaSize { id: string; name: string; scale: number }
-
-export const KOREA_SIZES: KoreaSize[] = [
-  { id: '150', name: '작게', scale: 1 / 150 },
-  { id: '100', name: '중간', scale: 1 / 100 },
-  { id: '70', name: '크게', scale: 1 / 70 },
-  { id: '50', name: '매우 크게', scale: 1 / 50 },   // 테스트용
-];
-export const KOREA_DEFAULT = '50';
-
+// 크기 목록은 data/worldSizes.ts
 export const KOREA = {
   seed: 20261226,
   /** 실제 남북 길이 (km, 온성 – 마라도) */

@@ -75,14 +75,25 @@ async function clickGwana(p, label) {
       await new Promise((r) => setTimeout(r, 500));
     }
   }
+  // --part가 없으면 세 부분을 저마다 다른 브라우저로 나란히 돌리고 결과를 차례로 찍는다
+  if (arg('--part', 'all') === 'all') {
+    const runs = await Promise.all(['game', 'korea', 'sizes'].map((part) => new Promise((done) => {
+      const c = spawn(process.execPath, [__filename, '--url', URL, '--part', part]); let out = '';
+      c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+      c.on('close', (code) => done({ out, code }));
+    })));
+    for (const q of runs) console.log(q.out);
+    if (server) server.kill();
+    process.exit(runs.every((q) => q.code === 0) ? 0 : 1);
+  }
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const p = await browser.newPage({ viewport: { width: 1200, height: 760 } });
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
   try {
-    // --part game | korea: 서로 기대지 않는 두 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
+    // --part game | korea | sizes: 서로 기대지 않는 세 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
     const part = arg('--part', 'all');
-    if (part !== 'korea') {
+    if (part === 'game') {
     console.log('1. 로비 → 새 게임');
     await p.goto(URL);
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
@@ -198,6 +209,8 @@ async function clickGwana(p, label) {
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);
     await p.getByText('게임 불러오기', { exact: true }).click();
+    const slotText = await p.locator('.slot').first().innerText();
+    ok(slotText.includes('지도 크게 (1/50)'), `불러오기 목록에 지도 크기 (${slotText.replace(/\s+/g, ' ')})`);
     await p.locator('.slot').first().click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '불러온 게임이 열림');
     await p.waitForTimeout(2000);
@@ -205,7 +218,7 @@ async function clickGwana(p, label) {
     await clickGwana(p, '불러온 게임');
 
     }
-    if (part !== 'game') {
+    if (part === 'korea') {
     console.log('7. 한반도 지도 초안');
     const ready = () => p.waitForFunction(() => window.korea && korea.stats().loadMs > 0 && korea.stats().pending === 0, null, { timeout: 180000 });
     await p.goto(`${URL}?korea=150`, { waitUntil: 'commit' });
@@ -215,11 +228,44 @@ async function clickGwana(p, label) {
     await p.evaluate(() => { const s = korea.W.prep.pads[6]; korea.descend(s.x, s.z); });
     ok(await p.waitForFunction(() => korea.cam.distance < 130, null, { timeout: 90000 }).then(() => true, () => false), '지도에서 고른 곳(호남)으로 내려감');
     await p.click('[data-size="50"]', { noWaitAfter: true });
-    ok(await p.waitForFunction(() => korea.W.size.id === '50' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 매우 크게(1/50)로 바꿈');
+    ok(await p.waitForFunction(() => korea.W.size.id === '50' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 크게(1/50)로 바꿈');
     const land = await p.evaluate(() => korea.landReport().map((r) => [r.before, r.after, r.site]));
     ok(land.every((r) => r[1] >= 0.2 && r[2]), `지형 보정: 모든 지역의 지을 땅 20% 이상, 시작 자리는 정착 지대 (${land.map((r) => `${Math.round(r[0] * 100)}→${Math.round(r[1] * 100)}`).join(' ')})`);
     const tr = await p.evaluate(() => { const T = korea.tryVillages(korea.W.t, korea.raw), pk = korea.W.places.find((q) => q.name === '금강산'); return { n: T.length, bad: T.filter((q) => q.fails.length || q.room < 80).map((q) => `${q.name} ${q.fails.join('/')} ${q.room}`), peak: korea.tryVillage(korea.W.t, korea.raw, T[0].zone, pk).fails.length }; });
     ok(tr.n > 40 && !tr.bad.length && tr.peak > 0, `관북·관동 정착 지대 ${tr.n}곳 모두 관아·초가집 5·밭·벌목장이 놓이고 80채 더 자랄 수 있음, 금강산 꼭대기에서는 실패 (${tr.bad.join(', ') || '못 놓은 곳 없음'})`);
+    }
+    if (part === 'sizes') {
+    console.log('8. 지도 크기 고르기');
+    await p.goto(URL, { waitUntil: 'commit' });
+    await p.waitForSelector('.lobby-item', { timeout: 180000 });
+    await p.waitForTimeout(1500);
+    await p.getByText('새 게임', { exact: true }).click();
+    await p.waitForSelector('.korea-region', { timeout: 30000 });
+    ok(await p.locator('.world-size').inputValue() === 'large' && await p.locator('.world-size').isDisabled(), '지도 크기 기본값은 크게, 지역별 지도에서는 잠김');
+    await p.evaluate(() => document.querySelectorAll('.korea-tag')[3].dispatchEvent(new MouseEvent('click', { bubbles: true })));   // 경기
+    await p.selectOption('.world-map', 'korea', { timeout: 60000 });
+    const seen = [];
+    for (const id of ['small', 'normal', 'large', 'huge']) { await p.selectOption('.world-size', id); seen.push(await p.evaluate(() => ({ t: document.querySelector('.world-info').innerText, warn: !!document.querySelector('.world-info .warn') }))); }
+    ok(new Set(seen.map((q) => q.t)).size === 4 && seen.every((q) => /남북 .*경기 .*걸어서.*첫 불러오기.*성능 부담/s.test(q.t)) && seen.map((q) => q.warn).join() === 'false,false,false,true', '크기마다 길이·넓이·걷는 시간·부담이 다르고, 아주 크게에만 경고');
+    const rec = await p.evaluate(() => ({ n: [...document.querySelector('.world-size').options].filter((o) => o.text.includes('추천')).length, perf: JSON.parse(localStorage.getItem('sangryang.settings') || '{}').perf }));
+    ok(rec.n === 1 && rec.perf && rec.perf.gpuMs > 0, `추천은 하나, 측정 결과를 설정에 저장 (${JSON.stringify(rec.perf)})`);
+    await p.selectOption('.world-size', 'small');
+    await p.setViewportSize({ width: 640, height: 400 });   // 그래픽 카드 없는 곳에서 빨리 그리게
+    await p.locator('.region-start').click({ noWaitAfter: true });
+    const ready = () => p.waitForFunction(() => window.korea && korea.stats().loadMs > 0 && korea.stats().pending === 0, null, { timeout: 180000 });
+    for (const [den, id] of [[100, 'gyeonggi'], [70, 'gwanbuk'], [50, 'gwandong'], [40, 'jeju']]) {
+      if (den !== 100) await p.goto(`${URL}?korea=${den}&region=${id}`, { waitUntil: 'commit' });
+      await ready();
+      const q = await p.evaluate((rid) => {
+        const K = korea, W = K.W, t = W.t, i = K.raw.v.ids.indexOf(rid), size = K.WORLD_SIZES.find((s) => String(s.den) === W.size.id), row = K.tableOf(W.size, W.prep.pads), info = K.worldInfo(size, rid), sites = W.prep.pads;
+        const T = K.tryVillages(t, K.raw), start = sites.map((s) => { const z = t.zoneAt(s.x, s.z) - 1; return z >= 0 && !K.tryVillage(t, K.raw, z, s).fails.length; });
+        return { size: W.size.id, at: Math.hypot(K.cam.target.x - sites[i].x, K.cam.target.z - sites[i].z), share: K.buildableShare(t, K.raw.v), n: T.length, bad: T.filter((v) => v.fails.length || v.room < 70).map((v) => `${v.name} ${v.fails.join('/')} ${v.room}`), start: start.filter(Boolean).length,
+          real: K.raw.v.ids.every((v) => K.raw.v.regions[v].km2 === K.REAL.km2[v]), ew: Math.abs(row.ew - info.ew) / row.ew, land: Math.abs(row.land - info.land) / row.land, st: K.stats() };
+      }, id);
+      ok(q.size === String(den) && q.at < 30, `1/${den}: ${id}에서 시작 (불러오기 ${(q.st.loadMs / 1000).toFixed(1)}초 · 메모리 ${q.st.heapMB}MB)`);
+      ok(q.share.every((v) => v >= 0.2) && q.n > 40 && !q.bad.length && q.start === 9, `1/${den}: 지을 땅 ${q.share.map((v) => Math.round(v * 100)).join(' ')}%, 관북·관동 ${q.n}곳 모두 성공, 아홉 세력 시작 자리 ${q.start}곳 (${q.bad.join(', ') || '못 놓은 곳 없음'})`);
+      ok(q.real && q.ew < 0.02 && q.land < 0.001, `1/${den}: 고르는 화면의 길이·넓이가 실제 지도와 같음`);
+    }
     }
   } catch (e) {
     ok(false, `예외: ${e.message}`);

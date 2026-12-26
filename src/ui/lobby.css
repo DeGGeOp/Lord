@@ -162,6 +162,12 @@ body.in-lobby .title-card { display: none; }
 .region-opts { grid-column: 1 / span 2; display: flex; flex-wrap: wrap; gap: 8px 18px; padding-top: 12px; font-size: 14px; align-items: center; }
 .region-opts select { font: inherit; background: #fbf4e2; border: 1px solid #8a6a44; border-radius: 4px; padding: 1px 4px; margin-left: 4px; }
 .region-opts .chk input { margin-right: 3px; }
+.region-opts select:disabled { opacity: .5; }
+.world-info { flex-basis: 100%; font-size: 13px; line-height: 1.55; color: var(--ink); border-top: 1px dashed rgba(138, 106, 68, .5); padding-top: 6px; }
+.world-info .note { color: var(--ink-soft); }
+.world-info .rec { font-style: normal; margin: 0 6px; padding: 0 7px; border-radius: 8px; background: #4f6b45; color: #fff6df; font-size: 12px; }
+.world-info .warn { color: #a32d22; font-weight: 700; }
+.world-info .burden.b0 { color: #4f6b45; } .world-info .burden.b1 { color: #8a6a1f; } .world-info .burden.b2 { color: #a32d22; }
 
 /* ── 팔도 지도 (게임 안) ─────────────── */
 .btn .badge:not(:empty) { display: inline-block; margin-left: 4px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: #8e2f25; color: #fff6df; font-size: 11px; line-height: 16px; }

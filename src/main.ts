@@ -29,6 +29,7 @@ import { enoughNature, startCandidates } from './world/StartSite';
 import { Loading } from './ui/Loading';
 import { PauseMenu } from './ui/PauseMenu';
 import { confirmDialog, dialog, dialogOpen } from './ui/Dialog';
+import { worldSize } from './data/worldSizes';
 import { readSlot, writeSlot } from './core/SaveSlots';
 import { Campaign } from './campaign/Campaign';
 import { CampaignMap } from './ui/CampaignMap';
@@ -3164,6 +3165,7 @@ function loadGame(raw: unknown): string | null {
   state.alarm = d.alarm ?? null;
   state.bandits = d.bandits ? structuredClone(d.bandits) : undefined;
   state.waegu = d.waegu ? structuredClone(d.waegu) : undefined;
+  state.world = d.world;
   state.threats = { bandits: d.threats?.bandits !== false, waegu: d.threats?.waegu !== false };
   // 팔도 (예전 한 지역 저장: 새로 세운다 — 불러오기 끝에서)
   state.campaign = d.campaign ? structuredClone(d.campaign) : undefined;
@@ -3858,7 +3860,7 @@ function lobbyScene() {
       lobby.hide();
       if (!regionSel) regionSel = new RegionSelect({
         onBack: () => { regionSel?.hide(); lobby.show(); },
-        onStart: (id, seed, set) => { try { sessionStorage.setItem(NEW_SETTINGS, JSON.stringify(set)); } catch { /* 없음 */ } reboot({ action: 'new', region: id, seed, map: MAP.size }); },
+        onStart: (id, seed, set) => { if (set.world) { location.search = `?korea=${worldSize(set.world).den}&region=${id}`; return; } try { sessionStorage.setItem(NEW_SETTINGS, JSON.stringify(set)); } catch { /* 없음 */ } reboot({ action: 'new', region: id, seed, map: MAP.size }); },
       });
       regionSel.show();
     },
@@ -4429,6 +4431,7 @@ function newCampaign() {
     if (raw) { set = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<CampaignSettings>) }; sessionStorage.removeItem(NEW_SETTINGS); }
   } catch { /* 기본 */ }
   state.threats = { bandits: set.bandits, waegu: set.waegu };
+  { const s = worldSize(set.world); state.world = { size: s.id, den: s.den }; }
   state.campaign = createCampaign((Math.imul(SEED, 2654435761) ^ 0x5a17) >>> 0, state.region ?? DEFAULT_REGION, SEED, set, state.time);
   state.campaign.regions[state.region ?? DEFAULT_REGION].hall = [START[0], START[1]];
   void idbCopy('snap:none:', 'snap:live:');

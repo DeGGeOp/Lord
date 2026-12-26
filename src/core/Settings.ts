@@ -12,10 +12,16 @@ export interface UserSettings {
   /** 효과음 크기 (0~1) · 끄기 */
   sfxVolume: number;
   sfxMute: boolean;
+  /** 첫 실행 성능 측정 (core/perfProbe) — 없으면 아직 안 쟀다 */
+  perf?: PerfResult;
+  /** 숨은 값: 지도 크기에 맞춰 첫 공격 유예·AI 전쟁 판단을 보정 (개발자 도구에서 끈다) */
+  worldTune: boolean;
 }
+/** 한 장 그리는 시간·셈 시간 (ms), 메모리 (GB) */
+export interface PerfResult { gpuMs: number; cpuMs: number; memGB: number }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, worldTune: true };
 
 function load(): UserSettings {
   try {
@@ -26,6 +32,8 @@ function load(): UserSettings {
       workerBadgesAlways: typeof raw.workerBadgesAlways === 'boolean' ? raw.workerBadgesAlways : DEFAULTS.workerBadgesAlways,
       sfxVolume: typeof raw.sfxVolume === 'number' ? Math.max(0, Math.min(1, raw.sfxVolume)) : DEFAULTS.sfxVolume,
       sfxMute: typeof raw.sfxMute === 'boolean' ? raw.sfxMute : DEFAULTS.sfxMute,
+      perf: raw.perf && [raw.perf.gpuMs, raw.perf.cpuMs, raw.perf.memGB].every((v) => typeof v === 'number') ? raw.perf : undefined,
+      worldTune: raw.worldTune !== false,
     };
   } catch { return { ...DEFAULTS }; }
 }

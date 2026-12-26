@@ -1,4 +1,5 @@
-import { KOREA_SIZES } from '../data/koreaWorld';
+import { KOREA_SIZES } from '../data/worldSizes';
+import { setSetting, settings as userSettings } from '../core/Settings';
 import { VEIN } from '../data/ores';
 import { Registry } from '../core/Registry';
 import { BUILDING_TAGS, menuTag } from '../data/buildingTags';
@@ -181,6 +182,7 @@ export class ConstructionDebug {
       <div class="dbg-sec">한반도 지도 초안</div>
       <div class="dbg-hint">한반도 전체가 하나인 새 지도를 둘러봅니다. 지금 게임은 닫힙니다 (저장하지 않은 진행은 사라짐)</div>
       <div class="dbg-grid">${KOREA_SIZES.map((k) => `<button class="btn" data-korea="${k.id}">${k.name} (1/${k.id})</button>`).join('')}</div>
+      <label class="dbg-row chk"><span>크기에 맞춘 전쟁 시기 보정 (다음 새 게임부터)</span><input type="checkbox" id="dbg-tune"${userSettings.worldTune ? ' checked' : ''}></label>
       <div class="dbg-sec">건물 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
       <div class="dbg-row"><button class="btn" data-act="jointcheck">벽 맞물림 검사 (모든 건물)</button></div>
@@ -392,6 +394,7 @@ export class ConstructionDebug {
       this.onEcoSpeed(Number(b.dataset.v));
     }));
     this.el.querySelector('[data-act="econtest"]')!.addEventListener('click', () => this.onEconTest());
+    this.el.querySelector<HTMLInputElement>('#dbg-tune')!.addEventListener('change', (e) => setSetting('worldTune', (e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('#dbg-ledger')!.addEventListener('change', (e) => this.onLedger((e.target as HTMLInputElement).checked));
     this.el.querySelector('[data-act="emptyjars"]')!.addEventListener('click', () => this.onEmptyJars());
     this.el.querySelector<HTMLInputElement>('[data-wellr]')!.addEventListener('change', (e) => this.onWellRadius((e.target as HTMLInputElement).checked));

@@ -1,5 +1,6 @@
 import { SAVE_KEY, type SaveData } from './Save';
 import { idbGet, idbSet } from './idb';
+import { sizeLabel, worldSize } from '../data/worldSizes';
 
 /**
  * 저장 칸: 칸마다 한 키(IndexedDB — 아래) + 목록용 요약(저장한 때·지역·게임 날짜·인구)을 따로 둔다
@@ -10,6 +11,8 @@ export interface SlotMeta {
   /** 저장한 때 (ms) */
   savedAt: number;
   region?: string;
+  /** 지도 크기 (없으면 '크게') */
+  world?: { size: string; den: number };
   /** 게임 안 날짜 글 (예: 1년 봄 3일) */
   date: string;
   population: number;
@@ -86,7 +89,7 @@ export function writeSlot(slot: string, d: SaveData, region?: string): boolean {
   try {
     const copy = JSON.parse(JSON.stringify(d)) as SaveData;
     cache.set(slot, copy);
-    meta[slot] = { slot, savedAt: Date.now(), region, date: dateText(d.time ?? 0), population: d.units.length };
+    meta[slot] = { slot, savedAt: Date.now(), region, world: d.world, date: dateText(d.time ?? 0), population: d.units.length };
     void idbSet(idbSlot(slot), copy);
     void idbSet(IDB_META, meta);
     return true;
@@ -101,6 +104,12 @@ export async function writeSlotNow(slot: string, d: SaveData, region?: string): 
 export function readSlot(slot: string): unknown {
   if (slot !== LEGACY_SLOT && cache.has(slot)) return JSON.parse(JSON.stringify(cache.get(slot)));
   try { return JSON.parse(localStorage.getItem(slotKey(slot)) ?? 'null'); } catch { return null; }
+}
+
+/** 지도 크기 글: 저장에 적힌 분모 그대로 (크기 목록이 나중에 바뀌어도) */
+export function worldText(m: SlotMeta): string {
+  const s = worldSize(m.world?.size);
+  return sizeLabel({ ...s, den: m.world?.den ?? s.den });
 }
 
 /** 칸 이름 (목록 표시) */

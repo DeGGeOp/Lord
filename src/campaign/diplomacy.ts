@@ -2,7 +2,9 @@ import { DIPLOMACY } from '../data/diplomacy';
 import { STRATEGIES } from '../data/ai/strategies';
 import { AI_LEVELS } from '../data/ai/difficulty';
 import type { CampaignState, FactionSim, Relation } from './types';
-import { adjacent } from './geo';
+import { adjacent, findPath, routeDays } from './geo';
+import { routesOf } from '../data/campaign';
+import { graceFor, tune, warDays, worldSize } from '../data/worldSizes';
 import { power } from './battle';
 import { mulberry32 } from '../core/rng';
 
@@ -13,6 +15,22 @@ export function rel(c: CampaignState, a: string, b: string): Relation {
   let r = c.relations.find((q) => q.a === x && q.b === y);
   if (!r) { r = { a: x, b: y, score: DIPLOMACY.start, state: 'peace', since: c.last, grudge: 0, provoked: 0 }; c.relations.push(r); }
   return r;
+}
+/** 플레이어 첫 공격 유예 (게임 날): 한반도 한 장 지도면 크기에 맞춰 보정 */
+export function graceDaysOf(c: CampaignState): number {
+  const S = c.settings;
+  if (!S.world) return S.graceDays;
+  const me = Object.values(c.factions).find((f) => f.player)?.id, rs = me ? routesOf(me) : [];
+  return graceFor(worldSize(S.world), S.graceDays, rs.length ? rs.reduce((s, r) => s + r.days, 0) / rs.length : 0, S.tune !== false);
+}
+/** 선전포고 점수에서 빼는 먼 길 값 (한반도 한 장 지도에서만) */
+export function farCost(c: CampaignState, a: string, b: string): number {
+  const S = c.settings;
+  if (!S.world) return 0;
+  const size = worldSize(S.world), p = findPath(a, b, c.last);
+  if (!p) return 0;   // 겨울에 막힌 길은 이웃 값이 이미 다룬다
+  const d = warDays(size, p.reduce((s, r) => s + routeDays(r, c.last), 0) * tune(size, 'marchDays'), S.tune !== false);
+  return Math.max(0, d - DIPLOMACY.war.nearDays) * DIPLOMACY.war.dayW;
 }
 export const alive = (c: CampaignState) => Object.values(c.factions).filter((f) => f.alive);
 export const regionsOf = (c: CampaignState, f: string) => Object.values(c.regions).filter((r) => r.owner === f);
@@ -127,10 +145,10 @@ export function diplomacyDay(c: CampaignState, ev: DipEvents) {
       if (o.id === f.id) continue;
       const r = rel(c, f.id, o.id);
       if (r.state !== 'peace' || c.last - r.since < DIPLOMACY.war.minPeaceDays) continue;
-      if (o.player && c.last - c.startDay < c.settings.graceDays) continue;
+      if (o.player && c.last - c.startDay < graceDaysOf(c)) continue;
       if (st.diplomacy.isolation && !bordering(c, f.id, o.id) && rnd() < st.diplomacy.isolation) continue;
       const pa = factionPower(c, f.id), pb = Math.max(1, factionPower(c, o.id));
-      const s = (-r.score * DIPLOMACY.war.relW + (pa / pb - 1) * DIPLOMACY.war.powerW + (bordering(c, f.id, o.id) ? DIPLOMACY.war.neighbor : -15) - busy * DIPLOMACY.war.busyW)
+      const s = (-r.score * DIPLOMACY.war.relW + (pa / pb - 1) * DIPLOMACY.war.powerW + (bordering(c, f.id, o.id) ? DIPLOMACY.war.neighbor : -15) - busy * DIPLOMACY.war.busyW - farCost(c, f.id, o.id))
         * st.military.warLust * st.diplomacy.expansion * AI_LEVELS.aggression[c.settings.aggression].war;
       if (s > DIPLOMACY.war.threshold && (!best || s > best.s)) best = { id: o.id, s };
     }

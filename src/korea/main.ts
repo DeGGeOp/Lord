@@ -5,7 +5,9 @@ import '../ui/lobby.css';
 import './korea.css';
 import { DAY } from '../data/daynight';
 import { ECONOMY } from '../data/economy';
-import { KOREA, KOREA_DEFAULT, KOREA_SIZES, type KoreaSize, VILLAGE_TRIAL } from '../data/koreaWorld';
+import { KOREA, VILLAGE_TRIAL } from '../data/koreaWorld';
+import { KOREA_SIZES, type KoreaSize, REAL, TUNE_REF_DEN, tune, type TuneKey, WORLD_SIZES, WORLD_TUNE, worldSize } from '../data/worldSizes';
+import { worldInfo } from './worldInfo';
 import { tryVillage, tryVillages } from './villageTrial';
 import { LAND_CURVE, LAND_RULES, SETTLE_ZONES } from '../data/settlements';
 import { REGIONS } from '../data/regions';
@@ -29,7 +31,7 @@ import { Workers } from './Workers';
 watchGlobalErrors();
 const t0 = performance.now();
 const q = new URLSearchParams(location.search);
-const sizeOf = (id: string | null) => KOREA_SIZES.find((s) => s.id === id) ?? KOREA_SIZES.find((s) => s.id === KOREA_DEFAULT)!;
+const sizeOf = (id: string | null) => KOREA_SIZES.find((s) => s.id === id) ?? KOREA_SIZES.find((s) => s.id === String(worldSize().den))!;
 const loading = new Loading('한반도', '하나의 땅 · 지도 초안');
 await loading.step(0.05, '지도 자료를 펴는 중');
 const raw = await loadKorea();
@@ -167,6 +169,8 @@ function toggleTable() {
     <h3>${W.size.name} (1/${W.size.id}): 초가집을 지을 수 있는 땅과 정착 지대</h3>
     <table><tr><th></th><th>보정 전</th><th>보정 후</th><th>지을 수 있는 땅</th><th>정착 지대</th><th>지대 넓이</th><th>시작 자리</th><th>둘레 ${KOREA.growR}m 평지 (전 → 후)</th></tr>
     ${land.map((r, i) => `<tr><td>${REGIONS[i].name}</td><td>${n1(r.before * 100, 0)}%</td><td><b>${n1(r.after * 100, 0)}%</b></td><td>${n1(r.after * now.regions[i].km2, 2)} km²</td><td>${r.zones.count}곳</td><td>${n1(r.zones.km2, 2)} km²</td><td>${r.site}</td><td>${n1(r.flatBefore / 1e4)} → ${n1(r.flat / 1e4)} ha</td></tr>`).join('')}</table>
+    <h3>크기에 맞춰 바뀌는 값 (1/${TUNE_REF_DEN} 기준 배율)</h3>
+    <table><tr><th></th>${WORLD_SIZES.map((s) => `<th>${s.name} 1/${s.den}</th>`).join('')}</tr>${(Object.keys(WORLD_TUNE) as TuneKey[]).map((k) => `<tr><td>${WORLD_TUNE[k].name}</td>${WORLD_SIZES.map((s) => `<td>${WORLD_TUNE[k].by === 'none' ? '그대로' : `×${n1(tune(s, k), 2)}`}</td>`).join('')}</tr>`).join('')}</table>
     <div class="note">걷는 빠르기 초당 ${ECONOMY.walkSpeed}m, 하루 ${DAY.length / 60}분(1배속), 길이 굽는 만큼 ${KOREA.detour}배. 제주는 뱃길 없이 거리만 셌습니다. Manor Lords 지도는 개발자가 말한 약 ${KOREA.compare.manorLords}km²로 어림했습니다.</div>`;
   el.querySelector('[data-x]')!.addEventListener('click', toggleTable);
   ui.append(el);
@@ -242,10 +246,10 @@ function stats() {
   const i = renderer.info.render, mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
   return { fps: Math.round(fps), cpuMs: Math.round(cpu * 10) / 10, calls: i.calls, tris: i.triangles, ...W.tiles.stats, tileMB: Math.round(W.tiles.memoryMB), trees: W.nature.instances, heapMB: mem ? Math.round(mem.usedJSHeapSize / 1e6) : 0, loadMs: Math.round(firstReady), dataMs: Math.round(tData), buildMs: Math.round(W.buildMs), pending: W.w.pending, geos: renderer.info.memory.geometries };
 }
-/** 성능 재기: 네 크기 × 가까이·중간·지도 — 지금 이 컴퓨터에서 */
+/** 성능 재기: 고를 수 있는 크기마다 × 가까이·중간·지도 — 지금 이 컴퓨터에서 */
 async function bench() {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), out: string[] = [], back = W.size;
-  for (const s of KOREA_SIZES) {
+  for (const s of KOREA_SIZES.filter((k) => WORLD_SIZES.some((w) => String(w.den) === k.id))) {
     setSize(s);
     for (const [n, dist] of [['가까이', 90], ['중간', 700], ['지도', L() * WHOLE]] as [string, number][]) {
       gotoRegion(3, true); cam.setView({ distance: dist }, true); if (n === '지도') { cam.lookAt(0, 0); cam.setView({}, true); }
@@ -272,7 +276,9 @@ setSize(sizeOf(q.get('korea')));
 cam.resize(innerWidth, innerHeight);
 await loading.step(0.7, '바다를 채우는 중');
 cam.lookAt(0, L() * 0.015); cam.setView({ distance: L() * WHOLE, yaw: 0, pitch: 0.75 }, true);
+// 새 게임 화면에서 지역을 고르고 왔으면 그 지역의 시작 자리로
+const home = REGIONS.findIndex((r) => r.id === q.get('region')); if (home >= 0) gotoRegion(home, true);
 requestAnimationFrame(loop);
 for (let k = 0; k < 200 && !W.tiles.ready; k++) await new Promise((r) => setTimeout(r, 30));
 loading.done();
-Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, tryVillages, tryVillage, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });
+Object.assign(window, { korea: { WORLD_SIZES, REAL, worldInfo, get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, tryVillages, tryVillage, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });

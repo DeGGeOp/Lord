@@ -45,6 +45,8 @@ export class GameState {
   faction?: string;
   /** 새 게임에서 고른 지역 (data/regions) — 예전 세이브는 경기 */
   region?: string;
+  /** 지도 크기 (data/worldSizes id·축소 분모) — 시작한 뒤에는 바뀌지 않는다 */
+  world?: { size: string; den: number };
   /** 시작 조건 버전 (data/startConditions) */
   startVersion?: number;
   /** 길 그래프 + 구간 공정 */

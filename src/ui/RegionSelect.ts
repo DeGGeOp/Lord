@@ -1,4 +1,8 @@
 import { AI_LEVELS, DEFAULT_SETTINGS, type CampaignSettings } from '../data/ai/difficulty';
+import { settings } from '../core/Settings';
+import { loadSeconds, perfResult, recommend } from '../core/perfProbe';
+import { BURDEN, sizeLabel, WORLD_DEFAULT, WORLD_SIZES, worldSize } from '../data/worldSizes';
+import { walkText, worldInfo } from '../korea/worldInfo';
 import { KOREA_SHAPES, KOREA_VIEW } from '../data/koreaMap';
 import { REGIONS, type RegionDef } from '../data/regions';
 
@@ -22,6 +26,9 @@ export class RegionSelect {
   private tags = new Map<string, SVGGElement>();
   private startBtn: HTMLButtonElement;
   private info: HTMLElement;
+  private mapSel: HTMLSelectElement;
+  private sizeSel: HTMLSelectElement;
+  private worldEl: HTMLElement;
 
   constructor(private hooks: RegionSelectHooks) {
     const el = document.createElement('div');
@@ -37,6 +44,9 @@ export class RegionSelect {
           <label>유예 <select data-k="graceDays"><option value="0">없음</option><option value="60">반 년</option><option value="120" selected>1년</option><option value="240">2년</option></select></label>
           <label class="chk"><input type="checkbox" data-k="bandits" checked> 도적</label>
           <label class="chk"><input type="checkbox" data-k="waegu" checked> 왜구</label>
+          <label>지도 <select class="world-map"><option value="region">지역별 지도</option><option value="korea">한반도 한 장 (시험)</option></select></label>
+          <label>지도 크기 <select class="world-size" disabled>${WORLD_SIZES.map((s) => `<option value="${s.id}"${s.id === WORLD_DEFAULT ? ' selected' : ''}>${sizeLabel(s)}</option>`).join('')}</select></label>
+          <div class="world-info"></div>
         </div>
         <div class="region-bar">
           <label class="region-seed">시드 <input type="text" inputmode="numeric" maxlength="9"><button class="dlg-btn small region-reroll" title="무작위로 다시 뽑기">다시 뽑기</button></label>
@@ -63,8 +73,16 @@ export class RegionSelect {
         const v = q instanceof HTMLInputElement && q.type === 'checkbox' ? q.checked : k === 'aiCount' || k === 'graceDays' ? Number(q.value) : q.value;
         (set as unknown as Record<string, unknown>)[k] = v;
       });
+      if (this.korea) set.world = this.sizeSel.value;
+      set.tune = settings.worldTune;
       this.hooks.onStart(this.chosen, seed, set);
     });
+    this.mapSel = el.querySelector('.world-map') as HTMLSelectElement;
+    this.sizeSel = el.querySelector('.world-size') as HTMLSelectElement;
+    this.worldEl = el.querySelector('.world-info') as HTMLElement;
+    this.mapSel.addEventListener('change', () => this.showWorld());
+    this.sizeSel.addEventListener('change', () => this.showWorld());
+    this.showWorld();
     (el.querySelector('.region-map') as HTMLElement).appendChild(this.buildMap());
     this.showInfo(null);
     document.body.appendChild(el);
@@ -143,7 +161,27 @@ export class RegionSelect {
     const p = this.paths.get(id);
     if (p?.parentNode) p.parentNode.appendChild(p);
     this.startBtn.disabled = false;
+    this.showWorld();
     this.showInfo(REGIONS.find((r) => r.id === id) ?? null);
+  }
+
+  private get korea() { return this.mapSel.value === 'korea'; }
+  /** 지도 크기 옆 정보: 길이·넓이·이웃까지 걷는 시간·불러오기·부담. 한반도 지도를 고를 때만 (성능도 그때 한 번 잰다) */
+  private showWorld() {
+    const on = this.korea;
+    this.sizeSel.disabled = !on;
+    this.startBtn.textContent = on ? '지도 둘러보기' : '시작';
+    if (!on) { this.worldEl.innerHTML = '<span class="note">지도 크기는 한반도 한 장 지도에만 적용됩니다</span>'; return; }
+    const p = perfResult(), best = recommend(p), s = worldSize(this.sizeSel.value), i = worldInfo(s, this.chosen);
+    for (const o of this.sizeSel.options) { const w = worldSize(o.value); o.textContent = sizeLabel(w) + (w.id === best.id ? ' · 추천' : ''); }
+    const name = REGIONS.find((r) => r.id === this.chosen)?.name;
+    this.worldEl.innerHTML = `
+      <div><b>${sizeLabel(s)}</b>${s.id === best.id ? '<i class="rec">추천</i>' : ''} ${s.desc}</div>
+      <div>남북 ${i.ns.toFixed(1)}km · 동서 ${i.ew.toFixed(1)}km · 땅 ${i.land.toFixed(0)}km²${name ? ` · ${name} ${i.region.toFixed(1)}km²` : ''}</div>
+      <div>${name ? `걸어서: ${i.walks.map((w) => `${w.name} ${walkText(w.days)}${w.sea ? '(뱃길)' : ''}`).join(' · ')}` : '지역을 고르면 이웃 지역까지 걷는 시간을 보여줍니다'}</div>
+      <div>첫 불러오기 약 ${loadSeconds(s, p)}초 · 성능 부담 <b class="burden b${s.burden}">${BURDEN[s.burden]}</b></div>
+      ${s.warn ? `<div class="warn">${s.warn}</div>` : ''}
+      <div class="note">시험판: 땅을 둘러볼 수만 있습니다. 마을은 아직 지을 수 없고 AI·난이도 설정도 쓰이지 않습니다.</div>`;
   }
 
   private showInfo(r: RegionDef | null) {
