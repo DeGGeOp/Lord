@@ -44,7 +44,7 @@ export function markerMesh(places: Place[]): THREE.Mesh {
   ];
   const slab = [paint(new THREE.BoxGeometry(0.75, 1.5, 0.26).translate(0, 0.95, 0), C.stone), paint(new THREE.BoxGeometry(1.15, 0.35, 0.65).translate(0, 0.14, 0), C.stone)];
   for (const p of places) {
-    if (p.kind === 'peak' || p.kind === 'isle') continue;
+    if (p.kind === 'peak' || p.kind === 'isle' || p.kind === 'zone') continue;
     const m = new THREE.Matrix4().makeRotationY(-p.dir).setPosition(p.x, p.y, p.z);
     if (p.kind === 'pass') for (const s of [-1, 1]) {
       const j = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, -s * 0.25, s * 0.03)).setPosition(s * 2.4, -0.1, 0).premultiply(m);
@@ -56,12 +56,14 @@ export function markerMesh(places: Place[]): THREE.Mesh {
   return o;
 }
 
-interface Label { el: HTMLElement; x: number; y: number; z: number; from: number; to: number; w: number }
+interface Label { el: HTMLElement; x: number; y: number; z: number; from: number; to: number; w: number; zone: boolean }
 
 /** 땅·지도 위 글자: 지역 이름(세로쓰기)·산·강·고개·나루. 거리에 따라 나타난다 */
 export class Labels {
   readonly el = document.createElement('div');
   private list: Label[] = [];
+  /** 정착 지대 이름 보이기 */
+  zones = false;
   private v = new THREE.Vector3();
   constructor(t: KoreaTerrain, vec: KoreaVectors, places: Place[], pick: (x: number, z: number) => void) {
     this.el.className = 'korea-labels passthrough';
@@ -69,17 +71,17 @@ export class Labels {
     const add = (cls: string, text: string, x: number, z: number, y: number, from: number, to: number, w: number) => {
       const e = document.createElement('div'); e.className = `kl ${cls}`; e.textContent = text;
       if (cls === 'region') { e.style.pointerEvents = 'auto'; e.addEventListener('click', () => pick(x, z)); }
-      this.el.appendChild(e); this.list.push({ el: e, x, y, z, from, to, w });
+      this.el.appendChild(e); this.list.push({ el: e, x, y, z, from, to, w, zone: cls === 'zone' });
     };
     vec.ids.forEach((id, i) => { const [x, z] = LABEL_AT[id] ?? vec.regions[id].c; add('region', REGIONS[i].name, x * t.km, z * t.km, 2, L * M.from, 1e9, 3); });
-    for (const p of places) { const big = p.kind === 'peak' || p.kind === 'isle'; add(p.kind, p.name, p.x, p.z, p.y + (big ? 6 : 4.5), big ? 160 : 40, big ? 1e9 : L * 0.42, big ? 2 : 1); }
+    for (const p of places) { const big = p.kind === 'peak' || p.kind === 'isle' || p.kind === 'zone'; add(p.kind, p.name, p.x, p.z, p.y + (big ? 6 : 4.5), big ? 160 : 40, big ? 1e9 : L * 0.42, big ? 2 : 1); }
     for (const r of t.p.rivers) if (r.name && r.main) { const k = Math.floor(r.pts.length / 4 * 0.33) * 4; add('river', r.name, r.pts[k], r.pts[k + 1], r.pts[k + 3] + 2, 160, 1e9, 1.5); }
   }
   /** cam = 화면 카메라 (원점 옮긴 자리), origin = 원점 */
   update(cam: THREE.PerspectiveCamera, origin: THREE.Vector3, dist: number, far: number) {
     const W = innerWidth, H = innerHeight, used: [number, number, number, number][] = [];
     for (const l of this.list) {
-      let a = dist >= l.from && dist <= l.to ? 1 : 0;
+      let a = dist >= l.from && dist <= l.to && (this.zones || !l.zone) ? 1 : 0;
       if (a) {
         this.v.set(l.x - origin.x, l.y, l.z - origin.z);
         const d = this.v.distanceTo(cam.position); if (l.w < 3 && d > far) a = 0;

@@ -6,6 +6,7 @@ import './korea.css';
 import { DAY } from '../data/daynight';
 import { ECONOMY } from '../data/economy';
 import { KOREA, KOREA_DEFAULT, KOREA_SIZES, type KoreaSize } from '../data/koreaWorld';
+import { LAND_CURVE, LAND_RULES, SETTLE_ZONES } from '../data/settlements';
 import { REGIONS } from '../data/regions';
 import { CameraController } from '../render/CameraController';
 import { PALETTE } from '../render/palette';
@@ -13,11 +14,11 @@ import { createRenderer } from '../render/Renderer';
 import { buildSky } from '../render/SceneSetup';
 import { Loading } from '../ui/Loading';
 import { watchGlobalErrors } from '../ui/ErrorBanner';
-import { KoreaTerrain, loadKorea, prepare, type Pad } from './KoreaTerrain';
+import { KoreaTerrain, loadKorea, prepare, zoneRegion, type Pad } from './KoreaTerrain';
 import { makeUniforms, seaMaterial, terrainMaterial } from './look';
 import { NatureView } from './NatureView';
 import { Labels, markerMesh, Minimap, rangeMesh } from './Overlay';
-import { findPlaces, findSites, buildableShare, sizeTable } from './places';
+import { findPlaces, findSites, buildableShare, flatAround, settleStats, siteInZone, sizeTable } from './places';
 import { RiverView } from './RiverView';
 import { TileTree } from './TileTree';
 import { Villages } from './Villages';
@@ -46,16 +47,18 @@ sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.
 scene.add(sun, sun.target);
 const sunDir = new THREE.Vector3(-0.55, 0.75, 0.38).normalize();
 
-const opts = { tint: false, border: true, villages: true, nature: true, fast: false };
+const opts = { tint: false, border: true, villages: true, nature: true, fast: false, reshape: true, zones: false };
 /** 지도 좌표로 그리는 것은 모두 이 안에 — 원점(origin)을 카메라 둘레로 옮겨 좌표가 커져도 떨리지 않게 */
 const world = new THREE.Group(); scene.add(world);
 const origin = new THREE.Vector3();
 
+/** 지역 한 줄: 지을 수 있는 땅 비율(보정 전·후), 정착 지대, 시작 자리 둘레 평지(m²) */
+interface LandRow { before: number; after: number; zones: { count: number; km2: number }; flatBefore: number; flat: number; site: string }
 type World = ReturnType<typeof buildWorld>;
 function buildWorld(size: KoreaSize) {
   const s0 = performance.now();
-  const prep = prepare(raw, size.scale), t = new KoreaTerrain(prep);
-  prep.pads = findSites(t, raw.v);
+  const prep = prepare(raw, size.scale, opts.reshape), t = new KoreaTerrain(prep);
+  prep.pads = findSites(t, raw);
   const places = findPlaces(t);
   prep.clear = places.filter((p) => p.kind === 'pass' || p.kind === 'ferry').map((p) => ({ x: p.x, z: p.z, r: 10 }));
   const w = new Workers(prep, KOREA.tile.inflight), u = makeUniforms(prep, raw.v, raw.sdf);
@@ -65,11 +68,11 @@ function buildWorld(size: KoreaSize) {
   world.add(tiles.group, nature.group, rivers.group, range, marks, vill.group, sea); scene.add(vill.people.group);
   const labels = new Labels(t, raw.v, places, (x, z) => descend(x, z)), mini = new Minimap(t, (x, z) => { cam.ease = 5; cam.lookAt(x, z); });
   ui.append(labels.el, mini.el);
-  return { size, land: null as number[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
+  return { size, land: null as LandRow[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
     dispose() {
       w.dispose(); tiles.dispose(); nature.dispose(); rivers.dispose(); vill.dispose();
       world.clear(); scene.remove(vill.people.group); labels.el.remove(); mini.el.remove();
-      range.geometry.dispose(); sea.geometry.dispose(); mat.dispose(); u.uRegion.value.dispose(); u.uLines.value.dispose();
+      range.geometry.dispose(); sea.geometry.dispose(); mat.dispose(); u.uRegion.value.dispose(); u.uLines.value.dispose(); u.uSettle.value.dispose();
     } };
 }
 // 카메라가 딛는 땅은 지금 세상을 따라간다 (크기를 바꿔도 카메라는 그대로)
@@ -92,7 +95,7 @@ function setSize(size: KoreaSize) {
   history.replaceState(null, '', `?korea=${size.id}`);
   applyOpts(); drawPanel();
 }
-function applyOpts() { W.u.uTint.value = opts.tint ? 1 : 0; W.u.uBorder.value = opts.border ? 1 : 0; W.vill.enabled = opts.villages; W.nature.enabled = opts.nature; W.marks.visible = opts.border; cam.panSpeed = opts.fast ? KOREA.fast : 1; }
+function applyOpts() { W.u.uTint.value = opts.tint ? 1 : 0; W.u.uBorder.value = opts.border ? 1 : 0; W.vill.enabled = opts.villages; W.nature.enabled = opts.nature; W.marks.visible = opts.border; W.u.uZones.value = opts.zones ? 1 : 0; W.labels.zones = opts.zones; cam.panSpeed = opts.fast ? KOREA.fast : 1; }
 /** 지도에서 고른 곳으로 내려간다 */
 function descend(x: number, z: number) { cam.ease = 2.6; cam.lookAt(x, z); cam.setView({ distance: KOREA.map.landDistance, pitch: 0.72 }); }
 function gotoRegion(i: number, instant = false) { const s = W.prep.pads[i]; cam.ease = 3; cam.lookAt(s.x, s.z); cam.setView({ distance: 120, pitch: 0.7 }, instant); }
@@ -111,19 +114,21 @@ function drawPanel() {
     <div class="row" style="grid-template-columns:1fr 1fr;margin-top:4px"><button data-table>넓이·거리 표</button><button data-map>전체 지도 (M)</button></div>
     <h3>지역으로 가기</h3><div class="row">${REGIONS.map((r, i) => `<button data-go="${i}">${r.name}</button>`).join('')}</div>
     <h3>보기</h3>
-    ${([['border', '국경'], ['tint', '지역 색'], ['nature', '숲과 바위'], ['villages', '지역마다 비교용 마을'], ['fast', '빠른 이동']] as const).map(([k, n]) => `<label><input type="checkbox" data-opt="${k}" ${opts[k] ? 'checked' : ''}>${n}</label>`).join('')}
+    ${([['border', '국경'], ['tint', '지역 색'], ['nature', '숲과 바위'], ['villages', '지역마다 비교용 마을'], ['zones', '정착 지대 표시'], ['reshape', '지형 보정 (끄면 보정 전)'], ['fast', '빠른 이동']] as const).map(([k, n]) => `<label><input type="checkbox" data-opt="${k}" ${opts[k] ? 'checked' : ''}>${n}</label>`).join('')}
     <h3>성능</h3><div class="perf"></div><div class="row" style="grid-template-columns:1fr 1fr;margin-top:5px"><button data-bench>성능 재기</button><button data-exit>게임으로</button></div>`;
   panel.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => b.addEventListener('click', () => void change(sizeOf(b.dataset.size!))));
   panel.querySelectorAll<HTMLElement>('[data-go]').forEach((b) => b.addEventListener('click', () => gotoRegion(Number(b.dataset.go))));
-  panel.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((b) => b.addEventListener('change', () => { opts[b.dataset.opt as keyof typeof opts] = b.checked; applyOpts(); b.blur(); }));
+  panel.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((b) => b.addEventListener('change', () => { const k = b.dataset.opt as keyof typeof opts; opts[k] = b.checked; b.blur(); if (k === 'reshape') void remake('지형 보정', b.checked ? '켜는 중' : '끄는 중', W.size); else applyOpts(); }));
   panel.querySelector('[data-map]')!.addEventListener('click', wholeMap);
   panel.querySelector('[data-table]')!.addEventListener('click', toggleTable);
   panel.querySelector('[data-bench]')!.addEventListener('click', () => void bench());
   panel.querySelector('[data-exit]')!.addEventListener('click', () => { location.search = ''; });
 }
 async function change(s: KoreaSize) {
-  if (s.id === W.size.id) return;
-  const l = new Loading('한반도', `${s.name} · 1/${s.id}`); await l.step(0.3, '땅을 다시 빚는 중');
+  if (s.id !== W.size.id) await remake('한반도', `${s.name} · 1/${s.id}`, s);
+}
+async function remake(title: string, sub: string, s: KoreaSize) {
+  const l = new Loading(title, sub); await l.step(0.3, '땅을 다시 빚는 중');
   setSize(s); await l.step(0.8, '산과 강을 놓는 중'); l.done();
   if (table) { toggleTable(); toggleTable(); }
 }
@@ -135,19 +140,28 @@ const tableOf = (s: KoreaSize, sites?: Pad[]) => {
   let lo = 1e9, hi = -1e9; for (let k = 0; k < raw.reg.length; k++) if (raw.reg[k] && raw.reg[k] < 10) { const x = k % raw.v.w; if (x < lo) lo = x; if (x > hi) hi = x; }
   r.ew = (hi - lo) * s.scale; return r;
 };
+/** 지금 크기의 지을 수 있는 땅: 보정 전과 후, 정착 지대, 시작 자리 둘레 평지 */
+function landReport(): LandRow[] {
+  return (W.land ??= (() => {
+    const one = (on: boolean) => { const t = new KoreaTerrain(prepare(raw, W.size.scale, on)); return { share: buildableShare(t, raw.v), t }; };
+    const a = one(false), b = one(true), pb = findSites(b.t, raw), z = settleStats(b.t);
+    return raw.v.ids.map((_, i) => ({ before: a.share[i], after: b.share[i], zones: z[i], flatBefore: flatAround(a.t, pb[i].x, pb[i].z, KOREA.growR), flat: flatAround(b.t, pb[i].x, pb[i].z, KOREA.growR), site: SETTLE_ZONES[b.t.zoneAt(pb[i].x, pb[i].z) - 1]?.name ?? '' }));
+  })());
+}
 function toggleTable() {
   if (table) { table.remove(); table = null; return; }
   const el = document.createElement('div'); el.className = 'korea-table hanji'; table = el;
   const T = KOREA_SIZES.map((s) => tableOf(s)), now = tableOf(W.size, W.prep.pads);
-  const land = (W.land ??= buildableShare(W.t, raw.v));
+  const land = landReport();
   el.innerHTML = `<div style="float:right"><button data-x>닫기</button></div><h3>크기 견주기</h3>
     <table><tr><th></th>${KOREA_SIZES.map((s) => `<th>${s.name} 1/${s.id}</th>`).join('')}</tr>
     ${[['남북 길이', T.map((r) => `${n1(r.ns)} km`)], ['동서 길이 (섬까지)', T.map((r) => `${n1(r.ew)} km`)], ['땅 넓이', T.map((r) => `${n1(r.land)} km²`)], ['지금 게임 지도의', T.map((r) => `${n1(r.vsGame, 0)}배`)], ['Manor Lords 지도의', T.map((r) => `${n1(r.vsML)}배`)]].map(([a, b]) => `<tr><td>${a as string}</td>${(b as string[]).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}
     ${REGIONS.map((g, i) => `<tr><td>${g.name}</td>${T.map((r) => `<td>${n1(r.regions[i].km2, 2)} km² <span class="note">(게임 지도 ${n1(r.regions[i].vsGame)}장)</span></td>`).join('')}</tr>`).join('')}</table>
     <h3>${W.size.name} (1/${W.size.id}): 지역 가운데 사이를 걷는 시간</h3>
     <table><tr><th></th>${REGIONS.map((r) => `<th>${r.name}</th>`).join('')}</tr>${REGIONS.map((r, i) => `<tr><td>${r.name}</td>${now.walks[i].map((c, j) => `<td>${i === j ? '·' : walkText(c.days)}</td>`).join('')}</tr>`).join('')}</table>
-    <h3>${W.size.name} (1/${W.size.id}): 초가집을 지을 수 있는 땅</h3>
-    <table><tr>${REGIONS.map((r) => `<th>${r.name}</th>`).join('')}</tr><tr>${land.map((v, i) => `<td>${n1(v * 100, 0)}% <span class="note">${n1(v * now.regions[i].km2, 2)}km²</span></td>`).join('')}</tr></table>
+    <h3>${W.size.name} (1/${W.size.id}): 초가집을 지을 수 있는 땅과 정착 지대</h3>
+    <table><tr><th></th><th>보정 전</th><th>보정 후</th><th>지을 수 있는 땅</th><th>정착 지대</th><th>지대 넓이</th><th>시작 자리</th><th>둘레 ${KOREA.growR}m 평지 (전 → 후)</th></tr>
+    ${land.map((r, i) => `<tr><td>${REGIONS[i].name}</td><td>${n1(r.before * 100, 0)}%</td><td><b>${n1(r.after * 100, 0)}%</b></td><td>${n1(r.after * now.regions[i].km2, 2)} km²</td><td>${r.zones.count}곳</td><td>${n1(r.zones.km2, 2)} km²</td><td>${r.site}</td><td>${n1(r.flatBefore / 1e4)} → ${n1(r.flat / 1e4)} ha</td></tr>`).join('')}</table>
     <div class="note">걷는 빠르기 초당 ${ECONOMY.walkSpeed}m, 하루 ${DAY.length / 60}분(1배속), 길이 굽는 만큼 ${KOREA.detour}배. 제주는 뱃길 없이 거리만 셌습니다. Manor Lords 지도는 개발자가 말한 약 ${KOREA.compare.manorLords}km²로 어림했습니다.</div>`;
   el.querySelector('[data-x]')!.addEventListener('click', toggleTable);
   ui.append(el);
@@ -244,4 +258,4 @@ cam.lookAt(0, L() * 0.015); cam.setView({ distance: L() * WHOLE, yaw: 0, pitch: 
 requestAnimationFrame(loop);
 for (let k = 0; k < 200 && !W.tiles.ready; k++) await new Promise((r) => setTimeout(r, 30));
 loading.done();
-Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });
+Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });

@@ -1,5 +1,6 @@
 import { Noise2D, clamp, lerp, smoothstep } from '../core/rng';
 import { KOREA } from '../data/koreaWorld';
+import { LAND_CURVE, LAND_RULES, SETTLE_ZONES } from '../data/settlements';
 
 /** 변환 도구(tools/korea/build.py)가 낸 줄기 자료 */
 export interface KoreaVectors {
@@ -22,6 +23,8 @@ export interface KoreaPrep {
   km: number;
   w: number; h: number; x0: number; z0: number;
   macro: Float32Array; rough: Float32Array; sdf: Float32Array; reg: Uint8Array; beyond: Float32Array;
+  /** 정착 지대 0~1 · 지대 번호+1 (0 = 없음) */
+  settle: Float32Array; zone: Uint8Array;
   rivers: RiverLine[];
   pads: Pad[];
   /** 가장 높은 땅 (뭉갠 높이, m) — 꼭대기 색·숲 한계선의 기준 */
@@ -79,8 +82,99 @@ function sample(a: Float32Array, w: number, h: number, u: number, v: number): nu
   return z0 * (x0 * a[k - w - 1] + x1 * a[k - w] + x2 * a[k - w + 1]) + z1 * (x0 * a[k - 1] + x1 * a[k] + x2 * a[k + 1]) + z2 * (x0 * a[k + w - 1] + x1 * a[k + w] + x2 * a[k + w + 1]);
 }
 
+/** 둘레 r칸에서 가장 낮은 값 */
+function minFilter(src: Float32Array, w: number, h: number, r: number, ok: (k: number) => boolean): Float32Array {
+  const a = new Float32Array(src.length), b = new Float32Array(src.length);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { let m = Infinity; for (let q = Math.max(0, i - r); q <= Math.min(w - 1, i + r); q++) { const k = j * w + q; if (ok(k) && src[k] < m) m = src[k]; } a[j * w + i] = m; }
+  for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) { let m = Infinity; for (let q = Math.max(0, j - r); q <= Math.min(h - 1, j + r); q++) m = Math.min(m, a[q * w + i]); b[j * w + i] = m === Infinity ? 0 : m; }
+  return b;
+}
+/** 줄기까지 거리(km)를 둘레 칸에 돌린다 */
+function nearLine(raw: KoreaRaw, p: number[][], reach: number, put: (k: number, d: number) => void) {
+  const { w, h, x0, z0 } = raw.v;
+  let ax = Infinity, bx = -Infinity, az = Infinity, bz = -Infinity;
+  for (const q of p) { ax = Math.min(ax, q[0]); bx = Math.max(bx, q[0]); az = Math.min(az, q[1]); bz = Math.max(bz, q[1]); }
+  for (let j = Math.max(0, Math.floor(az - reach - z0)); j <= Math.min(h - 1, Math.ceil(bz + reach - z0)); j++) for (let i = Math.max(0, Math.floor(ax - reach - x0)); i <= Math.min(w - 1, Math.ceil(bx + reach - x0)); i++) {
+    const x = i + x0, z = j + z0; let d = Infinity;
+    for (let n = 0; n < Math.max(1, p.length - 1); n++) {
+      const a = p[n], b = p[n + 1] ?? a, dx = b[0] - a[0], dz = b[1] - a[1], L = dx * dx + dz * dz, t = L ? clamp(((x - a[0]) * dx + (z - a[1]) * dz) / L, 0, 1) : 0;
+      d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t));
+    }
+    if (d < reach) put(j * w + i, d);
+  }
+}
+/** 정착 지대 칸마다 짙기(0~1)와 번호 */
+function settleMask(raw: KoreaRaw, grow: (region: number) => number) {
+  const settle = new Float32Array(raw.reg.length), zone = new Uint8Array(raw.reg.length);
+  SETTLE_ZONES.forEach((q, i) => {
+    const p = q.p.map(([a, b]) => lonLat(a, b)), home = zoneRegion(raw, i), r = q.r * grow(home);
+    nearLine(raw, p, r * LAND_CURVE.edge, (k, d) => {
+      if (raw.reg[k] === 0 || raw.reg[k] === 10) return;
+      const v = 1 - smoothstep(r * 0.75, r * LAND_CURVE.edge, d);
+      if (v > settle[k]) { settle[k] = v; zone[k] = i + 1; }
+    });
+  });
+  return { settle, zone };
+}
+/** 지대가 속한 지역 번호 (한가운데 칸, 바다면 둘레에서) */
+export function zoneRegion(raw: KoreaRaw, i: number): number {
+  const p = SETTLE_ZONES[i].p, [x, z] = lonLat(p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length);
+  const n = new Map<number, number>();
+  nearLine(raw, [[x, z]], 5, (k) => { const r = raw.reg[k]; if (r > 0 && r < 10) n.set(r, (n.get(r) ?? 0) + 1); });
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+}
+
+/**
+ * 지형 보정: 실제 높이를 골 바닥에서 잰 높이로 나누어, 낮은 땅은 펴고 산은 그대로 세우고 그 사이는 산자락으로 잇는다.
+ * 정착 지대와 강 골짜기에서는 더 넓고 더 평평하게. macro(실제 m)를 게임 m로 바꿔 놓고 rough(잔 능선)를 줄인다.
+ */
+function shapeLand(raw: KoreaRaw, macro: Float32Array, rough: Float32Array, scale: number) {
+  const { w, h, ids } = raw.v, n = w * h, C = LAND_CURVE, reg = raw.reg;
+  const home = (k: number) => reg[k] > 0 && reg[k] < 10;
+  const rule = (r: number) => LAND_RULES[ids[r - 1]];
+  const { settle, zone } = settleMask(raw, (r) => rule(r)?.grow ?? 1);
+  // 지역 값은 국경에서 턱이 지지 않게 섞는다
+  const soft = (f: (r: number) => number, other: number) => {
+    const a = new Float32Array(n), m = new Float32Array(n);
+    for (let k = 0; k < n; k++) if (reg[k]) { m[k] = 1; a[k] = home(k) ? f(reg[k]) : other; }
+    const x = blur(a, w, h, 7), y = blur(m, w, h, 7);
+    for (let k = 0; k < n; k++) x[k] = y[k] > 0.001 ? x[k] / y[k] : other;
+    return x;
+  };
+  const hk = soft((r) => rule(r).heightK, KOREA.heightK), ridge = soft((r) => rule(r).ridge, 1), vk = soft((r) => rule(r).valley, 0);
+  // 강 골짜기: 물이 많이 모일수록 넓은 바닥
+  const valley = new Float32Array(n);
+  for (const r of raw.v.rivers) for (let q = 0; q + 1 < r.p.length; q++) {
+    const a = r.p[q], b = r.p[q + 1], big = clamp(Math.sqrt(a[2] / 2500), 0.5, 1.8);
+    nearLine(raw, [a, b], 11, (k, d) => { const s = vk[k] * big; if (s > 0) valley[k] = Math.max(valley[k], 1 - smoothstep(s, s * 2.4 + 0.5, d)); });
+  }
+  const base = blur(minFilter(macro, w, h, C.baseKm, (k) => reg[k] > 0), w, h, C.baseKm * 0.6);
+  const F = C.foot, foots = SETTLE_ZONES.map((q) => (q.kind === 'valley' ? F.valleyZone : F[q.kind]));
+  for (let k = 0; k < n; k++) {
+    const s = settle[k], v = valley[k], in01 = Math.max(s, v);
+    const foot = Math.max(lerp(F.open, F.valley, v), zone[k] ? lerp(F.open, foots[zone[k] - 1], s) : 0);
+    const keep = lerp(C.keep.open, C.keep.zone, in01), b = Math.min(base[k], macro[k]), rel = macro[k] - b;
+    const over = Math.max(0, rel - foot), hill = (over * over) / (over + foot);
+    // 산은 편 만큼 다시 높인다 (멀리서 본 줄기의 높이가 줄지 않게)
+    const y = b + keep * rel + (1 - keep) * hill * (1 + foot / (foot + rel));
+    const flat = (1 - smoothstep(foot * 0.8, foot * 2.4, rel)) * lerp(0.35, 1, in01);
+    macro[k] = y * scale * hk[k];
+    rough[k] *= ridge[k] * (1 - flat * 0.98);
+  }
+  const U = C.talus, cell = 1000 * scale;
+  for (let q = 0; q < U.passes; q++) {
+    const soft1 = blur(macro, w, h, 1), src = Float32Array.from(macro);
+    for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) {
+      const k = j * w + i; if (!home(k)) continue;
+      const g = Math.hypot(src[k + 1] - src[k - 1], src[k + w] - src[k - w]) / (2 * cell);
+      if (g > U.from) macro[k] = lerp(src[k], soft1[k], smoothstep(U.from, U.to, g) * U.mix);
+    }
+  }
+  return { settle, zone };
+}
+
 /** 축소 비율로 큰 모양 준비 (높이 뭉개기·험한 정도·국경 너머 거리·강 높이) */
-export function prepare(raw: KoreaRaw, scale: number): KoreaPrep {
+export function prepare(raw: KoreaRaw, scale: number, reshape = true): KoreaPrep {
   const { w, h, x0, z0 } = raw.v, n = w * h, km = 1000 * scale;
   const land = new Float32Array(n), hl = new Float32Array(n);
   for (let k = 0; k < n; k++) { land[k] = raw.sdf[k] > 0 ? 1 : 0; hl[k] = land[k] ? raw.height[k] : 0; }
@@ -93,7 +187,8 @@ export function prepare(raw: KoreaRaw, scale: number): KoreaPrep {
   for (let k = 0; k < n; k++) dev[k] = land[k] ? Math.abs(raw.height[k] - macro[k]) * 1.6 + macro[k] * 0.22 : 0;
   const rough = blur(dev, w, h, Math.max(1, sig * 1.2));
   const R = KOREA.rough;
-  for (let k = 0; k < n; k++) { rough[k] = smoothstep(R.lo, R.hi, rough[k] / Math.max(0.2, bl[k])); macro[k] *= scale * KOREA.heightK; }
+  for (let k = 0; k < n; k++) { rough[k] = smoothstep(R.lo, R.hi, rough[k] / Math.max(0.2, bl[k])); if (!reshape) macro[k] *= scale * KOREA.heightK; }
+  const land2 = reshape ? shapeLand(raw, macro, rough, scale) : settleMask(raw, () => 1);
   // 국경 너머 거리 (km): 우리 땅·바다 = 0
   const beyond = new Float32Array(n);
   for (let k = 0; k < n; k++) beyond[k] = raw.reg[k] === 10 ? 999 : 0;
@@ -101,6 +196,7 @@ export function prepare(raw: KoreaRaw, scale: number): KoreaPrep {
   for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; if (beyond[k]) { relax(k, k - 1, 1); relax(k, k - w, 1); relax(k, k - w - 1, 1.414); relax(k, k - w + 1, 1.414); } }
   for (let j = h - 2; j > 0; j--) for (let i = w - 2; i > 0; i--) { const k = j * w + i; if (beyond[k]) { relax(k, k + 1, 1); relax(k, k + w, 1); relax(k, k + w + 1, 1.414); relax(k, k + w - 1, 1.414); } }
 
+  const { settle, zone } = land2;
   const at = (x: number, z: number) => sample(macro, w, h, x / km - x0, z / km - z0);
   const RV = KOREA.river, rivers: RiverLine[] = [];
   const levels: { x: number; z: number; y: number }[] = [];
@@ -126,7 +222,7 @@ export function prepare(raw: KoreaRaw, scale: number): KoreaPrep {
     for (let k = 0; k < p.length; k++) levels.push({ x: pts[k * 4], z: pts[k * 4 + 1], y: pts[k * 4 + 3] });
     rivers.push({ name: r.n, main: r.a >= RV.mainKm2, pts });
   }
-  return { scale, km, w, h, x0, z0, macro, rough, sdf: raw.sdf, reg: raw.reg, beyond, rivers, pads: [], top: macro.reduce((m, y, k) => (raw.reg[k] > 0 && raw.reg[k] < 10 && y > m ? y : m), 1), clear: [] };
+  return { scale, km, w, h, x0, z0, macro, rough, sdf: raw.sdf, reg: raw.reg, beyond, settle, zone, rivers, pads: [], top: macro.reduce((m, y, k) => (raw.reg[k] > 0 && raw.reg[k] < 10 && y > m ? y : m), 1), clear: [] };
 }
 
 const LON0 = 127.5, LAT0 = 38.05, KM = 111.195;   // tools/korea/build.py 와 같은 투영
@@ -183,6 +279,8 @@ export class KoreaTerrain {
     return d;
   }
   islet(x: number, z: number): boolean { return this.islets.some((i) => Math.hypot(x - i.x, z - i.z) < i.r + 6); }
+  settleAt(x: number, z: number): number { return this.grid(this.p.settle, x, z); }
+  zoneAt(x: number, z: number): number { const i = Math.round(x / this.km - this.p.x0), j = Math.round(z / this.km - this.p.z0); return i < 0 || j < 0 || i >= this.p.w || j >= this.p.h ? 0 : this.p.zone[j * this.p.w + i]; }
   roughAt(x: number, z: number): number { return this.grid(this.p.rough, x, z); }
   beyondAt(x: number, z: number): number { return this.grid(this.p.beyond, x, z) * this.km; }
 

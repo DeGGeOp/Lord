@@ -156,6 +156,8 @@ async function clickGwana(p, label) {
     ok(await p.waitForFunction(() => korea.cam.distance < 130, null, { timeout: 90000 }).then(() => true, () => false), '지도에서 고른 곳(호남)으로 내려감');
     await p.click('[data-size="50"]', { noWaitAfter: true });
     ok(await p.waitForFunction(() => korea.W.size.id === '50' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 매우 크게(1/50)로 바꿈');
+    const land = await p.evaluate(() => korea.landReport().map((r) => [r.before, r.after, r.site]));
+    ok(land.every((r) => r[1] >= 0.2 && r[2]), `지형 보정: 모든 지역의 지을 땅 20% 이상, 시작 자리는 정착 지대 (${land.map((r) => `${Math.round(r[0] * 100)}→${Math.round(r[1] * 100)}`).join(' ')})`);
   } catch (e) {
     ok(false, `예외: ${e.message}`);
   }

@@ -15,6 +15,8 @@ export interface KoreaUniforms {
   /** 지도 보기 0~1 · 지역 색 켜기 0~1 · 국경 켜기 0~1 · 1픽셀 크기(거리 1m당) · 국경 띠 폭 */
   uMap: { value: number }; uTint: { value: number }; uBorder: { value: number }; uPx: { value: number };
   uKm: { value: number };
+  /** 정착 지대 짙기 · 표시 켜기 0~1 */
+  uSettle: { value: THREE.Texture }; uZones: { value: number };
 }
 
 /** 국경 거리 글(texture) 해상도: 실제 1km당 점 */
@@ -61,17 +63,18 @@ export function makeUniforms(prep: KoreaPrep, v: KoreaVectors, sdf: Float32Array
     for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) { const k = (Math.round(cj + j) * lw + Math.round(ci + i)) * 2 + 1; if (k > 0 && k < b.length) b[k] = Math.max(b[k], THREE.MathUtils.clamp((1.6 - Math.hypot(i, j) / LINE_K) / C_MAX * 0.5 + 0.5, 0, 1) * 255); }
   }
   const lines = new THREE.DataTexture(b, lw, lh, THREE.RGFormat);
-  for (const t of [region, lines]) { t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; t.unpackAlignment = 1; }
+  const settle = new THREE.DataTexture(Uint8Array.from(prep.settle, (x) => x * 255), w, h, THREE.RedFormat);
+  for (const t of [region, lines, settle]) { t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; t.unpackAlignment = 1; }
   return {
     uOrigin: { value: new THREE.Vector2() }, uRegion: { value: region }, uLines: { value: lines },
     uSize: { value: new THREE.Vector2(w * prep.km, h * prep.km) },
-    uMap: { value: 0 }, uTint: { value: 0 }, uBorder: { value: 1 }, uPx: { value: 0.001 }, uKm: { value: prep.km },
+    uMap: { value: 0 }, uTint: { value: 0 }, uBorder: { value: 1 }, uPx: { value: 0.001 }, uKm: { value: prep.km }, uSettle: { value: settle }, uZones: { value: 0 },
   };
 }
 
 const COMMON = /* glsl */ `
 #define PAPER ${PALETTE.paper.r.toFixed(3)}, ${PALETTE.paper.g.toFixed(3)}, ${PALETTE.paper.b.toFixed(3)}
-uniform sampler2D uRegion, uLines; uniform vec2 uSize; uniform float uMap, uTint, uBorder, uPx, uKm;
+uniform sampler2D uRegion, uLines, uSettle; uniform float uZones; uniform vec2 uSize; uniform float uMap, uTint, uBorder, uPx, uKm;
 varying vec2 vWorld;
 float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 /* 한지 결: 화면이 아니라 땅에 붙은 옅은 얼룩 */
@@ -139,6 +142,10 @@ export function terrainMaterial(u: KoreaUniforms): THREE.Material {
       outgoingLight = mix(outgoingLight, mix(blank(vWorld), paper, sheet(vWorld) * (1.0 - northLand(vWorld))), uMap);
     }
     outgoingLight = mix(outgoingLight, vec3(PAPER), mist * 0.94 * (1.0 - uMap));
+    /* 정착 지대 표시: 옅은 노란 바탕과 가장자리 줄 */
+    if (uZones > 0.5) { float sv = texture2D(uSettle, uvk).r, sw = max(fwidth(sv), 1e-4);
+      outgoingLight = mix(outgoingLight, vec3(0.86, 0.60, 0.16), smoothstep(0.45, 0.55, sv) * 0.30 * landy);
+      outgoingLight = mix(outgoingLight, vec3(0.62, 0.30, 0.05), (1.0 - smoothstep(sw, sw * 2.5, abs(sv - 0.5))) * 0.8 * landy); }
   `);
   const base = m.onBeforeCompile;
   m.onBeforeCompile = (s, r) => {
