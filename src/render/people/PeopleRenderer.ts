@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { PEOPLE_LOD } from '../../data/renderLod';
+import { farGeo } from './farGeo';
 import { COMMON_COLORS, type AppearanceDef, type ColorSlot } from '../../data/appearance/types';
 import { mulberry32 } from '../../core/rng';
 import type { ToolKind } from './anim';
@@ -37,6 +39,7 @@ export interface PersonView {
   weapon?: string;
   /** 무기 술 흔들림 상태 (렌더러가 채운다) */
   wfx?: WeaponFx;
+  parts?: PartCache;
   /** 옷자락 스프링 상태 (렌더러가 채운다) */
   flap?: FlapState;
 }
@@ -60,6 +63,8 @@ export function pickColors(look: AppearanceDef, seed: number): PersonColors {
   return out;
 }
 
+/** 먼 사람의 부위 행렬을 적어 둔 것: 자세를 새로 셈하지 않는 프레임에는 자리만 옮겨 다시 쓴다 */
+export interface PartCache { key: string; x: number; y: number; z: number; heading: number; age: number; n: number; geo: THREE.BufferGeometry[]; mat: THREE.Material[]; col: THREE.Color[]; m: Float32Array }
 interface TPart { obj: THREE.Mesh; geo: THREE.BufferGeometry; mat: THREE.Material; slot: PartSlot; lod: boolean }
 interface Template { rig: Rig; parts: TPart[] }
 
@@ -75,6 +80,8 @@ export class PeopleRenderer {
   readonly group = new THREE.Group();
   /** 이 거리(m)보다 멀면 작은 장식 생략 */
   detailDist = 45;
+  /** 이 거리(m)보다 멀면 부위마다 간단한 통 모양 */
+  simpleDist = PEOPLE_LOD.simple;
   drawn = 0;
   private inst = new Instancer(this.group);
   private carry = new CarryRenderer();
@@ -113,6 +120,23 @@ export class PeopleRenderer {
     return t;
   }
 
+  private record(c: PartCache, g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, col: THREE.Color) {
+    const i = c.n++;
+    if (c.m.length < c.n * 16) { const a = new Float32Array(c.m.length * 2); a.set(c.m); c.m = a; }
+    c.geo[i] = g; c.mat[i] = m; (c.col[i] ??= new THREE.Color()).copy(col);
+    c.m.set(mx.elements, i * 16);
+  }
+
+  /** 화면 안인가 (PeopleView가 자세를 셈할지 정한다 — 부르기 전에 aim) */
+  aim(camera: THREE.Camera) {
+    this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.pv);
+  }
+  sees(x: number, y: number, z: number) {
+    this.sphere.center.set(x, y + 0.8, z);
+    return this.frustum.intersectsSphere(this.sphere);
+  }
+
   update(views: Iterable<PersonView>, camera: THREE.Camera) {
     this.inst.begin();
     this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -122,13 +146,26 @@ export class PeopleRenderer {
     this.drawn = 0;
     for (const v of views) {
       if ((v.dark ?? 0) >= 0.999) continue;
-      this.sphere.center.set(v.x, v.y + 0.8, v.z);
-      if (!this.frustum.intersectsSphere(this.sphere)) continue;
+      if (!this.sees(v.x, v.y, v.z)) continue;
+      const dd = this.cam.distanceToSquared(this.sphere.center);
+      if (dd > PEOPLE_LOD.hide * PEOPLE_LOD.hide) continue;
       this.drawn++;
-      const far = this.cam.distanceToSquared(this.sphere.center) > d2;
+      const far = dd > d2, simple = dd > this.simpleDist * this.simpleDist;
+      const lie = v.lie ?? 0;
+      const c = v.parts, pk = simple ? `${v.tool ?? ''}|${v.weapon ?? ''}|${v.carry?.filled ?? -1}|${v.water ? 1 : 0}` : '';
+      if (simple && c && c.key === pk && !lie && !v.dark && ++c.age < (dd > PEOPLE_LOD.slow * PEOPLE_LOD.slow ? PEOPLE_LOD.everyFar : PEOPLE_LOD.every) && Math.abs(c.heading - v.heading) < 0.2) {
+        for (let i = 0; i < c.n; i++) this.inst.pushRaw(c.geo[i], c.mat[i], c.m, i * 16, v.x - c.x, v.y - c.y, v.z - c.z, c.col[i]);
+        continue;
+      }
+      let rec: PartCache | null = null;
+      if (simple && !lie && !v.dark) {
+        rec = c ?? { key: '', x: 0, y: 0, z: 0, heading: 0, age: 0, n: 0, geo: [], mat: [], col: [], m: new Float32Array(16 * 40) };
+        // 처음 적을 때는 나이를 흩어 한 프레임에 몰리지 않게
+        rec.age = c ? 0 : this.drawn % PEOPLE_LOD.every; rec.key = pk; rec.x = v.x; rec.y = v.y; rec.z = v.z; rec.heading = v.heading; rec.n = 0;
+        v.parts = rec;
+      } else v.parts = undefined;
       const t = this.template(v);
       const r = t.rig;
-      const lie = v.lie ?? 0;
       r.root.position.set(v.x, v.y - (v.sink ?? 0) * 0.7 + lie * 0.12, v.z);
       r.root.rotation.set(-lie * 1.42, v.heading, 0, 'YXZ');
       r.root.scale.setScalar(v.look.scale ?? 1);
@@ -149,13 +186,13 @@ export class PeopleRenderer {
       }
       // 갱도 어둠: 색을 어둡게 (짐까지)
       const k = 1 - (v.dark ?? 0) * 0.92;
-      const push = k < 0.999 ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => this.inst.push(g, m, mx, _dk.copy(c).multiplyScalar(k)) : this.pushFn;
+      const push = k < 0.999 ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => this.inst.push(g, m, mx, _dk.copy(c).multiplyScalar(k)) : rec ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => { this.record(rec!, g, m, mx, c); this.inst.push(g, m, mx, c); } : this.pushFn;
       for (const p of t.parts) {
         if (far && p.lod) continue;
-        push(p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
+        push(simple ? farGeo(p.geo) : p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
       }
-      if (v.carry) this.carry.add(v.carry, r, far, push);
-      if (v.water) drawWaterGear(v.water, r, far, this.pushFn);
+      if (v.carry) this.carry.add(v.carry, r, far, simple ? (g, m, mx, c) => push(farGeo(g), m, mx, c) : push);
+      if (v.water) drawWaterGear(v.water, r, far, rec ? push : this.pushFn);
     }
     // 사람이 아닌 같은 묶음 물건 (우물 수면·두레박·물독 — render/WaterRenderer)
     if (this.extra) this.extra(this.pushFn, this.cam);

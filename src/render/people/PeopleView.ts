@@ -2,6 +2,7 @@ import { COMBAT } from '../../data/combat';
 import { dutyVis } from './dutyPoses';
 import { fortVis } from './fortPoses';
 import * as THREE from 'three';
+import { PEOPLE_LOD } from '../../data/renderLod';
 import { HUNT } from '../../data/hunting';
 import { rodPitch } from '../../data/fishing';
 import type { BuildingState } from '../../entities/Building';
@@ -234,6 +235,7 @@ export class PeopleView {
     const cam = camera.position;
     const k = Math.min(1, dt * 10);
     const seen = new Set<number>();
+    this.renderer.aim(camera);
     for (const u of this.all()) {
       personDefaults(u);
       seen.add(u.id);
@@ -265,9 +267,14 @@ export class PeopleView {
       }
       const running = moving && !!u.run;
       if (moving) v.phase += (moved / ((running ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
-      this.followY(v, dt, moved, u);
-
       const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
+      // 자세를 몇 프레임마다 셈하는가. 화면 밖은 서른 프레임마다 (들어올 때 어긋나 보이지 않게)
+      const inView = this.renderer.sees(v.x, v.y, v.z) && dist < PEOPLE_LOD.hide;
+      const stride = !inView ? 30 : dist > PEOPLE_LOD.slow ? PEOPLE_LOD.everyFar : dist > PEOPLE_LOD.simple ? PEOPLE_LOD.every : dist > 60 ? 2 : 1;
+      const posing = this.frameNo - v.posedAt >= stride;
+      // 먼 사람·화면 밖 사람은 차례가 아니면 자리만 옮긴다
+      if (!posing && (!inView || (dist > PEOPLE_LOD.simple && v.yInit))) { if (inView && moved > 1e-4) this.followY(v, dt, moved, u); continue; }
+      this.followY(v, dt, moved, u);
       const far = dist > ACT_DETAIL_DIST;
       const worker = u.role === 'gather' || u.role === 'haul' || (u.role === 'build' && u.task === 'haul');
       let work: string | undefined;
@@ -368,9 +375,7 @@ export class PeopleView {
       if (u.act) v.actT = u.timer < v.actT - 0.5 ? u.timer : Math.max(v.actT, v.actT + (u.timer - v.actT) * Math.min(1, dt * 12));
       else v.actT = 0;
 
-      const stride = dist > 110 ? 4 : dist > 60 ? 2 : 1;
-      const posing = this.frameNo - v.posedAt >= stride;
-      if (posing) v.posedAt = this.frameNo;
+      if (posing) v.posedAt = v.posedAt < 0 ? this.frameNo - (u.id % stride) : this.frameNo;
       const wat = u.role === 'water' && u.water ? this.waterVis(v, u.water, dist, moving, dt) : undefined;
       // 사냥꾼: 살금살금 · 무릎 꿇고 겨누기 · 쏘기 · 둘러보기
       let hunt: CarryCtx['custom'];

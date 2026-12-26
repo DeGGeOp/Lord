@@ -7,16 +7,20 @@ interface Batch { mesh: THREE.InstancedMesh; capacity: number; count: number }
  * 사람 부위와 짐 조각이 같은 묶음 관리자를 쓴다 → 드로우콜 = 조각 종류 수.
  */
 export class Instancer {
-  private batches = new Map<string, Batch>();
+  private batches = new Set<Batch>();
+  /** 형상 → 재질 → 묶음 (부위마다 매 프레임 찾으므로 글자 열쇠를 만들지 않는다) */
+  private byGeo = new Map<THREE.BufferGeometry, Map<THREE.Material, Batch>>();
 
   constructor(readonly group: THREE.Group) {}
 
   private batch(geo: THREE.BufferGeometry, mat: THREE.Material): Batch {
-    const key = geo.uuid + '|' + mat.uuid;
-    let b = this.batches.get(key);
+    let m = this.byGeo.get(geo);
+    if (!m) this.byGeo.set(geo, (m = new Map()));
+    let b = m.get(mat);
     if (!b) {
       b = { mesh: this.makeMesh(geo, mat, 64), capacity: 64, count: 0 };
-      this.batches.set(key, b);
+      m.set(mat, b);
+      this.batches.add(b);
     }
     return b;
   }
@@ -49,7 +53,7 @@ export class Instancer {
   }
 
   begin() {
-    for (const b of this.batches.values()) b.count = 0;
+    for (const b of this.batches) b.count = 0;
   }
 
   push(geo: THREE.BufferGeometry, mat: THREE.Material, matrix: THREE.Matrix4, color: THREE.Color) {
@@ -59,8 +63,18 @@ export class Instancer {
     b.mesh.setMatrixAt(b.count++, matrix);
   }
 
+  /** 적어 둔 행렬(arr[o..o+16])을 (dx,dy,dz)만큼 옮겨 넣는다 */
+  pushRaw(geo: THREE.BufferGeometry, mat: THREE.Material, arr: Float32Array, o: number, dx: number, dy: number, dz: number, color: THREE.Color) {
+    const b = this.batch(geo, mat);
+    this.ensure(b, b.count + 1);
+    const out = b.mesh.instanceMatrix.array as Float32Array, k = b.count * 16;
+    for (let i = 0; i < 16; i++) out[k + i] = arr[o + i];
+    out[k + 12] += dx; out[k + 13] += dy; out[k + 14] += dz;
+    b.mesh.setColorAt(b.count++, color);
+  }
+
   end() {
-    for (const b of this.batches.values()) {
+    for (const b of this.batches) {
       b.mesh.count = b.count;
       if (b.count) {
         b.mesh.instanceMatrix.needsUpdate = true;
@@ -70,5 +84,5 @@ export class Instancer {
   }
 
   /** 이번 프레임에 그린 묶음(드로우콜) 수 */
-  get active() { let n = 0; for (const b of this.batches.values()) if (b.count) n++; return n; }
+  get active() { let n = 0; for (const b of this.batches) if (b.count) n++; return n; }
 }

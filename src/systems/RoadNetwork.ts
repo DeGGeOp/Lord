@@ -88,10 +88,25 @@ export class RoadNetwork {
   surfaceOfCell(c: number): Surface { return SURF[this.grid.get(c)]; }
   roadAt(x: number, z: number) { const c = this.cellOf(x, z); return c >= 0 && this.grid.get(c) > 0; }
 
+  private boxes = new Map<number, { pts: RoadEdge['pts']; n: number; ver: number; b: [number, number, number, number] }>();
+  private boxOf(e: RoadEdge) {
+    const c = this.boxes.get(e.id);
+    if (c && c.pts === e.pts && c.n === e.pts.length && c.ver === this.version) return c.b;
+    const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, z] of e.pts) { if (x < b[0]) b[0] = x; if (z < b[1]) b[1] = z; if (x > b[2]) b[2] = x; if (z > b[3]) b[3] = z; }
+    if (this.boxes.size > this.roads.edges.length * 2 + 64) this.boxes.clear();
+    this.boxes.set(e.id, { pts: e.pts, n: e.pts.length, ver: this.version, b });
+    return b;
+  }
+
   /** 가장 가까운 길 (가장자리까지의 거리 d, 가운데선까지 dc) */
   nearest(x: number, z: number, maxD = Infinity): { edge: RoadEdge; d: number; dc: number; x: number; z: number; s: number } | null {
     let best: { edge: RoadEdge; d: number; dc: number; x: number; z: number; s: number } | null = null;
     for (const e of this.roads.edges) {
+      // 테두리 상자까지도 지금 찾은 것보다 멀면 꺾은선을 훑지 않는다
+      const b = this.boxOf(e), w = roadGrade(e.grade).width / 2;
+      const bx = Math.max(b[0] - x, x - b[2], 0), bz = Math.max(b[1] - z, z - b[3], 0);
+      if (Math.sqrt(bx * bx + bz * bz) - w > Math.min(maxD, best ? best.d : Infinity)) continue;
       const p = nearestOnPoly(e.pts, x, z);
       const d = Math.max(0, p.d - roadGrade(e.grade).width / 2);
       if (d <= maxD && (!best || d < best.d || (d === best.d && p.d < best.dc))) best = { edge: e, d, dc: p.d, x: p.x, z: p.z, s: p.s };
