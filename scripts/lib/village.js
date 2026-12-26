@@ -30,11 +30,31 @@
         best = { s, fp, ev, v, auto }; break;
       }
     }
-    if (!best) { say(`${def.name} 자리 없음`); return null; }
+    if (!best) { say(`${def.name} 자리 없음`); if (plotType) V.road(); return null; }
     const b = build(id, best.v, 7, best.fp, best.ev.baseY);
     if (best.auto) { b.plot = plots.create(best.auto.type, best.auto.shape, true).id; game.bus.emit('plots:changed', { id: b.plot }); }
     b.crew = 3; mine.push(b); say(`${def.name} 착공`);
     return b;
+  };
+
+  /** 길이 모자라 자리가 없으면 있는 길에서 가지를 친다 */
+  let roadDay = -9;
+  V.road = () => {
+    if (D() - roadDay < 1) return;
+    roadDay = D();
+    let best = null;
+    for (const e of roadNet.roads.edges) for (const p of [e.pts[0], e.pts[Math.floor(e.pts.length / 2)], e.pts[e.pts.length - 1]]) {
+      if (Math.hypot(p[0], p[1]) > 120) continue;
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2, c = [[p[0], p[1]], [p[0] + Math.cos(a) * 28, p[1] + Math.sin(a) * 28], [p[0] + Math.cos(a) * 56, p[1] + Math.sin(a) * 56]];
+        const [ex, ez] = c[2];
+        const free = Math.min(60, ...roadNet.roads.edges.flatMap((q) => q.pts.map((v) => Math.hypot(v[0] - ex, v[1] - ez))));
+        const s = free * 2 - Math.hypot(ex, ez);
+        if ((best && s <= best.s) || free < 25 || !roadNet.plan(c, 'small').ok) continue;
+        best = { s, c };
+      }
+    }
+    if (best) { roadNet.commit(best.c, 'small'); say('길'); } else say('길 낼 자리 없음');
   };
 
   V.addField = (type = 'dryfield', w = 9) => {
@@ -44,7 +64,7 @@
       const s = plots.quadShape([[x - w, z - w], [x + w, z - w], [x + w, z + w], [x - w, z + w]], [], false, true);
       if (s.shape && plots.touchesRoad(s.shape.poly) && plots.evaluate(s.shape.poly, type).ok) best = { d, s: s.shape };
     }
-    if (!best) { say('밭 자리 없음'); return null; }
+    if (!best) { say('밭 자리 없음'); V.road(); return null; }
     const f = plots.create(type, best.s); f.farmers = 2; game.bus.emit('plots:changed', { id: f.id }); say(`밭 ${Math.round(f.area)}㎡`);
     return f;
   };
@@ -54,7 +74,18 @@
   const HOUSE = ['choga_house', near, 'commoner'];
   V.BASIC = () => [['lumber_camp', trees], HOUSE, ['hunting_lodge', game_], HOUSE, ['fishing_hut', near], ['well', near], HOUSE, ['granary', near], HOUSE, ['storehouse', near], HOUSE, HOUSE];
 
+  /** 둘레 나무가 다한 벌목장마다 새 숲에 하나 더 · 사람이 늘면 밭도 */
+  const grow = () => {
+    const camps = state.buildings.filter((b) => b.defId === 'lumber_camp' && b.status === 'complete');
+    const left = (b) => state.nodes.reduce((n, t) => n + (t.kind === 'tree' && (t.state ?? 'stand') === 'stand' && Math.hypot(t.x - b.x, t.z - b.z) < 30 ? 1 : 0), 0);
+    if (camps.length && camps.every((b) => left(b) < 4) && !mine.some((b) => b.defId === 'lumber_camp' && b.status !== 'complete')) plan.unshift(['lumber_camp', trees]);
+    const people = state.units.filter((u) => u.household != null).length;
+    if (state.plots.filter((p) => p.type === 'dryfield' || p.type === 'paddy').length < Math.min(8, Math.floor(people / 6))) V.addField();
+    if (!plan.length && state.households.length >= state.buildings.filter((b) => b.defId === 'choga_house').length) plan.push(HOUSE);
+  };
+  let grown = 0; roadDay = -9;
   V.start = (o = {}) => {
+    grown = 0;
     opt = o; game.speed = 0; day0 = state.time; mine = []; done = new Set(); field = 0; V.log = [];
     plan = o.plan ?? V.BASIC();
     if (o.threats === false) state.threats = { bandits: false, waegu: false };
@@ -68,6 +99,7 @@
     mine = mine.filter((b) => state.building(b.uid));
     if (mine.filter((b) => b.status !== 'complete').length < 2 && plan.length) V.place(...plan.shift());
     if (field < (opt.fields ?? 2) && D() > 0.4) { field++; V.addField(); }
+    if (D() - grown >= 1) { grown = D(); if (!opt.plan) grow(); }
     opt.each?.(D());
   };
   /** 게임 날 수만큼 (화면이 굳지 않게 조금씩 쉰다) */

@@ -96,8 +96,9 @@ export const COMBAT = {
   /**
    * 약탈하러 오는 무리(나라가 아닌 도적·왜구): 빼앗는 것이 목적이라 백성은 겁만 준다 (피해 × civilian, 쓰러져도 어른만 kill 확률로 죽고 나머지는 다쳐 쉰다).
    * spare 건물은 부수지 않고, 창고에서 더 털 것이 없으면 물러난다 — 관아가 무너지면 쌓아 둔 것이 모두 사라져 판이 끝나므로.
+   * 목표를 치기 시작해 maxSec(게임 초)이 지나면 무엇을 하고 있든 물러난다.
    */
-  raiders: { factions: ['bandit', 'waegu'] as string[], civilian: 0.3, kill: 0.15, spare: ['gwana', 'storehouse', 'granary'] as string[] },
+  raiders: { factions: ['bandit', 'waegu'] as string[], civilian: 0.3, kill: 0.15, maxSec: 240, spare: ['gwana', 'storehouse', 'granary'] as string[] },
   /**
    * 약탈: 적 병사가 창고(쌓인 자원이 있는 건물)를 치면 찌르기 한 번에 perHit만큼 지고, 한 사람 carry까지.
    * 먼저 가져가는 차례 order. 모두 가득 지거나 창고가 비면 돌아갈 곳(base)으로 물러난다. 지고 가던 사람이 쓰러지면 짐은 그 자리 창고로 되돌린다.

@@ -98,7 +98,7 @@ export class CombatSystem implements System {
   private squadOf(u: UnitStateData) { return this.state.squads.find((s) => s.members.includes(u.id)); }
   private alive(u: UnitStateData | undefined): u is UnitStateData { return !!u && !u.fallen && !!u.soldier; }
   /** 칠 수 있는 백성: 가구 사람 · 병사 아님 · 건물 밖 (집 안은 안전) */
-  private civilian(u: UnitStateData | undefined): u is UnitStateData { return !!u && !u.fallen && !u.soldier && u.household != null && u.inside === undefined && !u.debug; }
+  private civilian(u: UnitStateData | undefined): u is UnitStateData { return !!u && !u.fallen && u.wounded == null && !u.soldier && u.household != null && u.inside === undefined && !u.debug; }
   /** 칠 수 있는 상대 (병사 또는 밖에 있는 백성) */
   private hittable(u: UnitStateData | undefined): u is UnitStateData { return this.alive(u) || this.civilian(u); }
   /** 약탈: 창고에서 꺼내 장부에 '약탈'로 (main: Stockpile.takeFrom + ledger) — 꺼낸 양 */
@@ -246,6 +246,8 @@ export class CombatSystem implements System {
           }
         }
       }
+      // 약탈 무리는 오래 머물지 않는다 (털 것도 없이 버티면 경보가 끝나지 않아 마을이 멈춘다)
+      if (this.raider(s) && tg && !s.withdraw && (s.raidT = (s.raidT ?? 0) + COMBAT.tick) > COMBAT.raiders.maxSec) { s.target = undefined; s.withdraw = true; }
       if (s.withdraw) this.withdrawTick(s, c);
       // 적 부대 찾기
       const foes = squads.filter((e) => e !== s && hostile(e.faction, s.faction) && e.members.length && !(s.noPursuit && e.rout));
@@ -395,7 +397,8 @@ export class CombatSystem implements System {
         const [px, pz] = this.edgePoint(b, u.x, u.z);
         u.fx = px; u.fz = pz; u.align = true; u.state = 'work';
         this.swing(u, f, s, dt, () => {
-          if (this.plunder(u, s, b) || (this.raider(s) && COMBAT.raiders.spare.includes(b.defId))) return;
+          if (this.plunder(u, s, b) ) return;
+          if (this.raider(s) && COMBAT.raiders.spare.includes(b.defId)) { s.target = undefined; s.withdraw = true; return; }
           const att = this.military.stat(s.unit, 'attack');
           this.damageBuilding(b, att * COMBAT.building.hitMul * (0.85 + simRandom() * 0.3));
           this.bus.emit('combat:damage', { unit: u.id, target: -b.uid, amount: att * COMBAT.building.hitMul });

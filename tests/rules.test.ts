@@ -3,9 +3,13 @@ import { EventBus } from '../src/core/EventBus';
 import { GameState } from '../src/core/GameState';
 import { Registry } from '../src/core/Registry';
 import { setSimRng, simRandom, simRngState } from '../src/core/simRng';
+import { CAMPAIGN } from '../src/data/campaign';
 import { CLASS_RULES } from '../src/data/classes';
+import { CLAY } from '../src/data/clayPit';
 import { COMBAT } from '../src/data/combat';
+import { FORAGE } from '../src/data/forage';
 import { LABOR } from '../src/data/labor';
+import { POPULATION } from '../src/data/population';
 import { RESOURCES } from '../src/data/resources';
 import type { Household } from '../src/entities/Household';
 import type { UnitStateData } from '../src/entities/Unit';
@@ -15,6 +19,7 @@ import { ConstructionSystem } from '../src/systems/ConstructionSystem';
 import { FactionController, keyMatch } from '../src/systems/FactionController';
 import { LaborSystem } from '../src/systems/Labor';
 import { Ledger } from '../src/systems/Ledger';
+import { UpkeepSystem } from '../src/systems/UpkeepSystem';
 
 let state: GameState, bus: EventBus, faction: FactionController;
 beforeEach(() => { state = new GameState(1); bus = new EventBus(); faction = new FactionController(state, bus); });
@@ -112,4 +117,30 @@ describe('전투 피해', () => {
     expect(hitChance(1e4, 0)).toBe(COMBAT.hit.max); expect(hitChance(0, 1e4)).toBe(COMBAT.hit.min);
   });
   it('방어가 아무리 높아도 최소 피해는 준다', () => { expect(baseDamage(10, 1e4)).toBe(COMBAT.damage.min); expect(baseDamage(30, 0)).toBe(30); });
+});
+
+describe('살림 안전망', () => {
+  const stockOf = (have: Record<string, number>) => {
+    const put: Record<string, number> = {}, s = { uid: 9 };
+    return { put, stock: { stores: () => [s], total: (r: string) => have[r] ?? 0, availableTotal: (r: string) => have[r] ?? 0, nearestSpace: () => s, deposit: (_: unknown, r: string, n: number) => { put[r] = (put[r] ?? 0) + n; return n; }, withdraw: (r: string, n: number) => { put[r] = (put[r] ?? 0) - n; return n; }, ledger: { produce() {} } } };
+  };
+  const run = (k: ReturnType<typeof stockOf>, days: number) => {
+    const u = new UpkeepSystem(state, k.stock as never, faction); u.dailyNeed = () => 10; u.food = () => 0;
+    for (let i = 0; i <= days * 20; i++) { state.time = i / 20; u.update(); }
+    return k.put;
+  };
+  it('자재가 바닥나면 일 없는 어른이 줍고, 넉넉하면 줍지 않는다', () => {
+    state.units = [{ id: 1, role: 'villager', home: 1, household: 1, sex: 'm', age: 30, x: 0, z: 0, state: 'idle', timer: 0 }] as unknown as UnitStateData[];
+    const poor = run(stockOf({}), 1); expect(poor.wood).toBeGreaterThan(0); expect(poor.veg).toBeCloseTo(FORAGE.veg);
+    expect(run(stockOf({ wood: 999, stone: 999, clay: 999, straw: 999 }), 1).wood).toBeUndefined();
+  });
+  it('기와는 흙과 나무를 써서 굽고, 넉넉하면 굽지 않는다', () => {
+    const K = CLAY.kiln;
+    state.buildings = [{ uid: 5, defId: 'clay_pit', status: 'complete', x: 0, z: 0 }] as never;
+    state.units = [{ id: 1, role: 'gather', home: 5, x: 0, z: 0, state: 'idle', timer: 0 }] as unknown as UnitStateData[];
+    const full = { wood: 999, stone: 999, clay: 999, straw: 999 };
+    expect(run(stockOf(full), K.everyDays)).toMatchObject({ clay: -K.clay, wood: -K.wood, tile: K.tile });
+    expect(run(stockOf({ ...full, tile: K.keep }), K.everyDays).tile).toBeUndefined();
+  });
+  it('나이는 달력 한 해에 한 살 먹는다', () => { expect(POPULATION.yearsPerDay * CAMPAIGN.year).toBeCloseTo(1); });
 });

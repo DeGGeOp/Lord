@@ -29,6 +29,8 @@ export interface SquadState {
   /** 약탈한 자원 (지고 돌아간 것 — 3단계 소굴에 쌓인다) · 물러나는 중 */
   loot?: Partial<Record<import('../data/resources').ResourceId, number>>;
   withdraw?: boolean;
+  /** 약탈 무리: 목표를 치며 보낸 때 (초) */
+  raidT?: number;
   /** 돌아갈 곳 (연무장이 없는 무리 — 디버그 적 부대·도적) */
   base?: [number, number];
   /** 성벽 위 자리 (systems/WallTopSystem): 성벽 줄 · 선 위 가운데 */

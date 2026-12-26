@@ -488,7 +488,12 @@ export class ColliderSystem {
         inside++;
         const t = (this.inT.get(u.id) ?? 0) + 1;
         this.inT.set(u.id, t);
-        if (t === C.warnTicks) stuck.push(u.id);
+        // 오래 끼었으면 가장 가까운 빈 자리로 빼낸다. 그래도 끼어 있으면 경고
+        if (t === C.warnTicks) {
+          const [qx, qz] = this.freePoint(u.x, u.z, C.bodyR, u);
+          u.x = qx; u.z = qz;
+          if (this.deepInside(u) > 0.05) stuck.push(u.id); else this.inT.delete(u.id);
+        }
       } else this.inT.delete(u.id);
     }
     for (const u of units) this.prev.set(u.id, [u.x, u.z]);
