@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
@@ -51,7 +52,7 @@ export class WaterSystem implements System {
   /** 가구의 집 (부엌이 있는 완공된 집) */
   houseOf: (h: Household) => BuildingState | undefined = () => undefined;
   private acc = 0;
-  private rand = Math.random;
+  private rand = simRandom;
   private jars = new Map<number, { key: string; spot: JarSpot }>();
   private jarKey = '';
   private slotCache = new Map<number, { key: string; pts: [number, number][] }>();
@@ -298,7 +299,7 @@ export class WaterSystem implements System {
     u.action = undefined;
     u.target = undefined;
     u.fx = u.fz = undefined;
-    u.timer = Math.random() * 2;
+    u.timer = simRandom() * 2;
   }
 
   /** 단계 길이 (사람마다·횟수마다 조금씩 다르게) */

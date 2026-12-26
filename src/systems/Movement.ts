@@ -88,6 +88,11 @@ export class Mover implements System {
 
   mode(u: UnitStateData): TravelMode { return u.vehicle ? 'cart' : 'foot'; }
 
+  /** 거듭 찾은 길 (사람 → 목표·횟수·언제까지, 틱) */
+  private tries = new Map<number, { x: number; z: number; n: number; until: number }>();
+  /** 틱마다 쓰는 실제 시간 한도를 지키는가. 시험에서는 끈다 — 컴퓨터 빠르기에 따라 결과가 달라지지 않게 */
+  timed = true;
+
   /** 기본 속도 (도보 / 탈것) */
   baseSpeed(u: UnitStateData) { return u.vehicle ? vehicle(u.vehicle).speed : ECONOMY.walkSpeed; }
 
@@ -107,6 +112,7 @@ export class Mover implements System {
     if (++this.sweep % 50 === 0) {
       const alive = new Set(this.state.units.map((u) => u.id));
       for (const id of this.paths.keys()) if (!alive.has(id)) this.paths.delete(id);
+      for (const id of this.tries.keys()) if (!alive.has(id)) this.tries.delete(id);
     }
   }
 
@@ -133,9 +139,17 @@ export class Mover implements System {
     const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > 0.6;
     if (p && !moved && p.ver !== this.pf.ver) p.stale = true;
     if (!p || moved || p.stale) {
-      if (this.budget > 0 && performance.now() < this.until) {
+      const r = this.tries.get(u.id);
+      if (r && r.n >= MOVEMENT.retry.max && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) {
+        return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) && !held : false;
+      }
+      if (this.budget > 0 && (!this.timed || performance.now() < this.until)) {
         this.budget--;
         const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u));
+        // 같은 사람이 같은 곳을 짧은 동안 거듭 찾으면 (못 가는 자리) 잠시 쉰다
+        const r = this.tries.get(u.id);
+        if (r && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) r.n++;
+        else this.tries.set(u.id, { x: tx0, z: tz0, n: 1, until: this.sweep + MOVEMENT.retry.window });
         // 길이 없고 성벽이 가로막으면 곧장 가지 않고 선다 (길이 바뀌면 다시)
         p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false, shut: !pts && !!this.barrier?.(u.x, u.z, tx, tz) };
         this.paths.set(u.id, p);

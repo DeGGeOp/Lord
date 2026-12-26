@@ -78,7 +78,9 @@ export class ConstructionSystem implements System {
     const req = this.required(b);
     let r = 1;
     for (const [k, v] of Object.entries(req) as [ResourceId, number][]) {
-      r = Math.min(r, (b.delivered[k] ?? 0) / v);
+      // missing()과 같은 여유: 백만분의 1만큼 모자란 것은 다 찬 것으로 본다 (아니면 공사가 영영 멈춘다)
+      const d = b.delivered[k] ?? 0;
+      r = Math.min(r, v - d <= 1e-6 ? 1 : d / v);
     }
     return r;
   }

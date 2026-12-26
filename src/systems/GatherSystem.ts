@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -386,7 +387,7 @@ export class GatherSystem implements System {
     u.state = 'work';
     u.action = a;
     u.timer = 0;
-    u.dur = Math.random() * 1000;
+    u.dur = simRandom() * 1000;
   }
 
   private startLoad(u: UnitStateData, n: ResourceNode, g: GatherRole) {
@@ -527,7 +528,7 @@ export class GatherSystem implements System {
 
   /** 비어 있는 자리 (내 자리와 가까운 순 — 일꾼끼리 겹치지 않게) */
   private freeSpot(p: PitState, n: number, u: UnitStateData) {
-    const order = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+    const order = [...Array(n).keys()].sort(() => simRandom() - 0.5);
     for (const k of order) if (this.spotOwner(p, k, u) === undefined) return k;
     return -1;
   }
@@ -772,7 +773,7 @@ export class GatherSystem implements System {
     let best: HabitatZone | undefined, bs = Infinity;
     for (const z of zs) {
       const crowd = this.state.units.filter((o) => o !== u && o.role === 'gather' && o.home === b.uid && o.target === z.id).length;
-      const s = Math.hypot(z.cx - b.x, z.cz - b.z) + crowd * 40 + Math.random() * 10;
+      const s = Math.hypot(z.cx - b.x, z.cz - b.z) + crowd * 40 + simRandom() * 10;
       if (s < bs) { bs = s; best = z; }
     }
     return best;
@@ -782,7 +783,7 @@ export class GatherSystem implements System {
   private zoneEntry(z: HabitatZone, x: number, zz: number): [number, number] | null {
     const t = this.terrain;
     const vs = [...z.poly].sort((p, q) => Math.hypot(p[0] - x, p[1] - zz) - Math.hypot(q[0] - x, q[1] - zz)).slice(0, 4);
-    const pick = vs[Math.floor(Math.random() * vs.length)];
+    const pick = vs[Math.floor(simRandom() * vs.length)];
     for (const f of [0.15, 0.25, 0.35, 0.5, 0.7]) {
       const px = pick[0] + (z.cx - pick[0]) * f, pz = pick[1] + (z.cz - pick[1]) * f;
       if (pointInPoly(px, pz, z.poly) && !(t?.isWater(px, pz))) return [px, pz];
@@ -794,7 +795,7 @@ export class GatherSystem implements System {
   private pickSpecies(z: HabitatZone): string | undefined {
     const list = Object.keys(z.pop).filter((sp) => this.huntable(z, sp));
     const sum = list.reduce((a, sp) => a + z.pop[sp].n, 0);
-    let r = Math.random() * sum;
+    let r = simRandom() * sum;
     for (const sp of list) { r -= z.pop[sp].n; if (r <= 0) return sp; }
     return list[0];
   }
@@ -837,7 +838,7 @@ export class GatherSystem implements System {
         u.tx = u.tz = undefined;
         // 멈춰 둘러본다
         u.state = 'work'; u.action = 'search'; u.timer = 0;
-        u.dur = HUNT.search[0] + Math.random() * (HUNT.search[1] - HUNT.search[0]);
+        u.dur = HUNT.search[0] + simRandom() * (HUNT.search[1] - HUNT.search[0]);
         return;
       }
       case 'work': {
@@ -876,7 +877,7 @@ export class GatherSystem implements System {
             u.timer += dt;
             if (u.timer < HUNT.spot) return;
             tg.alert = true;
-            u.dur = HUNT.shootDist[0] + Math.random() * (HUNT.shootDist[1] - HUNT.shootDist[0]);
+            u.dur = HUNT.shootDist[0] + simRandom() * (HUNT.shootDist[1] - HUNT.shootDist[0]);
             if (!u.hold) { this.toolAct(u, 'draw', 'stalk'); return; }
             u.action = 'stalk'; u.timer = 0;
             return;
@@ -896,7 +897,7 @@ export class GatherSystem implements System {
             u.timer += dt;
             if (u.timer < HUNT.aim) return;
             // 쏜다: 맞을지 미리 정하고 화살이 닿을 때 결과
-            const hit = Math.random() < this.hitChance(u, b, tg.sp);
+            const hit = simRandom() < this.hitChance(u, b, tg.sp);
             const dist = Math.hypot(tg.x - u.x, tg.z - u.z);
             view.shoot(u, tg, hit);
             u.action = 'shoot'; u.timer = 0; u.spot = hit ? 1 : 0; u.dur = dist / HUNT.arrowSpeed;
@@ -922,7 +923,7 @@ export class GatherSystem implements System {
               return;
             }
             u.spot = undefined;
-            u.action = 'regroup'; u.timer = 0; u.dur = HUNT.regroup[0] + Math.random() * (HUNT.regroup[1] - HUNT.regroup[0]);
+            u.action = 'regroup'; u.timer = 0; u.dur = HUNT.regroup[0] + simRandom() * (HUNT.regroup[1] - HUNT.regroup[0]);
             return;
           }
           case 'regroup': {
@@ -930,7 +931,7 @@ export class GatherSystem implements System {
             if (u.timer < (u.dur ?? 4)) return;
             // 같은 구역에서 다시 찾는다 (잡을 짐승이 없으면 다른 구역)
             if (!z || !Object.keys(z.pop).some((sp) => this.huntable(z, sp))) { this.drop(u); return; }
-            u.action = 'search'; u.timer = 0; u.dur = HUNT.search[0] + Math.random() * (HUNT.search[1] - HUNT.search[0]);
+            u.action = 'search'; u.timer = 0; u.dur = HUNT.search[0] + simRandom() * (HUNT.search[1] - HUNT.search[0]);
             return;
           }
           case 'dress': {
@@ -1020,8 +1021,8 @@ export class GatherSystem implements System {
   private newCast(u: UnitStateData, d: Dock) {
     const sp = d.spots[u.spot ?? 0];
     const t = this.terrain;
-    const a = sp.heading + (Math.random() - 0.5) * 0.6;
-    let r = FISH.cast.dist[0] + Math.random() * (FISH.cast.dist[1] - FISH.cast.dist[0]);
+    const a = sp.heading + (simRandom() - 0.5) * 0.6;
+    let r = FISH.cast.dist[0] + simRandom() * (FISH.cast.dist[1] - FISH.cast.dist[0]);
     let x = sp.x + Math.sin(a) * r, z = sp.z + Math.cos(a) * r;
     while (r > 1.5 && t && !t.isWater(x, z)) { r -= 0.5; x = sp.x + Math.sin(a) * r; z = sp.z + Math.cos(a) * r; }
     u.fx = x; u.fz = z;
@@ -1087,7 +1088,7 @@ export class GatherSystem implements System {
             // 기다림: 구간 개체 수 비율이 높을수록 짧다
             let ratio = 0;
             if (zone) { let n = 0, cap = 0; for (const p of Object.values(zone.pop)) if (p.extinctAt === undefined) { n += p.n; cap += p.cap; } ratio = cap > 0 ? n / cap : 0; }
-            const w = FISH.wait[0] + Math.random() * (FISH.wait[1] - FISH.wait[0]);
+            const w = FISH.wait[0] + simRandom() * (FISH.wait[1] - FISH.wait[0]);
             u.action = 'wait'; u.timer = 0;
             u.dur = w * (1 + FISH.waitSlow * (1 - ratio)) * this.faction.apply('fish.wait', 1) / Math.max(0.3, eff);
             return;
@@ -1105,9 +1106,9 @@ export class GatherSystem implements System {
             if (zone) {
               const list = Object.keys(zone.pop).filter((s) => eco.canTake(zone, s));
               const sum = list.reduce((a, s) => a + zone.pop[s].n, 0);
-              let r = Math.random() * sum, pick = list[0];
+              let r = simRandom() * sum, pick = list[0];
               for (const s of list) { r -= zone.pop[s].n; if (r <= 0) { pick = s; break; } }
-              if (pick && Math.random() < this.catchChance(u, b, pick) && eco.take(zone.id, pick, 1) > 0) c.sp = pick;
+              if (pick && simRandom() < this.catchChance(u, b, pick) && eco.take(zone.id, pick, 1) > 0) c.sp = pick;
             }
             u.action = 'hook'; u.timer = 0;
             return;
@@ -1192,9 +1193,9 @@ export class GatherSystem implements System {
           u.fx = at[0]; u.fz = at[1];
           if (!walk(u, t[0], t[1], dt)) return;
           // 쪼그려 주섬주섬 / 서서 두드리기 (꾸밈)
-          const squat = Math.random() < 0.5;
+          const squat = simRandom() < 0.5;
           this.beginWork(u, squat ? 'pick' : 'sort');
-          u.dur = MINE.sort.time[0] + Math.random() * (MINE.sort.time[1] - MINE.sort.time[0]);
+          u.dur = MINE.sort.time[0] + simRandom() * (MINE.sort.time[1] - MINE.sort.time[0]);
           return;
         }
         u.fx = inside[0]; u.fz = inside[1];
@@ -1222,7 +1223,7 @@ export class GatherSystem implements System {
           u.tunnel = Math.max(0, Math.min(1, 1 - d / MINE.tunnelWalk));
           if (d > 1e-3) return;
           u.tunnel = 1;
-          u.action = 'delve'; u.timer = 0; u.dur = ore.mineTime * (1 - MINE.timeJitter + Math.random() * MINE.timeJitter * 2); u.spot = MINE.dust[0] + Math.random() * (MINE.dust[1] - MINE.dust[0]);
+          u.action = 'delve'; u.timer = 0; u.dur = ore.mineTime * (1 - MINE.timeJitter + simRandom() * MINE.timeJitter * 2); u.spot = MINE.dust[0] + simRandom() * (MINE.dust[1] - MINE.dust[0]);
           return;
         }
         if (u.action === 'delve') {
@@ -1231,7 +1232,7 @@ export class GatherSystem implements System {
           u.timer += dt * eff;
           // 가끔 갱구에서 먼지
           u.spot = (u.spot ?? 4) - dt;
-          if (u.spot <= 0) { this.mineDust(b); u.spot = MINE.dust[0] + Math.random() * (MINE.dust[1] - MINE.dust[0]); }
+          if (u.spot <= 0) { this.mineDust(b); u.spot = MINE.dust[0] + simRandom() * (MINE.dust[1] - MINE.dust[0]); }
           if (u.timer < (u.dur ?? ore.mineTime)) return;
           const amt = Math.min(this.carry(g, u, oreId), v.left);
           v.left = Math.max(0, v.left - amt);
@@ -1285,7 +1286,7 @@ export class GatherSystem implements System {
         }
         if (u.carry) { u.state = 'wait'; u.waitReason = 'full'; return; }
         // 가끔 선별대에 들른다 (꾸밈)
-        if (Math.random() < MINE.sort.chance) { u.state = 'toNode'; u.action = 'sort'; return; }
+        if (simRandom() < MINE.sort.chance) { u.state = 'toNode'; u.action = 'sort'; return; }
         u.state = 'idle';
         return;
       }

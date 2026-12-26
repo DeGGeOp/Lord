@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import { PagedGrid } from '../core/PagedGrid';
 import { podiumEdges, podiumStair } from '../entities/PodiumGeom';
 import type { System } from '../core/Game';
@@ -346,7 +347,7 @@ export class ColliderSystem {
         if (this.blockedAt(px, pz, r, u)) continue;
         const c = this.occ.cellOf(px, pz);
         if (c >= 0 && this.block.get(c) && !this.portal.get(c)) continue;
-        const sc = Math.random() * 0.01;
+        const sc = simRandom() * 0.01;
         if (sc < bd) { bd = sc; best = [px, pz]; }
       }
       if (best) return best;

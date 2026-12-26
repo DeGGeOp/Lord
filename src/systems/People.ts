@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import { COMBAT } from '../data/combat';
 import { Registry } from '../core/Registry';
 import type { AppearanceDef, Sex } from '../data/appearance/types';
@@ -5,7 +6,7 @@ import { POPULATION } from '../data/population';
 import type { UnitStateData } from '../entities/Unit';
 
 /** 새 사람의 성별·나이·외형 시드 (이주 = 일꾼 나이, 출생 = 0살, child = 처음 들인 아이) */
-export function newPerson(kind: 'migrant' | 'birth' | 'child', rand: () => number = Math.random): { sex: Sex; age: number; seed: number } {
+export function newPerson(kind: 'migrant' | 'birth' | 'child', rand: () => number = simRandom): { sex: Sex; age: number; seed: number } {
   const P = POPULATION;
   const range = kind === 'migrant' ? P.migrantAge : kind === 'child' ? P.childAge : [P.newbornAge, P.newbornAge];
   return {

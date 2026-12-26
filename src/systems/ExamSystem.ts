@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
@@ -176,7 +177,7 @@ export class ExamSystem implements System {
       const u = this.unit(s.uid);
       if (!u) continue;
       const sat = s.seated || this.forcePass;
-      const ok = sat && Math.random() < this.chance(u);
+      const ok = sat && simRandom() < this.chance(u);
       u.exam = { tries: (u.exam?.tries ?? 0) + 1, passed: ok ? t : u.exam?.passed, last: t, lastOk: ok };
       (ok ? passed : failed).push(u.id);
       this.free(u);

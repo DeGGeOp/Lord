@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { System } from '../core/Game';
@@ -273,13 +274,13 @@ export class FortSystem implements System {
     if (!seg) return false;
     if (seg.gate != null) {
       const g = this.gate(l, seg.gate);
-      if (!g || g.hp === 0 || g.stage < 3 || g.burn || Math.random() > chance) return false;
+      if (!g || g.hp === 0 || g.stage < 3 || g.burn || simRandom() > chance) return false;
       g.burn = sec; this.hitAt.set(l.id, this.clock);
       this.bus.emit('fort:progress', { line: l.id, seg: i });
       return true;
     }
     const k = fortDef(seg.from ?? seg.type).fire.catch;
-    if (k <= 0 || seg.hp === 0 || seg.burn || !this.blocks(l, seg) || Math.random() > chance * k) return false;
+    if (k <= 0 || seg.hp === 0 || seg.burn || !this.blocks(l, seg) || simRandom() > chance * k) return false;
     seg.burn = sec; this.hitAt.set(l.id, this.clock);
     this.bus.emit('fort:progress', { line: l.id, seg: i });
     return true;
@@ -879,7 +880,7 @@ export class FortSystem implements System {
         // 옆 구간으로 번짐
         for (const k of [-1, 1]) {
           const j = l.closed ? (i + k + l.segs.length) % l.segs.length : i + k, q = l.segs[j];
-          if (q && !q.burn && !q.charred && Math.random() < SPREAD * fortDef(q.from ?? q.type).fire.catch * dt) this.ignite(l, j, 1, s.burn > 10 ? s.burn : 10);
+          if (q && !q.burn && !q.charred && simRandom() < SPREAD * fortDef(q.from ?? q.type).fire.catch * dt) this.ignite(l, j, 1, s.burn > 10 ? s.burn : 10);
         }
         if (s.hp <= 0) { s.charred = true; this.breach(l, i); return; }
         if (s.burn <= 0) { s.burn = undefined; s.charred = true; }

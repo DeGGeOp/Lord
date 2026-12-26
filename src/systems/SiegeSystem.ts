@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -474,7 +475,7 @@ export class SiegeSystem implements System {
   private fireArrow(c: SiegeCamp, l: FortLine, u: UnitStateData, s: SquadState, i: number, n: number, dt: number) {
     const F = SIEGE.fire, sa = this.fort.wrap(l, c.s + (i - (n - 1) / 2) * 1.6), [x, z] = this.fort.off(l, sa, F.range - 3), w = this.fort.at(l, sa);
     let j = this.jobs.get(u.id);
-    if (!j || j.k !== 'fire') { j = { k: 'fire', i, t: Math.random() * F.interval }; this.jobs.set(u.id, j); }
+    if (!j || j.k !== 'fire') { j = { k: 'fire', i, t: simRandom() * F.interval }; this.jobs.set(u.id, j); }
     if (!this.stand(u, s, x, z, null, w.x, w.z, dt, 0.7)) { u.weapon = undefined; return; }
     const S = COMBAT.strike, sp = strikeSpeed(u.seed ?? u.id);
     u.weapon = FORT_DEFENSE.bow.weapon; u.fortAct = undefined;
@@ -484,14 +485,14 @@ export class SiegeSystem implements System {
     u.action = 'strike'; u.actT = k;
     if (!j.hit && k >= S.windup * sp) {
       j.hit = true;
-      const roofs = Math.random() < 0.3 ? this.thatched(w.x, w.z, 34) : [];
+      const roofs = simRandom() < 0.3 ? this.thatched(w.x, w.z, 34) : [];
       const y0 = this.groundAt(u.x, u.z) + 1.3;
       const g = this.gateFor(c, l);
-      if (roofs.length) { const b = roofs[Math.floor(Math.random() * roofs.length)]; this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: y0, az: u.z, bx: b.x, by: this.groundAt(b.x, b.z) + 2.4, bz: b.z }); if (Math.random() < F.chance) this.roofs.set(b.uid, F.burnSec); }
-      else if (g && Math.random() < 0.25 && Math.abs(this.fort.delta(l, g.s, sa)) < 22) { const q = this.fort.at(l, g.s); this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: y0, az: u.z, bx: q.x + q.nx * 0.4, by: q.gy + 1.4, bz: q.z + q.nz * 0.4 }); if (!g.burn && Math.random() < F.gateChance) { g.burn = F.burnSec; this.bus.emit('fort:progress', { line: l.id, seg: this.fort.segAt(l, g.s) }); } }
-      else { const t = this.fort.wrap(l, sa + (Math.random() - 0.5) * 3), q = this.fort.at(l, t), D = fortDef(this.fort.typeAt(l, t)); this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: y0, az: u.z, bx: q.x + q.nx * 0.3, by: q.gy + D.height * (0.4 + Math.random() * 0.5), bz: q.z + q.nz * 0.3 }); this.fort.ignite(l, this.fort.segAt(l, t), F.chance, F.burnSec); }
+      if (roofs.length) { const b = roofs[Math.floor(simRandom() * roofs.length)]; this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: y0, az: u.z, bx: b.x, by: this.groundAt(b.x, b.z) + 2.4, bz: b.z }); if (simRandom() < F.chance) this.roofs.set(b.uid, F.burnSec); }
+      else if (g && simRandom() < 0.25 && Math.abs(this.fort.delta(l, g.s, sa)) < 22) { const q = this.fort.at(l, g.s); this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: y0, az: u.z, bx: q.x + q.nx * 0.4, by: q.gy + 1.4, bz: q.z + q.nz * 0.4 }); if (!g.burn && simRandom() < F.gateChance) { g.burn = F.burnSec; this.bus.emit('fort:progress', { line: l.id, seg: this.fort.segAt(l, g.s) }); } }
+      else { const t = this.fort.wrap(l, sa + (simRandom() - 0.5) * 3), q = this.fort.at(l, t), D = fortDef(this.fort.typeAt(l, t)); this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: y0, az: u.z, bx: q.x + q.nx * 0.3, by: q.gy + D.height * (0.4 + simRandom() * 0.5), bz: q.z + q.nz * 0.3 }); this.fort.ignite(l, this.fort.segAt(l, t), F.chance, F.burnSec); }
     }
-    if (k >= (S.windup + S.recover) * sp) { j.t = Math.random(); j.hit = false; }
+    if (k >= (S.windup + S.recover) * sp) { j.t = simRandom(); j.hit = false; }
   }
 
   /** 무기로 성문·목책 치기 */
@@ -499,7 +500,7 @@ export class SiegeSystem implements System {
     const H = SIEGE.hand, D = fortDef(this.fort.typeAt(l, at)), P = fortProfile(D);
     const q = this.fort.wrap(l, at), [x, z] = this.fort.off(l, q, (gate != null ? P.outTop : P.outBase) + 1.35 + back), w = this.fort.at(l, q);
     let j = this.jobs.get(u.id);
-    if (!j || j.k !== 'hand') { j = { k: 'hand', i: 0, t: Math.random() * H.interval }; this.jobs.set(u.id, j); }
+    if (!j || j.k !== 'hand') { j = { k: 'hand', i: 0, t: simRandom() * H.interval }; this.jobs.set(u.id, j); }
     if (!this.stand(u, s, x, z, null, w.x, w.z, dt, 0.5)) return;
     const S = COMBAT.strike, sp = strikeSpeed(u.seed ?? u.id);
     j.t += dt;
@@ -512,7 +513,7 @@ export class SiegeSystem implements System {
       if (g) this.fort.damageGate(l, g, a * H.gateMul); else this.fort.damage(l, this.fort.segAt(l, q), a, 'hand');
       this.bus.emit('siege:hit', { kind: 'burn', x: w.x + w.nx * 0.4, y: w.gy + 1.1, z: w.z + w.nz * 0.4 });
     }
-    if (k >= (S.windup + S.recover) * sp) { j.t = Math.random() * 0.3; j.hit = false; }
+    if (k >= (S.windup + S.recover) * sp) { j.t = simRandom() * 0.3; j.hit = false; }
   }
 
   // ── 통로에 올라선 사람 · 안에서 성문 열기 ──
@@ -647,14 +648,14 @@ export class SiegeSystem implements System {
       if (e.cd <= 0 && here >= 3) {
         e.cd = d.hit!.every;
         const w = this.fort.at(l, g.s), P = fortProfile(fortDef(this.fort.typeAt(l, g.s)));
-        this.fort.damageGate(l, g, d.hit!.dmg * (0.85 + Math.random() * 0.3));
+        this.fort.damageGate(l, g, d.hit!.dmg * (0.85 + simRandom() * 0.3));
         this.bus.emit('siege:hit', { kind: 'ram', x: w.x + w.nx * P.outTop, y: w.gy + 1.3, z: w.z + w.nz * P.outTop });
       }
       return;
     }
     if (d.use === 'throw') {
       e.cd -= dt * Math.min(1, here / Math.max(1, d.crew * 0.7));
-      if (e.cd <= 0 && here >= 4) { e.cd = d.shot!.every * (0.9 + Math.random() * 0.2); e.t = 0; this.launch(e, l, c); }
+      if (e.cd <= 0 && here >= 4) { e.cd = d.shot!.every * (0.9 + simRandom() * 0.2); e.t = 0; this.launch(e, l, c); }
     }
   }
   private rolling = new Set<number>();
@@ -702,7 +703,7 @@ export class SiegeSystem implements System {
       if (u.climb?.e !== e.id) continue;
       const h = Math.max(0, u.climb.y - this.groundAt(u.x, u.z));
       u.climb = undefined; u.fortAct = undefined; u.align = undefined;
-      if (l) { const n = this.fort.nearest(l, u.x, u.z), [x, z] = this.fort.off(l, n.s + (Math.random() - 0.5) * 1.6, Math.max(n.u, fortProfile(fortDef(l.type)).outBase) + 0.8 + Math.random()); u.x = x; u.z = z; }
+      if (l) { const n = this.fort.nearest(l, u.x, u.z), [x, z] = this.fort.off(l, n.s + (simRandom() - 0.5) * 1.6, Math.max(n.u, fortProfile(fortDef(l.type)).outBase) + 0.8 + simRandom()); u.x = x; u.z = z; }
       if (h > 1.2) this.combat.hurt(u, this.top.fallDamage(h), u.x + 1, u.z, '떨어짐');
     }
   }
@@ -719,7 +720,7 @@ export class SiegeSystem implements System {
   /** 지키는 쪽이 무기를 때린다 (불화살·돌·횃불) */
   hit(e: SiegeEngine, dmg: number, fire: number) {
     e.hp -= dmg;
-    if (fire && !e.burn && Math.random() < fire * (1 - engineDef(e.kind).wet)) e.burn = 40;
+    if (fire && !e.burn && simRandom() < fire * (1 - engineDef(e.kind).wet)) e.burn = 40;
   }
   /** 사다리들 (WallTopSystem.ladders) */
   ladders(f: number) {
@@ -763,7 +764,7 @@ export class SiegeSystem implements System {
     if (cl.d > landAt - 0.5 && cl.d < landAt + 0.05 && v > 0) {
       const w = this.fort.at(l, e.s!);
       const near = this.state.units.filter((o) => !o.fallen && o.soldier && hostile(o.faction, u.faction) && !o.climb && (o.wall ? o.wall.f === l.id && o.wall.c == null && Math.abs(this.fort.delta(l, o.wall.s, e.s!)) < 0.8 : fortDef(l.type).topW <= 0 && Math.hypot(o.x - w.x, o.z - w.z) < 1.3)).length;
-      if (near && Math.random() > dt * (near > 1 ? 0.22 : 0.5)) v = 0;
+      if (near && simRandom() > dt * (near > 1 ? 0.22 : 0.5)) v = 0;
     }
     cl.d += v * dt;
     let r = cl.d, i = 0;
@@ -782,11 +783,11 @@ export class SiegeSystem implements System {
 
   private launch(e: SiegeEngine, l: FortLine, c: SiegeCamp) {
     const S = engineDef(e.kind).shot!, s = e.gate != null && this.fort.gate(l, e.gate)?.hp !== 0 ? e.s! : c.s;
-    const D = fortDef(this.fort.typeAt(l, s)), on = Math.random() < 0.72;
-    const t = this.fort.wrap(l, s + (Math.random() - 0.5) * 2 * S.spread), P = fortProfile(D);
+    const D = fortDef(this.fort.typeAt(l, s)), on = simRandom() < 0.72;
+    const t = this.fort.wrap(l, s + (simRandom() - 0.5) * 2 * S.spread), P = fortProfile(D);
     // 빗나가면 앞이나 성안에
-    const u = on ? P.outTop + 0.1 : Math.random() < 0.4 ? P.outBase + 1 + Math.random() * 6 : -(4 + Math.random() * 16);
-    const [x, z] = this.fort.off(l, t, u), y = on ? this.fort.at(l, t).gy + D.height * (0.35 + Math.random() * 0.5) : this.groundAt(x, z);
+    const u = on ? P.outTop + 0.1 : simRandom() < 0.4 ? P.outBase + 1 + simRandom() * 6 : -(4 + simRandom() * 16);
+    const [x, z] = this.fort.off(l, t, u), y = on ? this.fort.at(l, t).gy + D.height * (0.35 + simRandom() * 0.5) : this.groundAt(x, z);
     const [ax, az] = this.toWorld(e, 0, -0.6), ay = this.groundAt(e.x, e.z) + 5.2;
     const dist = Math.hypot(x - ax, z - az), time = SIEGE.boulder.base + dist / SIEGE.boulder.speed;
     this.bus.emit('siege:missile', { kind: 'boulder', ax, ay, az, bx: x, by: y, bz: z });
@@ -799,7 +800,7 @@ export class SiegeSystem implements System {
       this.bus.emit('siege:hit', { kind: 'boulder', x: q.x, y: this.groundAt(q.x, q.z) + (q.on ? 2 : 0.2), z: q.z });
       if (l && q.on) { const i = this.fort.segAt(l, q.s), g = l.segs[i].gate != null ? this.fort.gate(l, l.segs[i].gate) : undefined; if (g) this.fort.damageGate(l, g, q.dmg * 0.5); else this.fort.damage(l, i, q.dmg, 'catapult'); }
       const f = this.camp(q.camp)?.faction;
-      for (const u of this.state.units) if (u.soldier && !u.fallen && Math.hypot(u.x - q.x, u.z - q.z) < q.r + 0.4) this.combat.hurt(u, q.men * (0.7 + Math.random() * 0.6), q.x, q.z, '투석');
+      for (const u of this.state.units) if (u.soldier && !u.fallen && Math.hypot(u.x - q.x, u.z - q.z) < q.r + 0.4) this.combat.hurt(u, q.men * (0.7 + simRandom() * 0.6), q.x, q.z, '투석');
       if (!q.on) for (const b of this.state.buildings) if (hostile(b.faction, f) && Math.hypot(b.x - q.x, b.z - q.z) < 6) { const p = this.combat.edgePoint(b, q.x, q.z); if (Math.hypot(p[0] - q.x, p[1] - q.z) < 1.2 || Math.hypot(b.x - q.x, b.z - q.z) < 2.5) { this.combat.damageBuilding(b, q.dmg * 0.5); break; } }
     }
     this.shots = this.shots.filter((x) => x.t > 0);

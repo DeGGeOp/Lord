@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -154,7 +155,7 @@ export class WallTopSystem implements System {
     const P = fortProfile(fortDef(this.fort.typeAt(l, w.s))), lo = P.inTop + 0.35, hi = this.lane(l, w.s) + 0.05;
     if (side) w.u = Math.max(lo, Math.min(hi, w.u + side * dist * 0.7));
     else w.u += Math.sign(du) * Math.min(Math.abs(du), dist * 0.5);
-    if (side && (w.u <= lo + 0.01 || w.u >= hi - 0.01)) w.u = Math.max(lo, Math.min(hi, w.u + (Math.random() - 0.5) * 0.5));
+    if (side && (w.u <= lo + 0.01 || w.u >= hi - 0.01)) w.u = Math.max(lo, Math.min(hi, w.u + (simRandom() - 0.5) * 0.5));
     this.place(u);
     const p = this.fort.at(l, w.s);
     if (Math.abs(ds) > 1e-4) { u.fx = u.x + p.tx * Math.sign(d) * 3; u.fz = u.z + p.tz * Math.sign(d) * 3; }
@@ -284,7 +285,7 @@ export class WallTopSystem implements System {
   private defend(s: SquadState, u: UnitStateData, l: FortLine, slot: { f: number; s: number; u: number }, P: { x: number; z: number; nx: number; nz: number }, dt: number) {
     const D = FORT_DEFENSE;
     let p = this.posts.get(u.id);
-    if (!p) this.posts.set(u.id, (p = { act: 'none', t: 0, hit: false, cd: Math.random() * 2, push: Math.random() * D.push.every }));
+    if (!p) this.posts.set(u.id, (p = { act: 'none', t: 0, hit: false, cd: simRandom() * 2, push: simRandom() * D.push.every }));
     const calm = () => { p!.act = 'none'; u.fortAct = undefined; u.weapon = undefined; u.action = 'attention'; u.fx = u.x + P.nx * 4; u.fz = u.z + P.nz * 4; };
     if (p.act !== 'none') { this.act(s, u, l, p, dt); return; }
     p.cd -= dt; p.push -= dt;
@@ -299,7 +300,7 @@ export class WallTopSystem implements System {
     }
     if (p.cd > 0) { if (u.weapon === D.bow.weapon) { u.action = 'guard'; } else calm(); return; }
     const foe = this.pick(s, u, l, su);
-    if (!foe) { p.cd = 0.4 + Math.random() * 0.4; calm(); return; }
+    if (!foe) { p.cd = 0.4 + simRandom() * 0.4; calm(); return; }
     p.foe = foe.eng ? undefined : foe.id; p.eng = foe.eng ? foe.id : undefined; p.t = 0; p.hit = false;
     p.act = foe.stone ? 'throw' : 'bow';
     u.fx = foe.x; u.fz = foe.z;
@@ -345,7 +346,7 @@ export class WallTopSystem implements System {
       if (!p.hit && k >= 0.45) {
         p.hit = true;
         const q = this.ladders(l.id).find((x) => x.id === p.ladder);
-        if (q && Math.random() < q.push) this.onPush(q.id, u);
+        if (q && simRandom() < q.push) this.onPush(q.id, u);
       }
       if (k >= 1) { p.act = 'none'; u.fortAct = undefined; }
       return;
@@ -366,7 +367,7 @@ export class WallTopSystem implements System {
           this.bus.emit('siege:missile', { kind: 'stone', ax: u.x, ay: y, az: u.z, bx: e.x, by: dmg > 0 ? ey : this.groundAt(e.x, e.z), bz: e.z });
         }
       }
-      if (k >= 1) { p.act = 'none'; u.fortAct = undefined; p.cd = D.stone.interval * (0.8 + Math.random() * 0.4) - T; }
+      if (k >= 1) { p.act = 'none'; u.fortAct = undefined; p.cd = D.stone.interval * (0.8 + simRandom() * 0.4) - T; }
       return;
     }
     // 활: 겨눔 → 놓기 (찌르기와 같은 시각 — render/people/dutyPoses strike)
@@ -383,10 +384,10 @@ export class WallTopSystem implements System {
         this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: dmg });
       } else if (E) {
         E.hit(D.bow.attack, D.bow.fire);
-        this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: this.yOf(u) + 1.3, az: u.z, bx: E.x + (Math.random() - 0.5), by: this.groundAt(E.x, E.z) + 1.2 + Math.random(), bz: E.z + (Math.random() - 0.5) });
+        this.bus.emit('siege:missile', { kind: 'fire', ax: u.x, ay: this.yOf(u) + 1.3, az: u.z, bx: E.x + (simRandom() - 0.5), by: this.groundAt(E.x, E.z) + 1.2 + simRandom(), bz: E.z + (simRandom() - 0.5) });
       }
     }
-    if (k >= (S.windup + S.recover) * sp) { p.act = 'none'; u.action = 'guard'; p.cd = D.bow.interval * (0.8 + Math.random() * 0.5) - (S.windup + S.recover) - D.bow.draw; }
+    if (k >= (S.windup + S.recover) * sp) { p.act = 'none'; u.action = 'guard'; p.cd = D.bow.interval * (0.8 + simRandom() * 0.5) - (S.windup + S.recover) - D.bow.draw; }
   }
 
   /** 성벽 가까이 적이 더 다치는 배율: 치 둘레 · 옹성 안 */

@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { samplesIn } from '../core/geom';
@@ -52,9 +53,9 @@ export class FarmSystem implements System {
           u.timer += dt * (eff || 1);
           if (eff) this.onWork(p, dt * eff);
           if (u.timer < (u.dur ?? 5)) break;
-          if (u.action === 'hoe_field' && Math.random() < F.restChance) {
+          if (u.action === 'hoe_field' && simRandom() < F.restChance) {
             u.action = 'rest';
-            u.dur = F.restTime[0] + Math.random() * (F.restTime[1] - F.restTime[0]);
+            u.dur = F.restTime[0] + simRandom() * (F.restTime[1] - F.restTime[0]);
             u.timer = 0;
             break;
           }
@@ -63,12 +64,12 @@ export class FarmSystem implements System {
         }
         default: {
           const pts = this.points?.(p) ?? this.pts(p);
-          const [x, z] = pts[Math.floor(Math.random() * pts.length)];
+          const [x, z] = pts[Math.floor(simRandom() * pts.length)];
           u.tx = x; u.tz = z;
           // 이랑 방향으로 앞을 본다
           u.fx = x + Math.cos(u.id) * 2; u.fz = z + Math.sin(u.id) * 2;
           u.action = 'hoe_field';
-          u.dur = F.workTime[0] + Math.random() * (F.workTime[1] - F.workTime[0]);
+          u.dur = F.workTime[0] + simRandom() * (F.workTime[1] - F.workTime[0]);
           u.state = 'toSpot';
         }
       }

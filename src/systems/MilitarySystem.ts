@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import type { EventBus } from '../core/EventBus';
@@ -353,9 +354,9 @@ export class MilitarySystem implements System, MilitaryCommands {
     if (!d || d.t <= 0) {
       // 같은 연무장 훈련생은 같은 종목을 함께 한다 (첫 사람이 고른다)
       const lead = this.drill.get(camp.trainees[0]);
-      const kind: Drill = idx > 0 && lead && lead.t > 2 ? lead.kind : (pickWeighted(Object.entries(T.drills).map(([k, v]) => [k as Drill, v.weight]), Math.random()) ?? 'line');
+      const kind: Drill = idx > 0 && lead && lead.t > 2 ? lead.kind : (pickWeighted(Object.entries(T.drills).map(([k, v]) => [k as Drill, v.weight]), simRandom()) ?? 'line');
       const [a, c] = T.drills[kind].time;
-      d = { kind, t: idx > 0 && lead && lead.kind === kind ? lead.t : a + Math.random() * (c - a), s: 0 };
+      d = { kind, t: idx > 0 && lead && lead.kind === kind ? lead.t : a + simRandom() * (c - a), s: 0 };
       this.drill.set(u.id, d);
     }
     d.t -= dt;
@@ -400,8 +401,8 @@ export class MilitarySystem implements System, MilitaryCommands {
     if (Math.hypot(u.x - tx, u.z - tz) > 0.3) { u.state = 'wander'; u.action = undefined; walk(u, tx, tz, dt); return; }
     let s = this.inst.get(u.id);
     if (!s || s.t <= 0) {
-      const drum = Math.random() < MILITARY.train.drumChance;
-      s = { act: drum ? 'drum' : 'command', t: drum ? MILITARY.train.drumTime : 6 + Math.random() * 6 };
+      const drum = simRandom() < MILITARY.train.drumChance;
+      s = { act: drum ? 'drum' : 'command', t: drum ? MILITARY.train.drumTime : 6 + simRandom() * 6 };
       this.inst.set(u.id, s);
     }
     s.t -= dt;

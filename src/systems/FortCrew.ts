@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { UnitStateData } from '../entities/Unit';
 import { FORT_RULES, fortDef } from '../data/walls';
 import type { FortSite, FortSystem } from './FortSystem';
@@ -70,7 +71,7 @@ export class FortCrew {
     // 튀는 흙·나뭇조각
     if ((this.hitT += dt) > 0.7) {
       this.hitT = 0;
-      for (const m of this.men) if (m.u.state === 'work' && m.fx !== undefined && Math.random() < 0.5) {
+      for (const m of this.men) if (m.u.state === 'work' && m.fx !== undefined && simRandom() < 0.5) {
         const a = m.u.fortAct;
         if (a === 'dig') this.onHit(m.fx, m.fz!, 'clay'); else if (a === 'ram') this.onHit(m.fx, m.fz!, 'dust'); else if (a === 'tap') this.onHit(m.fx, m.fz!, 'stone'); else if (a === 'mallet') this.onHit(m.fx, m.fz!, 'wood');
       }
@@ -79,7 +80,7 @@ export class FortCrew {
 
   private spawn(x: number, z: number, slot: string): Man {
     const [ox, oz] = this.out(x, z), id = this.nextId--;
-    const u = { id, x: ox + (Math.random() - 0.5) * 3, z: oz + (Math.random() - 0.5) * 3, role: 'idle', state: 'toNode', timer: 0, home: 0, sex: Math.random() < 0.8 ? 'm' : 'f', age: 20 + Math.random() * 30, seed: (Math.random() * 1e9) | 0 } as unknown as UnitStateData;
+    const u = { id, x: ox + (simRandom() - 0.5) * 3, z: oz + (simRandom() - 0.5) * 3, role: 'idle', state: 'toNode', timer: 0, home: 0, sex: simRandom() < 0.8 ? 'm' : 'f', age: 20 + simRandom() * 30, seed: (simRandom() * 1e9) | 0 } as unknown as UnitStateData;
     return { u, tx: x, tz: z, slot, leave: false, delay: 0 };
   }
   /** 성안 쪽으로 조금 물러난 자리 */

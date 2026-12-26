@@ -1,3 +1,5 @@
+import { baseDamage, hitChance } from './combatMath';
+import { simRandom } from '../core/simRng';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { System } from '../core/Game';
@@ -312,7 +314,7 @@ export class CombatSystem implements System {
         return;
       }
       if (bld && !s.withdraw && !u.wall && !this.barrier(u.x, u.z, bld.x, bld.z) && Math.hypot(bld.x - u.x, bld.z - u.z) < COMBAT.searchRadius * 2.5) {
-        f ??= { cd: Math.random() * COMBAT.strike.interval, act: -1, react: 0, since: 0 };
+        f ??= { cd: simRandom() * COMBAT.strike.interval, act: -1, react: 0, since: 0 };
         f.foe = undefined; f.bld = bld.uid;
         // 둘레에 사람마다 조금씩 다른 자리
         const ang = (i / Math.max(1, s.members.length)) * Math.PI * 2;
@@ -330,7 +332,7 @@ export class CombatSystem implements System {
   private firstDelay(s: SquadState, foe: UnitStateData) {
     const es = this.squadOf(foe);
     const mine = this.reach(s), theirs = es ? this.reach(es) : mine;
-    const base = COMBAT.strike.interval * (0.5 + Math.random() * 0.6);
+    const base = COMBAT.strike.interval * (0.5 + simRandom() * 0.6);
     return mine > theirs + COMBAT.firstClash.minDiff ? base * 0.3 : base;
   }
 
@@ -386,7 +388,7 @@ export class CombatSystem implements System {
         this.swing(u, f, s, dt, () => {
           if (this.plunder(u, s, b)) return;
           const att = this.military.stat(s.unit, 'attack');
-          this.damageBuilding(b, att * COMBAT.building.hitMul * (0.85 + Math.random() * 0.3));
+          this.damageBuilding(b, att * COMBAT.building.hitMul * (0.85 + simRandom() * 0.3));
           this.bus.emit('combat:damage', { unit: u.id, target: -b.uid, amount: att * COMBAT.building.hitMul });
         });
       }
@@ -401,7 +403,7 @@ export class CombatSystem implements System {
       u.action = 'strike'; u.actT = f.act;
       // 판정 = 가장 멀리 뻗은 순간 (render 찌르기 자세도 이 시각에 끝까지 뻗는다)
       if (!f.hit && f.act >= S.windup * sp) { f.hit = true; hit(); }
-      if (f.act >= (S.windup + S.recover) * sp) { f.act = -1; f.cd = S.interval + (Math.random() - 0.5) * 2 * S.jitter; }
+      if (f.act >= (S.windup + S.recover) * sp) { f.act = -1; f.cd = S.interval + (simRandom() - 0.5) * 2 * S.jitter; }
       return;
     }
     f.cd -= dt;
@@ -437,9 +439,9 @@ export class CombatSystem implements System {
     const def = this.military.stat(es.unit, 'defense') * mor(es, e) * hiD * (es.rout ? C.rout.defenseMul : 1) * this.shelter(e);
     const side = this.side(e, u.x, u.z);
     const sideHit = side === 'front' ? 0 : C.flank.hitBonus[side];
-    const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (atk - def) * C.hit.perPoint + sideHit));
+    const chance = hitChance(atk, def, sideHit);
     const ef = this.fighters.get(e.id);
-    if (Math.random() > chance) {
+    if (simRandom() > chance) {
       // 막기 (도망치는 중이면 막지 못하고 그냥 지나감)
       if (ef && !es.rout && ef.act < 0) { ef.react = C.react.block; ef.reactKind = 'block'; e.actT = 0; }
       this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: 0 });
@@ -447,7 +449,7 @@ export class CombatSystem implements System {
     }
     const first = f.since <= C.firstClash.time && this.reach(s) > this.reach(es) + C.firstClash.minDiff ? C.firstClash.mul : 1;
     const sideDmg = side === 'front' ? 1 : C.flank.damageMul[side];
-    const dmg = Math.max(C.damage.min, atk * C.damage.mul - def * C.damage.defMul) * sideDmg * first * (u.wall ? this.hurtMul(e) : 1) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
+    const dmg = baseDamage(atk * C.damage.mul, def) * sideDmg * first * (u.wall ? this.hurtMul(e) : 1) * (1 + (simRandom() * 2 - 1) * C.damage.spread);
     e.soldier.hp -= dmg;
     this.addMorale(es, -(dmg / this.max(es, 'hp')) * C.morale.hurt - (side !== 'front' ? C.flank.morale[side] : 0));
     // 밀리기
@@ -475,9 +477,9 @@ export class CombatSystem implements System {
     if (!e.soldier || !es || e.fallen) return 0;
     const mor = s.members.length && u.soldier ? (u.soldier.morale / this.max(s, 'morale') < C.morale.waverAt ? C.morale.waverEff : 1) : 1;
     const def = this.military.stat(es.unit, 'defense') * this.shelter(e);
-    const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (w.attack * mor - def) * C.hit.perPoint + w.hit - (e.wall ? FORT_RULES.cover : 0)));
-    if (Math.random() > chance || Math.random() < this.cover(e)) return 0;
-    const dmg = Math.max(C.damage.min, w.attack * mor * w.mul - def * C.damage.defMul) * this.hurtMul(e) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
+    const chance = hitChance(w.attack * mor, def, w.hit - (e.wall ? FORT_RULES.cover : 0));
+    if (simRandom() > chance || simRandom() < this.cover(e)) return 0;
+    const dmg = baseDamage(w.attack * mor * w.mul, def) * this.hurtMul(e) * (1 + (simRandom() * 2 - 1) * C.damage.spread);
     this.hurt(e, dmg, u.x, u.z);
     return dmg;
   }
@@ -494,7 +496,7 @@ export class CombatSystem implements System {
 
   /** 쓰러짐: 부대에서 빠지고, 부상 / 전사 */
   fall(e: UnitStateData, es: SquadState | undefined, dirX: number, dirZ: number, cause: string) {
-    const injured = Math.random() < Math.min(1, COMBAT.fall.injured * this.faction.apply('combat.injured', 1));
+    const injured = simRandom() < Math.min(1, COMBAT.fall.injured * this.faction.apply('combat.injured', 1));
     e.fallen = { t: 0, injured, dirX, dirZ };
     e.climb = undefined; e.weapon = undefined; e.fortAct = undefined; e.engine = undefined;
     e.state = 'work'; e.action = 'fall'; e.align = true; e.run = undefined;
@@ -522,8 +524,8 @@ export class CombatSystem implements System {
     const side = this.side(e, u.x, u.z);
     const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (atk - C.civilian.defense) * C.hit.perPoint + (side === 'front' ? 0 : C.flank.hitBonus[side])));
     this.onCivilianHit(e);
-    if (Math.random() > chance) { this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: 0 }); return 0; }
-    const dmg = Math.max(C.damage.min, atk * C.damage.mul - C.civilian.defense * C.damage.defMul) * (1 + (Math.random() * 2 - 1) * C.damage.spread);
+    if (simRandom() > chance) { this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: 0 }); return 0; }
+    const dmg = Math.max(C.damage.min, atk * C.damage.mul - C.civilian.defense * C.damage.defMul) * (1 + (simRandom() * 2 - 1) * C.damage.spread);
     e.civHp = (e.civHp ?? C.civilian.hp) - dmg;
     const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
     if (e.civHp > 0) { e.x += (dx / d) * C.react.push; e.z += (dz / d) * C.react.push; e.run = true; }

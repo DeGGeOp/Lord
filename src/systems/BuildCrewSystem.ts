@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
@@ -64,7 +65,7 @@ export class BuildCrewSystem implements System {
   private legs = new Map<number, Leg[]>();
   /** 나르러 가는 중인 자재 (사람 → 자원·양) */
   private claims = new Map<number, { res: ResourceId; amt: number; from?: number }>();
-  private rand = Math.random;
+  private rand = simRandom;
   /** 망치질할 지점인데 칠 부재를 아직 못 찾은 사람 (조각마다 다시 찾는다 — 단계 초반엔 부재가 막 나타나는 중) */
   private wantHit = new Set<number>();
   /** 지금 단계의 다음 부재 위치 (월드 x, y, z) */

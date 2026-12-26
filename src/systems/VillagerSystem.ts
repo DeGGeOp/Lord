@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { POPULATION } from '../data/population';
@@ -72,7 +73,7 @@ export class VillagerSystem implements System {
     if (night !== this.wasNight) {
       this.wasNight = night;
       // 밤이 되면 / 아침이 되면 하던 쉬기를 그만두고 새로 고른다
-      for (const u of st.units) if (this.resident(u) && u.state !== 'wander') u.timer = Math.min(u.timer, night ? Math.random() * 3 : 0);
+      for (const u of st.units) if (this.resident(u) && u.state !== 'wander') u.timer = Math.min(u.timer, night ? simRandom() * 3 : 0);
     }
     for (const u of st.units) if (this.resident(u)) this.tickOne(u, dt);
     // 일에 불려 갔거나 없어진 사람의 자리·계획은 비운다
@@ -107,7 +108,7 @@ export class VillagerSystem implements System {
       if (plan) this.plans.delete(u.id);
       if (u.state === 'sit') this.release(u.id, u);
       u.align = undefined; u.state = 'idle'; u.action = undefined; u.tx = undefined; u.tz = undefined;
-      u.timer = Math.random() * 0.6;
+      u.timer = simRandom() * 0.6;
     }
   }
 
@@ -161,7 +162,7 @@ export class VillagerSystem implements System {
       if (walk(u, u.tx, u.tz, dt * speed)) {
         u.state = 'idle';
         u.action = undefined;
-        u.timer = u.role === 'child' ? 1 + Math.random() * 2.5 : I.loiterPause[0] + Math.random() * (I.loiterPause[1] - I.loiterPause[0]);
+        u.timer = u.role === 'child' ? 1 + simRandom() * 2.5 : I.loiterPause[0] + simRandom() * (I.loiterPause[1] - I.loiterPause[0]);
       }
       return;
     }
@@ -178,7 +179,7 @@ export class VillagerSystem implements System {
     // 성인: 쉬는 자리 / 서성이기 / 이웃 근처 걷기
     const kinds = Object.entries(REST.weights) as [RestKind | 'stroll', number][];
     kinds.push(['stroll', I.weights.stroll]);
-    const pick = pickWeighted(kinds, Math.random());
+    const pick = pickWeighted(kinds, simRandom());
     if (pick === 'stroll' && this.goStroll(u)) return;
     if (pick && pick !== 'stroll' && pick !== 'yard' && this.goRest(u, pick)) return;
     this.loiter(u);
@@ -216,7 +217,7 @@ export class VillagerSystem implements System {
     if (plan.done === 'outside') u.inside = undefined;
     if (plan.done === 'sit' && plan.rest) { this.sitDown(u, plan.rest); return; }
     u.state = 'idle';
-    u.timer = plan.done === 'inside' ? 0.5 : 0.8 + Math.random();
+    u.timer = plan.done === 'inside' ? 0.5 : 0.8 + simRandom();
   }
 
   private start(u: UnitStateData, plan: Plan) {
@@ -248,7 +249,7 @@ export class VillagerSystem implements System {
     const legs: Leg[] = [];
     if (e.step) {
       legs.push({ k: 'path', x: e.step[0], z: e.step[1] });
-      if (ENTRY.shoes) legs.push({ k: 'wait', x: 0, z: 0, t: ENTRY.shoesTime[0] + Math.random() * (ENTRY.shoesTime[1] - ENTRY.shoesTime[0]) });
+      if (ENTRY.shoes) legs.push({ k: 'wait', x: 0, z: 0, t: ENTRY.shoesTime[0] + simRandom() * (ENTRY.shoesTime[1] - ENTRY.shoesTime[0]) });
       legs.push({ k: 'line', x: e.out[0], z: e.out[1] });
     } else legs.push({ k: 'path', x: e.out[0], z: e.out[1] });
     legs.push({ k: 'line', x: e.p[0], z: e.p[1], speed: 0.8 }, { k: 'line', x: e.inn[0], z: e.inn[1], speed: 0.8 });
@@ -340,7 +341,7 @@ export class VillagerSystem implements System {
     // 가족 가까운 자리, 내 가까운 자리
     const fam = this.state.units.filter((o) => o !== u && o.household !== undefined && o.household === u.household);
     const scored = cands.map((r) => {
-      let s = Math.hypot(r.x - u.x, r.z - u.z) * 0.05 + Math.random() * 1.5;
+      let s = Math.hypot(r.x - u.x, r.z - u.z) * 0.05 + simRandom() * 1.5;
       if (fam.length) s += Math.min(...fam.map((o) => Math.hypot(o.x - r.x, o.z - r.z))) * REST.familyNear;
       // 다른 사람 바로 옆 자리는 피한다
       for (const k of this.taken.keys()) {
@@ -355,7 +356,7 @@ export class VillagerSystem implements System {
       const h = r.y - this.heightAt(r.x, r.z);
       if (h < REST.edgeHeight[0] || h > REST.edgeHeight[1]) return false;
       mode = 'edge';
-    } else if (kind === 'floor') mode = r.bx === 0 && r.bz === 0 ? 'cross' : Math.random() < REST.crossChance ? 'cross' : 'wall';
+    } else if (kind === 'floor') mode = r.bx === 0 && r.bz === 0 ? 'cross' : simRandom() < REST.crossChance ? 'cross' : 'wall';
     else mode = 'lean';
     this.taken.set(r.key, u.id);
     this.mine.set(u.id, r.key);
@@ -391,7 +392,7 @@ export class VillagerSystem implements System {
     u.fz = r.z - bz * 2 + (bx === 0 && bz === 0 ? 1 : 0);
     u.seatH = r.mode === 'edge' ? r.y - this.heightAt(r.x, r.z) : undefined;
     const [a, b] = REST.stay[r.kind];
-    u.timer = r.long ? 1e6 : a + Math.random() * (b - a);
+    u.timer = r.long ? 1e6 : a + simRandom() * (b - a);
   }
 
   private standUp(u: UnitStateData) {
@@ -399,7 +400,7 @@ export class VillagerSystem implements System {
     const rest = u.rest;
     this.release(u.id, u);
     u.state = 'idle';
-    u.timer = 0.6 + Math.random();
+    u.timer = 0.6 + simRandom();
     // 마루 끝·벽 앞에서 일어나면 반 걸음 앞으로 (자리 맞추기 반대로)
     if (key && (rest === 'edge' || rest === 'lean' || rest === 'wall')) {
       const fx = (u.fx ?? u.x) - u.x, fz = (u.fz ?? u.z) - u.z, L = Math.hypot(fx, fz) || 1;
@@ -412,9 +413,9 @@ export class VillagerSystem implements System {
   /** 아이: 집 둘레를 뛰어다니며 논다 */
   private roam(u: UnitStateData) {
     const r = POPULATION.wanderRadius;
-    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r;
+    const a = simRandom() * Math.PI * 2, d = Math.sqrt(simRandom()) * r;
     this.target(u, (u.cx ?? u.x) + Math.cos(a) * d, (u.cz ?? u.z) + Math.sin(a) * d);
-    u.run = Math.random() < 0.6;
+    u.run = simRandom() < 0.6;
     u.state = 'wander';
   }
 
@@ -422,7 +423,7 @@ export class VillagerSystem implements System {
   private loiter(u: UnitStateData) {
     if (u.inside !== undefined) { if (this.goOut(u)) return; }
     const R = REST.yardR;
-    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * Math.min(R, POPULATION.idle.loiterRadius);
+    const a = simRandom() * Math.PI * 2, d = Math.sqrt(simRandom()) * Math.min(R, POPULATION.idle.loiterRadius);
     this.target(u, (u.cx ?? u.x) + Math.cos(a) * d, (u.cz ?? u.z) + Math.sin(a) * d);
     u.run = false;
     u.action = undefined;
@@ -443,8 +444,8 @@ export class VillagerSystem implements System {
     const near = this.state.units.filter((o) => o.household !== undefined && o.household !== u.household && o.cx !== undefined
       && Math.hypot((o.cx ?? 0) - cx, (o.cz ?? 0) - cz) < I.strollRadius);
     if (!near.length) return false;
-    const o = near[Math.floor(Math.random() * near.length)];
-    const a = Math.random() * Math.PI * 2, d = Math.random() * I.strollNear;
+    const o = near[Math.floor(simRandom() * near.length)];
+    const a = simRandom() * Math.PI * 2, d = simRandom() * I.strollNear;
     this.target(u, o.cx! + Math.cos(a) * d, o.cz! + Math.sin(a) * d);
     u.run = false;
     u.action = 'stroll';

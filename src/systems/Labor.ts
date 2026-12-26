@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
@@ -287,7 +288,7 @@ export class LaborSystem implements System {
     u.state = 'idle';
     u.target = undefined;
     u.waitReason = undefined;
-    u.timer = Math.random() * 2;
+    u.timer = simRandom() * 2;
     u.pinned = false;
     return false;
   }

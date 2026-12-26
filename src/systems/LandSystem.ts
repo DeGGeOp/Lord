@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { area, centroid, polyInside, polysOverlap, samplesIn, selfIntersects } from '../core/geom';
@@ -330,9 +331,9 @@ export class LandSystem implements System {
           u.timer += dt * (eff || 1);
           if (eff) this.parcelWork(p, dt * eff);
           if (u.timer < (u.dur ?? 5)) break;
-          if (u.action === 'hoe_field' && Math.random() < F.restChance) {
+          if (u.action === 'hoe_field' && simRandom() < F.restChance) {
             u.action = 'rest';
-            u.dur = F.restTime[0] + Math.random() * (F.restTime[1] - F.restTime[0]);
+            u.dur = F.restTime[0] + simRandom() * (F.restTime[1] - F.restTime[0]);
             u.timer = 0;
             break;
           }
@@ -341,11 +342,11 @@ export class LandSystem implements System {
         }
         default: {
           const pts = this.parcelPoints(p);
-          const [x, z] = pts[Math.floor(Math.random() * pts.length)];
+          const [x, z] = pts[Math.floor(simRandom() * pts.length)];
           u.tx = x; u.tz = z;
           u.fx = x + Math.cos(u.id) * 2; u.fz = z + Math.sin(u.id) * 2;
           u.action = 'hoe_field';
-          u.dur = F.workTime[0] + Math.random() * (F.workTime[1] - F.workTime[0]);
+          u.dur = F.workTime[0] + simRandom() * (F.workTime[1] - F.workTime[0]);
           u.state = 'toSpot';
         }
       }

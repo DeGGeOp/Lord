@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import { CLASS_RULES, className, type ClassId } from '../data/classes';
 import { GENTRY } from '../data/gentry';
 import type { EventBus } from '../core/EventBus';
@@ -44,7 +45,7 @@ export class HouseholdSystem implements System {
   private moveT = 0;
   private immT = HOUSEHOLD.immigrationInterval - HOUSEHOLD.immigrationWait;
   private gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
-  private rand = Math.random;
+  private rand = simRandom;
   /** 가구의 물 만족도 배율 (main이 WaterSystem.factor로 잇는다) */
   waterFactor: (h: Household) => number = () => 1;
   /** 식량 배율 (배고픔) — main 에서 FoodSystem.factor 연결 */

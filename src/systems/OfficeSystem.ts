@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
@@ -229,7 +230,7 @@ export class OfficeSystem implements System {
         if (t.phase === 'out') { this.free(u); return; }
         t.phase = 'seated'; u.state = 'work'; u.align = true;
         u.x = t.seat.x; u.z = t.seat.z; u.fx = t.seat.fx; u.fz = t.seat.fz;
-        u.action = o.work.actions[0]; u.timer = 4 + Math.random() * 6;
+        u.action = o.work.actions[0]; u.timer = 4 + simRandom() * 6;
         return;
       }
       if (stepTo(u, leg[0], leg[1], 0.9 * dt)) t.legs.shift();
@@ -238,7 +239,7 @@ export class OfficeSystem implements System {
     }
     // 앉아서 장부 넘기고 쓰기 — 생도는 학업이 쌓인다
     u.timer -= dt;
-    if (u.timer <= 0) { u.action = o.work.actions[Math.floor(Math.random() * o.work.actions.length)]; u.timer = 4 + Math.random() * 8; }
+    if (u.timer <= 0) { u.action = o.work.actions[Math.floor(simRandom() * o.work.actions.length)]; u.timer = 4 + simRandom() * 8; }
     if (o.effects.study) u.study = (u.study ?? 0) + (dt / DAY.length) * o.effects.study * this.faction.apply('school.study', 1);
   }
 

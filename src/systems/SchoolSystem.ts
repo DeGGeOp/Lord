@@ -1,3 +1,4 @@
+import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import type { EventBus } from '../core/EventBus';
@@ -303,7 +304,7 @@ export class SchoolSystem implements System {
     }
     if (u.timer > 0) return;
     const acts = t.teacher ? SCHOOL.teacherActs : SCHOOL.acts;
-    const pick = pickWeighted(Object.entries(acts).map(([k, a]) => [k, a.weight] as [string, number]), Math.random()) ?? 'read';
+    const pick = pickWeighted(Object.entries(acts).map(([k, a]) => [k, a.weight] as [string, number]), simRandom()) ?? 'read';
     const a = (acts as Record<string, { weight: number; time: [number, number] }>)[pick];
     if (t.teacher && pick === 'walk') {
       const S = this.seats(b);
@@ -316,7 +317,7 @@ export class SchoolSystem implements System {
       return;
     }
     u.action = pick;
-    u.timer = a.time[0] + Math.random() * (a.time[1] - a.time[0]);
+    u.timer = a.time[0] + simRandom() * (a.time[1] - a.time[0]);
   }
 
   private sit(u: UnitStateData, t: Trip, b: BuildingState) {
@@ -327,7 +328,7 @@ export class SchoolSystem implements System {
     u.align = true;
     if (s) { u.x = s.x; u.z = s.z; u.fx = s.fx; u.fz = s.fz; }
     u.action = t.teacher ? 'recite' : 'read';
-    u.timer = 2 + Math.random() * 4;
+    u.timer = 2 + simRandom() * 4;
   }
 
   /** 명단 고치기: 없어진 사람·자란 학생 빼기, 훈장·학생 자동 채우기 */

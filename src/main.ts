@@ -1,3 +1,4 @@
+import { setSimRng, simRandom, simRngState } from './core/simRng';
 import type { TownView } from './korea/TownView';
 import { EARTH_RULES, SWIDDEN } from './data/earthworks';
 import { emptyEarth } from './entities/Earthwork';
@@ -245,6 +246,7 @@ const ui = document.getElementById('ui')!;
 // ── 월드 ─────────────────────────────
 const game = new Game();
 const state = new GameState(SEED);
+setSimRng(SEED);
 // 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
 state.foodGrace = state.time + FOOD.graceDays;
 const world = OPEN ? await (await import('./korea/OpenWorld')).openWorld(OPEN, REGION.id, SEED) : null;
@@ -899,7 +901,7 @@ military.classOf = (u) => state.households.find((h) => h.id === u.household)?.cl
 // 부속 건물 (지휘청 → 무기고 → 대기소): 마당 위 자리에 차례로 현장을 연다
 military.spawn = (defId, x, z, rot, baseY) => {
   const def = Registry.building(defId);
-  const seed = (Math.random() * 1e9) | 0;
+  const seed = (simRandom() * 1e9) | 0;
   const variantId = pickVariant(def, mulberry32(seed)()).id;
   const fp = occupancy.footprint(def, variantId, seed, x, z, rot);
   return build(defId, variantId, seed, fp, baseY);
@@ -1288,7 +1290,7 @@ game.addSystem(alarm);
 military.bandPerson = () => ({ ...newPerson('migrant'), sex: 'm' as const });
 faction.world = {
   placeCamp: (f, defId, x, z) => {
-    const b = placeDone(defId, x, z, Math.random() * Math.PI * 2, 5000 + state.nextUid);
+    const b = placeDone(defId, x, z, simRandom() * Math.PI * 2, 5000 + state.nextUid);
     if (!b) return null;
     b.faction = f;
     return b.uid;
@@ -1890,7 +1892,7 @@ function build(defId: string, variantId: string, seed: number, fp: Footprint, ba
 /** 시작 지점 주변에서 빈 자리를 찾아 짓기 (처음 집, 콘솔용) */
 function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = {}): BuildingState | null {
   const def = Registry.building(defId);
-  const seed = opts.seed ?? ((Math.random() * 1e9) | 0);
+  const seed = opts.seed ?? ((simRandom() * 1e9) | 0);
   const variantId = opts.variantId ?? pickVariant(def, mulberry32(seed)()).id;
   for (let r = 0; r <= 6; r++) {
     const n = r === 0 ? 1 : 8 * r;
@@ -2170,10 +2172,10 @@ function syncTestCrew(b: BuildingState, n: number) {
   b.crew = n;
   const mine = state.units.filter((u) => u.debug && u.role === 'build' && u.home === b.uid);
   for (let i = mine.length; i < n; i++) {
-    const a = Math.random() * Math.PI * 2;
+    const a = simRandom() * Math.PI * 2;
     const x = b.x + Math.cos(a) * 9, z = b.z + Math.sin(a) * 9;
-    state.units.push({ id: state.nextUnitId++, role: 'build', home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z,
-      sex: i % 2 ? 'f' : 'm', age: 22 + ((i * 7) % 15), seed: (Math.random() * 1e9) | 0, debug: true });
+    state.units.push({ id: state.nextUnitId++, role: 'build', home: b.uid, x, z, state: 'idle', timer: simRandom(), cx: x, cz: z,
+      sex: i % 2 ? 'f' : 'm', age: 22 + ((i * 7) % 15), seed: (simRandom() * 1e9) | 0, debug: true });
   }
   if (mine.length > n) {
     const drop = new Set(mine.slice(n).map((u) => u.id));
@@ -2327,7 +2329,7 @@ function forestTest(n: number) {
       // 문 앞에 옆으로 (건물 기둥·충돌체 안에서 시작하지 않게)
       const [dx0, dz0] = doorPoint(b);
       const x = dx0 + (i - (k - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
-      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex: 'm', age: 24 + ((i * 5) % 14), seed: (Math.random() * 1e9) | 0, debug: true });
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: simRandom(), cx: x, cz: z, sex: 'm', age: 24 + ((i * 5) % 14), seed: (simRandom() * 1e9) | 0, debug: true });
     }
   };
   // 숲이 가까운 빈 자리 (시작점 둘레 140m 안에서 나무가 많은 곳)
@@ -2411,7 +2413,7 @@ function clayTest(econ: boolean) {
     sexes.forEach((sex, i) => {
       const [dx0, dz0] = doorPoint(b);
       const x = dx0 + (i - (sexes.length - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
-      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: simRandom(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (simRandom() * 1e9) | 0, debug: true });
     });
   };
   const store = spot('storehouse', 0, 0);
@@ -2478,7 +2480,7 @@ function huntTest(n = 5) {
     sexes.forEach((sex, i) => {
       const [dx0, dz0] = doorPoint(b);
       const x = dx0 + (i - (sexes.length - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
-      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: simRandom(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (simRandom() * 1e9) | 0, debug: true });
     });
   };
   if (store) { construction.skipTo(store, 99); crewOf(store, 'haul', ['m', 'f']); }
@@ -2538,7 +2540,7 @@ function fishTest(n = 4) {
     sexes.forEach((sex, i) => {
       const [dx0, dz0] = doorPoint(b);
       const x = dx0 + (i - (sexes.length - 1) / 2) * 0.8, z = dz0 + 0.6 * (i % 2);
-      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: Math.random(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+      state.units.push({ id: state.nextUnitId++, role, home: b.uid, x, z, state: 'idle', timer: simRandom(), cx: x, cz: z, sex, age: 22 + ((i * 7) % 16), seed: (simRandom() * 1e9) | 0, debug: true });
     });
   };
   if (store) { construction.skipTo(store, 99); crewOf(store, 'haul', ['m', 'f']); }
@@ -2636,7 +2638,7 @@ function mineScene() {
     for (let i = 0; i < MINE.maxWorkers; i++) {
       const [dx0, dz0] = doorPoint(b);
       const x = dx0 + (i - 2) * 0.8, z = dz0 + 0.6 * (i % 2);
-      state.units.push({ id: state.nextUnitId++, role: 'gather', home: b.uid, x, z, state: 'idle', timer: Math.random() * 2, cx: x, cz: z, sex: 'm', age: 22 + ((i * 7) % 16), seed: (Math.random() * 1e9) | 0, debug: true });
+      state.units.push({ id: state.nextUnitId++, role: 'gather', home: b.uid, x, z, state: 'idle', timer: simRandom() * 2, cx: x, cz: z, sex: 'm', age: 22 + ((i * 7) % 16), seed: (simRandom() * 1e9) | 0, debug: true });
     }
     made.push(b);
   }
@@ -2659,7 +2661,7 @@ function mineScene() {
       store.assigned = 2;
       for (const sex of ['m', 'f'] as const) {
         const [dx0, dz0] = doorPoint(store);
-        state.units.push({ id: state.nextUnitId++, role: 'haul', home: store.uid, x: dx0, z: dz0, state: 'idle', timer: 0, cx: dx0, cz: dz0, sex, age: 30, seed: (Math.random() * 1e9) | 0, debug: true });
+        state.units.push({ id: state.nextUnitId++, role: 'haul', home: store.uid, x: dx0, z: dz0, state: 'idle', timer: 0, cx: dx0, cz: dz0, sex, age: 30, seed: (simRandom() * 1e9) | 0, debug: true });
       }
     }
     cam.lookAt(m.x, m.z);
@@ -3158,6 +3160,7 @@ function loadGame(raw: unknown): string | null {
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
+  setSimRng(d.rng ?? d.seed);
   savedAt = state.time;
   state.waterGrace = d.waterGrace ?? 0;
   // 발전표·부대: 수정자는 마친 항목에서 다시 만든다. 서당·연무장의 걷던 길은 저장하지 않으므로 비운다
@@ -3707,7 +3710,7 @@ dev.onWar = (act) => {
       const stores = state.buildings.filter((b) => b.status === 'complete' && b.store && Object.values(b.store).some((v) => (v ?? 0) >= 1));
       const tgt = sel?.store ? sel : stores.sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z))[0];
       if (!tgt) { toast('자원이 든 창고가 없다', 2.5); break; }
-      const ang = Math.random() * Math.PI * 2;
+      const ang = simRandom() * Math.PI * 2;
       const e = band(6, tgt.x + Math.cos(ang) * 55, tgt.z + Math.sin(ang) * 55, 'enemy');
       faction.attackBuilding(e, tgt.uid);
       toast(`적 6명이 <b>${Registry.building(tgt.defId).name}</b>을(를) 털러 온다`, 3);
@@ -5160,11 +5163,20 @@ if (bootParams().action === 'load') {
     labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);
   }
 }
+// 시험용 주소 값 ?hold=1: 멈춘 채로 시작 (처음 몇 프레임이 컴퓨터마다 다르게 흐르지 않게)
+if (new URLSearchParams(location.search).get('hold')) setSpeed(0);
 game.start();
 loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  /** 시험용: 화면 없이 게임 날 수만큼 앞으로 (팔도까지). 컴퓨터 빠르기와 상관없이 같은 결과가 나온다 */
+  simStep(days: number) {
+    const sec = days * DAY.length, chunk = 1;
+    mover.timed = false;
+    for (let t = 0; t < sec - 1e-6; t += chunk) { game.advance(chunk); campaignTick(chunk); }
+  },
+  simRngState,
   korea, world, descend, towns, armyView, cpLive: cp, armyAt,
   pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,

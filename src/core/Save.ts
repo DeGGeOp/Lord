@@ -1,3 +1,4 @@
+import { simRngState } from './simRng';
 import type { CampaignState } from '../campaign/types';
 import type { BanditState, WaeguState } from './GameState';
 import { FOOD } from '../data/food';
@@ -86,7 +87,7 @@ import { WATER, WELL } from '../data/water';
  * v27: 지도 크기 (world: 크기 id·축소 분모). 없는 저장은 '크게(1/50)'로 본다.
  */
 /* v28: 한반도 한 장에서 벌이는 판 (open: 축소 분모). 좌표는 고을 좌표 — 원점은 지역과 크기로 늘 같게 정해진다. */
-export const SAVE_VERSION = 28;
+export const SAVE_VERSION = 29;
 import { worldSize } from '../data/worldSizes';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
 import { migrateForts, type FortState } from '../entities/Fort';
@@ -159,6 +160,8 @@ export interface SaveData {
   /** v25: 축대 · 땅 깎기 · 계단식 논밭 */
   earth?: EarthState;
   siege?: SiegeState;
+  /** v29: 게임 난수 상태 (core/simRng) */
+  rng?: number;
 }
 
 const defaultWorld = () => { const s = worldSize(); return { size: s.id, den: s.den }; };
@@ -216,6 +219,7 @@ export function serialize(state: GameState): SaveData {
     forts: copy(state.forts),
     earth: copy(state.earth),
     siege: copy(state.siege),
+    rng: simRngState(),
   };
 }
 
@@ -293,6 +297,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     forts: migrateForts(r.forts),
     earth: migrateEarth(r.earth),
     siege: migrateSiege(r.siege),
+    rng: typeof r.rng === 'number' ? r.rng : undefined,
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,
     habitats: (r.version ?? 1) >= 10 && Array.isArray(r.habitats) ? r.habitats.map((h) => ({ ...h, rest: h.rest ?? 999, taken: h.taken ?? [] })) : undefined,

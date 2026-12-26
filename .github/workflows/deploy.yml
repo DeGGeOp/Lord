@@ -27,8 +27,12 @@ jobs:
       - run: npm run build
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
-      # 입력 회귀 테스트 (헤드리스 크롬): 실패하면 배포하지 않는다
+      # 단위·통합·화면 시험: 하나라도 실패하면 배포하지 않는다
+      - run: npm run test:unit
       - run: npx playwright install --with-deps chromium
+      - run: node scripts/sim.cjs
+        env:
+          VITE_BASE: /${{ github.event.repository.name }}/
       - run: node scripts/e2e.cjs
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
