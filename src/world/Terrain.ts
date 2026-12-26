@@ -9,6 +9,8 @@ export interface TerrainOptions {
   cell: number;
   /** 지역 지형 성격 (없으면 예전 지형 — 예전 세이브·로비) */
   land?: LandParams;
+  /** 큰 세상 (world/WorldTerrain): 높이를 한꺼번에 만들지 않는다 */
+  paged?: boolean;
 }
 
 /**
@@ -42,11 +44,11 @@ export class Terrain {
   readonly size: number;
   readonly cell: number;
   readonly res: number; // 한 변 정점 수
-  readonly heights: Float32Array;
+  private readonly heights: Float32Array;
   /** 흙채취로 파낸 깊이 (정점마다, m) — heights에 이미 반영됨. 되돌릴 때 쓴다 */
-  readonly dug: Float32Array;
+  private readonly dug: Float32Array;
   /** 드러난 흙 (정점마다 0~1) — 지형 색이 풀빛에서 흙빛으로 */
-  readonly soil: Float32Array;
+  private readonly soil: Float32Array;
   readonly seed: number;
   private noise: Noise2D;
   private riverPhase: number;
@@ -62,10 +64,12 @@ export class Terrain {
     this.res = Math.round(opts.size / opts.cell) + 1;
     this.noise = new Noise2D(opts.seed);
     this.riverPhase = (opts.seed % 1000) / 1000 * Math.PI * 2;
-    this.heights = new Float32Array(this.res * this.res);
-    this.dug = new Float32Array(this.res * this.res);
-    this.soil = new Float32Array(this.res * this.res);
+    const N = opts.paged ? 0 : this.res * this.res;
+    this.heights = new Float32Array(N);
+    this.dug = new Float32Array(N);
+    this.soil = new Float32Array(N);
     this.land = opts.land;
+    if (opts.paged) return;
     this.planWater();
     this.generate();
   }
@@ -283,6 +287,13 @@ export class Terrain {
     return [(k % this.res) * this.cell - this.half, Math.floor(k / this.res) * this.cell - this.half];
   }
 
+  // 정점 값은 모두 아래 함수로 읽고 쓴다 (큰 세상은 WorldTerrain이 조각으로 바꿔 답한다)
+  /** 정점 높이 (판 깊이가 반영된 값) */
+  vertexY(k: number): number { return this.heights[k]; }
+  setVertexY(k: number, y: number) { this.heights[k] = y; }
+  dugAt(k: number): number { return this.dug[k]; }
+  soilAt(k: number): number { return this.soil[k]; }
+  setSoil(k: number, v: number) { this.soil[k] = v; }
   /** 파낸 깊이를 정한다 (이전 깊이와의 차이만큼 높이를 옮긴다) */
   setDug(k: number, depth: number) {
     this.heights[k] += this.dug[k] - depth;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { KOREA } from '../data/koreaWorld';
 import type { KoreaTerrain } from './KoreaTerrain';
+import type { WorldTerrain } from '../world/WorldTerrain';
 import type { TileOut } from './worker';
 import type { Workers } from './Workers';
 
@@ -12,6 +13,9 @@ interface Node {
   used: number;
   lo: number; hi: number;
 }
+
+/** 치마 정점 k가 매달린 가장자리 정점 (작업자가 만든 차례: 북·남·서·동) */
+const edge = (k: number): number => { const q = KOREA.tile.quads, m = q + 1, e = Math.floor((k - m * m) / m), i = (k - m * m) % m; return e === 0 ? i : e === 1 ? q * m + i : e === 2 ? i * m : i * m + q; };
 
 /**
  * 지형 쿼드트리: 가까우면 잘게, 멀면 성기게. 필요한 타일만 작업자가 만들고 오래 안 쓴 타일은 버린다.
@@ -26,6 +30,8 @@ export class TileTree {
   private shown: Node[] = [];
   private cam = new THREE.Vector3();
   splitK = KOREA.tile.splitK;
+  /** 고친 땅 (world/WorldTerrain) — 타일이 오면 그 위에 얹고, 고칠 때마다 정점을 옮긴다 */
+  ground: WorldTerrain | null = null;
   constructor(private t: KoreaTerrain, private w: Workers, private mat: THREE.Material) {
     const q = KOREA.tile.quads, n = q + 1, ix: number[] = [];
     for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) { const a = j * n + i; ix.push(a, a + n + 1, a + 1, a, a + n, a + n + 1); }
@@ -53,7 +59,9 @@ export class TileTree {
     this.w.ask('tile', n.x, n.z, n.size, () => (this.frame - n.used > 90 && n.level !== this.roots[0].level ? -1 : Math.max(0, 8 + this.dist(n) / n.size - n.level * 0.4)), (o) => {
       n.asked = false;
       if (!o) return;
-      const d = o as TileOut, g = new THREE.BufferGeometry();
+      const d = o as TileOut, g = new THREE.BufferGeometry(), G = this.ground;
+      if (G && n.level === 0) G.adopt(n.x, n.z, d.pos);
+      if (G?.edited(n.x, n.z, n.x + n.size, n.z + n.size)) this.shift(n, d.pos, (x, z) => G.deltaAt(x, z));
       g.setIndex(this.index);
       g.setAttribute('position', new THREE.BufferAttribute(d.pos, 3));
       g.setAttribute('color', new THREE.BufferAttribute(d.col, 3, true));
@@ -91,6 +99,29 @@ export class TileTree {
     if (this.all.size > KOREA.tile.cache && this.frame % 20 === 0) {
       const old = [...this.all].filter((n) => this.frame - n.used > 30 && n.level !== this.roots[0].level).sort((a, b) => a.used - b.used);
       for (const n of old.slice(0, this.all.size - KOREA.tile.cache)) { this.group.remove(n.mesh!); n.mesh!.geometry.dispose(); n.mesh = null; this.all.delete(n); }
+    }
+  }
+  /** 정점마다 높이를 더한다 (치마도 제 가장자리를 따라) */
+  private shift(n: Node, pos: Float32Array, add: (x: number, z: number, y: number) => number) {
+    const q = KOREA.tile.quads, m = q + 1, s = n.size / q;
+    for (let k = 0; k < pos.length / 3; k++) {
+      const a = k < m * m ? k : edge(k), i = a % m, j = (a - i) / m, y = pos[k * 3 + 1];
+      pos[k * 3 + 1] = y + add(n.x + i * s, n.z + j * s, y);
+    }
+  }
+  /** 땅이 바뀐 범위 (월드 좌표): 걸친 타일의 정점을 새 높이로 */
+  changed(x0: number, z0: number, x1: number, z1: number) {
+    const G = this.ground; if (!G) return;
+    const q = KOREA.tile.quads, m = q + 1;
+    for (const n of this.all) {
+      if (n.x > x1 || n.z > z1 || n.x + n.size < x0 || n.z + n.size < z0) continue;
+      const at = n.mesh!.geometry.attributes.position as THREE.BufferAttribute, pos = at.array as Float32Array, s = n.size / q, drop = Math.max(2, s * 1.6);
+      for (let k = 0; k < pos.length / 3; k++) {
+        const skirt = k >= m * m, a = skirt ? edge(k) : k, i = a % m, j = (a - i) / m, x = n.x + i * s, z = n.z + j * s;
+        if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+        pos[k * 3 + 1] = G.vertexY(G.vertexOf(x, z)) - (skirt ? drop : 0);
+      }
+      at.needsUpdate = true;
     }
   }
   get ready() { return this.roots.every((r) => r.mesh); }

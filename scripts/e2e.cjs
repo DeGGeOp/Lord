@@ -67,7 +67,8 @@ async function clickGwana(p, label) {
 (async () => {
   let server = null;
   if (!URL) {
-    server = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
+    // npx를 거치면 끌 때 npx만 꺼지고 서버가 남는다 — vite를 바로 띄운다
+    server = spawn(process.execPath, [path.join(__dirname, '..', 'node_modules', 'vite', 'bin', 'vite.js'), 'preview', '--port', String(PORT), '--strictPort'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
     URL = `http://localhost:${PORT}${BASE}`;
     // 서버가 뜰 때까지 (최대 30초)
     for (let i = 0; i < 60; i++) {
@@ -117,6 +118,9 @@ async function clickGwana(p, label) {
 
     console.log('3. 관아 클릭 → 패널');
     await clickGwana(p, '새 게임');
+
+    const pg = await p.evaluate(() => pagedTest());
+    ok(pg.cells > 0 && !pg.cellDiff && pg.found > 40 && !pg.pathDiff, `땅 격자를 조각으로 나눠도 막힌 칸과 길찾기가 같음 (${JSON.stringify(pg)})`);
 
     console.log('4. HUD 단추');
     await p.locator('[data-s="2"]').click();
@@ -233,6 +237,33 @@ async function clickGwana(p, label) {
     ok(land.every((r) => r[1] >= 0.2 && r[2]), `지형 보정: 모든 지역의 지을 땅 20% 이상, 시작 자리는 정착 지대 (${land.map((r) => `${Math.round(r[0] * 100)}→${Math.round(r[1] * 100)}`).join(' ')})`);
     const tr = await p.evaluate(() => { const T = korea.tryVillages(korea.W.t, korea.raw), pk = korea.W.places.find((q) => q.name === '금강산'); return { n: T.length, bad: T.filter((q) => q.fails.length || q.room < 80).map((q) => `${q.name} ${q.fails.join('/')} ${q.room}`), peak: korea.tryVillage(korea.W.t, korea.raw, T[0].zone, pk).fails.length }; });
     ok(tr.n > 40 && !tr.bad.length && tr.peak > 0, `관북·관동 정착 지대 ${tr.n}곳 모두 관아·초가집 5·밭·벌목장이 놓이고 80채 더 자랄 수 있음, 금강산 꼭대기에서는 실패 (${tr.bad.join(', ') || '못 놓은 곳 없음'})`);
+
+    console.log('7-2. 새 지도에 건물·길 놓기, 백성 걷기');
+    await p.evaluate(() => { const s = korea.W.prep.pads[0]; korea.cam.lookAt(s.x, s.z); korea.cam.setView({ distance: 90, pitch: 0.8 }, true); });
+    await p.click('[data-opt="land"]', { noWaitAfter: true });
+    await p.click('[data-village]', { noWaitAfter: true });
+    ok(await p.waitForFunction(() => korea.W.lab?.built.size >= 7 && korea.W.lab.folk.length > 9, null, { timeout: 60000 }).then(() => true, () => false), '단추로 관북에 마을 하나를 놓음');
+    const lab = await p.evaluate(() => {
+      const l = korea.W.lab, P = korea.W.prep.pads, first = l.memory, roadsA = l.roads.roads.edges.length, b = l.village(P[6].x, P[6].z), two = l.memory;
+      const s = l.folk.map((f) => ({ x: f.u.x, z: f.u.z, m: 0, to: f.to, n: 0 })); let wet = 0, wall = 0, lost = 0;
+      for (let i = 0; i < 900; i++) { l.step(0.1); l.folk.forEach((f, j) => { const o = s[j], u = f.u; o.m += Math.hypot(u.x - o.x, u.z - o.z); o.x = u.x; o.z = u.z; if (f.to !== o.to) { o.to = f.to; o.n++; } if (i % 10 === 0) { if (l.terrain.isWater(u.x, u.z)) wet++; if (l.colliders.blockedAt(u.x, u.z, 0.15)) wall++; } }); }
+      for (const f of l.folk) { const p = P[f.group ? 6 : 0]; if (Math.hypot(f.u.x - p.x, f.u.z - p.z) > 320) lost++; }
+      const e = l.roads.roads.edges[0], q = e.pts[e.pts.length >> 1], id = (n) => JSON.stringify(n.slice(0, 40)), T = korea.W.t, i = Math.floor(P[4].x / 128) + 2, j = Math.floor(P[4].z / 128) + 2;
+      return { km: Math.round(Math.hypot(P[0].x - P[6].x, P[0].z - P[6].z) / 100) / 10, roadsA, b, first: first.total, two: two.total, end: l.memory.total, minM: Math.round(Math.min(...s.map((o) => o.m))), minTrips: Math.min(...s.map((o) => o.n)), wet, wall, lost, onRoad: l.roads.surfaceAt(q[0], q[1]), edits: l.terrain.memory.edits, nodes: korea.worldNodes(T, i, j).length, same: id(korea.worldNodes(T, i, j)) === id(korea.worldNodes(T, i, j)) };
+    });
+    ok(lab.b.built === 7 && lab.roadsA >= 4 && lab.b.roads >= 4 && lab.onRoad !== 'ground' && lab.edits > 0, `멀리 떨어진 두 곳(관북·호남 ${lab.km}km)에 건물과 길이 놓이고 길 땅이 골라짐 (길 ${lab.roadsA}·${lab.b.roads})`);
+    ok(lab.end < 40, `땅 자료 메모리: 마을 하나 ${lab.first}MB → 둘 ${lab.two}MB → 걸은 뒤 ${lab.end}MB (40MB 아래)`);
+    ok(lab.minTrips >= 1 && !lab.wet && !lab.wall && !lab.lost, `백성이 90초 동안 물·벽에 빠지지 않고 오감 (가장 적게 걸은 사람 ${lab.minM}m · ${lab.minTrips}번 도착)`);
+    ok(lab.nodes > 0 && lab.same, `나무·바위 조각은 다시 불러도 같음 (${lab.nodes}그루)`);
+    // 손으로: 초가집을 골라 빈 땅을 누르면 놓이고, 지우기로 지워진다
+    await p.evaluate(() => { const s = korea.W.prep.pads[6]; korea.cam.lookAt(s.x, s.z + 1); korea.W.lab.clear(); korea.cam.setView({ distance: 60, pitch: 1 }, true); });
+    await p.waitForTimeout(1500);
+    await p.click('[data-tool="choga_house"]', { noWaitAfter: true });
+    await p.mouse.click(650, 380);
+    const put = await p.waitForFunction(() => korea.W.lab.built.size === 1, null, { timeout: 30000 }).then(() => true, () => false);
+    await p.click('[data-tool="erase"]', { noWaitAfter: true });
+    await p.mouse.click(650, 380);
+    ok(put && await p.waitForFunction(() => korea.W.lab.built.size === 0, null, { timeout: 30000 }).then(() => true, () => false), `마우스로 초가집을 놓고 지움 (${await p.evaluate(() => korea.W.lab.why)})`);
     }
     if (part === 'sizes') {
     console.log('8. 지도 크기 고르기');

@@ -84,11 +84,11 @@ export class MineSystem implements System {
     const t = this.terrain;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const k of this.vertices(b)) {
-      const orig = t.heights[k] + t.dug[k];
+      const orig = t.vertexY(k) + t.dugAt(k);
       let depth = (orig - b.baseY) * lv;
       depth = Math.max(-MINE.maxFill, depth);
       t.setDug(k, depth);
-      t.soil[k] = Math.max(t.soil[k] * (lv > 0 ? 1 : 0), lv > 0 ? 0.55 : 0);
+      t.setSoil(k, Math.max(t.soilAt(k) * (lv > 0 ? 1 : 0), lv > 0 ? 0.55 : 0));
       const [x, z] = t.vertexPos(k);
       x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
     }
@@ -120,10 +120,10 @@ export class MineSystem implements System {
       const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
       if (Math.abs(lx) > hw + 0.5 || Math.abs(lz) > hd + 0.5) continue;
       const k = j * t.res + i;
-      const orig = t.heights[k] + t.dug[k];
+      const orig = t.vertexY(k) + t.dugAt(k);
       const depth = Math.max(-Y.maxFill, Math.min(Y.maxCut, (orig - b.baseY) * lv));
       t.setDug(k, depth);
-      t.soil[k] = lv > 0 ? Math.max(t.soil[k], Y.soil * lv) : 0;
+      t.setSoil(k, lv > 0 ? Math.max(t.soilAt(k), Y.soil * lv) : 0);
       x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
     }
     if (x0 <= x1) this.bus.emit('terrain:changed', { x0: x0 - 2, z0: z0 - 2, x1: x1 + 2, z1: z1 + 2 });

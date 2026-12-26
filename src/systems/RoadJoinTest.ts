@@ -78,7 +78,7 @@ export class RoadJoinTest implements System {
         if (d >= m) continue;
         const f = d / m, wgt = 1 - f * f * (3 - 2 * f);
         const k = j * t.res + i;
-        t.heights[k] += (target - t.heights[k]) * wgt;
+        t.setVertexY(k, t.vertexY(k) + (target - t.vertexY(k)) * wgt);
       }
     this.bus.emit('terrain:changed', { x0: ox - m, z0: oz - m, x1: ox + w + m, z1: oz + h + m });
   }

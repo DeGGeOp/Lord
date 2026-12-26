@@ -164,7 +164,6 @@ function buildChunkGeometry(terrain: Terrain, shade: FaceShade, i0: number, j0: 
   const pos = new Float32Array(nq * 6 * 3);
   const col = new Float32Array(pos.length);
   let p = 0;
-  const S = terrain.soil;
   const put = (x: number, y: number, z: number, c: THREE.Color) => {
     pos[p] = x; pos[p + 1] = y; pos[p + 2] = z;
     col[p] = c.r; col[p + 1] = c.g; col[p + 2] = c.b;
@@ -201,7 +200,7 @@ function buildChunkGeometry(terrain: Terrain, shade: FaceShade, i0: number, j0: 
       const ia = xs[a], ib = xs[a + 1], ja = zs[b], jb = zs[b + 1];
       const x0 = ia * cell - half, x1 = ib * cell - half, z0 = ja * cell - half, z1 = jb * cell - half;
       const h00 = H(ia, ja), h10 = H(ib, ja), h01 = H(ia, jb), h11 = H(ib, jb);
-      const s00 = S[ja * res + ia], s10 = S[ja * res + ib], s01 = S[jb * res + ia], s11 = S[jb * res + ib];
+      const s00 = terrain.soilAt(ja * res + ia), s10 = terrain.soilAt(ja * res + ib), s01 = terrain.soilAt(jb * res + ia), s11 = terrain.soilAt(jb * res + ib);
       // 반시계(위에서 볼 때) 감기 → 법선이 +Y
       tri(x0, h00, z0, x1, h11, z1, x1, h10, z0, (s00 + s11 + s10) / 3);
       tri(x0, h00, z0, x0, h01, z1, x1, h11, z1, (s00 + s01 + s11) / 3);

@@ -547,7 +547,7 @@ export class GatherSystem implements System {
       if (Math.hypot(x - cx, z - cz) > r) continue;
       const k = j * t.res + i;
       // 이미 파던 칸은 물가 판정에서 빼고 (판 만큼 낮아졌으므로) 원래 높이로 본다
-      const water = t.heights[k] + t.dug[k] < 0.6;
+      const water = t.vertexY(k) + t.dugAt(k) < 0.6;
       (water || this.blocked(x, z, b) ? bad : ok).push(k);
     }
     return { ok, bad };
@@ -612,9 +612,9 @@ export class GatherSystem implements System {
     const t = this.terrain;
     if (!t) return;
     const depth = Math.min(CLAY.maxDepth, (dug / CLAY.perCell) * CLAY.maxDepth);
-    if (Math.abs(depth - t.dug[k]) < 1e-3 && t.soil[k] >= expose) return;
+    if (Math.abs(depth - t.dugAt(k)) < 1e-3 && t.soilAt(k) >= expose) return;
     t.setDug(k, depth);
-    t.soil[k] = Math.max(t.soil[k], expose);
+    t.setSoil(k, Math.max(t.soilAt(k), expose));
     this.markDirty(k);
   }
 
@@ -644,9 +644,9 @@ export class GatherSystem implements System {
         const k = +key, e = b.dig[k];
         const since = now - (e[2] ?? now);
         // 흙이 다시 차는 규칙 (기본 끔)
-        if (CLAY.regrowClay && e[0] <= 0 && since > CLAY.regrowClayDays) { delete b.dig[k]; t.setDug(k, 0); t.soil[k] = 0; this.markDirty(k); continue; }
+        if (CLAY.regrowClay && e[0] <= 0 && since > CLAY.regrowClayDays) { delete b.dig[k]; t.setDug(k, 0); t.setSoil(k, 0); this.markDirty(k); continue; }
         const want = Math.max(0, 1 - since / CLAY.regrowDays);
-        if (Math.abs(want - t.soil[k]) > 0.04) { t.soil[k] = want; this.markDirty(k); }
+        if (Math.abs(want - t.soilAt(k)) > 0.04) { t.setSoil(k, want); this.markDirty(k); }
       }
     }
   }
@@ -661,7 +661,7 @@ export class GatherSystem implements System {
       for (const key in b.dig) {
         const k = +key, e = b.dig[k];
         t.setDug(k, Math.min(CLAY.maxDepth, ((CLAY.perCell - e[0]) / CLAY.perCell) * CLAY.maxDepth));
-        t.soil[k] = Math.max(0, 1 - (now - (e[2] ?? now)) / CLAY.regrowDays);
+        t.setSoil(k, Math.max(0, 1 - (now - (e[2] ?? now)) / CLAY.regrowDays));
         this.markDirty(k);
       }
     }
@@ -718,7 +718,7 @@ export class GatherSystem implements System {
           // 다 팠다: 칸 기록, 삽을 메고 흙을 담는다
           b.dig = b.dig ?? {};
           b.dig[k] = [Math.max(0, left - amt), b.dig[k]?.[1] ?? 0, this.state.time];
-          b.dig[k][1] = this.terrain.dug[k];
+          b.dig[k][1] = this.terrain.dugAt(k);
           u.carry = { res: 'clay', amt };
           this.toolAct(u, 'holster', 'pick');
           return;

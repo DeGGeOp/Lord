@@ -1,3 +1,4 @@
+import { PagedGrid } from '../core/PagedGrid';
 import { podiumEdges, podiumStair } from '../entities/PodiumGeom';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -58,8 +59,9 @@ interface BEntry {
   hashKeys: number[];
 }
 
-const HB = 2048;
-const hkey = (i: number, j: number) => (i + HB) * 4096 + (j + HB);
+/** 공간 해시 열쇠: ±16km까지 겹치지 않고 2^30 안에 든다 (작은 정수라 빠르다) */
+const HB = 16384;
+const hkey = (i: number, j: number) => (i + HB) * 32768 + (j + HB);
 
 /**
  * 건물 충돌체: 부재에서 만든 충돌체(entities/BuildingColliders)를 부재가 나타날 때 켜고,
@@ -74,8 +76,8 @@ export class ColliderSystem {
   private statics = new Set<number>();
   private hash = new Map<number, WShape[]>();
   /** 막힌 칸 수 / 통로 칸 수 (길찾기) */
-  readonly block: Uint16Array;
-  readonly portal: Uint16Array;
+  readonly block: PagedGrid<Uint16Array>;
+  readonly portal: PagedGrid<Uint16Array>;
   /** 이 건물의 켜진 충돌체 id·버전 (BuildingVisual) — main이 채운다 */
   idsOf: (b: BuildingState) => { ver: number; ids: () => Set<string> } | null = () => null;
   /** 래스터가 바뀐 범위 (길찾기 무효화) */
@@ -101,9 +103,8 @@ export class ColliderSystem {
   readonly post: System = { name: 'collision', update: (dt) => this.resolveAll(dt) };
 
   constructor(private state: GameState, private occ: Occupancy) {
-    const N = occ.n * occ.n;
-    this.block = new Uint16Array(N);
-    this.portal = new Uint16Array(N);
+    this.block = new PagedGrid(occ.n, Uint16Array);
+    this.portal = new PagedGrid(occ.n, Uint16Array);
   }
 
   layoutOf(b: BuildingState): Layout { return getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid); }
@@ -128,9 +129,9 @@ export class ColliderSystem {
     for (const f of floors) box = union(box, f.box);
     const same = old && sameCells(old.blockCells, blockCells) && sameCells(old.portalCells, portalCells);
     if (old) this.unhash(old);
-    if (old && !same) { for (const c of old.blockCells) this.block[c]--; for (const c of old.portalCells) this.portal[c]--; }
+    if (old && !same) { for (const c of old.blockCells) this.block.add(c, -1); for (const c of old.portalCells) this.portal.add(c, -1); }
     const e: BEntry = { key, ver: 0, complete: true, ids: new Set(), shapes, floors, entries: d.entries ?? [], rests: [], blockCells, portalCells, box, hashKeys: [] };
-    if (!old || !same) { for (const c of blockCells) this.block[c]++; for (const c of portalCells) this.portal[c]++; }
+    if (!old || !same) { for (const c of blockCells) this.block.add(c, 1); for (const c of portalCells) this.portal.add(c, 1); }
     this.hashIn(e);
     this.per.set(uid, e);
     this.version++;
@@ -223,9 +224,9 @@ export class ColliderSystem {
     const old = this.per.get(b.uid);
     const same = old && sameCells(old.blockCells, blockCells) && sameCells(old.portalCells, portalCells);
     if (old) this.unhash(old);
-    if (old && !same) { for (const c of old.blockCells) this.block[c]--; for (const c of old.portalCells) this.portal[c]--; }
+    if (old && !same) { for (const c of old.blockCells) this.block.add(c, -1); for (const c of old.portalCells) this.portal.add(c, -1); }
     const e: BEntry = { key, ver, complete, ids, shapes, floors, entries, rests, blockCells, portalCells, box, hashKeys: [] };
-    if (!old || !same) { for (const c of blockCells) this.block[c]++; for (const c of portalCells) this.portal[c]++; }
+    if (!old || !same) { for (const c of blockCells) this.block.add(c, 1); for (const c of portalCells) this.portal.add(c, 1); }
     this.hashIn(e);
     this.per.set(b.uid, e);
     this.version++;
@@ -236,8 +237,8 @@ export class ColliderSystem {
     const e = this.per.get(uid);
     if (!e) return;
     this.unhash(e);
-    for (const c of e.blockCells) this.block[c]--;
-    for (const c of e.portalCells) this.portal[c]--;
+    for (const c of e.blockCells) this.block.add(c, -1);
+    for (const c of e.portalCells) this.portal.add(c, -1);
     this.per.delete(uid);
     this.version++;
     this.onDirty(e.box);
@@ -344,7 +345,7 @@ export class ColliderSystem {
         const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
         if (this.blockedAt(px, pz, r, u)) continue;
         const c = this.occ.cellOf(px, pz);
-        if (c >= 0 && this.block[c] && !this.portal[c]) continue;
+        if (c >= 0 && this.block.get(c) && !this.portal.get(c)) continue;
         const sc = Math.random() * 0.01;
         if (sc < bd) { bd = sc; best = [px, pz]; }
       }

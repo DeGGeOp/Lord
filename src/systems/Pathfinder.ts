@@ -1,3 +1,5 @@
+import { PagedGrid } from '../core/PagedGrid';
+import { WORLD } from '../data/world';
 import { MOVEMENT } from '../data/movement';
 import { COLLIDE } from '../data/colliders';
 import { ROAD_RULES, roadGrade, type Surface, type TravelMode } from '../data/roads';
@@ -31,8 +33,12 @@ interface Page {
   /** 모드·길 사용별 칸 비용 (Infinity = 막힘) */
   costs: Map<string, { ver: number; c: Float32Array }>;
   /** A* 작업 칸 (세대 stamp로 지우지 않고 다시 쓴다) */
-  g: Float32Array; parent: Int32Array; stamp: Uint32Array; closed: Uint32Array;
+  g: Float32Array; parent: CellArr; stamp: Uint32Array; closed: Uint32Array;
+  /** 조각 번호 · 마지막으로 쓴 탐색 */
+  k: number; used: number;
 }
+/** 칸 번호 배열: 아주 큰 지도(칸 21억 넘음)에서는 32비트에 담기지 않는다 */
+type CellArr = Int32Array | Float64Array;
 
 /** 한 모드·길 사용의 칸 비용 보기 (페이지를 필요할 때 칠한다) */
 class CostView {
@@ -72,7 +78,11 @@ export class Pathfinder {
 
   // A* 힙 (모자라면 늘린다)
   private gen = 0;
-  private heapC = new Int32Array(1 << 16);
+  private Cells: new (n: number) => CellArr = Int32Array;
+  private heapC: CellArr;
+  /** 조각을 버려 가며 쓰는 큰 지도인가 · 살아 있는 조각 */
+  private big: boolean;
+  private live: Page[] = [];
   private heapF = new Float32Array(1 << 16);
 
   /** 통계 (디버그) */
@@ -84,10 +94,21 @@ export class Pathfinder {
     this.cell = occ.cell;
     this.px = Math.ceil(this.n / PS);
     this.pages = new Array(this.px * this.px);
+    if (this.n * this.n > 2 ** 31 - 1) this.Cells = Float64Array;
+    this.heapC = new this.Cells(1 << 16);
+    this.big = this.n * this.n > WORLD.denseCells;
   }
 
   /** 만들어진 페이지 수 (디버그) */
-  get pageCount() { return this.pages.reduce((a, p) => a + (p ? 1 : 0), 0); }
+  get pageCount() { return this.live.length; }
+  /** 조각 메모리 (바이트) */
+  get bytes() { return this.live.reduce((a, p) => a + p.tb.byteLength + p.sc.byteLength + p.g.byteLength * 3 + p.parent.byteLength + p.costs.size * p.g.byteLength, this.pages.length * 4); }
+  /** 큰 지도: 오래 안 쓴 조각을 버린다 (탐색을 시작하기 전에만) */
+  private trim() {
+    if (!this.big || this.live.length <= WORLD.pathPages) return;
+    this.live.sort((a, b) => b.used - a.used);
+    for (const p of this.live.splice(Math.floor(WORLD.pathPages * 0.7))) this.pages[p.k] = undefined;
+  }
 
   /** 칸 (i, j)가 든 페이지 (없으면 만든다) */
   pageAt(i: number, j: number): Page {
@@ -98,10 +119,12 @@ export class Pathfinder {
       p = {
         i0: (i >> PB) << PB, j0: (j >> PB) << PB,
         tb: new Uint8Array(N), sc: new Float32Array(N), terrainOk: false, costs: new Map(),
-        g: new Float32Array(N), parent: new Int32Array(N), stamp: new Uint32Array(N), closed: new Uint32Array(N),
+        g: new Float32Array(N), parent: new this.Cells(N), stamp: new Uint32Array(N), closed: new Uint32Array(N), k, used: 0,
       };
       this.pages[k] = p;
+      this.live.push(p);
     }
+    p.used = this.gen;
     if (!p.terrainOk) this.paintTerrain(p);
     return p;
   }
@@ -124,8 +147,7 @@ export class Pathfinder {
   /** 지형이 바뀜 (길 아래 평탄화) — 그 범위 페이지의 지형 값을 다시 (필요할 때) */
   refreshTerrain(x0 = -Infinity, z0 = -Infinity, x1 = Infinity, z1 = Infinity) {
     const all = !Number.isFinite(x0);
-    for (const p of this.pages) {
-      if (!p) continue;
+    for (const p of this.live) {
       if (!all) {
         const px0 = -this.half + p.i0 * this.cell, pz0 = -this.half + p.j0 * this.cell, L = PS * this.cell;
         if (px0 > x1 + 3 || px0 + L < x0 - 3 || pz0 > z1 + 3 || pz0 + L < z0 - 3) continue;
@@ -158,12 +180,12 @@ export class Pathfinder {
     const o = this.occ.ownerOf(c);
     if (o < 0) return 3;
     const col = this.colliders;
-    if (col && !col.portal[c] && col.block[c]) return 2;
+    if (col && !col.portal.get(c) && col.block.get(c)) return 2;
     return col ? 0 : o > 0 ? 2 : 0;
   }
 
   /** 건물 충돌체 래스터 (있으면 건물 칸은 충돌체만 막는다 — 문·마루·방으로 드나든다) */
-  colliders: { block: Uint16Array; portal: Uint16Array } | null = null;
+  colliders: { block: { get(c: number): number }; portal: { get(c: number): number } } | null = null;
 
   center(c: number): Pt {
     const i = c % this.n, j = (c / this.n) | 0;
@@ -197,7 +219,7 @@ export class Pathfinder {
       const own = this.occ.ownerOf(k);
       const col = this.colliders;
       if (p.tb[o] || own < 0 || (own > 0 && !col)) { c[o] = Infinity; return; }
-      if (col && col.block[k] && !col.portal[k]) { c[o] = Infinity; return; }
+      if (col && col.block.get(k) && !col.portal.get(k)) { c[o] = Infinity; return; }
       let m = useRoads ? speedMult(mode, this.roads.surfaceOfCell(k)) : ground;
       // 수레가 못 다니는 소로 칸: 맨땅처럼 (길을 가로지를 수는 있다)
       if (m <= 0) m = ground;
@@ -309,20 +331,20 @@ export class Pathfinder {
 
   // ── 굵은 격자 (계층형 길찾기) ─────────
 
-  private coarse: { n: number; cost: Float32Array; ok: Uint8Array } | null = null;
+  private coarse: { n: number; cost: PagedGrid<Float32Array>; ok: PagedGrid<Uint8Array> } | null = null;
 
   /** 굵은 칸 비용 (지형만: 물·급경사 비율, 평균 경사) — 처음 쓸 때·지형이 바뀐 칸만 */
   private coarseGrid() {
     const K = MOVEMENT.path.coarse;
     if (!this.coarse) {
       const n = Math.ceil(this.n / K);
-      this.coarse = { n, cost: new Float32Array(n * n), ok: new Uint8Array(n * n) };
+      this.coarse = { n, cost: new PagedGrid(n, Float32Array, this.big), ok: new PagedGrid(n, Uint8Array, this.big) };
     }
     return this.coarse;
   }
   private coarseCost(ci: number, cj: number): number {
     const C = this.coarseGrid(), k = cj * C.n + ci;
-    if (C.ok[k]) return C.cost[k];
+    if (C.ok.get(k)) return C.cost.get(k);
     const K = MOVEMENT.path.coarse, t = this.terrain;
     // 굵은 칸 안 4×4 점을 본다
     let blocked = 0, sum = 0;
@@ -333,19 +355,20 @@ export class Pathfinder {
       else sum += 1 + s * MOVEMENT.slopePenalty;
     }
     const free = 16 - blocked;
-    C.cost[k] = blocked / 16 > MOVEMENT.path.coarseBlock || !free ? Infinity : (sum / free) * (1 + (blocked / 16) * 2);
-    C.ok[k] = 1;
-    return C.cost[k];
+    const cost = blocked / 16 > MOVEMENT.path.coarseBlock || !free ? Infinity : (sum / free) * (1 + (blocked / 16) * 2);
+    C.cost.set(k, cost);
+    C.ok.set(k, 1);
+    return C.cost.get(k);
   }
   /** 지형이 바뀐 범위의 굵은 칸을 다시 계산하게 */
   private coarseDirty(x0: number, z0: number, x1: number, z1: number) {
     const C = this.coarse;
     if (!C) return;
-    if (!Number.isFinite(x0)) { C.ok.fill(0); return; }
+    if (!Number.isFinite(x0)) { C.ok.clear(); return; }
     const K = MOVEMENT.path.coarse * this.cell;
     const i0 = Math.max(0, Math.floor((x0 + this.half) / K)), i1 = Math.min(C.n - 1, Math.floor((x1 + this.half) / K));
     const j0 = Math.max(0, Math.floor((z0 + this.half) / K)), j1 = Math.min(C.n - 1, Math.floor((z1 + this.half) / K));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) C.ok[j * C.n + i] = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) C.ok.set(j * C.n + i, 0);
   }
 
   /**
@@ -353,9 +376,15 @@ export class Pathfinder {
    * 한 구간이라도 못 이으면 null (부르는 쪽이 0.5m 격자 전체로 다시).
    */
   private viaCoarse(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Pt[] | null {
-    const P = MOVEMENT.path, K = P.coarse * this.cell, C = this.coarseGrid(), n = C.n;
-    const cOf = (x: number, z: number) => [Math.min(n - 1, Math.max(0, Math.floor((x + this.half) / K))), Math.min(n - 1, Math.max(0, Math.floor((z + this.half) / K)))];
-    const [si, sj] = cOf(sx, sz), [ti, tj] = cOf(tx, tz);
+    const P = MOVEMENT.path, K = P.coarse * this.cell, all = this.coarseGrid().n, W = WORLD.coarse, far = Math.hypot(tx - sx, tz - sz);
+    if (this.big && far > W.maxDist) return null;
+    const cOf = (x: number, z: number) => [Math.min(all - 1, Math.max(0, Math.floor((x + this.half) / K))), Math.min(all - 1, Math.max(0, Math.floor((z + this.half) / K)))];
+    // 큰 지도는 출발·도착을 감싸는 상자 안에서만 찾는다 (칸 번호는 상자 왼쪽 위 (oi, oj)에서)
+    const [si0, sj0] = cOf(sx, sz), [ti0, tj0] = cOf(tx, tz), pad = this.big ? Math.ceil((W.pad + far * W.padK) / K) : all;
+    const oi = Math.max(0, Math.min(si0, ti0) - pad), oj = Math.max(0, Math.min(sj0, tj0) - pad);
+    const n = Math.max(Math.min(all, Math.max(si0, ti0) + pad + 1) - oi, Math.min(all, Math.max(sj0, tj0) + pad + 1) - oj);
+    const si = si0 - oi, sj = sj0 - oj, ti = ti0 - oi, tj = tj0 - oj;
+    const costAt = (i: number, j: number) => (i + oi >= all || j + oj >= all ? Infinity : this.coarseCost(i + oi, j + oj));
     // 작은 A* (굵은 칸은 많아야 수만 개)
     const N = n * n;
     const g = new Float32Array(N).fill(Infinity), par = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
@@ -384,16 +413,16 @@ export class Pathfinder {
       closed[c] = 1;
       if (c === t0) { found = true; break; }
       const ci = c % n, cj = (c / n) | 0;
-      const cc = c === s0 ? 1 : this.coarseCost(ci, cj);
+      const cc = c === s0 ? 1 : costAt(ci, cj);
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue;
         const ni = ci + di, nj = cj + dj;
         if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
         const nc = nj * n + ni;
         if (closed[nc]) continue;
-        const k = nc === t0 ? 1 : this.coarseCost(ni, nj);
+        const k = nc === t0 ? 1 : costAt(ni, nj);
         if (k === Infinity) continue;
-        if (di && dj && (this.coarseCost(ni, cj) === Infinity || this.coarseCost(ci, nj) === Infinity)) continue;
+        if (di && dj && (costAt(ni, cj) === Infinity || costAt(ci, nj) === Infinity)) continue;
         const ng = g[c] + (di && dj ? 1.41421 : 1) * (cc + k) * 0.5;
         if (ng >= g[nc]) continue;
         g[nc] = ng; par[nc] = c;
@@ -402,7 +431,7 @@ export class Pathfinder {
     }
     if (!found) return null;
     const chain: Pt[] = [];
-    for (let c = t0; c !== -1; c = par[c]) chain.push([-this.half + ((c % n) + 0.5) * K, -this.half + (((c / n) | 0) + 0.5) * K]);
+    for (let c = t0; c !== -1; c = par[c]) chain.push([-this.half + ((c % n) + oi + 0.5) * K, -this.half + (((c / n) | 0) + oj + 0.5) * K]);
     chain.reverse();
     chain[0] = [sx, sz];
     chain[chain.length - 1] = [tx, tz];
@@ -436,6 +465,7 @@ export class Pathfinder {
     const cost = this.costView(mode, useRoads);
     const n = this.n;
     const hk = 1 / this.maxMult(mode, useRoads);
+    this.trim();
     const gen = ++this.gen;
     const [gx, gz] = [ct % n, (ct / n) | 0];
     const h = (i: number, j: number) => {
@@ -451,7 +481,7 @@ export class Pathfinder {
     let size = 0;
     const push = (c: number, f: number) => {
       if (size >= this.heapC.length) {
-        const C = new Int32Array(this.heapC.length * 2); C.set(this.heapC); this.heapC = C;
+        const C = new this.Cells(this.heapC.length * 2); C.set(this.heapC); this.heapC = C;
         const F = new Float32Array(this.heapF.length * 2); F.set(this.heapF); this.heapF = F;
       }
       const hc = this.heapC, hf = this.heapF;

@@ -35,6 +35,8 @@ export class NatureView {
   private basalt = [rockGeometry(new THREE.Color(0x55524d)), rockFarGeometry(new THREE.Color(0x55524d))];
   private mats: THREE.Material[];
   enabled = true;
+  /** 이 자리의 나무·바위를 치웠는가 (건물·길이 놓인 곳) */
+  hidden: ((x: number, z: number) => boolean) | null = null;
   instances = 0;
   constructor(private t: KoreaTerrain, private w: Workers) {
     const N = KOREA.nature;
@@ -81,7 +83,26 @@ export class NatureView {
     });
     tile.empty = !g.children.length;
     tile.group = g; this.group.add(g);
+    if (this.hidden) this.hide(tile);
   }
+  private hide(t: Tile, x0 = -Infinity, z0 = -Infinity, x1 = Infinity, z1 = Infinity) {
+    const m4 = new THREE.Matrix4(), e = m4.elements;
+    for (const m of [...t.near, ...t.far]) {
+      let hit = false;
+      for (let k = 0; k < m.count; k++) {
+        m.getMatrixAt(k, m4);
+        const x = t.x + e[12], z = t.z + e[14];
+        if (x < x0 || x > x1 || z < z0 || z > z1 || !e[0] && !e[5] || !this.hidden!(x, z)) continue;
+        e[0] = e[1] = e[2] = e[4] = e[5] = e[6] = e[8] = e[9] = e[10] = 0; m.setMatrixAt(k, m4); hit = true;
+      }
+      if (hit) m.instanceMatrix.needsUpdate = true;
+    }
+  }
+  private over(x0: number, z0: number, x1: number, z1: number) { return [...this.tiles.values()].filter((t) => t.group && t.x < x1 && t.z < z1 && t.x + t.size > x0 && t.z + t.size > z0); }
+  /** 이 범위에 새로 놓인 것 아래의 나무·바위를 치운다 */
+  rehide(x0: number, z0: number, x1: number, z1: number) { if (this.hidden) for (const t of this.over(x0, z0, x1, z1)) this.hide(t, x0, z0, x1, z1); }
+  /** 이 범위의 타일을 다시 만든다 (치운 자리에 나무가 돌아온다) */
+  reload(x0 = -Infinity, z0 = -Infinity, x1 = Infinity, z1 = Infinity) { for (const t of this.over(x0, z0, x1, z1)) { this.drop(t); this.tiles.delete(key(t)); } }
 
   /** cam = 카메라 자리 (지도 좌표) */
   update(cam: THREE.Vector3) {

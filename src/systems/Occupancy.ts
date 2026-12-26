@@ -1,3 +1,4 @@
+import { PagedGrid } from '../core/PagedGrid';
 import type { BuildingDef } from '../data/buildings/types';
 import { OCCUPY_RULES, PATH_GRID } from '../data/occupancy';
 import {
@@ -62,8 +63,8 @@ export class Occupancy {
   readonly cell = PATH_GRID.cell;
   readonly n: number;
   private half: number;
-  private owner: Int32Array;
-  private reserve: Int32Array;
+  private owner: PagedGrid<Int32Array>;
+  private reserve: PagedGrid<Int32Array>;
   readonly index = new ShapeIndex(OCCUPY_RULES.bucket);
   private byUid = new Map<number, { fp: Footprint; ids: number[]; box: Box }>();
   private walls = new Map<number, { ids: number[]; box: Box }>();
@@ -77,8 +78,8 @@ export class Occupancy {
   constructor(private terrain: Terrain, private nodes: ResourceNode[] = []) {
     this.half = terrain.half;
     this.n = Math.ceil((this.half * 2) / this.cell);
-    this.owner = new Int32Array(this.n * this.n);
-    this.reserve = new Int32Array(this.n * this.n);
+    this.owner = new PagedGrid(this.n, Int32Array);
+    this.reserve = new PagedGrid(this.n, Int32Array);
     if (OCCUPY_RULES.nodeBlocks) for (const nd of nodes) if (nd.amount > 0) this.index.add('node', nd.id, [[nd.x, nd.z]], { r: OCCUPY_RULES.nodeRadius[nd.kind] ?? 0.8 });
   }
 
@@ -91,8 +92,8 @@ export class Occupancy {
   }
 
   /** 칸 주인 (건물 uid > 0, 담장 < 0, 빈 칸 0) */
-  ownerOf(cell: number): number { return cell < 0 ? 0 : this.owner[cell]; }
-  reserveOf(cell: number): number { return cell < 0 ? 0 : this.reserve[cell]; }
+  ownerOf(cell: number): number { return cell < 0 ? 0 : this.owner.get(cell); }
+  reserveOf(cell: number): number { return cell < 0 ? 0 : this.reserve.get(cell); }
 
   center(i: number): [number, number] {
     const gx = i % this.n, gz = Math.floor(i / this.n);
@@ -311,8 +312,8 @@ export class Occupancy {
       this.index.add('clear', uid, fp.clear),
     ];
     const r = PATH_GRID.agentRadius;
-    for (const p of fp.core) this.rasterPoly(p, r, (c) => { this.owner[c] = uid; });
-    this.rasterPoly(fp.clear, 0, (c) => { if (!this.owner[c]) this.reserve[c] = uid; });
+    for (const p of fp.core) this.rasterPoly(p, r, (c) => { this.owner.set(c, uid); });
+    this.rasterPoly(fp.clear, 0, (c) => { if (!this.owner.get(c)) this.reserve.set(c, uid); });
     const box = bboxOf([...fp.core.flat(), ...fp.clear], r + this.cell);
     this.byUid.set(uid, { fp, ids, box });
     this.onDirty(box);
@@ -338,8 +339,8 @@ export class Occupancy {
     const [i0, j0, i1, j1] = this.cellRange(e.box);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const c = j * this.n + i;
-      if (this.owner[c] === uid) this.owner[c] = 0;
-      if (this.reserve[c] === uid) this.reserve[c] = 0;
+      if (this.owner.get(c) === uid) this.owner.set(c, 0);
+      if (this.reserve.get(c) === uid) this.reserve.set(c, 0);
     }
     this.byUid.delete(uid);
     this.onDirty(e.box);
@@ -355,7 +356,7 @@ export class Occupancy {
     if (!lines.length) return;
     const ids = lines.map((l) => this.index.add('wall', plotId, l, { r: hw }));
     const r = hw + PATH_GRID.agentRadius;
-    for (const l of lines) this.rasterLine(l, r, (c) => { if (!this.owner[c]) this.owner[c] = -plotId; });
+    for (const l of lines) this.rasterLine(l, r, (c) => { if (!this.owner.get(c)) this.owner.set(c, -plotId); });
     const box = bboxOf(lines.flat(), r + this.cell);
     this.walls.set(plotId, { ids, box });
     this.onDirty(box);
@@ -368,11 +369,14 @@ export class Occupancy {
     const [i0, j0, i1, j1] = this.cellRange(e.box);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const c = j * this.n + i;
-      if (this.owner[c] === -plotId) this.owner[c] = 0;
+      if (this.owner.get(c) === -plotId) this.owner.set(c, 0);
     }
     this.walls.delete(plotId);
     this.onDirty(e.box);
   }
+
+  /** 격자 메모리 (바이트) */
+  get bytes() { return this.owner.bytes + this.reserve.bytes; }
 
   // ── 길 ───────────────────────────
 
@@ -383,8 +387,8 @@ export class Occupancy {
   }
 
   clearAll() {
-    this.owner.fill(0);
-    this.reserve.fill(0);
+    this.owner.clear();
+    this.reserve.clear();
     const roads = this.index.all('road');
     this.index.clear();
     for (const s of roads) this.index.add('road', s.owner, s.pts, { r: s.r });

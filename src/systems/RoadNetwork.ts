@@ -1,3 +1,4 @@
+import { PagedGrid } from '../core/PagedGrid';
 import { FORT_OWNER } from '../data/walls';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
@@ -46,7 +47,7 @@ export class RoadNetwork {
   private half: number;
   private cell: number;
   /** 칸별 길 등급 (0 = 맨땅) */
-  private grid: Uint8Array;
+  private grid: PagedGrid<Uint8Array>;
   private acc = new Map<number, number[]>();
 
   /** 비용 처리 (main이 창고에 잇는다): 낼 수 있는가 / 내기 / 돌려받기 */
@@ -60,10 +61,12 @@ export class RoadNetwork {
     this.n = occ.n;
     this.half = terrain.half;
     this.cell = occ.cell;
-    this.grid = new Uint8Array(this.n * this.n);
-    occ.roadAt = (c) => c >= 0 && this.grid[c] > 0;
+    this.grid = new PagedGrid(this.n, Uint8Array);
+    occ.roadAt = (c) => c >= 0 && this.grid.get(c) > 0;
   }
 
+  /** 격자 메모리 (바이트) */
+  get bytes() { return this.grid.bytes; }
   get roads() { return this.state.roads; }
   node(id: number) { return this.roads.nodes.find((n) => n.id === id); }
   edge(id: number) { return this.roads.edges.find((e) => e.id === id); }
@@ -81,9 +84,9 @@ export class RoadNetwork {
   // ── 질의 ──────────────────────────
 
   cellOf(x: number, z: number) { return this.occ.cellOf(x, z); }
-  surfaceAt(x: number, z: number): Surface { const c = this.cellOf(x, z); return c < 0 ? 'ground' : SURF[this.grid[c]]; }
-  surfaceOfCell(c: number): Surface { return SURF[this.grid[c]]; }
-  roadAt(x: number, z: number) { const c = this.cellOf(x, z); return c >= 0 && this.grid[c] > 0; }
+  surfaceAt(x: number, z: number): Surface { const c = this.cellOf(x, z); return c < 0 ? 'ground' : SURF[this.grid.get(c)]; }
+  surfaceOfCell(c: number): Surface { return SURF[this.grid.get(c)]; }
+  roadAt(x: number, z: number) { const c = this.cellOf(x, z); return c >= 0 && this.grid.get(c) > 0; }
 
   /** 가장 가까운 길 (가장자리까지의 거리 d, 가운데선까지 dc) */
   nearest(x: number, z: number, maxD = Infinity): { edge: RoadEdge; d: number; dc: number; x: number; z: number; s: number } | null {
@@ -479,10 +482,10 @@ export class RoadNetwork {
         const k = Math.min(acc.length - 1, Math.max(0, Math.round(p.s / ROAD_RULES.sampleStep)));
         const target = smooth[Math.min(k, smooth.length - 1)];
         if (this.keepGround(i * t.cell - t.half, j * t.cell - t.half)) continue;
-        const old = t.heights[j * t.res + i];
+        const old = t.vertexY(j * t.res + i);
         if (old < 0.3) continue;
         const wgt = ROAD_RULES.flatten * (p.d <= w ? 1 : 1 - (p.d - w) / m);
-        t.heights[j * t.res + i] = old + (target - old) * wgt;
+        t.setVertexY(j * t.res + i, old + (target - old) * wgt);
       }
     }
     this.bus.emit('terrain:changed', { x0: x0 - R, z0: z0 - R, x1: x1 + R, z1: z1 + R });
@@ -491,13 +494,13 @@ export class RoadNetwork {
   /** 격자 색인 다시 (+ 점유 검사용 길 모양) */
   rebuild() {
     this.occ.setRoads(this.roads.edges.map((e) => ({ id: e.id, pts: e.pts, hw: roadGrade(e.grade).width / 2 })));
-    this.grid.fill(0);
+    this.grid.clear();
     for (const e of this.roads.edges) {
       const g = RANK[e.grade];
       const w = roadGrade(e.grade).width / 2;
       const r = Math.ceil(w / this.cell);
       for (const [x, z] of e.pts) {
-        const mark = (c: number) => { if (c >= 0 && this.grid[c] < g) this.grid[c] = g; };
+        const mark = (c: number) => { if (c >= 0 && this.grid.get(c) < g) this.grid.set(c, g); };
         mark(this.cellOf(x, z));
         const ci = Math.floor((x + this.half) / this.cell), cj = Math.floor((z + this.half) / this.cell);
         for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {

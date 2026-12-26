@@ -304,7 +304,7 @@ export class EarthworkSystem implements System {
     const t = this.terrain;
     let any = false;
     this.eachVertex(w.benches, (k, x, z) => {
-      const orig = t.heights[k] + t.dug[k];
+      const orig = t.vertexY(k) + t.dugAt(k);
       let y = orig, soil = 0;
       for (const o of near) {
         const [c, f] = this.level(o), end = this.limit(o.kind, o.benches, x, z, y), d = end - y;
@@ -316,10 +316,10 @@ export class EarthworkSystem implements System {
       }
       const depth = orig - y;
       if (!soil && !this.own.has(k)) return;
-      if (Math.abs(depth - t.dug[k]) < 1e-4 && soil === t.soil[k]) return;
+      if (Math.abs(depth - t.dugAt(k)) < 1e-4 && soil === t.soilAt(k)) return;
       if (soil) this.own.add(k); else this.own.delete(k);
       t.setDug(k, depth);
-      t.soil[k] = soil;
+      t.setSoil(k, soil);
       any = true;
     });
     if (any) { const b = bboxOf(w.benches.flatMap((q) => q.poly), R.bankReach + 2); this.bus.emit('terrain:changed', { x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1 }); }

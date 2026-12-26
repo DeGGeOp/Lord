@@ -690,7 +690,7 @@ export class FortSystem implements System {
         const prev = seen.get(k);
         if (prev !== undefined) { if (c[prev].d < f) { c[prev].d = f; c[prev].seg = i; } continue; }
         // 다른 곳에서 판 땅(흙채취장·광산)·물은 건드리지 않는다
-        if (t.dug[k] > 0.01 || t.isWater(vx, vz)) continue;
+        if (t.dugAt(k) > 0.01 || t.isWater(vx, vz)) continue;
         seen.set(k, c.length);
         c.push({ k, d: f, seg: i });
       }
@@ -708,7 +708,7 @@ export class FortSystem implements System {
     for (const q of this.moatCells(l)) {
       if (!all && only !== undefined && Math.abs(q.seg - only) > 1) continue;
       const d = q.d * this.moatOpen(l, q.seg);
-      if (Math.abs(t.dug[q.k] - d) < 0.03 && !(d === 0 && t.dug[q.k] !== 0)) continue;
+      if (Math.abs(t.dugAt(q.k) - d) < 0.03 && !(d === 0 && t.dugAt(q.k) !== 0)) continue;
       t.setDug(q.k, d);
       const [x, z] = t.vertexPos(q.k);
       x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);

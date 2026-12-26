@@ -146,6 +146,7 @@ import { DebugCrewSystem } from './systems/DebugCrewSystem';
 import { LABOR } from './data/labor';
 import { DAY, clockText, isNight } from './data/daynight';
 import { COLLIDE } from './data/colliders';
+import { pagedTest } from './systems/PagedTest';
 import { DoorAnimator } from './render/DoorAnimator';
 import { ColliderDebugView } from './render/ColliderDebugView';
 import type { UnitStateData } from './entities/Unit';
@@ -5110,6 +5111,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, gateList: () => gates, gateFx, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings,

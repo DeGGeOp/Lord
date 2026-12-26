@@ -77,7 +77,7 @@ export class Mover implements System {
     for (let i = 1; i < n; i++) {
       const c = this.pf.cellOf(x0 + ((x1 - x0) * i) / n, z0 + ((z1 - z0) * i) / n);
       if (c < 0 || c === cs || c === ce) continue;
-      if (col.block[c] && !col.portal[c]) return false;
+      if (col.block.get(c) && !col.portal.get(c)) return false;
     }
     return true;
   }

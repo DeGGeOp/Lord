@@ -2,6 +2,7 @@ import { Color } from 'three';
 import { Noise2D, clamp, mulberry32, smoothstep } from '../core/rng';
 import { KOREA } from '../data/koreaWorld';
 import { PALETTE } from '../render/palette';
+import { groundSlope, pineLand, seedOf, worldNature } from '../world/NatureGen';
 import { KoreaTerrain, type KoreaPrep, type Pad } from './KoreaTerrain';
 
 /** 작업자: 지형 타일 높이·색, 나무·바위 자리, 숲 덩어리 자리를 만든다 (화면이 멈추지 않게) */
@@ -18,7 +19,7 @@ export interface NatureOut { k: 'nature' | 'clump'; id: number; kinds: Float32Ar
 const post = (m: unknown, t: Transferable[]) => (self as unknown as Worker).postMessage(m, t);
 let T: KoreaTerrain;
 let top = 100;
-const tint = new Noise2D(KOREA.seed + 7), pick = new Noise2D(KOREA.seed + 70);
+const tint = new Noise2D(KOREA.seed + 7);
 const c = new Color(), tmp = new Color(), basalt = new Color(0x55524d), canopy = PALETTE.pine.clone().lerp(PALETTE.leaf, 0.35).multiplyScalar(0.82);
 
 function shade(x: number, z: number, h: number, slope: number, forest: number, jeju: boolean, far: number): Color {
@@ -69,42 +70,23 @@ function tile(id: number, x0: number, z0: number, size: number) {
   post({ k: 'tile', id, pos, col, lo: lo - drop, hi } satisfies TileOut, [pos.buffer, col.buffer]);
 }
 
-const slopeAt = (x: number, z: number, h: number) => Math.hypot(T.heightAt(x + 2, z) - h, T.heightAt(x, z + 2) - h) / 2;
-const seedOf = (x: number, z: number) => (Math.imul(Math.round(x) + 1e6, 73856093) ^ Math.imul(Math.round(z) + 1e6, 19349663) ^ KOREA.seed) >>> 0;
-
 function nature(k: 'nature' | 'clump', id: number, x0: number, z0: number, size: number) {
-  const F = KOREA.forest, rand = mulberry32(seedOf(x0, z0) ^ (k === 'clump' ? 77 : 0));
+  const rand = mulberry32(seedOf(x0, z0) ^ 77);
   const out: number[][] = [[], [], []];
   let lo = Infinity, hi = -Infinity;
-  const put = (kind: number, x: number, y: number, z: number, sc: number) => { out[kind].push(x - x0, y, z - z0, sc, rand() * 6.283, 0.88 + rand() * 0.24); lo = Math.min(lo, y); hi = Math.max(hi, y); };
+  const put = (kind: number, x: number, y: number, z: number, sc: number, rot = rand() * 6.283, light = 0.88 + rand() * 0.24) => { out[kind].push(x - x0, y, z - z0, sc, rot, light); lo = Math.min(lo, y); hi = Math.max(hi, y); };
   if (k === 'clump') {
     const g = KOREA.nature.clumpGap, m = Math.round(size / g);
     for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const x = x0 + (i + rand()) * g, z = z0 + (j + rand()) * g;
       const h = T.heightAt(x, z); if (h < 1.4) continue;
-      const f = T.forest(x, z, h, slopeAt(x, z, h));
-      if (rand() < f * 1.4 - 0.38) put(pineLand(x, z, h) ? 0 : 1, x, h, z, 0.45 + f * 0.95 + rand() * 0.25);
+      const f = T.forest(x, z, h, groundSlope(T, x, z, h));
+      if (rand() < f * 1.4 - 0.38) put(pineLand(T, top, x, z, h) ? 0 : 1, x, h, z, 0.45 + f * 0.95 + rand() * 0.25);
     }
-  } else {
-    const area = (size * size) / 1e4;
-    for (let t = Math.round(area * F.treesPer10k); t > 0; t--) {
-      const x = x0 + rand() * size, z = z0 + rand() * size, r = rand();
-      const h = T.heightAt(x, z); if (h < 1.4) continue;
-      if (r < T.forest(x, z, h, slopeAt(x, z, h)) + 0.02 && !inPad(x, z)) put(rand() < (pineLand(x, z, h) ? 0.85 : 0.35) ? 0 : 1, x, h, z, 0.75 + rand() * 0.7);
-    }
-    for (let t = Math.round(area * F.rocksPer10k); t > 0; t--) {
-      const x = x0 + rand() * size, z = z0 + rand() * size, r = rand();
-      const h = T.heightAt(x, z); if (h < 0.6 || T.river(x, z).edge < 0.5 || inPad(x, z)) continue;
-      if (r < 0.12 + T.roughAt(x, z)) put(2, x, h, z, 0.5 + rand() * 1.3);
-    }
-  }
+  } else worldNature(T, top, x0, z0, size, put);
   const kinds = out.map((a) => new Float32Array(a));
   post({ k, id, kinds, lo, hi } satisfies NatureOut, kinds.map((a) => a.buffer));
 }
-/** 솔밭인가: 북쪽·높은 곳일수록 */
-function pineLand(x: number, z: number, h: number) { return pick.fbm(x / 160, z / 160, 2) * 0.5 + h / top + (0.2 - z / T.halfZ) * 0.35 > 0.28; }
-const inPad = (x: number, z: number) => T.islet(x, z) || T.p.clear.some((q) => Math.hypot(x - q.x, z - q.z) < q.r) || T.p.pads.some((q) => Math.hypot(x - q.x, z - q.z) < q.r);
-
 self.onmessage = (e: MessageEvent<Job>) => {
   const m = e.data;
   if (m.k === 'init') { T = new KoreaTerrain(m.prep); top = m.prep.top; } else if (m.k === 'pads') T.p.pads = m.pads;
