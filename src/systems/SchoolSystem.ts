@@ -1,3 +1,4 @@
+import { CALENDAR } from '../data/calendar';
 import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -93,7 +94,7 @@ export class SchoolSystem implements System {
   /** 가구 곳간에 수업료가 있는가 */
   canPay(u: UnitStateData) { const f = this.fee(u); return f <= 0 || (this.household(u)?.store?.[EDUCATION.tuition.resource] ?? 0) >= f - 1e-6; }
   /** 이번 계절 번호 (수업료 · 30일마다) */
-  seasonIndex() { return Math.floor(this.state.time / 30); }
+  seasonIndex() { return Math.floor(this.state.time / CALENDAR.seasonDays); }
   /** 오늘 농사를 도우러 빠졌는가 */
   absent(u: UnitStateData) { return u.absentDay === Math.floor(this.state.time); }
 
@@ -120,9 +121,12 @@ export class SchoolSystem implements System {
       .sort((a, c) => (teacher ? 0 : this.rank(a.u) - this.rank(c.u)) || a.d - c.d).map((c) => c.u);
   }
 
-  setTeacher(b: BuildingState, id: number | undefined) {
+  setTeacher(b: BuildingState, id: number | undefined, ousted = false) {
     b.school ??= { students: [] };
     if (b.school.teacher != null && b.school.teacher !== id) this.dismiss(b.school.teacher);
+    // 내보낸 훈장은 저절로 다시 뽑지 않는다 (손으로 다시 앉히면 풀린다)
+    if (id == null && b.school.teacher != null && ousted) (b.school.out ??= []).push(b.school.teacher);
+    if (id != null) b.school.out = b.school.out?.filter((x) => x !== id);
     b.school.teacher = id;
   }
   addStudent(b: BuildingState, id: number) {
@@ -347,7 +351,7 @@ export class SchoolSystem implements System {
         }
       }
       if (b.status !== 'complete') continue;
-      if (S.teacher == null) { const c = this.candidates(b, true)[0]; if (c) this.setTeacher(b, c.id); }
+      if (S.teacher == null) { const c = this.candidates(b, true).find((q) => !S.out?.includes(q.id)); if (c) this.setTeacher(b, c.id); }
       if (S.manual) continue;
       void def;
       const max = this.capacity(b);

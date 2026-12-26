@@ -1,7 +1,8 @@
 import { BATTLE } from '../data/campaign';
 import { UNITS } from '../data/units';
 import type { CampaignState } from './types';
-import { applyMod, TECH_MIL } from './sim';
+import { applyMod } from './sim';
+import { ABSTRACT } from '../data/ai/abstract';
 import { mulberry32 } from '../core/rng';
 
 export interface Side {
@@ -24,7 +25,7 @@ export function power(c: CampaignState | null, s: Side): number {
   }
   const f = s.faction && c ? c.factions[s.faction] : undefined;
   const mil = (f?.tech ?? []).filter((t) => ['militia_drill', 'bow_shop', 'gunpowder', 'musket', 'cannon', 'beacon'].includes(t)).length;
-  return p * s.hp * (0.5 + 0.5 * s.morale) * s.mul * (1 + mil * TECH_MIL);
+  return p * s.hp * (0.5 + 0.5 * s.morale) * s.mul * (1 + mil * ABSTRACT.techMil);
 }
 export const headcount = (u: Record<string, number>) => Object.values(u).reduce((a, n) => a + n, 0);
 

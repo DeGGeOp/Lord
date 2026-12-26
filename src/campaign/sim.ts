@@ -57,9 +57,8 @@ export function costOf(defId: string): Res {
 export function buildDays(defId: string): number {
   if (defId.startsWith('field:')) return 1;
   const d = defOf(defId);
-  return d ? Math.max(0.5, d.stages.reduce((a, s) => a + s.work, 0) / ABSTRACT_BUILD_WORK) : 2;
+  return d ? Math.max(0.5, d.stages.reduce((a, s) => a + s.work, 0) / ABSTRACT.buildWork) : 2;
 }
-const ABSTRACT_BUILD_WORK = 60;
 export function housingOf(defId: string): number {
   const r = defOf(defId)?.role;
   return r?.type === 'housing' ? r.capacity : r?.type === 'hq' ? ABSTRACT.hqHousing : 0;
@@ -210,11 +209,9 @@ export function seasonOf(day: number) { return Math.floor(day / CAMPAIGN.season)
 /** 생산 배율: 성장 수정자 · 배운 것 · 민심 */
 export function prodMul(c: CampaignState | null, rs: RegionSim): number {
   const f = rs.owner && c ? c.factions[rs.owner] : undefined;
-  const tech = 1 + (f?.tech.length ?? 0) * TECH_PROD;
+  const tech = 1 + (f?.tech.length ?? 0) * ABSTRACT.techProd;
   return applyMod(c, rs.owner, 'ai.growth', 1) * tech * (1 - rs.unrest * OCCUPY.unrestProd);
 }
-const TECH_PROD = 0.03;
-export const TECH_MIL = 0.04;
 
 export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number, day: number, opts: { grow: boolean } = { grow: true }) {
   const labor = rs.owner && c ? c.factions[rs.owner]?.labor ?? null : null;
@@ -429,14 +426,13 @@ export function trainGarrison(f: FactionSim, rs: RegionSim, atWar: boolean, days
   // 연무장이 없으면 관아 포졸만 조금 (원하는 수의 levyShare까지)
   if (!camp) { if (rs.garrison < want * ABSTRACT.levyShare && (rs.res.rice ?? 0) > 20) rs.garrison += ABSTRACT.levyPerDay * days; return; }
   const cost = MILITARY.cost.train as Res;
-  const n = Math.min(want - rs.garrison, TRAIN_PER_DAY * days);
+  const n = Math.min(want - rs.garrison, ABSTRACT.trainPerDay * days);
   const c: Res = {};
   for (const [k, v] of Object.entries(cost)) c[k as ResourceId] = (v ?? 0) * n;
   if (!canPay(rs.res, c)) return;
   pay(rs.res, c);
   rs.garrison += n;
 }
-const TRAIN_PER_DAY = 0.8;
 
 /** AI 지역 하루: 목표 → 짓기 → 배치 → 기르기 */
 export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boolean, day: number) {

@@ -5,7 +5,7 @@ import type { System } from '../core/Game';
 import { bboxOf, pointInPoly, signedArea } from '../core/geom';
 import { hostile } from '../data/combat';
 import type { ResourceId } from '../data/resources';
-import { FORT_OWNER, FORT_PARTS, FORT_RULES, FORTS, GATE_STAGES, fortDef, type FortDef, type FortId, type FortStage } from '../data/walls';
+import { FORT_FIRE, FORT_OWNER, FORT_PARTS, FORT_RULES, FORTS, GATE_STAGES, fortDef, type FortDef, type FortId, type FortStage } from '../data/walls';
 import type { FortGate, FortLine, FortPart, FortPartKind, FortSeg, P2 } from '../entities/Fort';
 import { nearestOnPoly, polyLengths, resample, segIntersect, spline } from '../entities/Road';
 import type { Terrain } from '../world/Terrain';
@@ -880,7 +880,7 @@ export class FortSystem implements System {
         // 옆 구간으로 번짐
         for (const k of [-1, 1]) {
           const j = l.closed ? (i + k + l.segs.length) % l.segs.length : i + k, q = l.segs[j];
-          if (q && !q.burn && !q.charred && simRandom() < SPREAD * fortDef(q.from ?? q.type).fire.catch * dt) this.ignite(l, j, 1, s.burn > 10 ? s.burn : 10);
+          if (q && !q.burn && !q.charred && simRandom() < FORT_FIRE.spread * fortDef(q.from ?? q.type).fire.catch * dt) this.ignite(l, j, 1, s.burn > 10 ? s.burn : 10);
         }
         if (s.hp <= 0) { s.charred = true; this.breach(l, i); return; }
         if (s.burn <= 0) { s.burn = undefined; s.charred = true; }
@@ -888,7 +888,7 @@ export class FortSystem implements System {
       });
       for (const g of l.gates) if (g.burn) {
         g.burn -= dt;
-        this.damageGate(l, g, this.gateMax(l, g) * GATE_BURN * dt);
+        this.damageGate(l, g, this.gateMax(l, g) * FORT_FIRE.gateBurn * dt);
         if (g.burn != null && g.burn <= 0) { g.burn = undefined; g.charred = true; }
       }
     }
@@ -1091,9 +1091,6 @@ export class FortSystem implements System {
   }
 }
 
-/** 불이 초당 옆 구간으로 번질 확률 · 성문이 타는 속도 (초당 내구도 몫) */
-const SPREAD = 0.02;
-const GATE_BURN = 0.01;
 
 /** 점들을 지나는 닫힌 곡선 (첫 점 = 끝 점) */
 function closedSpline(r: P2[]): P2[] {

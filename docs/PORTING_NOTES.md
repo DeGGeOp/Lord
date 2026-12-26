@@ -36,9 +36,23 @@
 | 진행 저장 | `campaign/Campaign.ts` | localStorage에 로스터·진행 저장 | 중간. 우리 3-7 저장(상태가 순수 JSON) | 하 | 우리는 `GameState` 통째로 직렬화 + 버전·마이그레이션(`migrateBuilding` 같은 방식) |
 | 효과음 | `audio/Sound.ts` | Web Audio, 그룹별 동시 재생 상한·간격, 거리·화면 중심 우선순위, 줌 아웃 시 배경 소음 | 6단계(마무리). 망치·돌 깨는 소리, 마을 소음 | 중 | 전투 소음 대신 마을 소음 루프. 소리 파일은 새로 |
 
-## 3. 권장 순서
-1. **공간 해시** — 사람이 수백 명이 되는 지금 가장 먼저 (4단계 경제 루프 전)
-2. **화질 설정** — 사람 렌더 상수(장식 거리·자세 간격)를 프리셋으로
-3. **길찾기 + 장애물** — 길·다리·성벽이 생길 때
-4. **대형 · 선택/드래그 · 깃발** — 5단계 군사 뼈대
-5. **효과음** — 6단계
+## 3. 지금 상태 (2026-12-26)
+
+2장 표는 처음 살핀 때의 메모다. 그 뒤 이렇게 됐다.
+
+| 시스템 | 지금 | 우리 쪽 |
+|---|---|---|
+| 공간 해시 | 새로 씀 | `core/PagedGrid.ts`, `systems/Occupancy` |
+| 길찾기 | 새로 씀 (0.5m 칸, 길 등급별 빠르기, 큰 칸 우회) | `systems/Pathfinder.ts`, `systems/Movement.ts` |
+| 장애물 | 새로 씀 (건물 부재에서 충돌체를 얻음) | `systems/ColliderSystem.ts` |
+| 대형 · 선택 · 끌기 지시 | 새로 씀 | `systems/MilitarySystem.ts`, `ui/SquadInput.ts` |
+| 전투 | 새로 씀 (판정·사기·패주·부상) | `systems/CombatSystem.ts` |
+| 적 AI | 새로 씀 (고을 경영과 출정까지) | `campaign/`, `data/ai/` |
+| 화질 설정 | 새로 씀 (낮음·보통·높음) | `data/display.ts`, `core/Settings.ts` |
+| 저장 | 새로 씀 (IndexedDB, 번호별 이전) | `core/Save.ts`, `core/SaveSlots.ts` |
+| 효과음 | 새로 씀 (코드로 합성) | `audio/` |
+| 깃발·문장 | 일부 (부대 깃발, 옷의 문양) | `ui/SquadInput.ts`, `data/appearance` |
+| 지형 설명 | 안 가져옴 | 오버레이가 대신한다 |
+| 배치 구역 | 안 가져옴 | |
+
+더 가져올 것은 없다. 활과 화포를 만들 때 원본의 원거리 판정(`combat/`)을 참고할 만하다.

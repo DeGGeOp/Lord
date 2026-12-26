@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import { Registry } from '../core/Registry';
 import { bufferOf, gatherOf, resolveVariant, storageOf } from '../data/buildings/types';
 import { CATEGORY_NAME, PACKAGING, PACKAGING_ORDER, packagingOf, RES_BY_ID, RESOURCES, type ResourceId } from '../data/resources';
@@ -47,7 +48,7 @@ export class BuildingPanel {
   /** 우물 정보 (main이 WaterSystem으로 잇는다) */
   wellInfo: ((b: BuildingState) => { radius: number; users: number; spots: number; busy: number; queue: number; road: number }) | null = null;
 
-  constructor(root: HTMLElement, private construction: ConstructionSystem, private gather: GatherSystem, private stock: Stockpile, private labor: LaborSystem) {
+  constructor(root: HTMLElement, private construction: ConstructionSystem, private gather: GatherSystem, private stock: Stockpile, private labor: LaborSystem, private cmd: FactionController) {
     this.el = document.createElement('div');
     this.el.className = 'bpanel hanji hidden';
     this.el.innerHTML = `<span class="close" title="닫기 (Esc)">✕</span><div class="body"></div>`;
@@ -56,15 +57,14 @@ export class BuildingPanel {
     // 본문은 0.12초마다 다시 그려지므로 버튼 이벤트는 위임 + pointerdown으로 받는다
     this.body.addEventListener('pointerdown', (e) => {
       const job = this.labor.jobForUid(this.uid);
-      if (laborClick(e, this.labor, job, this.pick)) this.acc = 1;
+      if (laborClick(e, this.labor, this.cmd, job, this.pick)) this.acc = 1;
       const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'area') this.onEditArea(this.uid);
       if (act === 'pit') this.onPlacePit(this.uid);
       const fz = (e.target as HTMLElement).closest<HTMLElement>('[data-fishz]')?.dataset.fishz;
-      if (fz !== undefined) { const fb = this.construction.building(this.uid); if (fb) { fb.fishZone = Number(fz); this.acc = 1; } }
+      if (fz !== undefined) { this.cmd.setFishZone(this.uid, Number(fz)); this.acc = 1; }
       const pr = (e.target as HTMLElement).closest<HTMLElement>('[data-prio]')?.dataset.prio;
-      const pb = this.uid >= 0 ? this.construction.building(this.uid) : undefined;
-      if (pr && pb) { pb.priority = pr === 'normal' ? undefined : pr as 'high' | 'low'; this.acc = 1; }
+      if (pr) { this.cmd.setPriority(this.uid, pr === 'normal' ? undefined : pr as 'high' | 'low'); this.acc = 1; }
       const xe = (e.target as HTMLElement).closest<HTMLElement>('[data-x-act]');
       if (xe && this.onExtra) { this.onExtra(xe.dataset, this.uid); this.acc = 1; }
     });

@@ -1,3 +1,4 @@
+import { seasonOf } from '../data/calendar';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { pointInPoly } from '../core/geom';
@@ -41,7 +42,7 @@ export class EcologySystem implements System {
   }
 
   /** 지금 철 (0 봄 · 1 여름 · 2 가을 · 3 겨울) */
-  season(): number { return Math.floor(this.state.time / ECOLOGY.seasonDays) % 4; }
+  season(): number { return seasonOf(this.state.time); }
   /** 철 배율 */
   seasonGrowth(kind: Habitat) { return ECOLOGY.season[kind].growth[this.season()]; }
   /** 고기 양 (땅) · 낚시 확률 (물) 철 배율 — 사냥막·낚시터가 쓴다 */

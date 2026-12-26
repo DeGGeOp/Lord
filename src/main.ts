@@ -161,7 +161,7 @@ import { LaborSystem } from './systems/Labor';
 import { BuildCrewSystem } from './systems/BuildCrewSystem';
 import { FarmSystem } from './systems/FarmSystem';
 import { jobOf } from './data/buildings/types';
-import { FactionController } from './systems/FactionController';
+import { FactionController, type PitPlan } from './systems/FactionController';
 import { GatherSystem } from './systems/GatherSystem';
 import { HaulSystem } from './systems/HaulSystem';
 import { Stockpile } from './systems/Stockpile';
@@ -209,10 +209,12 @@ import { LAND as LAND_RULES } from './data/land';
 import { ResearchPanel } from './ui/ResearchPanel';
 import { SquadInput } from './ui/SquadInput';
 import { DutyPanels } from './ui/DutyPanels';
-import { reportFailure, safe, watchGlobalErrors } from './ui/ErrorBanner';
+import { errorReport, reportFailure, safe, setErrorHooks, watchGlobalErrors } from './ui/ErrorBanner';
+import { recordCalls } from './core/CommandLog';
 import { HUD } from './ui/HUD';
 import { isKey } from './core/Keys';
 import { DISPLAY } from './data/display';
+import { calendarText } from './data/calendar';
 import { Tutorial } from './ui/Tutorial';
 import { BuildBar } from './ui/BuildBar';
 import { Notices } from './ui/Notices';
@@ -463,7 +465,7 @@ rig.scene.add(ghost.group);
 const placer = new PlacementTool(ghost, occupancy, labels);
 placer.linkProbe = (x, z) => link.probe(x, z);
 placer.heightAt = (x, z) => terrain.heightAt(x, z);
-const roadTool = new RoadTool(roadNet, roadView, terrain, labels, rig.scene);
+const roadTool = new RoadTool(faction, roadNet, roadView, terrain, labels, rig.scene);
 const toolbars = document.createElement('div');
 toolbars.className = 'toolbars';
 ui.appendChild(toolbars);
@@ -633,7 +635,7 @@ function updateWallStall(dt: number) {
   wallStallKeys.clear();
   for (const k of now) wallStallKeys.add(k);
 }
-const plotTool = new PlotTool(roadNet, plots, plotView, terrain, labels, rig.scene);
+const plotTool = new PlotTool(faction, roadNet, plots, plotView, terrain, labels, rig.scene);
 const plotBar = new PlotBar(toolbars);
 plotBar.onPick = (t) => {
   dropTools('plot');
@@ -655,7 +657,7 @@ const metersPerPx = (x: number, z: number) => {
 };
 plotTool.metersPerPx = metersPerPx;
 /** 고른 부지 고치기 (핸들 끌기) */
-const plotEdit = new PlotEditor(plots, plotView, terrain, labels);
+const plotEdit = new PlotEditor(faction, plots, plotView, terrain, labels);
 plotEdit.onEdit = (id) => { const p = plots.plot(id); if (p) walls.reshape(p); };
 plotEdit.metersPerPx = metersPerPx;
 plotBar.onWidth = (w) => plotTool.setSplitWidth(w);
@@ -896,10 +898,10 @@ gather.mineDust = (b) => mineView.dustAt(b);
 // 상단 줄이 두 줄이 되면 아래 창들도 그만큼 내려간다
 new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', `${Math.round(innerHeight - toolbars.getBoundingClientRect().top)}px`)).observe(toolbars);
 new ResizeObserver(() => document.documentElement.style.setProperty('--hud-h', `${Math.round(hud.el.getBoundingClientRect().bottom + 10)}px`)).observe(hud.el);
-const settingsPanel = new SettingsPanel(ui, hud.settingsButton, state);
+const settingsPanel = new SettingsPanel(ui, hud.settingsButton, state, faction);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
-const panel = new BuildingPanel(ui, construction, gather, stock, labor);
+const panel = new BuildingPanel(ui, construction, gather, stock, labor, faction);
 panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
 debug.el.classList.toggle('hidden', !userSettings.showDebug);
@@ -1589,7 +1591,7 @@ game.bus.on('advice', ({ title, text, urgent }) => toast(`<b${urgent ? ' style="
 game.bus.on('research:completed', ({ name }) => toast(`<b>${name}</b> 연구를 마쳤습니다`));
 game.bus.on('military:trained', () => toast('훈련을 마친 장정이 <b>포졸</b>이 되었습니다', 2.4));
 game.bus.on('school:graduated', () => toast('어른이 된 학생이 서당을 그만두었습니다 (학업은 그대로)', 2.4));
-const dutyPanels = new DutyPanels(state, school, military, (b) => construction.progress(b));
+const dutyPanels = new DutyPanels(faction, state, school, military, (b) => construction.progress(b));
 dutyPanels.exams = exams;
 dutyPanels.offices = offices;
 panel.extra = (b) => dutyPanels.html(b);
@@ -1601,11 +1603,11 @@ panel.onExtra = (d, uid) => {
   const r = dutyPanels.click(d, b);
   if (r !== false) { say(r); return; }
   switch (d.xAct) {
-    case 'teacher': school.setTeacher(b, id); break;
-    case 'unteacher': school.setTeacher(b, undefined); (b.school!.out ??= []).push(...(b.school!.teacher != null ? [b.school!.teacher] : [])); break;
-    case 'student': if (id != null) school.addStudent(b, id); break;
-    case 'unstudent': if (id != null) school.removeStudent(b, id); break;
-    case 'automode': b.school ??= { students: [] }; b.school.manual = !b.school.manual; break;
+    case 'teacher': faction.setTeacher(b.uid, id); break;
+    case 'unteacher': faction.setTeacher(b.uid, undefined); break;
+    case 'student': if (id != null) faction.setStudent(b.uid, id, true); break;
+    case 'unstudent': if (id != null) faction.setStudent(b.uid, id, false); break;
+    case 'automode': faction.toggleSchoolManual(b.uid); break;
     case 'train': if (id != null) say(faction.recruit(b.uid, id)); break;
     case 'untrain': if (id != null) faction.dismissTrainee(b.uid, id); break;
     case 'instructor': faction.setInstructor(b.uid, id); break;
@@ -1696,22 +1698,15 @@ panel.onPlacePit = (uid) => {
 pitTool.onCancel = () => { pendingQuarry = null; quarryGhost.hide(); };
 pitTool.onConfirm = (d) => {
   let b: BuildingState | undefined;
-  if (pendingQuarry) { b = placeBuilding(pendingQuarry); pendingQuarry = null; quarryGhost.hide(); }
+  if (pendingQuarry) { b = faction.placeBuilding(pendingQuarry); pendingQuarry = null; quarryGhost.hide(); }
   else if (pitTool.quarryUid != null) b = state.building(pitTool.quarryUid);
   if (!b) return;
-  // 예전 구덩이는 남되 일하지 않는다 — 새 구덩이가 작업 대상
-  const old = pits.of(b);
-  if (old) { old.quarry = null; game.bus.emit('pit:changed', { uid: old.uid }); }
-  // 구덩이 자리의 나무·그루터기·바위를 치운다
-  const corners = pitCorners({ w: d.w + 1, d: d.d + 1 }).map(([x, z]) => pitW(d, x, z));
-  for (const n of nature) if (present(n) && pointInPoly(n.x, n.z, corners)) clearNode(n);
-  const p = pits.create(b.uid, d.x, d.z, d.rot, d.w, d.d, d.stair, d.rimY);
-  b.pit = p.uid;
+  faction.digPit(b.uid, d);
   select(b.uid);
 };
 
 /** 부지 고르기 → 부지 패널 */
-const plotPanel = new PlotPanel(ui, plots, walls, homes, labor);
+const plotPanel = new PlotPanel(ui, plots, walls, homes, labor, faction);
 plotPanel.water = waterSys;
 plotPanel.food = foodSys;
 // ── 우물: 고스트 사용 반경 · 반경 안 가구 부지 강조 · 길 안내 · 패널 ──
@@ -1755,14 +1750,13 @@ function plotFlash(id: number, why: string, cls = 'warn') {
   labels.flash(`<b>${why}</b>`, cls, new THREE.Vector3(x, terrain.heightAt(x, z) + 2, z), 2);
 }
 plotPanel.onClose = () => selectPlot(null);
-plotPanel.onType = (id, t) => { const why = plots.setType(id, t); if (why) plotFlash(id, why); };
+plotPanel.onType = (id, t) => { const why = faction.setPlotType(id, t); if (why) plotFlash(id, why); };
 plotPanel.onWall = (id, w) => {
-  const p = plots.plot(id);
-  const why = p ? setWall(p, w) : '부지 없음';
+  const why = faction.setPlotWall(id, w);
   if (why) plotFlash(id, why);
 };
 plotPanel.onGate = (id, on) => { gatePlot = on ? id : null; gateDrag = false; };
-plotPanel.onDelete = (id) => { const why = plots.remove(id); if (why) plotFlash(id, why); else { land.dropField(id); selectPlot(null); } };
+plotPanel.onDelete = (id) => { const why = faction.removePlot(id); if (why) plotFlash(id, why); else selectPlot(null); };
 
 // ── 땅 나눠 주기 · 회수 · 부속 건물 짓기 (부지 패널 버튼) ─────────────
 const landArt = new LandRenderer(state, terrain);
@@ -1823,10 +1817,9 @@ function pickHousehold(f: PlotState, poly: [number, number][]) {
     btn.textContent = '주기';
     btn.disabled = !!note?.block;
     btn.addEventListener('click', () => {
-      const r = land.give(f, poly, h);
-      if (typeof r === 'string') { plotFlash(f.id, r); return; }
+      const why = faction.giveLand(f, poly, h);
+      if (why) { plotFlash(f.id, why); return; }
       toast(`<b>${hhName(h)}</b>에게 ${area}㎡를 나눠 주었습니다`, 3.5);
-      classes.check(h);
       dlg?.close();
     });
     li.appendChild(btn);
@@ -1845,8 +1838,7 @@ function revokeParcel(id: number) {
   if (!p) return;
   const h = state.households.find((x) => x.id === p.owner);
   confirmDialog('땅 회수', `${h ? hhName(h) : '이 가구'}의 자작지 ${Math.round(p.area)}㎡를 나라 땅으로 되돌린다. 그 집 만족도가 크게 떨어지고(${Math.round(CLASS_RULES.revoke.amount * 100)}%, ${CLASS_RULES.revoke.days}일), 상민이면 유예가 시작된다.`, '회수', () => {
-    land.revoke(id);
-    if (h) { h.grudge = { amount: CLASS_RULES.revoke.amount, from: state.time, until: state.time + CLASS_RULES.revoke.days }; classes.check(h); }
+    faction.revokeLand(id);
     toast('땅을 회수했습니다', 3);
   });
 }
@@ -1990,7 +1982,45 @@ placer.onPlace = (p) => {
     pitTool.start(p.fp.x, p.fp.z, polysOf(p.fp), p.fp.rot);
     return;
   }
-  placeBuilding(p);
+  faction.placeBuilding(p);
+};
+/** 채석장 구덩이 파기 시작 */
+function digPit(b: BuildingState, d: PitPlan) {
+  // 예전 구덩이는 남되 일하지 않는다 — 새 구덩이가 작업 대상
+  const old = pits.of(b);
+  if (old) { old.quarry = null; game.bus.emit('pit:changed', { uid: old.uid }); }
+  // 구덩이 자리의 나무·그루터기·바위를 치운다
+  const corners = pitCorners({ w: d.w + 1, d: d.d + 1 }).map(([x, z]) => pitW(d, x, z));
+  for (const n of nature) if (present(n) && pointInPoly(n.x, n.z, corners)) clearNode(n);
+  const p = pits.create(b.uid, d.x, d.z, d.rot, d.w, d.d, d.stair, d.rimY);
+  b.pit = p.uid;
+}
+// 플레이어의 짓기·살림 명령은 모두 FactionController를 지나 여기로 온다
+faction.village = {
+  place: placeBuilding,
+  digPit: (uid, d) => { const b = state.building(uid); if (b) digPit(b, d); },
+  road: (pts, g) => roadNet.commit(pts, g),
+  cutRoad: (e, at) => { roadNet.cut(e, at); },
+  removeRoad: (e) => roadNet.removeSpan(e),
+  upgradeRoad: (e) => roadNet.upgrade(e),
+  plot: (t, sh) => plots.create(t, sh),
+  plotType: (id, t) => plots.setType(id, t),
+  plotShape: (id, sh) => { plots.setShape(id, sh); },
+  removePlot: (id) => { const why = plots.remove(id); if (!why) land.dropField(id); return why; },
+  plotWall: (id, w) => { const p = plots.plot(id); return p ? setWall(p, w) : '부지 없음'; },
+  moveGate: (id, at) => { const p = plots.plot(id); if (p) walls.moveGate(p, at); },
+  workers: (j, n) => labor.setWant(j, n),
+  person: (j, u) => labor.assignPerson(j, u),
+  giveLand: (f, poly, h) => { const got = land.give(f, poly, h); if (typeof got === 'string') return got; classes.check(h); return null; },
+  teacher: (uid, u) => { const b = state.building(uid); if (b) school.setTeacher(b, u, u == null); },
+  student: (uid, u, on) => { const b = state.building(uid); if (b) { if (on) school.addStudent(b, u); else school.removeStudent(b, u); } },
+  office: (uid, id, u) => { const b = state.building(uid); return b ? offices.assign(b, id, u) : '건물 없음'; },
+  leaveOffice: (u) => { offices.unassign(u); },
+  revokeLand: (id) => {
+    const h = state.households.find((x) => x.id === land.parcel(id)?.owner);
+    land.revoke(id);
+    if (h) { h.grudge = { amount: CLASS_RULES.revoke.amount, from: state.time, until: state.time + CLASS_RULES.revoke.days }; classes.check(h); }
+  },
 };
 /** 배치 확정: 건설 현장 + 부지 */
 function placeBuilding(p: Placement): BuildingState {
@@ -3174,6 +3204,18 @@ async function bootSlot(slot: string) {
   if (!(await snapsToLive(slot))) { loadFail('다른 지역의 저장을 옮기지 못했습니다. 브라우저 저장 공간을 확인해 주세요'); return; }
   reboot({ action: 'load', slot, seed: raw.seed, region: raw.region, open: raw.open });
 }
+// ── 오류 창: 보고서에 넣을 판 정보 · 마지막 저장 ──
+recordCalls(faction, ['apply', 'extra', 'setFaction'], () => state.time, () => game.stepping);
+let heldSpeed = 0, loadedGame: string | undefined;
+setErrorHooks({
+  info: () => ({
+    '지도 크기': state.open ? `1/${state.open}` : '예전 지도', 지역: state.region, 시드: state.seed,
+    날짜: `${calendarText(state.time)} (${state.time.toFixed(2)}일)`, 배속: heldSpeed || game.speed, 사람: state.units.length, 건물: state.buildings.length,
+    화질: userSettings.quality, '불러온 저장의 버전': loadedGame,
+  }),
+  hold: (on) => { if (on) { heldSpeed = game.speed; if (heldSpeed) setSpeed(0); } else if (heldSpeed) { setSpeed(heldSpeed); heldSpeed = 0; } },
+  lastSave: () => { const m = listSlots().sort((a, b) => b.savedAt - a.savedAt)[0]; return m && { label: `${slotName(m.slot)}, ${m.date}`, load: () => void bootSlot(m.slot) }; },
+});
 /** 저장 칸 단추 (목록 화면): 내보내기 · 지우기 · 파일에서 가져오기 */
 const slotTools: SlotTools = {
   async exportFile(slot) {
@@ -3251,6 +3293,7 @@ function loadGame(raw: unknown): string | null {
   state.households = migrateHouseholds(d.households);
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
+  loadedGame = d.game ?? '0.5.0 전';
   state.time = d.time ?? state.time;
   savedAt = state.time;
   state.waterGrace = d.waterGrace ?? 0;
@@ -4127,7 +4170,7 @@ function dragGate(cx: number, cy: number, start: boolean): boolean {
   const r = walls.nearestS(p, g.x, g.z);
   if (start && r.d > WALL_RULES.gatePick) return false;
   gateDrag = true;
-  if (Math.abs(r.s - p.wall.gate) > 0.25) walls.moveGate(p, r.s);
+  if (Math.abs(r.s - p.wall.gate) > 0.25) faction.moveGate(p.id, r.s);
   return true;
 }
 window.addEventListener('mouseup', (e) => { if (e.button === 0) { pitTool.release(); areaTool.release(); roadTool.release(); plotTool.release(); plotEdit.release(); gateDrag = false; } });
@@ -4230,11 +4273,11 @@ function bName(uid: number) {
 /** 식량 툴팁: 종류별 창고·임시 저장, 최근 하루 생산·소비, 하루 먹는 양, 버티는 날 */
 function foodTip(): string {
   const rows = (list: [string, string][], cls = '') => list.map(([a, b]) => `<div class="row ${cls}"><span>${a}</span><span>${b}</span></div>`).join('');
-  let total = 0, prod = 0, cons = 0;
+  let total = 0;
   const kinds = FOOD_KINDS.map((k) => {
     const r = RES_BY_ID[k];
     const s = stock.total(k), buf = stock.buffered(k), d = stock.ledger.dayDelta(k);
-    total += s; prod += d.produced; cons += d.consumed;
+    total += s;
     return [r.name, `${Math.floor(s)}${buf >= 1 ? ` (+${Math.floor(buf)})` : ''} · +${d.produced.toFixed(1)} / −${d.consumed.toFixed(1)}`] as [string, string];
   });
   const fstores = stock.stores().filter((b) => stock.takes(b, 'rice') || FOOD_KINDS.some((k) => (b.store?.[k] ?? 0) >= 1)).map((b) => [
@@ -4318,11 +4361,10 @@ function updateBufferHud(dt: number) {
 }
 
 /** 날짜·시각 (하루 = data/daynight DAY.length 초, 30일 = 한 철) */
-const SEASONS = ['봄', '여름', '가을', '겨울'];
 let clockShown = '';
 function updateClock() {
   const d = Math.floor(state.time);
-  const txt = `${Math.floor(d / 120) + 1}년 ${SEASONS[Math.floor(d / 30) % 4]} ${(d % 30) + 1}일 ${clockText(state.clock)}${isNight(state.clock) ? ' 밤' : ''}`;
+  const txt = `${calendarText(d)} ${clockText(state.clock)}${isNight(state.clock) ? ' 밤' : ''}`;
   if (txt !== clockShown) { clockShown = txt; hud.setDate(txt); }
 }
 // ── 한반도 한 장: 확대·축소에 따라 지도 보기로 ──
@@ -5343,7 +5385,7 @@ Object.assign(window as object, {
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings, BUILDING_LOD,
-  advice, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
+  advice, errorReport, reportFailure, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { ROAD_ORDER, ROAD_RULES, ROAD_GRADES, roadGrade, type RoadGradeId } from '../data/roads';
@@ -29,7 +30,7 @@ export class RoadTool {
   /** 길을 놓았다 (만든 간선) */
   onBuilt: (edges: number[]) => void = () => {};
 
-  constructor(private net: RoadNetwork, private view: RoadRenderer, private terrain: Terrain, private labels: WorldLabels, scene: THREE.Object3D) {
+  constructor(private cmd: FactionController, private net: RoadNetwork, private view: RoadRenderer, private terrain: Terrain, private labels: WorldLabels, scene: THREE.Object3D) {
     this.marker = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.7, 20).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xf3e3a6, transparent: true, opacity: 0.9, depthTest: false }),
@@ -86,7 +87,7 @@ export class RoadTool {
     const { x, z } = this.hover;
     if (shift) {
       const e = this.net.pick(x, z);
-      if (e) this.net.removeSpan(e.id);
+      if (e) this.cmd.removeRoad(e.id);
     } else {
       this.cutAt(x, z);
       this.dragCut = { x, z };
@@ -101,7 +102,7 @@ export class RoadTool {
   private cutAt(x: number, z: number): boolean {
     const hit = this.net.nearest(x, z, 0.6);
     if (!hit) return false;
-    this.net.cut(hit.edge.id, hit.s);
+    this.cmd.cutRoad(hit.edge.id, hit.s);
     return true;
   }
 
@@ -111,7 +112,7 @@ export class RoadTool {
       const e = this.net.pick(this.hover.x, this.hover.z);
       if (!e) return;
       if (this.mode === 'demolish') return; // 누를 때 이미 처리
-      if (!this.net.upgrade(e.id)) this.flash('올릴 수 없음');
+      if (!this.cmd.upgradeRoad(e.id)) this.flash('올릴 수 없음');
       this.refresh();
       return;
     }
@@ -142,7 +143,7 @@ export class RoadTool {
     if (pts.length < 2) return;
     const plan = this.net.plan(pts, this.mode);
     if (!plan.ok) { this.flash(plan.reason); return; }
-    const made = this.net.commit(pts, this.mode);
+    const made = this.cmd.buildRoad(pts, this.mode);
     this.ctrl = [];
     this.onBuilt(made);
     this.refresh();

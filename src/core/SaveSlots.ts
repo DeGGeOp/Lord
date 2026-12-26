@@ -1,3 +1,4 @@
+import { calendarText } from '../data/calendar';
 import { SAVE_KEY, saveProblem, type SaveData } from './Save';
 import { idbDel, idbError, idbGet, idbKeys, idbSet, idbSwap } from './idb';
 import { SAVES } from '../data/save';
@@ -25,12 +26,8 @@ export const LEGACY_SLOT = 'legacy';
 const META_KEY = 'sangryang.slots';
 const slotKey = (slot: string) => (slot === LEGACY_SLOT ? SAVE_KEY : `sangryang.slot.${slot}`);
 
-const SEASONS = ['봄', '여름', '가을', '겨울'];
-/** 게임 시간(일) → 날짜 글 (main의 시계와 같은 셈: 30일 = 한 철, 120일 = 한 해) */
-export function dateText(days: number): string {
-  const d = Math.floor(days);
-  return `${Math.floor(d / 120) + 1}년 ${SEASONS[Math.floor(d / 30) % 4]} ${(d % 30) + 1}일`;
-}
+/** 게임 시간(일) → 날짜 글 */
+export const dateText = calendarText;
 
 /**
  * 저장 칸은 IndexedDB에 둔다 (localStorage 5MB 한도 — 팔도 지역 통째 저장이 커서).

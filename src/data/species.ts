@@ -118,8 +118,7 @@ export const ECOLOGY = {
   neighborBoost: 1.5,
   /** 최근 잡힌 수를 세는 창 (날) */
   takenWindow: 1,
-  /** 철 (state.time 날 → 30일마다 봄·여름·가을·겨울): 번식·잡힘·고기 양 배율 */
-  seasonDays: 30,
+  /** 철 (data/calendar): 번식·잡힘·고기 양 배율 */
   season: {
     land: { growth: [1.3, 1, 0.8, 0.4], yield: [0.9, 1, 1.25, 0.9] },
     water: { growth: [1.3, 1.1, 0.8, 0.3], catch: [1, 1, 0.9, 0.6] },

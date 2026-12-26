@@ -170,7 +170,7 @@ async function clickGwana(p, label) {
       settingsPanel.toggle(true); notices.toggle(true); key('KeyH'); key('Escape');
       if (settingsPanel.open || notices.open || !help.classList.contains('hidden')) bad.push('Esc로 창이 안 닫힘');
       if (pause.isOpen) bad.push('창을 닫는 Esc가 멈춤 메뉴까지 엶');
-      const yaw = cam.goal.x; key('KeyA', { ctrlKey: true }); if (cam.keys.has('KeyA')) bad.push('Ctrl+A가 화면을 옮김');
+      key('KeyA', { ctrlKey: true }); if (cam.keys.has('KeyA')) bad.push('Ctrl+A가 화면을 옮김');
       // 알림 묶기
       const n0 = notices.entries.length; for (let i = 0; i < 5; i++) toast(`<b>시험 ${i}</b> 알림 ${i}건`, 0.1);
       const e = notices.entries[0]; if (e.n !== 5 || notices.entries.length !== n0 + 1) bad.push(`알림 묶기 ${e.n} ${notices.entries.length - n0}`);
@@ -372,6 +372,19 @@ async function clickGwana(p, label) {
     ok((await at()).i === 0, '설정에서 다시 켜면 처음부터');
     await p.locator('.tut [data-tut="quit"]').click();
     ok(!(await p.evaluate(() => tutorial.on)), '그만 보기로 끔');
+    console.log('10. 오류 창');
+    const e0 = await p.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), txt = (q) => document.querySelector(q)?.textContent ?? '';
+      const out = {}; document.querySelector('.hud-speed [data-s="2"]').click(); faction.setPriority(1, 'high');
+      const bad = { name: '시험 시스템', n: 0, update() { this.n++; throw new Error('일부러 낸 오류'); } }; game.addSystem(bad);
+      await wait(600); out.title = txt('.err-win h2'); out.held = game.speed; out.kind = txt('.err-what'); out.btn = [...document.querySelectorAll('.err-foot button')].map((b) => b.textContent); out.report = errorReport();
+      document.querySelector('.err-foot button').click(); await wait(700); out.after = { speed: game.speed, win: !!document.querySelector('.err-win'), banner: txt('.err-banner'), n: bad.n };
+      game.speed = 0; bad.update = () => {}; await wait(200); document.querySelector('.err-banner').click(); await wait(100); out.again = !!document.querySelector('.err-win'); document.querySelector('.err-foot button').click(); return out;
+    });
+    ok(e0.title === '문제가 생겼습니다' && e0.kind === '시험 시스템' && e0.held === 0, `시스템 오류에 창이 뜨고 시간이 멈춤 (${e0.kind})`);
+    ok(e0.btn.length === 3 && e0.btn[1].startsWith('마지막 저장 불러오기'), `단추: ${e0.btn.join(' · ')}`);
+    ok(e0.after.speed === 2 && !e0.after.win && /되풀이/.test(e0.after.banner) && e0.after.n > 3 && e0.again, `계속하면 다시 흐르고 되풀이는 띠로 (${e0.after.banner})`);
+    ok(['버전: 0.', '브라우저:', '지도 크기: 1/100', '지역: gyeonggi', '시드: 4242', '날짜: 1년', '일부러 낸 오류', 'setPriority 1 high'].every((w) => e0.report.includes(w)), `보고서에 판 정보·오류·명령 (${e0.report.length}자)`);
     }
     if (part === 'sizes') {
     console.log('8. 지도 크기 고르기');

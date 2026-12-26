@@ -143,7 +143,7 @@ html, body {
 
 /* ── 개발자 도구 ───────────────────── */
 .dbg {
-  position: absolute; right: 10px; top: var(--hud-h); width: 230px; padding: 10px 12px;
+  position: absolute; right: 10px; top: var(--hud-h); width: 230px; z-index: 7; padding: 10px 12px;
   font-size: 12.5px;
   /* 구역 단추가 늘어도 화면 안에: 단추 줄은 그대로, 펼친 구역만 스크롤 */
   max-height: calc(100vh - 70px); display: flex; flex-direction: column;
@@ -506,7 +506,6 @@ html, body {
 .squad-bar.hidden { display: none; }
 .squad-bar .btn, .bp-list .btn { white-space: nowrap; }
 .bp-list .btn.sm, .bp-row .btn.sm { padding: 1px 6px; font-size: 11px; }
-.err-banner { position: fixed; right: 12px; bottom: 12px; z-index: 90; max-width: 420px; padding: 8px 12px; font-size: 12px; background: #f6e3dc; color: #6d1d12; border: 1.5px solid #a5372a; border-radius: 6px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
 
 /* ── 신분·땅·부속 건물 (ui/LandUI) ── */
 .cls-badge { display: inline-block; padding: 1px 10px; border-radius: 10px; font-weight: 700; font-size: 1.05em; color: #fff; background: var(--cls); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }

@@ -1,5 +1,6 @@
 import { JUNGIN_RULES, type JunginRule } from '../data/education';
 import { setSetting, settings } from '../core/Settings';
+import type { FactionController } from '../systems/FactionController';
 import type { GameState } from '../core/GameState';
 import { DISPLAY, type QualityId } from '../data/display';
 import { keyGroups, keyName } from '../core/Keys';
@@ -9,7 +10,7 @@ import { ROTATION } from '../data/occupancy';
 import { LABOR, buildRuleOf, type BuildLaborRule } from '../data/labor';
 
 /** 게임 규칙을 바꿀 수 있는 판 (로비에서는 없다) */
-let game: GameState | null = null;
+let game: GameState | null = null, orders: FactionController | null = null;
 
 /** 단축키 목록 (조작법 창과 설정이 같이 쓴다) */
 export const keyTable = () => keyGroups().filter((g) => g.name !== '개발').map((g) =>
@@ -67,8 +68,8 @@ export function settingsView(): HTMLElement {
       case 'quality': setSetting('quality', v as QualityId); break;
       case 'uiScale': setSetting('uiScale', Number(v)); break;
       case 'rotStep': setSetting('rotStep', Number(v)); break;
-      case 'rule': if (game) game.rules.buildLabor = buildRuleOf(v); break;
-      case 'jrule': if (game) game.rules.junginRule = v === 'graduate' ? 'graduate' : 'exam'; break;
+      case 'rule': orders?.setRule('buildLabor', buildRuleOf(v)); break;
+      case 'jrule': orders?.setRule('junginRule', v === 'graduate' ? 'graduate' : 'exam'); break;
     }
     render();
   });
@@ -92,8 +93,8 @@ export function settingsView(): HTMLElement {
 export class SettingsPanel {
   readonly el: HTMLDivElement;
 
-  constructor(root: HTMLElement, button: HTMLElement, state: GameState) {
-    game = state;
+  constructor(root: HTMLElement, button: HTMLElement, state: GameState, cmd: FactionController) {
+    game = state; orders = cmd;
     this.el = document.createElement('div');
     this.el.className = 'settings hanji hidden';
     root.appendChild(this.el);

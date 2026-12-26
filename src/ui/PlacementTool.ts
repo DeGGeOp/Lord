@@ -1,6 +1,6 @@
+import type { Placement } from '../systems/Placement';
 import { isKey } from '../core/Keys';
 import { BUILDING_LOD } from '../data/renderLod';
-import type { Podium } from '../entities/PodiumGeom';
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
 import { buildingStages, pickVariant, resolveVariant, variantsOf, type BuildingDef } from '../data/buildings/types';
@@ -20,19 +20,7 @@ const DEG = Math.PI / 180;
 /** 화면에 보이는 각도 (북쪽 기준 시계 방향, 0~359°) */
 export const showDeg = (rot: number) => ((Math.round(-rot / DEG) % 360) + 360) % 360;
 
-export interface Placement {
-  defId: string;
-  variantId: string;
-  seed: number;
-  fp: Footprint;
-  baseY: number;
-  /** 부지 판정 (들어갈 부지 / 자동으로 만들 생산 부지) */
-  fit?: PlotFit;
-  /** (광산) 깎인 벽 높이 */
-  wall?: number;
-  /** 높은 기단 (비탈) */
-  podium?: Podium;
-}
+export type { Placement } from '../systems/Placement';
 
 /**
  * 건물 배치 모드.

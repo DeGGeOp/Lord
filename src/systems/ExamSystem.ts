@@ -1,3 +1,4 @@
+import { CALENDAR } from '../data/calendar';
 import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -14,7 +15,7 @@ import { isChild } from './People';
 import { callName } from '../data/names';
 
 /** 한 해 = 4계절 × 30일 */
-const YEAR = 120, SEASON = 30;
+const YEAR = CALENDAR.yearDays, SEASON = CALENDAR.seasonDays;
 
 interface Seat { x: number; z: number; fx: number; fz: number }
 interface Sitting { uid: number; seat: Seat; seated: boolean }

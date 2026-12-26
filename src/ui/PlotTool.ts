@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { PICKABLE_PLOTS, PLOT_RULES, plotType, type PlotTypeId } from '../data/plots';
@@ -58,7 +59,7 @@ export class PlotTool {
   /** main이 잇는다: (x, z)에서 화면 1픽셀이 몇 m인가 */
   metersPerPx: (x: number, z: number) => number = () => 0.1;
 
-  constructor(private net: RoadNetwork, private plots: PlotSystem, private view: PlotRenderer, private terrain: Terrain, private labels: WorldLabels, scene: THREE.Object3D) {
+  constructor(private cmd: FactionController, private net: RoadNetwork, private plots: PlotSystem, private view: PlotRenderer, private terrain: Terrain, private labels: WorldLabels, scene: THREE.Object3D) {
     this.marker = new THREE.Mesh(
       new THREE.RingGeometry(0.35, 0.6, 20).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xf3e3a6, transparent: true, opacity: 0.9, depthTest: false }),
@@ -255,7 +256,7 @@ export class PlotTool {
   private finish() {
     const pv = this.preview();
     if (!pv.shape || pv.why) { this.badAt = pv.at; this.flash(pv.why || '그릴 수 없음', pv.at); this.refresh(); return; }
-    const id = this.plots.create(this.type!, pv.shape).id;
+    const id = this.cmd.createPlot(this.type!, pv.shape).id;
     this.reset();
     this.onBuilt([id]);
     this.refresh();
@@ -275,7 +276,7 @@ export class PlotTool {
     const drafts = this.current();
     const bad = drafts.find((d) => !d.ok);
     if (!drafts.length || bad) { this.flash(bad?.reason ?? '그릴 수 없음'); return; }
-    const ids = drafts.map((d) => this.plots.create(this.type!, d).id);
+    const ids = drafts.map((d) => this.cmd.createPlot(this.type!, d).id);
     this.phase = 'idle';
     this.onBuilt(ids);
     this.refresh();
@@ -409,7 +410,7 @@ export class PlotEditor {
   onEdit: (id: number) => void = () => {};
   metersPerPx: (x: number, z: number) => number = () => 0.1;
 
-  constructor(private plots: PlotSystem, private view: PlotRenderer, private terrain: Terrain, private labels: WorldLabels) {}
+  constructor(private cmd: FactionController, private plots: PlotSystem, private view: PlotRenderer, private terrain: Terrain, private labels: WorldLabels) {}
 
   get dragging() { return !!this.h; }
 
@@ -454,7 +455,7 @@ export class PlotEditor {
     this.labels.remove('plotedit');
     this.view.hideDrafts();
     this.view.showMarks([]);
-    if (sh && !why) { this.plots.setShape(p.id, sh); this.onEdit(p.id); }
+    if (sh && !why) { this.cmd.setPlotShape(p.id, sh); this.onEdit(p.id); }
     else {
       this.view.select(this.view.selected);
       if (why) {

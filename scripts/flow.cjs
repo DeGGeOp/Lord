@@ -1,3 +1,4 @@
+/* eslint-disable no-eval -- 상황 함수를 글로 넘겨 화면 안에서 돌린다 */
 // 게임 흐름·균형 재기: 막힘 다섯 가지 · 첫 한 해 시간표 · 자원 곡선 10년 · 크기별 전쟁 속도
 // 사용: node scripts/flow.cjs --part stuck|first|curve|war [--only 이름,이름] [--region honam] [--days 120] [--seed 4242] [--url 주소]
 const { serve, openGame, arg } = require('./lib/browser.cjs');
@@ -55,7 +56,7 @@ const PARTS = {
       const r = await g.p.evaluate(async (days) => {
         const ev = []; const t0 = state.time, D = () => +(state.time - t0).toFixed(1);
         game.bus.on('bandit:den', () => ev.push(`${D()} 산채`)); game.bus.on('bandit:raid', (e) => ev.push(`${D()} 습격 ${e.count}명`));
-        const F = {}, foods = ['rice', 'fish', 'meat', 'veg', 'egg'], keys = ['wood', 'stone', 'clay', 'straw', 'tile', ...foods];
+        const foods = ['rice', 'fish', 'meat', 'veg', 'egg'], keys = ['wood', 'stone', 'clay', 'straw', 'tile', ...foods];
         const add0 = stock.ledger.produce.bind(stock.ledger), sub0 = stock.ledger.consume.bind(stock.ledger); let M = {};
         stock.ledger.produce = (r, a, ...q) => { (M[r] ??= [0, 0])[0] += a; add0(r, a, ...q); }; stock.ledger.consume = (r, a, ...q) => { (M[r] ??= [0, 0])[1] += a; sub0(r, a, ...q); };
         village.start({ threats: true }); const rows = [];

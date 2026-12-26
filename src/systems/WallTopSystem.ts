@@ -3,7 +3,7 @@ import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { COMBAT, hostile, strikeSpeed } from '../data/combat';
-import { FORT_DEFENSE, FORT_PARTS, FORT_RULES, fortDef } from '../data/walls';
+import { FORT_DEFENSE, FORT_PARTS, FORT_RULES, WALL_TOP_RUN, fortDef } from '../data/walls';
 import type { FortLine } from '../entities/Fort';
 import type { SquadState } from '../entities/Squad';
 import type { UnitStateData } from '../entities/Unit';
@@ -43,7 +43,6 @@ export class WallTopSystem implements System {
   /** 계단을 쓰는 사람들 (줄:계단 → 오르는 정도) */
   private onStair = new Map<string, { id: number; c: number; dir: number }[]>();
   private slotOf = new Map<number, { f: number; s: number; u: number }>();
-  private acc = 0;
   /** 걸린 사다리 목록 · 밀어 넘기기 (systems/SiegeSystem) */
   ladders: (f: number) => Ladder[] = () => [];
   onPush: (engine: number, by: UnitStateData) => void = () => {};
@@ -221,7 +220,7 @@ export class WallTopSystem implements System {
       if (best == null) { const P = fortProfile(fortDef(this.fort.typeAt(l, w.s))); const [x, z] = this.fort.off(l, w.s, P.inBase - 0.8); u.x = x; u.z = z; u.wall = undefined; return true; }
       u.state = 'wander'; u.action = undefined; u.align = true; u.fortAct = undefined;
       const S = this.fort.stairSpan(l, best);
-      if (!this.stepTop(u, best, S.top + 0.3, dt * speed * COMBAT_WALK, 0.25)) return false;
+      if (!this.stepTop(u, best, S.top + 0.3, dt * speed * WALL_TOP_RUN, 0.25)) return false;
       if (!this.stairFree(l.id, best, u, -1, 1)) { u.state = 'work'; u.action = 'attention'; return false; }
       w.st = best; w.s = best; w.c = 1;
       this.enter(l.id, best, u.id, 1, -1);
@@ -240,7 +239,6 @@ export class WallTopSystem implements System {
       else { const q = this.topList.get(w.f); if (q) q.push(u); else this.topList.set(w.f, [u]); }
     }
     this.slots();
-    this.acc += dt;
     for (const id of this.posts.keys()) if (!this.slotOf.has(id)) this.posts.delete(id);
     for (const s of this.state.squads) {
       const speed = this.mil.stat(s.unit, 'speed');
@@ -269,7 +267,7 @@ export class WallTopSystem implements System {
       if (u.wall && u.wall.c == null && (u.wall.f !== l.id || this.fort.along(l, u.wall.s, slot.s) == null)) { this.goDown(u, dt, speed); return; }
       if (!u.wall || u.wall.c != null) { u.weapon = undefined; this.goUp(u, l, slot.s, dt, speed); return; }
       u.align = true;
-      const arrived = this.stepTop(u, slot.s, slot.u, dt * speed * COMBAT_WALK, 0.12);
+      const arrived = this.stepTop(u, slot.s, slot.u, dt * speed * WALL_TOP_RUN, 0.12);
       if (!arrived && Math.abs(this.fort.delta(l, u.wall.s, slot.s)) > 0.5) { u.state = 'wander'; u.action = undefined; u.weapon = undefined; u.fortAct = undefined; return; }
     } else {
       if (u.wall) { this.goDown(u, dt, speed); return; }
@@ -447,4 +445,3 @@ export class WallTopSystem implements System {
 }
 
 /** 통로 걷기 빠르기 (m/s, 도보 × 이것) */
-const COMBAT_WALK = 2.2;

@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import type { BuildingState } from '../entities/Building';
@@ -30,7 +31,7 @@ export class DutyPanels {
   private picking = new Map<number, string | undefined>();
   exams?: ExamSystem;
   offices?: OfficeSystem;
-  constructor(private state: GameState, private school: SchoolSystem, private mil: MilitarySystem, private progress: (b: BuildingState) => number) {}
+  constructor(private cmd: FactionController, private state: GameState, private school: SchoolSystem, private mil: MilitarySystem, private progress: (b: BuildingState) => number) {}
 
   /** 패널 단추 (관직 칸) — 처리했으면 true */
   click(d: DOMStringMap, b: BuildingState): string | null | false {
@@ -38,8 +39,8 @@ export class DutyPanels {
     switch (d.xAct) {
       case 'tab': this.tab.set(b.uid, d.xId ?? 'main'); return null;
       case 'opick': this.picking.set(b.uid, this.picking.get(b.uid) === d.xO ? undefined : d.xO); return null;
-      case 'office': if (!O || d.xO == null || d.xId == null) return null; this.picking.set(b.uid, undefined); return O.assign(b, d.xO, Number(d.xId));
-      case 'unoffice': if (O && d.xId != null) O.unassign(Number(d.xId)); return null;
+      case 'office': if (!O || d.xO == null || d.xId == null) return null; this.picking.set(b.uid, undefined); return this.cmd.assignOffice(b.uid, d.xO, Number(d.xId));
+      case 'unoffice': if (O && d.xId != null) this.cmd.leaveOffice(Number(d.xId)); return null;
     }
     return false;
   }

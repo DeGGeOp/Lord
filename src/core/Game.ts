@@ -26,6 +26,8 @@ export class Game {
   /** 프레임 나눠 재기 (성능 시험 때만) */
   prof?: { sim: number; frame: number; draw: number };
 
+  /** 지금 틱을 셈하는 중 (AI·규칙이 내린 명령과 사람이 내린 명령을 가른다) */
+  stepping = false;
   private systems: System[] = [];
   private frameUpdaters: FrameUpdatable[] = [];
   private acc = 0;
@@ -45,9 +47,11 @@ export class Game {
   }
 
   private stepOnce(step: number) {
+    this.stepping = true;
     for (const s of this.systems) { try { s.update(step); } catch (e) { this.onError(s.name, e); } }
     this.tick++;
     this.bus.emit('game:tick', { dt: step, tick: this.tick });
+    this.stepping = false;
   }
   /** 화면 없이 셈만 앞으로 (시험용): sec초어치 틱 */
   advance(sec: number) { for (let n = Math.round(sec * this.tickRate); n > 0; n--) this.stepOnce(1 / this.tickRate); }

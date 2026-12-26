@@ -1,3 +1,4 @@
+import { VERSION } from '../core/version';
 import { confirmDialog, dialog, settingsDialog, slotDialog, type SlotTools } from './Dialog';
 
 export interface LobbyHooks {
@@ -26,7 +27,8 @@ export class Lobby {
       <div class="lobby-center">
         <h1 class="lobby-title">상량</h1>
         <nav class="lobby-menu"></nav>
-      </div>`;
+      </div>
+      <div class="lobby-version">버전 ${VERSION}</div>`;
     const menu = el.querySelector('.lobby-menu') as HTMLElement;
     const items: { label: string; act: () => void; disabled?: boolean; hint?: string }[] = [
       { label: '새 게임', act: () => this.hooks.onNew() },

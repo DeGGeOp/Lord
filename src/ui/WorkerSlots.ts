@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import { HOUSEHOLD, personName } from '../data/households';
 import type { GameState } from '../core/GameState';
 import type { Job, LaborSystem } from '../systems/Labor';
@@ -53,7 +54,7 @@ export function slotsHtml(labor: LaborSystem, state: GameState, job: Job, opts: 
 }
 
 /** 패널 본문의 pointerdown을 받아 처리한다. 처리했으면 true */
-export function slotsClick(e: PointerEvent | MouseEvent, labor: LaborSystem, job: Job | undefined): boolean {
+export function slotsClick(e: PointerEvent | MouseEvent, labor: LaborSystem, cmd: FactionController, job: Job | undefined): boolean {
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-wdelta],[data-wslot]');
   if (!t || !job) return false;
   e.preventDefault();
@@ -61,14 +62,14 @@ export function slotsClick(e: PointerEvent | MouseEvent, labor: LaborSystem, job
   const have = labor.workersOf(job).length;
   if (t.dataset.wdelta) {
     const d = Number(t.dataset.wdelta);
-    if (e.shiftKey) labor.setWant(job, d > 0 ? job.max : 0);
+    if (e.shiftKey) cmd.setWorkers(job, d > 0 ? job.max : 0);
     // [+]: 지금 있는 사람보다 하나 더 / [−]: 하나 덜 (목표가 더 크면 목표부터 줄인다)
-    else if (d > 0) labor.setWant(job, Math.max(job.want, have) + 1);
-    else labor.setWant(job, Math.max(0, Math.min(job.want, have) - 1));
+    else if (d > 0) cmd.setWorkers(job, Math.max(job.want, have) + 1);
+    else cmd.setWorkers(job, Math.max(0, Math.min(job.want, have) - 1));
   } else {
     const k = Number(t.dataset.wslot);
     // 맨 끝 채운 아이콘을 다시 누르면 하나 줄인다 (그 개수 = 지금이면 토글)
-    labor.setWant(job, k === have && job.want === have ? k - 1 : k);
+    cmd.setWorkers(job, k === have && job.want === have ? k - 1 : k);
   }
   return true;
 }

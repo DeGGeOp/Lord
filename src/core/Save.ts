@@ -1,3 +1,4 @@
+import { VERSION } from './version';
 import { simRngState } from './simRng';
 import type { CampaignState } from '../campaign/types';
 import type { BanditState, WaeguState } from './GameState';
@@ -100,6 +101,8 @@ export interface NodeExtra { s?: TreeState; f?: number; c?: number; l?: number; 
 
 export interface SaveData {
   version: number;
+  /** 저장한 게임 버전 (표시용) */
+  game?: string;
   seed: number;
   /** 맵 한 변 (m). 없으면 예전 480m */
   mapSize?: number;
@@ -173,6 +176,7 @@ export function serialize(state: GameState): SaveData {
   const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
   return {
     version: SAVE_VERSION,
+    game: VERSION,
     seed: state.seed,
     mapSize: state.mapSize,
     nextUid: state.nextUid,
@@ -281,6 +285,7 @@ export function migrateSave(raw: unknown): SaveData | null {
   });
   return {
     version: SAVE_VERSION,
+    game: typeof r.game === 'string' ? r.game : undefined,
     seed: r.seed ?? 0,
     mapSize: typeof r.mapSize === 'number' ? r.mapSize : undefined,
     nextUid: r.nextUid ?? Math.max(0, ...r.buildings.map((b) => b.uid)) + 1,

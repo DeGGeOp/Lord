@@ -17,6 +17,8 @@ export interface AbsJob {
 }
 
 export const ABSTRACT = {
+  /** 건물 공정 양을 날수로 나누는 값 · 연구 하나마다 생산/군사가 느는 몫 · 하루에 훈련하는 군사 */
+  buildWork: 60, techProd: 0.03, techMil: 0.04, trainPerDay: 0.8,
   /** 사람 가운데 일하는 어른 비율 (시작 마을: 어른 10 · 아이 5) */
   adultFrac: 0.66,
   /** 한 사람이 하루에 먹는 양 = 어른 0.6 · 아이 0.35 (data/food) 를 섞은 값 */

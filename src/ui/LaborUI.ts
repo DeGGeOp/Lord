@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import { LABOR } from '../data/labor';
 import type { Job, LaborSystem } from '../systems/Labor';
 import { slotsClick, slotsHtml } from './WorkerSlots';
@@ -61,13 +62,13 @@ function pickList(labor: LaborSystem, job: Job, picking: boolean, n: number): st
  * 패널 본문의 pointerdown을 받아 배정 버튼을 처리한다. 처리했으면 true.
  * picking 상태는 패널이 들고 있다 (state.picking).
  */
-export function laborClick(e: Event, labor: LaborSystem, job: Job | undefined, st: { picking: boolean }): boolean {
-  if (slotsClick(e as PointerEvent, labor, job)) { st.picking = false; return true; }
+export function laborClick(e: Event, labor: LaborSystem, cmd: FactionController, job: Job | undefined, st: { picking: boolean }): boolean {
+  if (slotsClick(e as PointerEvent, labor, cmd, job)) { st.picking = false; return true; }
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-ljob],[data-lpick],[data-lperson]');
   if (!t || !job || (t as HTMLButtonElement).disabled) return false;
   e.preventDefault();
   if (t.dataset.lpick) st.picking = !st.picking;
-  else if (t.dataset.ljob) { labor.change(job, Number(t.dataset.ljob)); if (Number(t.dataset.ljob) > 0) st.picking = false; }
-  else if (t.dataset.lperson) { labor.assignPerson(job, Number(t.dataset.lperson)); st.picking = false; }
+  else if (t.dataset.ljob) { cmd.setWorkers(job, job.want + Number(t.dataset.ljob)); if (Number(t.dataset.ljob) > 0) st.picking = false; }
+  else if (t.dataset.lperson) { cmd.assignPerson(job, Number(t.dataset.lperson)); st.picking = false; }
   return true;
 }

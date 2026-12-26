@@ -259,3 +259,7 @@ export const FORT_LOOK = {
     char: 0x241f1b, thatch: 0xb09764,
   },
 };
+
+/** 성벽의 불: 초당 옆 구간으로 번질 확률 · 성문이 타는 속도 (초당 내구도 몫) / 성벽 위에서 싸우러 갈 때의 걸음 배수 */
+export const FORT_FIRE = { spread: 0.02, gateBurn: 0.01 };
+export const WALL_TOP_RUN = 2.2;

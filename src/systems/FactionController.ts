@@ -1,3 +1,13 @@
+import type { GameRules } from '../core/GameState';
+import type { P2 } from '../core/geom';
+import type { PlotTypeId, WallId } from '../data/plots';
+import type { RoadGradeId } from '../data/roads';
+import type { BuildingState } from '../entities/Building';
+import type { Household } from '../entities/Household';
+import type { PlotState } from '../entities/Plot';
+import type { Job } from './Labor';
+import type { Placement } from './Placement';
+import type { PlotShape } from './PlotSystem';
 import { FOREST } from '../data/forestry';
 import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
@@ -49,6 +59,41 @@ export class FactionController {
   /** 거점 세우기 (도적 산채 등) */
   world: WorldCommands | null = null;
   placeCamp(faction: string, defId: string, x: number, z: number) { return this.world ? this.world.placeCamp(faction, defId, x, z) : null; }
+
+  /** 마을 짓기와 살림 (main이 잇는다): 건물 · 길 · 부지 · 담장 · 일꾼 · 땅. 돌려주는 글 = 안 되는 까닭 */
+  village: VillageCommands | null = null;
+  private get v(): VillageCommands { if (!this.village) throw new Error('마을 명령이 이어지지 않음'); return this.village; }
+  placeBuilding(p: Placement) { return this.v.place(p); }
+  digPit(quarry: number, d: PitPlan) { this.v.digPit(quarry, d); }
+  buildRoad(pts: P2[], grade: RoadGradeId) { return this.v.road(pts, grade); }
+  cutRoad(edge: number, s: number) { this.v.cutRoad(edge, s); }
+  removeRoad(edge: number) { this.v.removeRoad(edge); }
+  upgradeRoad(edge: number) { return this.v.upgradeRoad(edge); }
+  createPlot(type: PlotTypeId, shape: PlotShape) { return this.v.plot(type, shape); }
+  setPlotType(id: number, type: PlotTypeId) { return this.v.plotType(id, type); }
+  setPlotShape(id: number, shape: PlotShape) { this.v.plotShape(id, shape); }
+  removePlot(id: number) { return this.v.removePlot(id); }
+  setPlotWall(id: number, wall: WallId) { return this.v.plotWall(id, wall); }
+  moveGate(id: number, s: number) { this.v.moveGate(id, s); }
+  /** 일꾼 목표 수 · 한 사람 골라 보내기 */
+  setWorkers(job: Job, n: number) { this.v.workers(job, n); }
+  assignPerson(job: Job, unit: number) { return this.v.person(job, unit); }
+  giveLand(field: PlotState, poly: P2[], h: Household) { return this.v.giveLand(field, poly, h); }
+  revokeLand(parcel: number) { this.v.revokeLand(parcel); }
+
+  /** 자재 나르는 차례 · 낚을 물고기 구역 */
+  setPriority(uid: number, p: 'high' | 'low' | undefined) { const b = this.state.building(uid); if (b) b.priority = p; }
+  setFishZone(uid: number, zone: number) { const b = this.state.building(uid); if (b) b.fishZone = zone; }
+  /** 서당 훈장·학생 · 관직 (main이 잇는다) */
+  setTeacher(school: number, unit: number | undefined) { this.v.teacher(school, unit); }
+  setStudent(school: number, unit: number, on: boolean) { this.v.student(school, unit, on); }
+  /** 서당 학생을 손으로 고르는가 (아니면 저절로) */
+  toggleSchoolManual(school: number) { const b = this.state.building(school); if (b) { b.school ??= { students: [] }; b.school.manual = !b.school.manual; } }
+  assignOffice(uid: number, office: string, unit: number) { return this.v.office(uid, office, unit); }
+  leaveOffice(unit: number) { this.v.leaveOffice(unit); }
+
+  /** 게임 규칙 (설정 창) */
+  setRule<K extends keyof GameRules>(k: K, v: GameRules[K]) { this.state.rules[k] = v; }
 
   /** 성벽 (systems/FortSystem — main이 잇는다). 사람도 AI도 이 길로만 짓고 고친다. 돌려주는 글 = 안 되는 까닭 */
   fort: FortCommands | null = null;
@@ -120,6 +165,30 @@ export function keyMatch(pattern: string, key: string): boolean {
 export interface EarthCommands {
   build(plan: EarthPlan): string | null;
   demolish(id: number): string | null;
+}
+
+export interface PitPlan { x: number; z: number; rot: number; w: number; d: number; stair: number; rimY: number }
+export interface VillageCommands {
+  place(p: Placement): BuildingState;
+  digPit(quarry: number, d: PitPlan): void;
+  road(pts: P2[], grade: RoadGradeId): number[];
+  cutRoad(edge: number, s: number): void;
+  removeRoad(edge: number): void;
+  upgradeRoad(edge: number): boolean;
+  plot(type: PlotTypeId, shape: PlotShape): PlotState;
+  plotType(id: number, type: PlotTypeId): string | null;
+  plotShape(id: number, shape: PlotShape): void;
+  removePlot(id: number): string | null;
+  plotWall(id: number, wall: WallId): string | null;
+  moveGate(id: number, s: number): void;
+  workers(job: Job, n: number): void;
+  person(job: Job, unit: number): string | null;
+  giveLand(field: PlotState, poly: P2[], h: Household): string | null;
+  revokeLand(parcel: number): void;
+  teacher(school: number, unit: number | undefined): void;
+  student(school: number, unit: number, on: boolean): void;
+  office(uid: number, office: string, unit: number): string | null;
+  leaveOffice(unit: number): void;
 }
 
 export interface MilitaryCommands {

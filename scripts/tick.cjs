@@ -7,7 +7,7 @@ const { serve, openGame, arg } = require('./lib/browser.cjs');
     await g.p.waitForFunction(() => window.perf);
     console.log(await g.p.evaluate((id) => { const t = performance.now(), r = perf.build(id); return `${r} (${Math.round(performance.now() - t)}ms)`; }, arg('--scene', 'mid')));
     const one = (ticks, name) => g.p.evaluate(([ticks, name]) => {
-      const sys = {}, slow = []; let f = 0, ft = 0; const keep = [], pf = pathfinder.find;
+      const sys = {}; let f = 0, ft = 0; const keep = [], pf = pathfinder.find;
       for (const s of game.systems) { const was = s.update, own = Object.hasOwn(s, 'update'); keep.push([s, was, own]); s.update = function (dt) { const t = performance.now(); was.call(this, dt); sys[s.name] = (sys[s.name] ?? 0) + performance.now() - t; }; }
       pathfinder.find = function (...a) { const c = this.stats.computed, t = performance.now(), r = pf.apply(this, a); if (this.stats.computed > c) { f++; ft += performance.now() - t; } return r; };
       const T = []; for (let i = 0; i < ticks; i++) { const t = performance.now(); game.advance(0.1); T.push(performance.now() - t); }

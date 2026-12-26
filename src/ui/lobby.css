@@ -239,3 +239,5 @@ body.in-lobby .title-card { display: none; }
 .cm-log li { margin: 3px 0; }
 .cm-log small { color: var(--ink-soft); margin-right: 4px; }
 .cm-war-box { display: grid; gap: 8px; max-width: 520px; }
+
+.lobby-version { position: absolute; right: 16px; bottom: 12px; font-family: var(--font); font-size: 13px; color: rgba(29, 24, 19, .62); pointer-events: none; }

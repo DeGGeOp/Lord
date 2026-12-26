@@ -83,6 +83,7 @@ export class Mover implements System {
   }
 
   constructor(private state: GameState, private roads: RoadNetwork, private pf: Pathfinder) {
+    // eslint-disable-next-line typescript/no-this-alias -- 다른 시스템이 쓰는 이동 창구를 한 번 잇는다
     mover = this;
   }
 

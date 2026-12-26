@@ -1,0 +1,12 @@
+/* 오류 창: 다른 모양 파일을 읽지 못한 때에도 보이도록 따로 둔다 */
+.err-shade { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(40,30,18,.45); pointer-events: auto; }
+.err-win { width: 440px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 18px 22px 16px; background: #f1e7cf; border: 1px solid #a48c62; border-radius: 3px; box-shadow: 0 8px 30px rgba(40,28,12,.4); color: #3a2c1c; font: 14px/1.65 var(--font, serif); }
+.err-win h2 { margin: 0 0 6px; font-size: 19px; color: #8e2a22; }
+.err-win p { margin: 0 0 8px; }
+.err-kind { font-size: 12.5px; color: #6c5a40; }
+.err-text { width: 100%; height: 150px; box-sizing: border-box; margin-top: 8px; font: 11px/1.4 monospace; }
+.err-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 14px; }
+.err-btn { padding: 5px 12px; background: #f8f2e4; border: 1px solid #a48c62; border-radius: 2px; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.err-btn:hover { background: #fffaf0; }
+.err-btn.primary { background: #8e2a22; border-color: #6e1d17; color: #fbf3e2; }
+.err-banner { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 999; max-width: 70vw; padding: 6px 14px; background: #8e2a22; color: #fbf3e2; border-radius: 3px; font: 13px/1.5 var(--font, serif); cursor: pointer; pointer-events: auto; }

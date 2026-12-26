@@ -1,3 +1,4 @@
+import type { FactionController } from '../systems/FactionController';
 import { Registry } from '../core/Registry';
 import { resolveVariant } from '../data/buildings/types';
 import { personName } from '../data/households';
@@ -52,7 +53,7 @@ export class PlotPanel {
 
   private pick = { picking: false };
 
-  constructor(root: HTMLElement, private plots: PlotSystem, private walls: WallSystem, private homes: HouseholdSystem, private labor: LaborSystem) {
+  constructor(root: HTMLElement, private plots: PlotSystem, private walls: WallSystem, private homes: HouseholdSystem, private labor: LaborSystem, private cmd: FactionController) {
     this.el = document.createElement('div');
     this.el.className = 'bpanel ppanel hanji hidden';
     this.el.innerHTML = `<span class="close" title="닫기 (Esc)">✕</span><div class="body"></div>`;
@@ -60,7 +61,7 @@ export class PlotPanel {
     this.el.querySelector('.close')!.addEventListener('click', () => this.onClose());
     this.body.addEventListener('pointerdown', (e) => {
       const p = this.id != null ? this.plots.plot(this.id) : undefined;
-      if (laborClick(e, this.labor, p ? this.labor.jobForPlot(p) : undefined, this.pick)) { this.acc = 1; return; }
+      if (laborClick(e, this.labor, this.cmd, p ? this.labor.jobForPlot(p) : undefined, this.pick)) { this.acc = 1; return; }
       const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (!t || this.id == null || (t as HTMLButtonElement).disabled) return;
       e.preventDefault();
