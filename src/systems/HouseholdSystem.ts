@@ -116,7 +116,7 @@ export class HouseholdSystem implements System {
     return out;
   }
 
-  private unit(id: number | undefined) { return id == null ? undefined : this.state.units.find((u) => u.id === id); }
+  private unit(id: number | undefined) { return this.state.unit(id); }
 
   /** 다음 출산 상태 (패널용) */
   birthStatus(h: Household): string {
@@ -140,10 +140,8 @@ export class HouseholdSystem implements System {
 
   update(dt: number): void {
     const days = ((dt * this.daySpeed) / DAY.length) * this.speed;
-    this.found();
-    this.adoptOrphans();
-    this.cleanup();
-    this.relocate();
+    // 가구 살피기는 1초(게임)마다: 사람·집이 많으면 매 틱은 무겁다
+    if ((this.careT += dt) >= 1) { this.careT = 0; this.found(); this.adoptOrphans(); this.cleanup(); this.relocate(); }
     this.births(days);
     if (Math.floor(this.state.time) !== this.today) { this.today = Math.floor(this.state.time); this.daily(); }
     if ((this.marryT += days) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
@@ -154,6 +152,7 @@ export class HouseholdSystem implements System {
     } else this.gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
   }
 
+  private careT = 1;
   private today = -1;
   /** 하루 흐름 배속 (개발자 도구 — VillagerSystem과 같은 값) */
   daySpeed = 1;

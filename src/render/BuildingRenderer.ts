@@ -10,15 +10,20 @@ import { categoryOf, PACKAGING_ORDER, RESOURCES, resourcesOfPackaging } from '..
 import { bufferOf, storageOf } from '../data/buildings/types';
 import type { WorldLabels } from '../ui/WorldLabels';
 import { Terrain } from '../world/Terrain';
-import { BuildingVisual } from './BuildingVisual';
+import { BUILDING_LOD } from '../data/renderLod';
+import { BuildingVisual, disposeBaked, type BakedSet } from './BuildingVisual';
+import { bakedMaterial, farTileMaterial } from './hanok/materials';
+import type { HanokModel } from './hanok/types';
 import { generateHanok } from './hanok/HanokGenerator';
 import { Smoke } from './Smoke';
 
 const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Record<string, string>;
 
 /** 게임 상태의 건물 목록을 3D 장면과 맞춘다. */
-/** 이 거리(m)보다 멀면 기와 한 장씩을 숨기고 기와 줄 텍스처 판으로 바꾼다 */
-const TILE_LOD_DIST = 120;
+
+/** 한 생김새 (건물 종류·변형·시드·터 깊이): 모델과 병합 형상을 함께 쓰고, 먼 것은 한 번에 그린다 */
+interface Look { model: HanokModel; baked: BakedSet | null; far: THREE.InstancedMesh[]; users: number; radius: number; n: number }
+const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sp = new THREE.Sphere();
 
 export class BuildingRenderer {
   readonly group = new THREE.Group();
@@ -33,7 +38,12 @@ export class BuildingRenderer {
   noStore: (res: ResourceId) => boolean = () => false;
   /** 카메라 위치 (기와 LOD) — main이 넣는다 */
   camPos: THREE.Vector3 | null = null;
-  tileLodDist = TILE_LOD_DIST;
+  /** 카메라 (화면 밖 건물은 그리지 않는다) — main이 넣는다 */
+  camera: THREE.Camera | null = null;
+  private looks = new Map<string, Look>();
+  private lookOf = new Map<number, string>();
+  private farOn = new Set<number>();
+  private farGroup = new THREE.Group();
   onPartShown: ((uid: number, p: THREE.Vector3, stage: import('../data/stages').StageId, dur: number) => void) | null = null;
 
   constructor(
@@ -41,7 +51,7 @@ export class BuildingRenderer {
     private construction: ConstructionSystem,
     private labels: WorldLabels,
   ) {
-    this.group.add(this.smoke.points);
+    this.group.add(this.smoke.points, this.farGroup);
     this.selection = new THREE.Group();
     this.selection.visible = false;
     this.group.add(this.selection);
@@ -59,7 +69,8 @@ export class BuildingRenderer {
       const p = polyToWorld(lp, b.x, b.z, b.rot);
       for (const [x, z] of [...samplesIn(p, 1), ...p]) min = Math.min(min, this.terrain.heightAt(x, z));
     }
-    return Math.max(0.4, b.baseY - min + 0.4);
+    const k = BUILDING_LOD.padStep;
+    return Math.ceil(Math.max(0.4, b.baseY - min + 0.4) / k) * k;
   }
 
   visual(uid: number) {
@@ -68,8 +79,20 @@ export class BuildingRenderer {
 
   private create(b: BuildingState): BuildingVisual {
     const def = Registry.building(b.defId);
-    const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: def.structure === 'mine' ? 0 : this.padDepth(b), variantId: b.variantId, mineWall: b.mine?.wall, podium: b.podium });
-    const v = new BuildingVisual(def, model);
+    const o = { seed: b.seed ?? b.uid, padDepth: def.structure === 'mine' ? 0 : this.padDepth(b), variantId: b.variantId, mineWall: b.mine?.wall, podium: b.podium };
+    const key = `${def.id}|${JSON.stringify(o)}`;
+    let look = this.looks.get(key);
+    if (!look) {
+      const model = generateHanok(def, o);
+      const L = this.layout(b); let radius = 4;
+      for (const p of [L.eave, ...L.core]) for (const [x, z] of p) radius = Math.max(radius, Math.hypot(x, z));
+      this.looks.set(key, (look = { model, baked: null, far: [], users: 0, radius: radius + model.top.y, n: 0 }));
+    }
+    look.users++;
+    this.lookOf.set(b.uid, key);
+    const model = look.model, v = new BuildingVisual(def, model), lk = look;
+    v.sharedModel = true;
+    v.share = (make) => (lk.baked ??= make());
     v.group.position.set(b.x, b.baseY, b.z);
     v.group.rotation.y = b.rot;
     v.onSangryang = () => {
@@ -83,6 +106,48 @@ export class BuildingRenderer {
 
   /** 건물별 더미 비율 (main: 가구 곳간 · 계절) */
   extraStock: ((b: BuildingState, set: (k: StockKey, frac: number) => void) => void) | null = null;
+
+  /** 건물을 치울 때: 그 생김새를 쓰는 집이 더 없으면 형상을 버린다 */
+  private release(uid: number) {
+    const key = this.lookOf.get(uid), l = key != null ? this.looks.get(key) : undefined;
+    this.lookOf.delete(uid); this.farOn.delete(uid);
+    if (!l || --l.users > 0) return;
+    for (const g of l.model.geoms.values()) g.dispose();
+    if (l.baked) disposeBaked(l.baked);
+    for (const m of l.far) { this.farGroup.remove(m); m.dispose(); }
+    this.looks.delete(key!);
+  }
+
+  /** 화면 밖은 끄고, 먼 완공 건물은 생김새마다 한 번에 그린다 */
+  private cull(buildings: BuildingState[]) {
+    const cam = this.camera, at = this.camPos;
+    if (!cam || !at) return;
+    cam.updateMatrixWorld();
+    _fr.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (const l of this.looks.values()) l.n = 0;
+    for (const b of buildings) {
+      const v = this.visuals.get(b.uid), l = this.looks.get(this.lookOf.get(b.uid) ?? '');
+      if (!v || !l) continue;
+      _sp.center.copy(v.group.position); _sp.radius = l.radius + BUILDING_LOD.shadowPad;
+      const seen = _fr.intersectsSphere(_sp), d = at.distanceTo(v.group.position);
+      const far = v.isBaked && d > BUILDING_LOD.far + (this.farOn.has(b.uid) ? -1 : 1) * BUILDING_LOD.band && !!l.baked?.far.length;
+      if (far) this.farOn.add(b.uid); else this.farOn.delete(b.uid);
+      v.group.visible = seen && !far;
+      if (!seen || !far) continue;
+      if (!l.far.length || l.far[0].instanceMatrix.count < l.users) {
+        for (const m of l.far) { this.farGroup.remove(m); m.dispose(); }
+        l.far = l.baked!.far.map((f) => {
+          const m = new THREE.InstancedMesh(f.geo, f.tile ? farTileMaterial() : bakedMaterial(), Math.ceil(l.users * 1.5) + 2);
+          m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.name = 'far';
+          this.farGroup.add(m); return m;
+        });
+      }
+      v.group.updateMatrix();
+      for (const m of l.far) m.setMatrixAt(l.n, v.group.matrix);
+      l.n++;
+    }
+    for (const l of this.looks.values()) for (const m of l.far) { m.count = l.n; m.visible = l.n > 0; if (l.n) m.instanceMatrix.needsUpdate = true; }
+  }
 
   frame(dt: number, buildings: BuildingState[]) {
     const alive = new Set<number>();
@@ -123,7 +188,6 @@ export class BuildingRenderer {
       }
       v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
       v.frame(dt);
-      if (this.camPos) v.setLod(this.camPos.distanceTo(v.group.position) > this.tileLodDist);
       // 자재 부족 표시
       const key = `stall${b.uid}`;
       if (b.status === 'stalled') {
@@ -139,12 +203,14 @@ export class BuildingRenderer {
       if (!alive.has(uid)) {
         this.group.remove(v.group);
         v.dispose();
+        this.release(uid);
         this.visuals.delete(uid);
         this.labels.remove(`stall${uid}`);
         this.labels.remove(`full${uid}`);
         if (this.selected === uid) this.select(null, buildings);
       }
     }
+    this.cull(buildings);
     this.smoke.update(dt);
   }
 

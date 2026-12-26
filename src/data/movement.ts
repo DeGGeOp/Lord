@@ -9,9 +9,10 @@ export const MOVEMENT: {
   speed: Record<TravelMode, Record<Surface, number>>;
   slopeBlock: number;
   slopePenalty: number;
+  ford: { maxWidth: number; cost: number };
   stuck: { dist: number; time: number };
   retry: { max: number; window: number };
-  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number; coarseDist: number; coarse: number; coarseBlock: number; leg: number };
+  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number; coarseDist: number; coarse: number; coarseBlock: number; leg: number; greedy: number; sealMax: number; legExpand: number; retarget: number };
 } = {
   speed: {
     foot: { ground: 1.0, small: 1.2, medium: 1.3, large: 1.4 },
@@ -21,6 +22,8 @@ export const MOVEMENT: {
   slopeBlock: 0.85,
   /** 경사 비용 가산 (비용 × (1 + 경사 × 값)) */
   slopePenalty: 1.2,
+  /** 여울: 폭이 maxWidth(m) 아래인 강은 걸어서 건넌다 (수레는 못 건넌다). cost = 맨땅의 몇 배로 치는가 */
+  ford: { maxWidth: 8, cost: 3 },
   /** 붙박임: 경로를 따라가는데 이 시간(초) 동안 이 거리(m)도 못 가면 빈 자리로 비켜 서서 경로를 다시 찾는다 */
   stuck: { dist: 0.15, time: 2.5 },
   /** 같은 목표의 길을 window틱(10틱 = 1초) 안에 max번 찾고도 못 닿으면 그 창이 끝날 때까지 다시 찾지 않는다 */
@@ -35,7 +38,9 @@ export const MOVEMENT: {
     /** 시작·끝에서 고려할 길 진입점 수 */
     entryCandidates: 6,
     /** 격자 A* 한 번에 펼칠 최대 칸 수 (넘으면 직선) — 0.5m 칸 */
-    maxExpand: 150000,
+    maxExpand: 80000,
+    /** 가까운 길·길에 올라타는 구간·끊은 구간 하나에 펼칠 칸 수 (넘으면 굵은 격자로 돌아가는 길을 찾는다) */
+    legExpand: 16000,
     /** 건물 안에서 바깥 열린 칸을 찾는 고리 수 (칸) */
     exitRings: 48,
     /** 경로 다듬기에서 한 번에 건너뛰는 최대 거리 (m) */
@@ -54,6 +59,12 @@ export const MOVEMENT: {
     coarse: 8,
     coarseBlock: 0.55,
     leg: 40,
+    /** 목표 쪽을 먼저 보는 정도 (1 = 가장 짧은 길, 크면 조금 돌아가는 대신 훨씬 빨리 찾는다) */
+    greedy: 1.3,
+    /** 목표 둘레가 이 칸 수 안에서 막혀 있으면 (담장 안·웅덩이 섬) 찾지 않고 바로 포기한다 */
+    sealMax: 1500,
+    /** 움직이는 목표(짐승)는 남은 거리의 이 비율만큼 자리를 옮겨야 길을 다시 찾는다 */
+    retarget: 0.12,
   },
 };
 

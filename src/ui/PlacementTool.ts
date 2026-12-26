@@ -1,3 +1,4 @@
+import { BUILDING_LOD } from '../data/renderLod';
 import type { Podium } from '../entities/PodiumGeom';
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
@@ -137,7 +138,7 @@ export class PlacementTool {
 
   private newRoll() {
     if (!this.def) return;
-    this.seed = (Math.random() * 1e9) | 0;
+    this.seed = 1 + Math.floor(Math.random() * BUILDING_LOD.looks);
     this.variantId = pickVariant(this.def, Math.random()).id;
   }
 

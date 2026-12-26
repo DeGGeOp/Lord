@@ -23,6 +23,9 @@ export class Game {
   speed = 1;
   tick = 0;
 
+  /** 프레임 나눠 재기 (성능 시험 때만) */
+  prof?: { sim: number; frame: number; draw: number };
+
   private systems: System[] = [];
   private frameUpdaters: FrameUpdatable[] = [];
   private acc = 0;
@@ -58,9 +61,12 @@ export class Game {
     const step = 1 / this.tickRate;
     this.acc += frameDt * this.speed;
     let guard = 0;
+    const t0 = this.prof ? performance.now() : 0;
     while (this.acc >= step && guard++ < 30) { this.stepOnce(step); this.acc -= step; }
     const alpha = this.acc / step;
+    const t1 = this.prof ? performance.now() : 0;
     for (const f of this.frameUpdaters) { try { f.frame(frameDt, alpha); } catch (e) { this.onError('화면 갱신', e); } }
+    if (this.prof) { const t2 = performance.now(); this.prof.sim += t1 - t0; this.prof.frame += t2 - t1; }
     requestAnimationFrame(this.loop);
   };
 }

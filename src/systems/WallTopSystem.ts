@@ -53,7 +53,7 @@ export class WallTopSystem implements System {
 
   constructor(private state: GameState, private bus: EventBus, private fort: FortSystem, private combat: CombatSystem, private mil: MilitarySystem) {}
 
-  private unit(id: number) { return this.state.units.find((u) => u.id === id); }
+  private unit(id: number) { return this.state.unit(id); }
 
   /** MilitarySystem·CombatSystem이 이 사람을 움직이지 않는다 */
   controls(u: UnitStateData): boolean { return !!u.wall || this.slotOf.has(u.id); }

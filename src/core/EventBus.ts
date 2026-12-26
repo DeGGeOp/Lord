@@ -77,7 +77,8 @@ export interface GameEvents {
   'siege:engine': { id: number; what: 'made' | 'wreck' | 'down' | 'up' };
   'siege:phase': { camp: number; phase: string };
   /** 지형 높이가 바뀜 (길 평탄화) */
-  'terrain:changed': { x0: number; z0: number; x1: number; z1: number };
+  /** look: 높이는 그대로이고 흙빛만 바뀜 */
+  'terrain:changed': { x0: number; z0: number; x1: number; z1: number; look?: boolean };
 }
 
 type Handler<T> = (payload: T) => void;

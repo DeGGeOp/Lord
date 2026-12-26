@@ -414,7 +414,7 @@ export class ColliderSystem {
       if (!l) grid.set(k, (l = []));
       l.push(u);
     }
-    const doorWait = this.doorsNear();
+    const doorWait = this.doorGrid();
     let inside = 0;
     const stuck: number[] = [];
     for (const u of units) {
@@ -426,8 +426,8 @@ export class ColliderSystem {
       const far = Math.hypot(u.x - fx, u.z - fz) > C.farDist;
       if (far && (this.tick + u.id) % C.farEvery !== 0 && moved < 1e-4) continue;
       // 좁은 문: 맞은편에서 지나는 사람이 있으면 기다린다
-      if (moved > 1e-4 && doorWait.length) {
-        const w = this.waitAtDoor(u, ox, oz, mvx, mvz, doorWait, dt);
+      if (moved > 1e-4 && doorWait.size) {
+        const w = this.waitAtDoor(u, ox, oz, mvx, mvz, doorWait.get(Math.floor(u.x / 4) * 65536 + Math.floor(u.z / 4)) ?? [], dt);
         if (w) { u.x = ox; u.z = oz; continue; }
       }
       // 충돌체 밖으로
@@ -550,6 +550,24 @@ export class ColliderSystem {
     return out;
   }
 
+  /** 4m 칸 → 그 칸에서 기다릴 만큼 가까운 문. 문 앞에 선 사람 목록은 틱마다 비운다 */
+  private doorGrid(): Map<number, WEntry[]> {
+    const g = new Map<number, WEntry[]>(), R = COLLIDE.doorWaitR;
+    this.atDoor.clear();
+    for (const d of this.doorsNear()) {
+      for (let i = Math.floor((d.p[0] - R) / 4); i <= Math.floor((d.p[0] + R) / 4); i++) for (let j = Math.floor((d.p[1] - R) / 4); j <= Math.floor((d.p[1] + R) / 4); j++) {
+        const k = i * 65536 + j, l = g.get(k); if (l) l.push(d); else g.set(k, [d]);
+      }
+    }
+    return g;
+  }
+  private atDoor = new Map<WEntry, UnitStateData[]>();
+  private peopleAt(d: WEntry) {
+    let l = this.atDoor.get(d);
+    if (!l) this.atDoor.set(d, (l = this.state.units.filter((o) => Math.hypot(o.x - d.p[0], o.z - d.p[1]) <= COLLIDE.doorBusyR + 1)));
+    return l;
+  }
+
   private waitAtDoor(u: UnitStateData, ox: number, oz: number, mvx: number, mvz: number, doors: WEntry[], dt: number): boolean {
     const C = COLLIDE;
     for (const d of doors) {
@@ -558,7 +576,7 @@ export class ColliderSystem {
       if (dist > C.doorWaitR || dist < C.doorBusyR) continue;
       // 문 쪽으로 다가가는 중인가
       if (mvx * dx + mvz * dz <= 0) continue;
-      const busy = this.state.units.some((o) => {
+      const busy = this.peopleAt(d).some((o) => {
         if (o === u) return false;
         if (Math.hypot(o.x - d.p[0], o.z - d.p[1]) > C.doorBusyR) return false;
         const pv = this.prev.get(o.id);

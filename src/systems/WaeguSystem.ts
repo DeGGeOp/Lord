@@ -242,7 +242,7 @@ export class WaeguSystem implements System {
     const s = this.state.squads.find((q) => q.id === squad);
     if (s) {
       for (const id of s.members) {
-        const u = this.state.units.find((q) => q.id === id);
+        const u = this.state.unit(id);
         if (!u?.carry) continue;
         (s.loot ??= {})[u.carry.res] = (s.loot[u.carry.res] ?? 0) + u.carry.amt;
         u.carry = undefined;

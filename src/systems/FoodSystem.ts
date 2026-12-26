@@ -30,7 +30,7 @@ export class FoodSystem implements System {
   needPerDay(h: Household): number {
     let n = 0;
     for (const id of h.members) {
-      const u = this.state.units.find((q) => q.id === id);
+      const u = this.state.unit(id);
       if (u) n += isChild(u) ? FOOD.perDay.child : FOOD.perDay.adult;
     }
     return this.faction.apply('food.need', n);

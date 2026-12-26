@@ -41,7 +41,7 @@ export class OfficeSystem implements System {
 
   constructor(private state: GameState, private faction: FactionController) {}
 
-  private unit(id: number | undefined) { return id == null ? undefined : this.state.units.find((u) => u.id === id); }
+  private unit(id: number | undefined) { return this.state.unit(id); }
   private household(u: UnitStateData) { return u.household != null ? this.state.households.find((h) => h.id === u.household) : undefined; }
   private clsOf(u: UnitStateData): ClassId { return classOf(this.household(u)?.class); }
 

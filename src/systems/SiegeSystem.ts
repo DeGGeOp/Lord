@@ -138,7 +138,7 @@ export class SiegeSystem implements System {
     return null;
   }
   lift(c: SiegeCamp, why = '진을 거둠') {
-    for (const id of c.squads) { const s = this.state.squads.find((q) => q.id === id); if (s?.siege === c.id) { s.siege = undefined; for (const m of s.members) this.free(this.state.units.find((u) => u.id === m)); const z = this.mil.centroid(s); s.x = z[0]; s.z = z[1]; s.ordered = true; } }
+    for (const id of c.squads) { const s = this.state.squads.find((q) => q.id === id); if (s?.siege === c.id) { s.siege = undefined; for (const m of s.members) this.free(this.state.unit(m)); const z = this.mil.centroid(s); s.x = z[0]; s.z = z[1]; s.ordered = true; } }
     this.state.siege.camps = this.camps.filter((q) => q !== c);
     for (const e of this.engines) if (e.camp === c.id) { e.crew = []; if (e.state !== 'wreck') { e.state = e.state === 'build' ? 'wreck' : 'ready'; e.t = 0; } }
     this.bus.emit('siege:phase', { camp: c.id, phase: 'lift' });
@@ -235,7 +235,7 @@ export class SiegeSystem implements System {
 
   private menOf(c: SiegeCamp): UnitStateData[] {
     const out: UnitStateData[] = [];
-    for (const id of c.squads) { const s = this.state.squads.find((q) => q.id === id); if (s?.siege === c.id) for (const m of s.members) { const u = this.byId.get(m) ?? this.state.units.find((q) => q.id === m); if (u && !u.fallen) out.push(u); } }
+    for (const id of c.squads) { const s = this.state.squads.find((q) => q.id === id); if (s?.siege === c.id) for (const m of s.members) { const u = this.byId.get(m) ?? this.state.unit(m); if (u && !u.fallen) out.push(u); } }
     return out;
   }
 

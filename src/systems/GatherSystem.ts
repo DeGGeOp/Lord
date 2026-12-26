@@ -73,7 +73,7 @@ export class GatherSystem implements System {
   terrain: Terrain | null = null;
   blocked: (x: number, z: number, b: BuildingState) => boolean = () => false;
   /** 지형 갱신을 모은 범위 (flushEvery마다 terrain:changed로 내보낸다) */
-  private dirty: [number, number, number, number] | null = null;
+  private dirty = new Map<number, { x0: number; z0: number; x1: number; z1: number; look: boolean }>();
   private flushT = 0;
   private regrowT = 0;
   /** 구역 칸 캐시: 건물 uid → { key, ok, bad, t } */
@@ -197,17 +197,27 @@ export class GatherSystem implements System {
     return { cx: wa.center[0], cz: wa.center[1], r: wa.radius };
   }
 
+  /** 구역 둘레의 나무 (상태는 묻지 않는다 — 나무 목록이나 구역이 바뀔 때만 다시 훑는다) */
+  private treeSets = new Map<number, { nodes: ResourceNode[]; n: number; key: string; list: ResourceNode[] }>();
+  private treesAt(b: BuildingState, cx: number, cz: number, r: number): ResourceNode[] {
+    const all = this.state.nodes, key = `${cx}|${cz}|${r}`, e = this.treeSets.get(b.uid);
+    if (e && e.nodes === all && e.n === all.length && e.key === key) return e.list;
+    const list = all.filter((n) => n.kind === 'tree' && Math.abs(n.x - cx) <= r + 5 && Math.abs(n.z - cz) <= r + 5);
+    this.treeSets.set(b.uid, { nodes: all, n: all.length, key, list });
+    return list;
+  }
+
   /** 구역 안 벨 수 있는 (다 자란) 나무 */
   nodesIn(b: BuildingState, g: GatherRole): ResourceNode[] {
     if (g.node !== 'tree') return [];
     const { cx, cz, r } = this.area(b, g);
-    return this.state.nodes.filter((n) => mature(n) && Math.abs(n.x - cx) <= r && Math.abs(n.z - cz) <= r && Math.hypot(n.x - cx, n.z - cz) <= r);
+    return this.treesAt(b, cx, cz, r).filter((n) => mature(n) && Math.abs(n.x - cx) <= r && Math.abs(n.z - cz) <= r && Math.hypot(n.x - cx, n.z - cz) <= r);
   }
 
   /** 구역 안(+줄기 길이) 쓰러진 나무 */
   private felledIn(b: BuildingState, g: GatherRole) {
     const { cx, cz, r } = this.area(b, g);
-    return this.state.nodes.filter((n) => n.kind === 'tree' && n.state === 'felled' && Math.hypot(n.x - cx, n.z - cz) <= r + 5);
+    return this.treesAt(b, cx, cz, r).filter((n) => n.state === 'felled' && Math.hypot(n.x - cx, n.z - cz) <= r + 5);
   }
 
   private lumber(u: UnitStateData, b: BuildingState, g: GatherRole, dt: number, claims: Map<number, number>) {
@@ -619,21 +629,21 @@ export class GatherSystem implements System {
     this.markDirty(k);
   }
 
-  private markDirty(k: number) {
-    const [x, z] = this.terrain!.vertexPos(k);
-    const d = this.dirty;
-    if (!d) this.dirty = [x - 2, z - 2, x + 2, z + 2];
-    else { d[0] = Math.min(d[0], x - 2); d[1] = Math.min(d[1], z - 2); d[2] = Math.max(d[2], x + 2); d[3] = Math.max(d[3], z + 2); }
+  /** 바뀐 칸을 16m 칸끼리 모은다 (한 상자로 합치면 멀리 떨어진 흙채취장 사이 땅까지 다시 셈한다) · look = 흙빛만 바뀜 */
+  private markDirty(k: number, look = false) {
+    const [x, z] = this.terrain!.vertexPos(k), key = Math.floor(x / 16) * 65536 + Math.floor(z / 16), d = this.dirty.get(key);
+    if (!d) this.dirty.set(key, { x0: x - 2, z0: z - 2, x1: x + 2, z1: z + 2, look });
+    else { d.x0 = Math.min(d.x0, x - 2); d.z0 = Math.min(d.z0, z - 2); d.x1 = Math.max(d.x1, x + 2); d.z1 = Math.max(d.z1, z + 2); d.look &&= look; }
   }
 
   /** 모은 지형 갱신 내보내기 + 풀이 다시 자람 (보기만) */
   private soilTick(dt: number) {
     this.flushT += dt;
-    if (this.dirty && this.flushT >= CLAY.flushEvery) {
-      const [x0, z0, x1, z1] = this.dirty;
-      this.dirty = null;
+    if (this.dirty.size && this.flushT >= CLAY.flushEvery) {
+      const l = [...this.dirty.values()];
+      this.dirty.clear();
       this.flushT = 0;
-      this.bus.emit('terrain:changed', { x0, z0, x1, z1 });
+      for (const d of l) this.bus.emit('terrain:changed', d);
     }
     this.regrowT += dt;
     if (this.regrowT < 2 || !this.terrain) return;
@@ -647,7 +657,7 @@ export class GatherSystem implements System {
         // 흙이 다시 차는 규칙 (기본 끔)
         if (CLAY.regrowClay && e[0] <= 0 && since > CLAY.regrowClayDays) { delete b.dig[k]; t.setDug(k, 0); t.setSoil(k, 0); this.markDirty(k); continue; }
         const want = Math.max(0, 1 - since / CLAY.regrowDays);
-        if (Math.abs(want - t.soilAt(k)) > 0.04) { t.setSoil(k, want); this.markDirty(k); }
+        if (Math.abs(want - t.soilAt(k)) > 0.04) { t.setSoil(k, want); this.markDirty(k, true); }
       }
     }
   }

@@ -223,7 +223,7 @@ export class BanditSystem implements System {
     this.moved.delete(squad);
     // 아직 지고 있는 짐도 약탈품으로
     for (const id of s.members) {
-      const u = this.state.units.find((q) => q.id === id);
+      const u = this.state.unit(id);
       if (!u?.carry) continue;
       (s.loot ??= {})[u.carry.res] = (s.loot[u.carry.res] ?? 0) + u.carry.amt;
       u.carry = undefined;

@@ -58,7 +58,7 @@ export class MilitarySystem implements System, MilitaryCommands {
   }
 
   camps(): BuildingState[] { return this.state.buildings.filter((b) => !!Registry.building(b.defId).training); }
-  private unit(id: number | undefined) { return id == null ? undefined : this.state.units.find((u) => u.id === id); }
+  private unit(id: number | undefined) { return this.state.unit(id); }
   private clsOf(u: UnitStateData) { const h = u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined; return classOf(h?.class); }
   private campOf(uid: number) { const b = this.state.building(uid); return b?.camp ? b : undefined; }
 

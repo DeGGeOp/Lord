@@ -197,7 +197,7 @@ export class WaterSystem implements System {
   vesselOfHouse(h: Household): Vessel {
     const f = this.fetcherOf(h);
     if (f?.water) return f.water.vessel;
-    const ms = h.members.map((id) => this.state.units.find((u) => u.id === id)).filter((u): u is UnitStateData => !!u);
+    const ms = h.members.map((id) => this.state.unit(id)).filter((u): u is UnitStateData => !!u);
     const order: Vessel[] = ['bucket', 'small', 'jige'];
     let best: Vessel | undefined;
     for (const u of ms) {
@@ -262,7 +262,7 @@ export class WaterSystem implements System {
     const who = LABOR.kinds.fetch_water.who;
     let best: UnitStateData | undefined, bs = Infinity;
     for (const id of h.members) {
-      const u = this.state.units.find((x) => x.id === id);
+      const u = this.state.unit(id);
       if (!u || (u.role !== 'villager' && u.role !== 'child') || u.debug || u.duty != null || u.ownFarm != null || u.unitType || u.inside != null || u.state === 'sit') continue;
       if ((u.age ?? 30) < WATER.minAge || !this.labor.can(u, 'fetch_water')) continue;
       const g = isChild(u) ? 'child' : 'adult', sex = u.sex ?? 'm';

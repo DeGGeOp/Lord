@@ -1,3 +1,4 @@
+import { MOVEMENT } from '../data/movement';
 import type { KoreaTerrain } from '../korea/KoreaTerrain';
 import { WORLD } from '../data/world';
 import { clamp } from '../core/rng';
@@ -117,6 +118,10 @@ export class WorldTerrain extends Terrain {
     if (y < WATER_LEVEL + 0.3) return true;
     const r = this.korea.river(x + this.ox, z + this.oz);
     return r.edge < 0.3 && y < r.y + 0.1;
+  }
+  override fordable(x: number, z: number): boolean {
+    const r = this.korea.river(x + this.ox, z + this.oz);
+    return r.edge < 0.3 && r.w <= MOVEMENT.ford.maxWidth && r.y > WATER_LEVEL && this.seaDepth(x, z) < 0;
   }
   override inBounds(x: number, z: number, margin = 0): boolean { return Math.abs(x + this.ox) < this.korea.halfX - margin && Math.abs(z + this.oz) < this.korea.halfZ - margin; }
   override seaDepth(x: number, z: number): number { return -this.korea.coast(x + this.ox, z + this.oz); }

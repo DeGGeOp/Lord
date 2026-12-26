@@ -274,7 +274,7 @@ export class LandSystem implements System {
 
   /** 자작지 일손: 일구는 사람 / 일굴 수 있는 사람 (가구 패널) */
   hands(h: Household): { working: number; able: number; away: number } {
-    const ms = h.members.map((id) => this.state.units.find((u) => u.id === id)).filter((u): u is UnitStateData => !!u);
+    const ms = h.members.map((id) => this.state.unit(id)).filter((u): u is UnitStateData => !!u);
     const able = ms.filter((u) => this.labor.can(u, 'farming') && !u.unitType);
     return { working: able.filter((u) => u.ownFarm != null).length, able: able.length, away: able.filter((u) => !(u.role === 'villager' || u.role === 'child') || u.duty != null).length };
   }
@@ -307,7 +307,7 @@ export class LandSystem implements System {
           if (!h) continue;
           let i = 0;
           for (const id of h.members) {
-            const u = this.state.units.find((q) => q.id === id);
+            const u = this.state.unit(id);
             if (!u || u.ownFarm != null || !this.canOwnFarm(u)) continue;
             // 실내·물 긷기 중이면 다음에
             if (u.water || u.inside != null) continue;

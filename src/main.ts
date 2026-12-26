@@ -59,6 +59,7 @@ import { GameState } from './core/GameState';
 import { Registry } from './core/Registry';
 import { accepts, bufferOf, gatherOf, pickVariant, storageOf, variantsOf } from './data/buildings/types';
 import { CameraGuard } from './render/CameraGuard';
+import { BUILDING_LOD } from './data/renderLod';
 import { DEBUG_VIEWS } from './data/debugViews';
 import { jointCheck, jointSum } from './render/hanok/jointCheck';
 import { generateHanok, RIDGE_GAP_TOL } from './render/hanok/HanokGenerator';
@@ -410,6 +411,7 @@ rig.scene.add(vehicles.group);
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
 buildings.camPos = cam.camera.position;
+buildings.camera = cam.camera;
 buildings.noStore = (res) => !stock.anySpace(res);
 rig.scene.add(buildings.group);
 // 건설 일꾼: 비계 높이·다음 부재 자리는 렌더 모델에서, 부재가 나타나면 옆 일꾼이 마무리
@@ -706,9 +708,10 @@ function plotAround(b: BuildingState, type: PlotTypeId): PlotState {
 }
 
 // 지형이 바뀌면 (길 아래 평탄화) 메시·길찾기·길 띠를 다시
-game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
+game.bus.on('terrain:changed', ({ x0, z0, x1, z1, look }) => {
   terrainMesh?.changed(x0, z0, x1, z1);
   if (korea && world) korea.tiles.changed(x0 + world.home.ox, z0 + world.home.oz, x1 + world.home.ox, z1 + world.home.oz);
+  if (look) return;
   pathfinder.refreshTerrain(x0, z0, x1, z1);
   roadView.terrainChanged(x0, z0, x1, z1);
   fortView.terrainChanged(x0, z0, x1, z1);
@@ -901,7 +904,7 @@ military.classOf = (u) => state.households.find((h) => h.id === u.household)?.cl
 // 부속 건물 (지휘청 → 무기고 → 대기소): 마당 위 자리에 차례로 현장을 연다
 military.spawn = (defId, x, z, rot, baseY) => {
   const def = Registry.building(defId);
-  const seed = (simRandom() * 1e9) | 0;
+  const seed = 1 + Math.floor(simRandom() * BUILDING_LOD.looks);
   const variantId = pickVariant(def, mulberry32(seed)()).id;
   const fp = occupancy.footprint(def, variantId, seed, x, z, rot);
   return build(defId, variantId, seed, fp, baseY);
@@ -942,7 +945,7 @@ combat.onRecover = (u) => { military.rejoin(u); };
 construction.onRepairProgress = (b, k) => { if (b.repair) b.hp = Math.min(combat.maxHp(b), b.repair.from + (combat.maxHp(b) - b.repair.from) * k); };
 construction.onRepaired = (b) => { b.hp = undefined; toast(`<b>${Registry.building(b.defId).name}</b> 수리를 마쳤습니다`, 3); };
 combat.onCollapse = (b) => { if (!b.faction) toast(`<b>${Registry.building(b.defId).name}</b>이(가) 무너졌습니다`, 4); construction.remove(b.uid); };
-game.bus.on('combat:wounded', ({ unit }) => { const u = state.units.find((q) => q.id === unit); if (u?.household != null) toast(`${pname(u)}가 다쳐 집에서 쉽니다`, 3.5); });
+game.bus.on('combat:wounded', ({ unit }) => { const u = state.unit(unit); if (u?.household != null) toast(`${pname(u)}가 다쳐 집에서 쉽니다`, 3.5); });
 game.bus.on('combat:routed', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); toast(s?.faction ? '적 부대가 <b>무너져 달아납니다</b>' : '우리 부대가 <b>무너져 달아납니다</b>', 3.5); });
 game.bus.on('combat:rallied', ({ squad }) => { const s = state.squads.find((q) => q.id === squad); if (!s?.faction) toast('달아나던 부대가 다시 모였습니다', 3); });
 game.addSystem(combat);
@@ -1911,7 +1914,7 @@ function build(defId: string, variantId: string, seed: number, fp: Footprint, ba
 /** 시작 지점 주변에서 빈 자리를 찾아 짓기 (처음 집, 콘솔용) */
 function autoPlace(defId: string, opts: { variantId?: string; seed?: number } = {}): BuildingState | null {
   const def = Registry.building(defId);
-  const seed = opts.seed ?? ((simRandom() * 1e9) | 0);
+  const seed = opts.seed ?? (1 + Math.floor(simRandom() * BUILDING_LOD.looks));
   const variantId = opts.variantId ?? pickVariant(def, mulberry32(seed)()).id;
   for (let r = 0; r <= 6; r++) {
     const n = r === 0 ? 1 : 8 * r;
@@ -3612,7 +3615,7 @@ game.addSystem({
       for (const s of state.squads) if (hostile(s.faction, l.faction) && s.members.length && !s.rout) { const c = military.centroid(s), d = Math.hypot(c[0] - cx, c[1] - cz); if (d < R + 110 && d < fd) { fd = d; foe = c; } }
       const own = state.squads.filter((s) => s.faction === l.faction && s.members.length && !s.rout && s.siege == null);
       // 성안에 든 적: 성벽에서 내려와 가까운 적 부대로 달려든다 (관아를 지킨다)
-      const inFoe = state.squads.map((s) => ({ s, n: hostile(s.faction, l.faction) && !s.rout ? s.members.filter((m) => { const u = state.units.find((q) => q.id === m); return !!u && !u.fallen && !u.wall && forts.inside(l, u.x, u.z); }).length : 0 })).filter((q) => q.n >= 2).sort((a, b) => b.n - a.n);
+      const inFoe = state.squads.map((s) => ({ s, n: hostile(s.faction, l.faction) && !s.rout ? s.members.filter((m) => { const u = state.unit(m); return !!u && !u.fallen && !u.wall && forts.inside(l, u.x, u.z); }).length : 0 })).filter((q) => q.n >= 2).sort((a, b) => b.n - a.n);
       if (inFoe.length) {
         for (const s of own) {
           if (s.wall?.f === l.id) { const k = own.indexOf(s); if (own.length > 1 && k === 0 && foe && forts.closable(l) && !forts.inside(l, foe[0], foe[1])) continue; wallTop.leave(s); }
@@ -3800,12 +3803,12 @@ dev.onWar = (act) => {
       break;
     }
     case 'morale':
-      for (const s of state.squads) if ((s.faction ?? 'player') !== 'player') for (const id of s.members) { const u = state.units.find((q) => q.id === id); if (u?.soldier) u.soldier.morale = 0.5; }
+      for (const s of state.squads) if ((s.faction ?? 'player') !== 'player') for (const id of s.members) { const u = state.unit(id); if (u?.soldier) u.soldier.morale = 0.5; }
       break;
   }
 };
 dev.onEdu = (act, on) => {
-  const studs = state.buildings.flatMap((b) => b.school?.students ?? []).map((id) => state.units.find((u) => u.id === id)).filter((u): u is UnitStateData => !!u);
+  const studs = state.buildings.flatMap((b) => b.school?.students ?? []).map((id) => state.unit(id)).filter((u): u is UnitStateData => !!u);
   switch (act) {
     case 'study': for (const u of studs) u.study = (u.study ?? 0) + 30; toast(`학생 ${studs.length}명 학업 +30`, 2.5); break;
     case 'graduate': for (const u of studs) school.graduate(u); if (!studs.length) toast('서당 학생이 없다', 2.5); break;
@@ -4350,7 +4353,7 @@ game.addFrameUpdater({
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
     docks.update(state.buildings);
-    animals.update(dt * game.speed, (id) => { const u = state.units.find((q) => q.id === id); return u ? [u.x, u.z] : undefined; });
+    animals.update(dt * game.speed, (id) => { const u = state.unit(id); return u ? [u.x, u.z] : undefined; });
     ripples.update(dt * game.speed, cam.target);
     fishing.update(dt * game.speed, state.units, isFisher, cam.target);
     ecoView.update(dt);
@@ -4962,7 +4965,7 @@ function marchOut(M: (typeof marching)[number]) {
   for (const id of M.squads) {
     const q = state.squads.find((s) => s.id === id);
     if (!q) continue;
-    for (const m of q.members) { const u = state.units.find((x) => x.id === m); if (u && !u.fallen) { units[q.unit] = (units[q.unit] ?? 0) + 1; gone.add(m); } }
+    for (const m of q.members) { const u = state.unit(m); if (u && !u.fallen) { units[q.unit] = (units[q.unit] ?? 0) + 1; gone.add(m); } }
   }
   marching.splice(marching.indexOf(M), 1);
   if (!gone.size || !cp) return;
@@ -4977,7 +4980,7 @@ function marchTick(dt: number) {
     if (!M.squads.length) { marching.splice(marching.indexOf(M), 1); continue; }
     const near = M.squads.every((id) => {
       const q = state.squads.find((s) => s.id === id)!;
-      const us = q.members.map((m) => state.units.find((u) => u.id === m)).filter((u) => u);
+      const us = q.members.map((m) => state.unit(m)).filter((u) => u);
       const cx = us.reduce((a, u) => a + u!.x, 0) / us.length, cz = us.reduce((a, u) => a + u!.z, 0) / us.length;
       return Math.hypot(cx - M.gate.x, cz - M.gate.z) < 14;
     });
@@ -5215,6 +5218,34 @@ if (IN_LOBBY) {
 if (new URLSearchParams(location.search).get('hold')) setSpeed(0);
 game.start();
 loading.done();
+
+// 성능 재기 (?perf=1: 장면 네 개를 차례로 재서 표로 · ?perf=scene: 도구만, scripts/perf.cjs가 쓴다)
+const perfArg = new URLSearchParams(location.search).get('perf');
+if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }) => {
+  const P = new PerfScenes({
+    game, state, renderer, maxZoom: 1e9,
+    place: (id, x, z, n) => {
+      const seed = 1 + (n * 7) % BUILDING_LOD.looks;
+      const def = Registry.building(id), v = pickVariant(def, mulberry32(seed)()).id;
+      const fp = occupancy.footprint(def, v, seed, x, z, 0), ev = occupancy.evaluate(fp);
+      if (!ev.ok) return null;
+      const b = build(id, v, seed, fp, ev.baseY); construction.skipTo(b, 99); return b;
+    },
+    road: (ax, az, bx, bz) => { const c: [number, number][] = [[ax, az], [bx, bz]]; if (!roadNet.plan(c, 'medium').ok) return false; roadNet.commit(c, 'medium'); return true; },
+    settle: (b) => { const p = plotAround(b, 'commoner'); game.bus.emit('plots:changed', { id: p.id }); homes.settle(p); },
+    staff: (b) => { const j = labor.jobForBuilding(b); if (j && j.role !== 'build') labor.setWant(j, Math.min(j.max, 3)); },
+    siege: (att, def) => {
+      const t = siegeTest(['seokseong'])[0]; if (!t) return '(성 자리 없음)';
+      siegeAttack(t, ['unje', 'dangcha'], { men: att, guard: Math.min(12, def) });
+      for (let n = def - 12; n > 0; n -= 12) military.spawnBand(Math.min(12, n), t.x + ((n / 12) % 3) * 5 - 5, t.z, 'player', 'podol', () => ({ ...newPerson('migrant'), sex: 'm' as const }));
+      return `성 ${Math.round(t.x)},${Math.round(t.z)}`;
+    },
+    view: (x, z, distance) => { const t = siegeTowns[0]; cam.lookAt(t?.x ?? x, t?.z ?? z); cam.setView({ distance }); },
+    clear: () => { siegeTowns.length = 0; removeAll(); state.threats = { bandits: false, waegu: false }; stock.ledger.checking = false; state.foodGrace = state.time + 9; },
+  });
+  Object.assign(window, { perf: P });
+  if (perfArg === '1') void P.run(ui);
+});
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {

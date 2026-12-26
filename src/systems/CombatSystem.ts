@@ -93,7 +93,7 @@ export class CombatSystem implements System {
 
   constructor(private state: GameState, readonly bus: EventBus, readonly faction: FactionController) {}
 
-  private unit(id: number | undefined) { return id == null ? undefined : this.state.units.find((u) => u.id === id); }
+  private unit(id: number | undefined) { return this.state.unit(id); }
   private sq(id: number | undefined) { return id == null ? undefined : this.state.squads.find((s) => s.id === id); }
   private squadOf(u: UnitStateData) { return this.state.squads.find((s) => s.members.includes(u.id)); }
   private alive(u: UnitStateData | undefined): u is UnitStateData { return !!u && !u.fallen && !!u.soldier; }

@@ -58,7 +58,7 @@ export class SchoolSystem implements System {
 
   schools(): BuildingState[] { return this.state.buildings.filter((b) => Registry.building(b.defId).role.type === 'school'); }
 
-  private unit(id: number | undefined) { return id == null ? undefined : this.state.units.find((u) => u.id === id); }
+  private unit(id: number | undefined) { return this.state.unit(id); }
   private clsOf(u: UnitStateData) { const h = u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined; return classOf(h?.class); }
 
   /** 자격 규칙 하나라도 맞으면 1 → 수정자 (서당 개방 같은 제도가 평민 아이를 연다) */

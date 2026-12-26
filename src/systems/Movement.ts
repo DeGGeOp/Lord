@@ -136,8 +136,9 @@ export class Mover implements System {
     if (u.direct || (d < MOVEMENT.path.direct && this.lineClear(u.x, u.z, tx, tz))) { this.paths.delete(u.id); return straight(u, tx, tz, step) && !held; }
 
     let p = this.paths.get(u.id);
-    const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > 0.6;
-    if (p && !moved && p.ver !== this.pf.ver) p.stale = true;
+    const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > Math.max(0.6, d * MOVEMENT.path.retarget);
+    // 길이 없어 곧장 가던 사람은 바뀔 때마다 다시, 길이 있던 사람은 그 길에 닿는 곳이 바뀐 때만 다시 찾는다
+    if (p && !moved && p.ver !== this.pf.ver) { if (p.shut || p.pts.length <= 2 || this.pf.crossesChange(p.pts, p.i, p.ver)) p.stale = true; else p.ver = this.pf.ver; }
     if (!p || moved || p.stale) {
       const r = this.tries.get(u.id);
       if (r && r.n >= MOVEMENT.retry.max && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) {

@@ -163,7 +163,7 @@ export class LaborSystem implements System {
 
   /** 손으로 고른 사람 배정 (다른 일을 하던 사람이면 그 일의 인원을 하나 줄인다) */
   assignPerson(job: Job, uid: number): string | null {
-    const u = this.state.units.find((x) => x.id === uid);
+    const u = this.state.unit(uid);
     if (!u) return '사람이 없음';
     if (!this.canAny(u, job.kinds)) return '이 일을 할 수 없는 사람';
     const have = this.workersOf(job).length;

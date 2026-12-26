@@ -111,8 +111,30 @@ export class GameState {
   }
 
   building(uid: number): BuildingState | undefined {
-    return this.buildings.find((b) => b.uid === uid);
+    const at = this.bAt.get(uid), b = at === undefined ? undefined : this.buildings[at];
+    if (b?.uid === uid) return b;
+    this.bAt.clear();
+    this.buildings.forEach((q, i) => this.bAt.set(q.uid, i));
+    return this.buildings[this.bAt.get(uid) ?? -1];
   }
+
+  /** 사람 찾기. 색인이 가리키는 자리에 그 사람이 없으면 색인을 다시 만든다 */
+  unit(id: number | undefined): UnitStateData | undefined {
+    if (id == null) return undefined;
+    const at = this.uAt.get(id), u = at === undefined ? undefined : this.units[at];
+    if (u?.id === id) return u;
+    // 없는 사람을 거듭 물을 때마다 다시 만들지 않게: 목록이 그대로면 없는 것
+    if (this.uList === this.units && this.uLen === this.units.length && this.uLast === this.units[this.units.length - 1]?.id && at === undefined) return undefined;
+    this.uAt.clear();
+    this.units.forEach((q, i) => this.uAt.set(q.id, i));
+    this.uList = this.units; this.uLen = this.units.length; this.uLast = this.units[this.units.length - 1]?.id;
+    return this.units[this.uAt.get(id) ?? -1];
+  }
+  private bAt = new Map<number, number>();
+  private uAt = new Map<number, number>();
+  private uList: UnitStateData[] | null = null;
+  private uLen = 0;
+  private uLast: number | undefined;
 
   pit(uid: number): PitState | undefined {
     return this.pits.find((p) => p.uid === uid);
