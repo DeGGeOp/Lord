@@ -126,6 +126,8 @@ export interface SaveData {
   households: Household[];
   nextHouseholdId: number;
   rules: GameRules;
+  /** 길잡이 걸음 */
+  tutorial?: number;
   /** 흐른 날 (없으면 아침 6시) */
   time?: number;
   /** 이 시각 전엔 물 부족 벌칙 없음 (v7 전 세이브 = 불러온 뒤 하루) */
@@ -198,6 +200,7 @@ export function serialize(state: GameState): SaveData {
     households: copy(state.households),
     nextHouseholdId: state.nextHouseholdId,
     rules: copy(state.rules),
+    tutorial: state.tutorial,
     time: state.time,
     waterGrace: state.waterGrace,
     foodGrace: state.foodGrace,
@@ -302,6 +305,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextHouseholdId: r.nextHouseholdId ?? 1,
     // 규칙이 없던 세이브 → 기본 (건설 노동 = 단계별 구분)
     rules: { buildLabor: buildRuleOf(r.rules?.buildLabor), junginRule: r.rules?.junginRule === 'graduate' ? 'graduate' : 'exam' },
+    tutorial: typeof r.tutorial === 'number' ? r.tutorial : undefined,
     time: typeof r.time === 'number' ? r.time : DAY.start,
     startGiven: typeof r.startGiven === 'boolean' ? r.startGiven : undefined,
     research: migrateResearch(r.research),

@@ -80,6 +80,8 @@ export class GameState {
   startGiven = false;
   /** 게임 규칙 (설정 → 게임 규칙, 세이브에 저장) */
   rules: GameRules = { buildLabor: LABOR.build.defaultRule, junginRule: 'exam' };
+  /** 길잡이가 멈춘 걸음 (없으면 끝났거나 끔) */
+  tutorial?: number;
   /** 잡과 일정 */
   exam: ExamState = {};
   /** 정해진 이주 일정 */

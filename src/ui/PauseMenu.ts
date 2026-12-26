@@ -52,6 +52,7 @@ export class PauseMenu {
       const b = document.createElement('button');
       b.className = 'pause-item';
       b.textContent = label;
+      if (label === '저장') b.dataset.act = 'save';
       b.addEventListener('click', act);
       body.appendChild(b);
     }

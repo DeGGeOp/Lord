@@ -78,7 +78,7 @@ async function clickGwana(p, label) {
   }
   // --part가 없으면 세 부분을 저마다 다른 브라우저로 나란히 돌리고 결과를 차례로 찍는다
   if (arg('--part', 'all') === 'all') {
-    const runs = await Promise.all(['game', 'open', 'korea', 'sizes'].map((part) => new Promise((done) => {
+    const runs = await Promise.all(['game', 'open', 'korea', 'sizes', 'tutorial'].map((part) => new Promise((done) => {
       const c = spawn(process.execPath, [__filename, '--url', URL, '--part', part]); let out = '';
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => done({ out, code }));
@@ -330,6 +330,48 @@ async function clickGwana(p, label) {
     await p.click('[data-tool="erase"]', { noWaitAfter: true });
     await p.mouse.click(650, 380);
     ok(put && await p.waitForFunction(() => korea.W.lab.built.size === 0, null, { timeout: 30000 }).then(() => true, () => false), `마우스로 초가집을 놓고 지움 (${await p.evaluate(() => korea.W.lab.why)})`);
+    }
+    if (part === 'tutorial') {
+    console.log('9. 길잡이');
+    await p.goto(`${URL}?open=100&region=gyeonggi&seed=4242&hold=1`, { waitUntil: 'commit' });
+    await p.waitForFunction(() => window.tutorial && window.simStep && !document.querySelector('.loading:not(.gone)'), null, { timeout: 180000 });
+    await p.addScriptTag({ path: require('path').join(__dirname, 'lib/village.js') });
+    await p.evaluate(() => { game.speed = 0; village.start({ plan: [], fields: 0, threats: false }); tutorial.go(0); });
+    const N = await p.evaluate(() => tutorial.constructor && document.querySelector('.tut-head .muted').textContent.match(/\/ (\d+)/)[1] | 0);
+    const at = () => p.evaluate(() => ({ i: tutorial.step, lit: document.querySelectorAll('.tut-blink').length, title: document.querySelector('.tut-head b')?.textContent }));
+    // 걸음마다 화면의 단추와 글쇠로, 자리는 자동 플레이어가 찾아 준 곳에
+    const acts = {
+      둘러보기: async () => { await p.keyboard.down('KeyW'); await p.waitForTimeout(1500); await p.keyboard.up('KeyW'); await p.keyboard.down('KeyQ'); await p.waitForTimeout(900); await p.keyboard.up('KeyQ'); },
+      '길 내기': () => p.evaluate(() => { const n = state.roads.edges.length; village.road(); return state.roads.edges.length > n; }),
+      '집터 잡기': () => p.evaluate(() => village.place('choga_house', (x, z) => -Math.hypot(x, z), 'commoner')),
+      '초가집 짓기': async () => {},
+      벌목장: () => p.evaluate(() => village.place('lumber_camp', (x, z) => { let n = 0; for (const t of state.nodes) if (t.kind === 'tree' && Math.abs(t.x - x) < 26 && Math.abs(t.z - z) < 26) n++; return n < 12 ? null : Math.min(n, 40) - Math.hypot(x, z) * 0.4; })),
+      '일꾼 보내기': async () => { await p.evaluate(async () => { const b = state.buildings.find((q) => q.defId === 'lumber_camp'); construction.skipTo(b, 99); select(b.uid); game.advance(0.2); }); await p.waitForTimeout(500); await p.locator('.bpanel:not(.hidden) [data-wdelta="1"]').first().dispatchEvent('pointerdown'); },
+      '자재 창고': () => p.evaluate(() => village.place('storehouse', (x, z) => -Math.hypot(x, z))),
+      '밭 일구기': () => p.evaluate(() => { for (let i = 0; i < 4 && !village.addField(); i++) state.time += 1; }),
+      '식량 창고': () => p.evaluate(() => village.place('granary', (x, z) => -Math.hypot(x, z))),
+      우물: () => p.evaluate(() => village.place('well', (x, z) => -Math.hypot(x, z))),
+      '계절과 저장': () => p.evaluate(() => saveToSlot('3')),
+      '팔도 정세': async () => { await p.evaluate(() => campaignMap.show()); await p.waitForTimeout(900); await p.evaluate(() => campaignMap.hide()); },
+    };
+    const lit = [];
+    for (let k = 0; k < N; k++) {
+      await p.waitForTimeout(700);
+      const a = await at();
+      if (a.i !== k || !acts[a.title]) { ok(false, `길잡이 ${k + 1}번째 걸음이 아님: ${JSON.stringify(a)}`); break; }
+      if (a.lit) lit.push(a.title);
+      const r = await acts[a.title]();
+      try { await p.waitForFunction((n) => tutorial.step === n, k + 1, { timeout: 30000 }); } catch { ok(false, `길잡이 '${a.title}'에서 넘어가지 않음 (${JSON.stringify(r)})`); break; }
+    }
+    const end = await at();
+    ok(end.i === N, `길잡이 ${N}걸음을 실제로 하며 끝까지 (지금 ${end.i + 1}, ${end.title})`);
+    ok(lit.length >= N - 2, `단추 깜빡임 ${lit.length}걸음: ${lit.join('·')}`);
+    await p.locator('.tut [data-tut="next"]').click();
+    ok(await p.evaluate(() => !tutorial.on && state.tutorial === undefined && !JSON.parse(localStorage.getItem('sangryang.settings')).tutorial), '닫으면 끝나고 다음 새 게임에서는 나오지 않음');
+    await p.evaluate(() => setSetting('tutorial', true));
+    ok((await at()).i === 0, '설정에서 다시 켜면 처음부터');
+    await p.locator('.tut [data-tut="quit"]').click();
+    ok(!(await p.evaluate(() => tutorial.on)), '그만 보기로 끔');
     }
     if (part === 'sizes') {
     console.log('8. 지도 크기 고르기');

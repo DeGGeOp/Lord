@@ -51,7 +51,7 @@ import { ARMY, BATTLE, CAMPAIGN, OCCUPY } from './data/campaign';
 import { DEFAULT_SETTINGS, type CampaignSettings } from './data/ai/difficulty';
 import { idbDel, idbGet, idbSet } from './core/idb';
 import { jo } from './core/josa';
-import { initSlots, dateText } from './core/SaveSlots';
+import { initSlots, dateText, SLOTS } from './core/SaveSlots';
 
 
 import { Game } from './core/Game';
@@ -213,6 +213,7 @@ import { reportFailure, safe, watchGlobalErrors } from './ui/ErrorBanner';
 import { HUD } from './ui/HUD';
 import { isKey } from './core/Keys';
 import { DISPLAY } from './data/display';
+import { Tutorial } from './ui/Tutorial';
 import { BuildBar } from './ui/BuildBar';
 import { Notices } from './ui/Notices';
 import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
@@ -1553,6 +1554,34 @@ placer.extraCheck = (def, fp) => {
 const researchPanel = new ResearchPanel(ui, research);
 researchPanel.onClose = () => researchPanel.toggle(false);
 hud.onResearch = () => researchPanel.toggle();
+/** 길잡이가 세는 사실들 (data/tutorial want) */
+const seen = { camMove: 0, camTurn: 0, save: 0, map: 0 };
+function tutorialFacts(k: string): number {
+  if (k in seen) return seen[k as keyof typeof seen];
+  if (k === 'road') return state.roads.edges.length;
+  if (k === 'field') return state.plots.filter((p) => p.type === 'dryfield' || p.type === 'paddy').length;
+  const [what, id] = k.split(':');
+  if (what === 'plot') return state.plots.filter((p) => p.type === id).length;
+  const own = state.buildings.filter((b) => b.defId === id && !b.faction);
+  return what === 'worker' ? state.units.filter((u) => u.role === 'gather' && own.some((b) => b.uid === u.home)).length : own.length;
+}
+const tutorial = new Tutorial(ui, tutorialFacts, (i) => { state.tutorial = i; }, () => { if (userSettings.tutorial) setSetting('tutorial', false); });
+let tutorialOn = userSettings.tutorial;
+onSettings(() => {
+  if (userSettings.tutorial === tutorialOn || IN_LOBBY) return;
+  tutorialOn = userSettings.tutorial;
+  if (tutorialOn) tutorial.go(0); else if (tutorial.on) tutorial.stop();
+});
+/** 화면이 움직인 거리·돌고 당긴 정도 */
+const camWas = { x: NaN, z: 0, yaw: 0, d: 1 };
+function tutorialFrame(dt: number) {
+  if (!tutorial.on) { camWas.x = NaN; return; }
+  if (!Number.isNaN(camWas.x)) { seen.camMove += Math.hypot(cam.target.x - camWas.x, cam.target.z - camWas.z); seen.camTurn += Math.abs(cam.yaw - camWas.yaw) + Math.abs(Math.log(cam.distance / camWas.d)); }
+  camWas.x = cam.target.x; camWas.z = cam.target.z; camWas.yaw = cam.yaw; camWas.d = cam.distance;
+  if (campaignMap.on || mapView()) { if (!mapWas) seen.map++; mapWas = true; } else mapWas = false;
+  tutorial.frame(dt);
+}
+let mapWas = false;
 const notices = new Notices(ui, () => dateText(state.time));
 hud.onNews = () => notices.toggle();
 function toast(html: string, sec = 3.2) { notices.add(html, sec); }
@@ -3111,7 +3140,7 @@ let savedAt = state.time;
 /** 저장 칸에 쓴다 (멈춤 메뉴 · 자동 저장). 실패면 까닭 */
 async function saveToSlot(slot: string): Promise<string | null> {
   const t = state.time, why = await writeSlot(slot, serialize(state), state.region);
-  if (!why) savedAt = t;
+  if (!why) { savedAt = t; if (SLOTS.includes(slot)) seen.save++; }
   return why;
 }
 // ── 자동 저장: 한 철마다, 그리고 실제 시간 몇 분마다 (data/save) ──
@@ -4396,6 +4425,7 @@ game.addFrameUpdater({
     fortPanel.frame(dt);
     siegeView.frame(dt * Math.max(0.0001, game.speed));
     siegePanel.frame(dt);
+    tutorialFrame(dt);
     siegeClip(dt);
     occView.frame(dt, cam.target.x, cam.target.z);
     fieldView.frame();
@@ -5244,7 +5274,10 @@ if (IN_LOBBY) {
   if (why) { sessionStorage.removeItem(LOAD_ERROR); loadFail(why); }
 }
 // 시험용 주소 값 ?hold=1: 멈춘 채로 시작 (처음 몇 프레임이 컴퓨터마다 다르게 흐르지 않게)
-if (new URLSearchParams(location.search).get('hold')) setSpeed(0);
+const HOLD = !!new URLSearchParams(location.search).get('hold');
+if (HOLD) setSpeed(0);
+// 길잡이: 새 게임이면 처음부터, 불러온 판이면 멈춘 걸음부터
+if (!IN_LOBBY && !HOLD && userSettings.tutorial) { if (bootParams().action === 'new') tutorial.go(0); else if (state.tutorial !== undefined) tutorial.go(state.tutorial); }
 game.start();
 loading.done();
 
@@ -5310,7 +5343,7 @@ Object.assign(window as object, {
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings, BUILDING_LOD,
-  advice, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
+  advice, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

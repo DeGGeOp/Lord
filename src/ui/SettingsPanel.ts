@@ -42,6 +42,8 @@ export function settingsView(): HTMLElement {
       + row('회전 단위', seg('rotStep', ROTATION.steps.map((d) => [d, d ? `${d}°` : '자유']), settings.rotStep), `${keyName('rotate')}을 한 번 누를 때 도는 각. 누른 채 마우스를 움직이면 자유롭게 돈다`)
       + chk('길 방향 자동 정렬', 'roadSnap', settings.roadSnap, '길 근처에서 건물 문이 길을 보게 돌린다')
       + chk('일꾼 머리 아이콘 항상 보이기', 'workerBadgesAlways', settings.workerBadgesAlways, '끄면 일꾼이 모자란 건물 위에만 뜬다')
+      + `<div class="dbg-title">도움</div>`
+      + chk('길잡이', 'tutorial', settings.tutorial, game ? '켜면 처음부터 다시 보여 준다' : '새 게임을 시작할 때 기본 조작을 하나씩 알려 준다')
       + `<div class="dbg-title">소리</div>`
       + chk('효과음', 'sound', !settings.sfxMute)
       + row('효과음 크기', range('sfxVolume', 0, 1, 0.05, settings.sfxVolume, pct(settings.sfxVolume)));
@@ -74,7 +76,7 @@ export function settingsView(): HTMLElement {
     const t = e.target as HTMLInputElement;
     const k = t.dataset.chk;
     if (k === 'sound') setSetting('sfxMute', !t.checked);
-    else if (k === 'edgeScroll' || k === 'roadSnap' || k === 'workerBadgesAlways') setSetting(k, t.checked);
+    else if (k === 'edgeScroll' || k === 'roadSnap' || k === 'workerBadgesAlways' || k === 'tutorial') setSetting(k, t.checked);
   });
   el.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement, k = t.dataset.range;

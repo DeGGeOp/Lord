@@ -304,8 +304,18 @@ html, body {
 .news ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: calc((100vh - 190px) / var(--ui)); overflow-y: auto; }
 .news li { display: flex; gap: 8px; padding: 5px 0; border-top: 1px dotted var(--border); line-height: 1.45; }
 .news li small { flex: 0 0 7.2em; color: var(--ink-soft); }
+/* 길잡이 */
+.tut { position: absolute; right: 10px; top: calc(var(--hud-h) / var(--ui)); width: 300px; max-width: calc((100vw - 20px) / var(--ui)); padding: 11px 14px; font-size: 13.5px; line-height: 1.6; z-index: 5; }
+.tut-head { display: flex; justify-content: space-between; align-items: baseline; }
+.tut-head b { color: var(--accent); font-size: 15px; }
+.tut p { margin: 6px 0 10px; }
+.tut kbd { font-family: var(--font); font-size: 11.5px; padding: 0 5px; margin: 0 1px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 2px; background: #f8f2e4; }
+.tut-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.tut-ok { color: #2f5a3c; }
+.tut-blink { animation: tut-blink 1.5s ease-in-out infinite; }
+@keyframes tut-blink { 50% { box-shadow: 0 0 0 3px rgba(196,120,40,.55); background-color: rgba(232,190,110,.55); } }
 /* 창·글자 크기 설정 (화면 위 이름표처럼 자리를 재는 것은 빼고, 창만) · 작은 화면에서 창이 밖으로 나가지 않게 */
-.hud-top, .help, .bpanel, .settings, .news, .toasts, .toolbars, .fortbar, .siegepanel, .squad-bar, .dlg { zoom: var(--ui); }
+.hud-top, .help, .bpanel, .settings, .news, .tut, .toasts, .toolbars, .fortbar, .siegepanel, .squad-bar, .dlg { zoom: var(--ui); }
 .bpanel { max-height: calc((100vh - var(--hud-h) - var(--bar-h) - 34px) / var(--ui)); overflow-y: auto; }
 .help { max-width: calc((100vw - 20px) / var(--ui)); }
 .settings { max-width: calc((100vw - 16px) / var(--ui)); }

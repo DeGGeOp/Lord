@@ -45,7 +45,7 @@ export function slotsHtml(labor: LaborSystem, state: GameState, job: Job, opts: 
   const minus = `<button class="wbtn" data-wdelta="-1" ${job.want <= 0 && n <= 0 ? 'disabled' : ''} title="한 명 풀기 (Shift: 모두)">−</button>`;
   const plus = `<button class="wbtn" data-wdelta="1" ${n >= job.max || why ? 'disabled' : ''} title="${why ?? '한 명 더 (Shift: 최대)'}">+</button>`;
   const wantTxt = job.want > n ? ` <span class="muted">(목표 ${job.want})</span>` : '';
-  return `<div class="wslots${opts.big === false ? ' small' : ''}" data-wjob="${job.key}">
+  return `<div class="wslots${opts.big === false ? ' small' : ''}" data-wjob="${job.key}" data-wrole="${job.role}">
       <div class="wrow">${minus}<span class="wicons">${icons.join('')}</span>${plus}</div>
       <div class="wcount">${n} / ${job.max}명${wantTxt}</div>
       ${why && n < job.max ? `<div class="wwhy">${why}</div>` : ''}
