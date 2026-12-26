@@ -95,7 +95,7 @@ const roofed: BuildingDef[] = [
     props: [
       { kind: 'strawSheaves', x: -0.95, z: -0.3, onFloor: true, params: { n: 6 } },
       { kind: 'farmTools', x: 0.9, z: -0.55, onFloor: true },
-      { kind: 'sackPile', x: 0.8, z: 0.2, rot: 90, onFloor: true, stock: 'rice' },
+      { kind: 'sackPile', x: 1.15, z: 0.05, rot: 90, onFloor: true, stock: 'rice' },
     ],
     buildable: true, requiresRoad: false, allowedPlots: ['commoner'], tags: ['addon'],
   },

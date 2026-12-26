@@ -68,6 +68,7 @@ export class ConstructionDebug {
   /** 기와 결 검사: 모든 기와 건물·변형의 어긋난 면 수 (콘솔 표) */
   onGrainCheck: () => void = () => {};
   onJointCheck: () => void = () => {};
+  onIntegrity: () => void = () => {};
   /** 시점: 저장·불러오기 (불러오기는 목록 값) */
   onViewSave: () => void = () => {};
   onViewLoad: (id: string) => void = () => {};
@@ -186,6 +187,7 @@ export class ConstructionDebug {
       <div class="dbg-sec">건물 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
       <div class="dbg-row"><button class="btn" data-act="jointcheck">벽 맞물림 검사 (모든 건물)</button></div>
+      <div class="dbg-row"><button class="btn" data-act="integrity">모양 무결성 검사 (건물 · 지형)</button></div>
       <div class="dbg-row"><select data-view></select><button class="btn" data-act="viewload">시점 보기</button><button class="btn" data-act="viewsave">지금 시점 저장</button></div>
       <label class="dbg-slider"><span>진행도</span><input type="range" min="0" max="100" value="100" data-gp><b data-gpv>100%</b></label>
       <label class="dbg-slider"><span>소품 재고</span><input type="range" min="0" max="100" value="100" data-stock><b data-stv>100%</b></label>
@@ -332,6 +334,7 @@ export class ConstructionDebug {
     this.el.querySelector<HTMLInputElement>('[data-jump]')!.addEventListener('change', (e) => this.onJumpCheck((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-colview]')!.addEventListener('change', (e) => this.onColView((e.target as HTMLInputElement).checked));
     this.el.querySelector<HTMLInputElement>('[data-grainview]')!.addEventListener('change', (e) => this.onGrainView((e.target as HTMLInputElement).checked));
+    this.el.querySelector('[data-act="integrity"]')!.addEventListener('click', () => this.onIntegrity());
     this.el.querySelector('[data-act="jointcheck"]')!.addEventListener('click', () => this.onJointCheck());
     this.el.querySelector('[data-act="viewsave"]')!.addEventListener('click', () => this.onViewSave());
     this.el.querySelector('[data-act="viewload"]')!.addEventListener('click', () => this.onViewLoad(this.el.querySelector<HTMLSelectElement>('[data-view]')!.value));

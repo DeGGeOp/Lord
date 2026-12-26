@@ -38,10 +38,10 @@ const def: BuildingDef = {
   props: [
     // 빼앗아 쌓은 포대 · 궤짝 · 장작 · 창 걸이 · 깃대
     { kind: 'sackPile', from: 'right', x: 1.2, z: 0.6 },
-    { kind: 'chest', from: 'front', x: 2.2, z: 1.1, rot: 20, params: { w: 0.9, d: 0.55, h: 0.55 } },
+    { kind: 'chest', from: 'front', x: 3.1, z: 1.1, rot: 20, params: { w: 0.9, d: 0.55, h: 0.55 } },
     { kind: 'woodpile', from: 'left', x: 0, z: -0.3, params: { len: 2.4, h: 0.8, depth: 0.45 } },
     { kind: 'choppingBlock', from: 'front', x: -2.2, z: 1.4 },
-    { kind: 'spearRack', from: 'front', x: 0.2, z: 1.6 },
+    { kind: 'spearRack', from: 'front', x: -0.55, z: 1.9 },
     { kind: 'flagPole', from: 'front', x: -3.4, z: 2.2 },
   ],
   buildable: false,

@@ -61,6 +61,16 @@ const _m = new THREE.Matrix4(), _t = new THREE.Matrix4(), _c = new THREE.Color()
  */
 const _v = new THREE.Vector3();
 
+/** 부재가 나타나는 단계 번호: 정의에 없는 단계의 부재는 그 이전의 가장 가까운 단계에 붙인다 */
+export function stageAt(ids: StageId[], id: StageId): number {
+  const direct = ids.indexOf(id);
+  if (direct >= 0) return direct;
+  const canon = (q: StageId) => STAGES.findIndex((s) => s.id === q), c = canon(id);
+  let best = 0;
+  ids.forEach((sid, i) => { if (canon(sid) <= c) best = i; });
+  return best;
+}
+
 export class BuildingVisual {
   readonly group = new THREE.Group();
   private parts: PartRT[] = [];
@@ -97,17 +107,8 @@ export class BuildingVisual {
     this.stageIds = [...def.stages.map((s) => s.id as StageId), 'complete'];
     const palette = model.palette;
     const prims = primitives();
-    const canon = (id: StageId) => STAGES.findIndex((s) => s.id === id);
 
-    // 정의에 없는 단계의 부재는 그 이전의 가장 가까운 단계에 붙인다
-    const stageIndexOf = (id: StageId) => {
-      const direct = this.stageIds.indexOf(id);
-      if (direct >= 0) return direct;
-      const c = canon(id);
-      let best = 0;
-      this.stageIds.forEach((sid, i) => { if (canon(sid) <= c) best = i; });
-      return best;
-    };
+    const stageIndexOf = (id: StageId) => stageAt(this.stageIds, id);
 
     // 묶음(지오메트리 × 색) 단위로 인스턴스 배정
     const groups = new Map<string, PartSpec[]>();

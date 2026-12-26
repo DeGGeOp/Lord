@@ -856,7 +856,8 @@ const GENS: Record<PropKind, PropGen> = {
         c.part({ geom: 'dome', mat: 'veg', matrix: m, tint: 0.85 + c.jitter(0.15), appear: 'fade', stagger: 0.01 });
       }
     }
-    // 둘레 낮은 대나무 울
+    // 둘레 낮은 대나무 울 (귀마다 말뚝)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) c.part({ geom: 'cyl6', mat: 'bamboo', matrix: seg(V((sx * w) / 2, 0, (sz * d) / 2), V((sx * w) / 2, G + 0.36, (sz * d) / 2), 0.04, 0.04), appear: 'rise', dropH: 0.2 });
     for (const [ax, az, bx, bz] of [[-w / 2, -d / 2, w / 2, -d / 2], [-w / 2, d / 2, w / 2, d / 2], [-w / 2, -d / 2, -w / 2, d / 2], [w / 2, -d / 2, w / 2, d / 2]]) {
       c.part({ geom: 'cyl6', mat: 'bamboo', matrix: seg(V(ax, G + 0.3, az), V(bx, G + 0.3, bz), 0.025, 0.025), appear: 'fade' });
     }
@@ -867,13 +868,15 @@ const GENS: Record<PropKind, PropGen> = {
     const w = 1.4, d = 1.0, h = 1.1;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) c.part({ geom: 'box', mat: 'rawWood', matrix: boxAt(sx * w / 2, h / 2, sz * d / 2, 0.08, h, 0.08), appear: 'rise', dropH: 0.5 });
     for (let x = -w / 2 + 0.12; x < w / 2; x += 0.14) for (const z of [-d / 2, d / 2]) c.part({ geom: 'cyl6', mat: 'bamboo', matrix: seg(V(x, G, z), V(x, G + 0.8, z), 0.025, 0.025), appear: 'rise', dropH: 0.3, stagger: 0.01 });
-    const roof = new THREE.Matrix4().makeScale(w + 0.4, 0.35, d + 0.4); roof.setPosition(0, h + 0.12, 0);
+    const roof = new THREE.Matrix4().makeScale(w + 0.4, 0.35, d + 0.4); roof.setPosition(0, h - 0.02, 0);
     c.part({ geom: 'dome', mat: 'thatch', matrix: roof, appear: 'drop', dropH: 0.5 });
     c.part({ geom: 'cyl6', mat: 'rawWood', matrix: seg(V(-w / 2, G + 0.55, 0), V(w / 2, G + 0.55, 0), 0.04, 0.04), appear: 'fade' });
+    for (const sx of [-1, 1]) c.part({ geom: 'cyl6', mat: 'rawWood', matrix: seg(V((sx * w) / 2, G + 0.55, -d / 2), V((sx * w) / 2, G + 0.55, d / 2), 0.04, 0.04), appear: 'fade' });
     for (let i = 0; i < 4; i++) {
-      const x = -0.45 + i * 0.3 + c.jitter(0.05), on = i % 2 === 0, y = on ? G + 0.6 : G + 0.02, z = on ? 0 : d / 2 + 0.25 + c.jitter(0.15);
+      const x = -0.45 + i * 0.3 + c.jitter(0.05), on = i % 2 === 0, y = on ? G + 0.57 : G, z = on ? 0 : d / 2 + 0.25 + c.jitter(0.15);
       const b = new THREE.Matrix4().makeScale(0.24, 0.2, 0.32); b.setPosition(x, y + 0.1, z);
       c.part({ geom: 'dome', mat: 'chicken', matrix: b, tint: i === 3 ? 0.7 : 1, appear: 'fade' });
+      c.part({ geom: 'box', mat: 'drumSkin', matrix: boxAt(x, y + 0.06, z, 0.07, 0.12, 0.02), appear: 'fade' });
       const hd = new THREE.Matrix4().makeScale(0.1, 0.12, 0.1); hd.setPosition(x, y + 0.24, z + 0.13);
       c.part({ geom: 'dome', mat: 'chicken', matrix: hd, appear: 'fade' });
       c.part({ geom: 'box', mat: 'flag', matrix: boxAt(x, y + 0.31, z + 0.13, 0.03, 0.05, 0.06), appear: 'fade' });
@@ -956,7 +959,7 @@ const GENS: Record<PropKind, PropGen> = {
     c.part({ geom: 'log', mat: 'woodDark', matrix: seg(V(0, G, 0), mid, 0.3, 0.3), appear: 'rise', dropH: 1 });
     c.part({ geom: 'log', mat: 'woodDark', matrix: seg(mid, top, 0.22, 0.22), appear: 'rise', dropH: 1 });
     for (let i = 0; i < 4; i++) {
-      const y = G + H * (0.55 + i * 0.12), s = 2.2 - i * 0.4;
+      const y = G + H * (0.5 + i * 0.11), s = 2.2 - i * 0.4;
       const m = new THREE.Matrix4().makeScale(s, 0.42, s * 0.85); m.setPosition(mid.x + (top.x - mid.x) * (i / 3) + c.jitter(0.3), y, c.jitter(0.3));
       c.part({ geom: 'dome', mat: 'pine', matrix: m, tint: 0.85 + c.jitter(0.1), appear: 'fade', stagger: 0.05 });
     }
@@ -1005,7 +1008,7 @@ const GENS: Record<PropKind, PropGen> = {
     for (let x = -w / 2; x <= w / 2 + 1e-6; x += 0.5) for (const z of [-d / 2, d / 2]) block(c, x, G - 0.05, z, 0.5, 0.22, 0.32, 0, { stagger: 0.01, stockRank: k++ });
     for (let z = -d / 2 + 0.5; z < d / 2 - 0.2; z += 0.5) for (const x of [-w / 2, w / 2]) block(c, x, G - 0.05, z, 0.32, 0.22, 0.5, 0, { stagger: 0.01 });
     lump(c, V(0.4, G, -0.2), 0.9, 99, 'rock', {}, [1.2, 0.6, 1]);
-    c.part({ geom: 'dome', mat: 'pine', matrix: new THREE.Matrix4().makeScale(0.7, 0.6, 0.7).setPosition(0.4, G + 0.35, -0.2), appear: 'fade' });
+    c.part({ geom: 'dome', mat: 'pine', matrix: new THREE.Matrix4().makeScale(0.7, 0.6, 0.7).setPosition(0.4, G + 0.2, -0.2), appear: 'fade' });
   },
 
   /** 정자: 네 기둥 + 짧은 마루 + 작은 모임 기와지붕 */
@@ -1024,11 +1027,12 @@ const GENS: Record<PropKind, PropGen> = {
   cow(c) {
     const m = (sx: number, sy: number, sz: number, x: number, y: number, z: number) => new THREE.Matrix4().makeScale(sx, sy, sz).setPosition(x, y, z);
     c.part({ geom: 'cyl8', mat: 'cow', matrix: seg(V(-0.55, G + 0.85, 0), V(0.5, G + 0.85, 0), 0.62, 0.55), tint: 0.9 + c.jitter(0.1), appear: 'fade' });
+    c.part({ geom: 'cyl8', mat: 'cow', matrix: seg(V(0.42, G + 0.92, 0), V(0.78, G + 1.02, 0), 0.34, 0.3), tint: 0.9, appear: 'fade' });
     c.part({ geom: 'dome', mat: 'cow', matrix: m(0.4, 0.42, 0.32, 0.82, G + 0.95, 0), appear: 'fade' });
     c.part({ geom: 'box', mat: 'cow', matrix: boxAt(0.95, G + 0.85, 0, 0.3, 0.22, 0.24), tint: 0.75, appear: 'fade' });
     for (const sz of [-1, 1]) c.part({ geom: 'cyl6', mat: 'drumSkin', matrix: seg(V(0.85, G + 1.12, sz * 0.12), V(0.8, G + 1.25, sz * 0.25), 0.04, 0.04), appear: 'fade' });
     for (const sx of [-0.4, 0.4]) for (const sz of [-0.16, 0.16]) c.part({ geom: 'cyl6', mat: 'cow', matrix: seg(V(sx, G, sz), V(sx, G + 0.6, sz), 0.1, 0.1), tint: 0.8, appear: 'fade' });
-    c.part({ geom: 'box', mat: 'rawWood', matrix: boxAt(1.35, G + 0.25, 0, 0.35, 0.3, 0.8), appear: 'drop', dropH: 0.3 });
+    c.part({ geom: 'box', mat: 'rawWood', matrix: boxAt(1.35, G + 0.15, 0, 0.35, 0.3, 0.8), appear: 'drop', dropH: 0.3 });
   },
 
   /** 낮은 돌담 한 토막 (사당 둘레) */

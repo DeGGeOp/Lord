@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TORSO_Y, torsoOuterR } from './garments';
 import { carryLayout, type CarryLayout, type CarrySlot, type CarryStyle } from '../../data/carry';
 import type { ResourceId } from '../../data/resources';
 import { mulberry32 } from '../../core/rng';
@@ -40,6 +41,11 @@ const _p = new THREE.Vector3(), _p2 = new THREE.Vector3(), _q = new THREE.Quater
 const _s = new THREE.Vector3(1, 1, 1), _e = new THREE.Euler();
 const _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
+/** 몸통 높이 a~b에서 가장 굵은 반지름 */
+const widest = (a: number, b: number) => { let r = 0; for (let i = 0; i <= 6; i++) { const y = a + ((b - a) * i) / 6; if (y >= TORSO_Y[0] && y <= TORSO_Y[1]) r = Math.max(r, torsoOuterR(y)); } return r; };
+/** 짐 틀을 지고 내려놓을 때 몸을 비켜 도는 폭 (m) */
+const CARRY_ARC = { head: 0.42, jige: 0.34 };
+const _half = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _q3 = new THREE.Quaternion(), _q4 = new THREE.Quaternion();
 
 /** 레이아웃 슬롯이 경계 상자를 벗어나면 개발 중 경고 (한 번만) */
 const checked = new Set<CarryLayout>();
@@ -82,8 +88,13 @@ export class CarryRenderer {
         const a = new THREE.Vector3(), b = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), s = new THREE.Vector3();
         worn.decompose(a, qa, s);
         placed.decompose(b, qb, s);
+        // 머리 짐은 먼저 앞으로 나온 뒤 내려간다 (정수리에서 바로 내리면 얼굴을 지난다)
+        const y = a.y + (b.y - a.y) * (c.style === 'head' ? Math.pow(t, 1.9) : t);
         a.lerp(b, t);
-        a.y += Math.sin(Math.PI * t) * (c.style === 'head' ? 0.12 : 0.18);
+        a.y = y + Math.sin(Math.PI * t) * (c.style === 'head' ? 0.12 : 0.18);
+        // 몸을 비켜 돈다: 지게는 등 뒤로, 그릇은 가슴 앞으로
+        const h = c.placeAt.heading, out = Math.pow(Math.sin(Math.PI * t), c.style === 'head' ? 0.5 : 1) * (c.style === 'head' ? CARRY_ARC.head : -CARRY_ARC.jige) * rig.root.scale.x;
+        a.x += Math.sin(h) * out; a.z += Math.cos(h) * out;
         qa.slerp(qb, t);
         frame.compose(a, qa, s);
       }
@@ -112,7 +123,7 @@ export class CarryRenderer {
     }
 
     // 3) 슬롯
-    this.addLoad(l, c.filled, frame, far, c.seed, put, c.moving, c.pile);
+    this.addLoad(l, c.filled, frame, far, c.seed, put, c.moving, c.pile, rig);
 
     // 4) 새끼줄: 채운 짐을 실제로 감싸는 자리에
     if (c.rope && !far && l.rope && c.filled > 0 && l.pattern !== 'mound') this.ropes(l, c.filled, frame, c.style, put);
@@ -125,7 +136,7 @@ export class CarryRenderer {
    */
   addLoad(l: CarryLayout, filled: number, frame: THREE.Matrix4, far: boolean, seed: number,
     put: (geo: THREE.BufferGeometry, m: THREE.Matrix4, key: string, mat?: THREE.Material, shade?: number) => void,
-    moving?: { index: number; f: number }, pile?: { x: number; y: number; z: number }) {
+    moving?: { index: number; f: number }, pile?: { x: number; y: number; z: number }, rig?: Rig) {
     const { smooth } = peopleMaterials();
     const g = P();
     const c = { filled, moving, pile };
@@ -161,6 +172,7 @@ export class CarryRenderer {
       _p2.lerp(_p, f);
       _p2.y += Math.sin(Math.PI * f) * 0.3;
       const piece = l.pattern === 'mound' ? 'clayLump' : s.piece;
+      if (rig) this.clearBody(_p2, rig, g[piece], _q, _s.x);
       put(g[piece], _m.compose(_p2, _q, _s), piece, smooth, 0.92 + jt[3] * 0.14);
     }
 
@@ -236,6 +248,31 @@ export class CarryRenderer {
         const y = mn[1] + (mx[1] - mn[1]) * at;
         seg(x0, y, z0, x1, y, z0); seg(x1, y, z0, x1, y, z1); seg(x1, y, z1, x0, y, z1); seg(x0, y, z1, x0, y, z0);
       }
+    }
+  }
+
+  /** 옮기는 조각이 몸통·머리를 지나지 않게 몸 밖으로 민다 (조각 굵기만큼) */
+  private clearBody(p: THREE.Vector3, rig: Rig, geo: THREE.BufferGeometry, q: THREE.Quaternion, scale: number) {
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const b = geo.boundingBox!, sc = rig.root.scale.x;
+    // 원점이 가운데가 아닌 조각(볏단·기와)도 있어 원점에서 먼 쪽까지 잰다
+    _half.set(Math.max(-b.min.x, b.max.x), Math.max(-b.min.y, b.max.y), Math.max(-b.min.z, b.max.z)).multiplyScalar(scale);
+    for (let k = 0; k < 4; k++) {
+      // 머리를 먼저 비키고 몸통을 나중에 비킨다 (머리에서 밀려 몸통으로 들어가지 않게)
+      rig.head.getWorldPosition(_t); _d.subVectors(p, _t);
+      const r = BODY.HEAD_R * sc + Math.min(_half.x, _half.y, _half.z), l = _d.length();
+      if (l < r) p.addScaledVector(l > 0.01 ? _d.divideScalar(l) : _d.set(0, 1, 0), r - l);
+      rig.torso.worldToLocal(_t.copy(p));
+      // 몸에서 조각 쪽 방향으로 잰 조각 반지름
+      let dx = _t.x, dz = _t.z; const d = Math.hypot(dx, dz);
+      if (d < 0.02) { dx = 0; dz = 1; } else { dx /= d; dz /= d; }
+      _d.set(dx, 0, dz).applyQuaternion(rig.torso.getWorldQuaternion(_q3)).applyQuaternion(_q4.copy(q).invert());
+      const reach = (Math.abs(_d.x) * _half.x + Math.abs(_d.y) * _half.y + Math.abs(_d.z) * _half.z) / sc;
+      const y = Math.max(TORSO_Y[0], Math.min(TORSO_Y[1], _t.y)), up = Math.abs(_t.y - y);
+      const tall = Math.max(_half.x, _half.y, _half.z) / sc, need = up > tall ? 0 : widest(_t.y - tall, _t.y + tall) * 1.06 + Math.min(reach, 0.6) + 0.02;
+      if (d >= need) break;
+      _t.x = dx * need; _t.z = dz * need;
+      rig.torso.localToWorld(p.copy(_t));
     }
   }
 

@@ -32,7 +32,7 @@ const STEPS: Step[] = [
   { name: '맞음', dur: COMBAT.react.recoil + 0.5, action: 'recoil' },
   { name: '쓰러짐', dur: 2.4, action: 'fall' },
 ];
-const CYCLE = STEPS.reduce((a, s) => a + s.dur, 0);
+export const WEAPON_CYCLE = STEPS.reduce((a, s) => a + s.dur, 0);
 
 export class WeaponGallery {
   ids: number[] = [];
@@ -48,11 +48,13 @@ export class WeaponGallery {
 
   get on() { return this.ids.length > 0; }
 
-  start(x: number, z: number) {
+  /** only = 한 줄만 (모양 검사) */
+  start(x: number, z: number, only?: Row) {
     this.stop();
     this.t = 0;
-    ROWS.forEach((r, i) => {
-      const px = x + (i - (ROWS.length - 1) / 2) * 2.2, pz = z;
+    const rows = only ? [only] : ROWS;
+    rows.forEach((r, i) => {
+      const px = x + (i - (rows.length - 1) / 2) * 2.2, pz = z;
       // 원하는 무기가 나오는 시드 (병종 무기 목록에서 시드로 고르므로)
       let seed = 1000 + i * 37;
       while (weaponIdOf(r.unitType, seed) !== r.weapon) seed++;
@@ -83,7 +85,7 @@ export class WeaponGallery {
     if (!this.ids.length) return;
     this.t += dt;
     if (this.spin) this.yaw += dt * 0.6;
-    let k = this.t % CYCLE, step = STEPS[0];
+    let k = this.t % WEAPON_CYCLE, step = STEPS[0];
     for (const s of STEPS) { if (k < s.dur) { step = s; break; } k -= s.dur; }
     this.step = step.name;
     const fy = Math.sin(this.yaw), fz = Math.cos(this.yaw);
@@ -93,7 +95,7 @@ export class WeaponGallery {
       const b = this.base[i];
       // 행진: 앞으로 걸어갔다가 (다음 바퀴 처음에 제자리로)
       const marchStart = STEPS[0].dur, marchDur = STEPS[1].dur;
-      const walked = Math.max(0, Math.min(marchDur, (this.t % CYCLE) - marchStart)) * 1.1;
+      const walked = Math.max(0, Math.min(marchDur, (this.t % WEAPON_CYCLE) - marchStart)) * 1.1;
       u.x = b.x + fy * walked; u.z = b.z + fz * walked;
       u.cx = u.x; u.cz = u.z;
       u.fx = u.x + fy * 10; u.fz = u.z + fz * 10;

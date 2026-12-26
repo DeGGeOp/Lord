@@ -496,3 +496,9 @@ html, body {
 @keyframes alarm-pulse { 50% { border-color: #e0574a; box-shadow: 0 2px 12px rgba(155,44,34,.45); } }
 /* 한반도 한 장: 지도 보기에서는 건물 위 글자·표시를 감춘다 */
 .map-view .world-labels { display: none; }
+
+/* 성능 재기 (?perf=1) */
+.perf-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60; width: min(760px, 92vw); max-height: 84vh; overflow: auto; padding: 18px 22px; font-size: 13px; line-height: 1.6; }
+.perf-box table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.perf-box th, .perf-box td { padding: 5px 7px; text-align: right; border-bottom: 1px solid rgba(90, 70, 40, 0.22); white-space: nowrap; }
+.perf-box th:first-child, .perf-box td:first-child { text-align: left; }

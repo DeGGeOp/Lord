@@ -792,7 +792,7 @@ export class PeopleView {
       const x = v.x + fwd[0] * f + left[0] * l, z = v.z + fwd[1] * f + left[1] * l;
       return { x, z, y: this.terrain.heightAt(x, z), heading: v.heading };
     };
-    v.prop = style === 'jige' ? at(0.05, -0.62) : at(0.5, 0);
+    v.prop = style === 'jige' ? at(0.05, -0.68) : at(0.5, 0);
     v.pile = pileFront ? at(0.5, 0.1) : style === 'jige' ? at(0.18, 0.45) : at(0.28, 0.42);
   }
 
@@ -838,6 +838,9 @@ export class PeopleView {
     } as CarryCtx, dt, true, oh);
     v.carry = undefined;
   }
+
+  /** 견본을 처음부터 (화면 비교 시험: 시계를 되돌려 늘 같은 자세가 나오게) */
+  restart() { this.t = 0; this.shows = []; }
 
   /** 갤러리 견본: 제자리에서 고른 동작을 한다 */
   private poseShowcase(dt: number) {

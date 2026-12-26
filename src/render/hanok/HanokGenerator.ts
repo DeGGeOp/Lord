@@ -90,6 +90,9 @@ export const GABLE_INSET = 0.14;
 /** 도리 끝은 풍판·합각 밖으로 이만큼(m)만 나온다 */
 export const DORI_PEEK = 0.04;
 
+/** 추녀 없이 끊긴 초가 서까래의 최소 길이 (물매 방향 m) — 처마 끝에서 도리를 지나는 길이 */
+const STRAW_JACK_MIN = 1.7;
+
 export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string; mineWall?: number; podium?: Podium }): HanokModel {
   /** 기와 결 기록 (기와 지붕일 때만 tileRoof가 채운다) */
   let grain: RoofGrain[] | undefined;
@@ -686,6 +689,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
           });
         }
       });
+      /** 다른 지붕에 덮여 추녀를 걸지 않은 귀인가 */
+      const noHip = (p: THREE.Vector3) => multi && R.hips.some(([c]) => { const l = R.toLocal(c.clone()); return c.distanceTo(p) < 0.05 && R.cornerW[R.cornerIdx(l.x, l.z)] === 0; });
       const sp = straw ? 0.48 : 0.36;
       /**
        * 선자연 (조사 R11): 들린 바깥 귀 가까이의 서까래는 나란하지 않고 추녀 뒤 한 점(귀 기둥 위 추녀 자리)으로 모인다.
@@ -775,6 +780,8 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
             sMax = lo;
             if (sMax < 0.3) continue;
           }
+          // 초가 ㄱ자의 이어진 바깥 처마: 귀가 옆채 지붕에 덮여 추녀가 없으면, 짧은 서까래를 도리 너머까지 늘여 건다
+          if (straw && sMax < STRAW_JACK_MIN && noHip(u < f.eaveLen / 2 ? R.point(f, 0, 0) : R.point(f, f.eaveLen, 0))) sMax = STRAW_JACK_MIN;
           const at = (sv: number) => R.base(R.point(f, u, sv).addScaledVector(f.normal, -rr).addScaledVector(f.up, sv <= 0 ? -0.06 : 0), 0);
           // 기와: 휜 단면(R.warp)·귀 들림을 따라 늘 몇 토막으로 (곧은 한 토막이면 가운데가 휜 면 위로 뚫고 나온다)
           const s0 = Math.min(bS, sMax * 0.5);

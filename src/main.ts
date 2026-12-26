@@ -5219,6 +5219,26 @@ if (new URLSearchParams(location.search).get('hold')) setSpeed(0);
 game.start();
 loading.done();
 
+/** 모양 무결성 검사 (debug/Integrity · Sheets — 쓸 때만 읽는다) */
+const integrity = {
+  async buildings() { const m = await import('./debug/Integrity'); return m.buildings({ roof: () => roofGrainCheck([1, 42]), joint: () => wallJointCheck([1, 4242], true) }); },
+  async people() {
+    const m = await import('./debug/Integrity'); placer.cancel(); removeAll();
+    return m.people({ state, people, camera: cam.camera, looks: galleryLooks(), gallery: weaponGallery, check: weaponCheck, at: { x: cam.target.x, z: cam.target.z }, look: (x, z, distance) => { cam.lookAt(x, z); cam.setView({ distance, pitch: 0.2, yaw: 0 }, false); cam.update(0); cam.camera.updateMatrixWorld(); } });
+  },
+  /** 지금 서 있는 마을·길·성벽 */
+  async land() { const m = await import('./debug/Integrity'); for (let i = 0; i < 60; i++) { roadView.frame(0.25); fortView.frame(0.25); } return m.land({ state, terrain, net: roadNet, forts, roads: roadView.group, walls: fortView.group, padDepth: (b) => buildings.padDepth(b) }); },
+  async sheets() {
+    const { Sheets } = await import('./debug/Sheets'), s = new Sheets(renderer), x = cam.target.x, z = cam.target.z;
+    return [s.buildings(), s.buildings(true), s.stages(['choga_house', 'storehouse', 'well']), s.people(people, galleryLooks(), { x, y: terrain.heightAt(x, z), z })];
+  },
+};
+dev.onIntegrity = async () => {
+  const b = await integrity.buildings(), l = await integrity.land();
+  for (const t of [b, l]) { console.table(t.rows); if (t.where.length) console.warn(`[모양 무결성] ${t.name} ${t.total}건\n` + t.where.slice(0, 60).join('\n')); }
+  labels.flash(`<b>모양 무결성 검사</b><span>건물 ${b.total} · 지형 ${l.total}</span>`, b.total + l.total ? 'warn' : 'info', cam.target.clone(), 4);
+};
+
 // 성능 재기 (?perf=1: 장면 네 개를 차례로 재서 표로 · ?perf=scene: 도구만, scripts/perf.cjs가 쓴다)
 const perfArg = new URLSearchParams(location.search).get('perf');
 if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }) => {
@@ -5263,7 +5283,7 @@ Object.assign(window as object, {
   buildingsView: buildings, BUILDING_LOD,
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
-  labor, buildCrew, roofGrainCheck, wallJointCheck, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
+  labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {

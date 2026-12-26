@@ -62,7 +62,7 @@ export class BuildingRenderer {
     return getLayout(Registry.building(b.defId), b.variantId, b.seed ?? b.uid);
   }
 
-  private padDepth(b: BuildingState): number {
+  padDepth(b: BuildingState): number {
     let min = Infinity;
     // 몸채 다각형 안·둘레 샘플 (돌린 건물도 실제 모양대로)
     for (const lp of this.layout(b).core) {

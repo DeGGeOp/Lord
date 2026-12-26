@@ -83,6 +83,8 @@ export class PeopleRenderer {
   /** 이 거리(m)보다 멀면 부위마다 간단한 통 모양 */
   simpleDist = PEOPLE_LOD.simple;
   drawn = 0;
+  /** 모양 검사: 짐 조각을 붙일 때마다 (골격, 형상, 재질, 행렬) */
+  carryProbe: ((v: PersonView, rig: Rig, geo: THREE.BufferGeometry, mat: THREE.Material, m: THREE.Matrix4) => void) | null = null;
   private inst = new Instancer(this.group);
   private carry = new CarryRenderer();
   /** 망치 먼지 (같은 인스턴스 묶음으로) */
@@ -191,6 +193,7 @@ export class PeopleRenderer {
         if (far && p.lod) continue;
         push(simple ? farGeo(p.geo) : p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
       }
+      if (v.carry && this.carryProbe) this.carry.add(v.carry, r, false, (g, m, mx) => this.carryProbe!(v, r, g, m, mx));
       if (v.carry) this.carry.add(v.carry, r, far, simple ? (g, m, mx, c) => push(farGeo(g), m, mx, c) : push);
       if (v.water) drawWaterGear(v.water, r, far, rec ? push : this.pushFn);
     }

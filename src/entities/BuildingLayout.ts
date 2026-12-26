@@ -433,6 +433,8 @@ export function propSize(def: PropDef): [number, number] {
 /* ───────────────────────── 평면 계산 ───────────────────────── */
 
 const cache = new Map<string, Layout>();
+/** 배치 경고를 모아 둔다 (모양 무결성 검사가 읽고 비운다) */
+export const LAYOUT_WARNS = new Map<string, Set<string>>();
 
 export function getLayout(def: BuildingDef, variantId: string | undefined, seed: number): Layout {
   const variant = resolveVariant(def, variantId);
@@ -907,7 +909,7 @@ function computeLayout(def: BuildingDef, variant: VariantDef, seed: number): Lay
     ? { x0: e.p[0] - 0.7, x1: e.p[0] + 0.7, z0: Math.min(e.p[1], reach), z1: Math.max(e.p[1], reach) }
     : { z0: e.p[1] - 0.7, z1: e.p[1] + 0.7, x0: Math.min(e.p[0], reach), x1: Math.max(e.p[0], reach) };
   for (const p of props) {
-    if (p.def.kind !== 'paving' && p.def.kind !== 'woodStairs' && rectsOverlap(p.rect, lane)) console.warn(`[layout] ${def.id}: 소품 ${p.def.kind}이(가) 출입구를 막습니다`);
+    if (p.def.kind !== 'paving' && p.def.kind !== 'woodStairs' && rectsOverlap(p.rect, lane)) { const k = `${def.id}/${variant.id}`, w = `${k}: 소품 ${p.def.kind}이(가) 출입구를 막습니다`; LAYOUT_WARNS.set(k, (LAYOUT_WARNS.get(k) ?? new Set()).add(w)); console.warn(`[layout] ${w}`); }
   }
 
   /* 11. 방·칸막이·드나드는 곳 */

@@ -8,9 +8,11 @@
     "build": "node scripts/check-hanja.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && npm run test:unit && npm run test:sim",
+    "test": "npm run build && npm run test:unit && npm run test:sim && node scripts/visual.cjs --part buildings,people",
     "test:unit": "vitest run tests",
     "test:sim": "node scripts/sim.cjs",
+    "test:visual": "npm run build && node scripts/visual.cjs",
+    "test:perf": "npm run build && node scripts/perf.cjs",
     "test:e2e": "npm run build && node scripts/e2e.cjs",
     "test:soak": "npm run build && node scripts/soak.cjs"
   },
