@@ -1,3 +1,4 @@
+import { settingsView } from './SettingsPanel';
 import { listSlots, slotName, SLOTS, worldText, type SlotMeta } from '../core/SaveSlots';
 
 /** 한지 대화 상자 (로비·멈춤 메뉴가 같이 쓴다) */
@@ -58,9 +59,9 @@ export function closeTopDialog(): boolean {
 }
 export const dialogOpen = () => open.length > 0;
 
-/** 설정 (아직 비어 있음 — 게임 안 설정은 게임 화면의 설정 단추에 그대로) */
+/** 설정 (로비·멈춤 메뉴 — 게임 화면의 설정 창과 같은 내용) */
 export function settingsDialog(): Dialog {
-  return dialog({ title: '설정', body: '<p class="dlg-note">준비 중입니다</p>', buttons: [{ label: '닫기', primary: true }] });
+  return dialog({ title: '설정', body: settingsView(), buttons: [{ label: '닫기', primary: true }] });
 }
 
 /** 확인 상자 */

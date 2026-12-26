@@ -434,7 +434,7 @@ export class Campaign {
       if (!targets.length) continue;
       // 이길 셈: 성벽이 있으면 맞는 무기를 다 갖췄을 때 (굶기기는 병사가 1.2배일 때만)
       const me: Side = { faction: f, units: { [BATTLE.garrisonUnit]: spare }, hp: 1, morale: 1, mul: 1 };
-      const score = (t: RegionSim) => (walled(t) ? oddsReady(c, me, t) : spare / Math.max(0.5, t.garrison * 1.2));
+      const score = (t: RegionSim) => (walled(t) ? oddsReady(c, me, t) : spare / Math.max(0.5, t.garrison * ARMY.attackOdds));
       const t = targets.map((q) => ({ q, v: score(q) })).sort((x, y) => y.v - x.v)[0];
       const starve = walled(t.q) && spare >= t.q.garrison * 1.2 && insideDays(t.q) < SIEGE_WAR.insideDays * 0.5;
       if (t.v < (walled(t.q) ? SIEGE_WAR.assaultReady : 1) && !starve) continue;
@@ -450,7 +450,7 @@ export class Campaign {
   /** 출정할 수 있는 병사 (지킬 몫을 빼고) */
   private spare(f: string, rs: RegionSim) {
     const st = STRATEGIES[this.c.factions[f].strategy] ?? STRATEGIES.gyeonggi;
-    const keep = garrisonWant(this.c.factions[f], rs, true) * (st.military.stance === 'aggressive' ? 0.35 : st.military.stance === 'balanced' ? 0.5 : 0.7);
+    const keep = garrisonWant(this.c.factions[f], rs, true) * ARMY.keepAtWar[st.military.stance];
     return Math.floor(rs.garrison - keep);
   }
   /** 군량 싣기: 쌀부터, 모자라면 다른 먹을 것도 (마른 고기·물고기·나물). min이 있으면 그 몫만큼 있는지만 본다 (0이면 모자람) */

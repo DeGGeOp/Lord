@@ -149,6 +149,50 @@ async function clickGwana(p, label) {
     ok((await p.evaluate(() => inputMode())) === 'research', 'T로 발전표가 열림 (입력 모드: research)');
     await p.keyboard.press('Escape');
     ok((await p.evaluate(() => inputMode())) === 'default', 'Esc로 발전표가 닫히고 기본 모드');
+    // 도구는 한 번에 하나, 점을 찍다가도 Esc 한 번이면 기본 모드
+    const modes = await p.evaluate(() => {
+      const key = (code, o = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, ...o }));
+      const on = () => Object.keys(TOOLS).filter((k) => TOOLS[k].active);
+      const start = {
+        road: () => roadBar.onPick('large'), plot: () => plotBar.onPick('commoner'), fort: () => fortBar.onPick('mokchaek'), earth: () => earthBar.onPick('terrace'),
+        demolish: () => roadBar.onPick('demolish'), place: () => placer.start('well'),
+      };
+      const bad = [], ids = Object.keys(start);
+      for (const a of ids) for (const b of ids) {
+        if (a === b) continue;
+        resetInput(); start[a](); start[b]();
+        if (on().length !== 1) bad.push(`${a}→${b}: ${on().join('+') || '없음'}`);
+        if (roadTool.active) roadTool.ctrl.push([0, 0]); if (fortTool.active) fortTool.ctrl.push([0, 0]);
+        key('Escape');
+        if (inputMode() !== 'default' || on().length) bad.push(`${a}→${b} Esc 뒤 ${inputMode()}`);
+      }
+      // 창: 설정·소식·조작법 → Esc로 닫힘, 그다음 Esc는 멈춤 메뉴
+      settingsPanel.toggle(true); notices.toggle(true); key('KeyH'); key('Escape');
+      if (settingsPanel.open || notices.open || !help.classList.contains('hidden')) bad.push('Esc로 창이 안 닫힘');
+      if (pause.isOpen) bad.push('창을 닫는 Esc가 멈춤 메뉴까지 엶');
+      const yaw = cam.goal.x; key('KeyA', { ctrlKey: true }); if (cam.keys.has('KeyA')) bad.push('Ctrl+A가 화면을 옮김');
+      // 알림 묶기
+      const n0 = notices.entries.length; for (let i = 0; i < 5; i++) toast(`<b>시험 ${i}</b> 알림 ${i}건`, 0.1);
+      const e = notices.entries[0]; if (e.n !== 5 || notices.entries.length !== n0 + 1) bad.push(`알림 묶기 ${e.n} ${notices.entries.length - n0}`);
+      return bad;
+    });
+    ok(!modes.length, `도구 갈아타기·Esc·창 닫기·알림 묶기${modes.length ? ': ' + modes.slice(0, 5).join(' / ') : ''}`);
+    // 작은 화면·큰 글자에서도 창이 화면 안에
+    const fits = [];
+    for (const [w, h, ui] of [[W, H, 1], [1024, 640, 1], [1280, 720, 1.3]]) {
+      await p.setViewportSize({ width: w, height: h });
+      fits.push(...await p.evaluate(async ([w, h, ui]) => {
+        setSetting('uiScale', ui); settingsPanel.toggle(true); notices.toggle(true); help.classList.remove('hidden');
+        const b = state.buildings.find((q) => !q.faction); if (b) select(b.uid);
+        await new Promise((r) => setTimeout(r, 250));
+        const out = [];
+        for (const q of ['.hud-top', '.settings', '.news', '.help', '.bpanel:not(.hidden)', '.toolbars']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
+        select(null); settingsPanel.toggle(false); notices.toggle(false); help.classList.add('hidden'); setSetting('uiScale', 1);
+        return out;
+      }, [w, h, ui]));
+    }
+    await p.setViewportSize({ width: W, height: H });
+    ok(!fits.length, `창이 모두 화면 안에 (1024×640, 글자 130%)${fits.length ? ': ' + fits.join(' / ') : ''}`);
     await p.mouse.move(W / 2, H / 2);
     await p.mouse.wheel(0, -400);
     await p.waitForTimeout(300);

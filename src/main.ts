@@ -134,6 +134,7 @@ import { PitRenderer } from './render/PitRenderer';
 import { WaterRenderer } from './render/people/WaterRenderer';
 import { WATER } from './data/water';
 import { WaterSystem } from './systems/WaterSystem';
+import { AdviceSystem } from './systems/AdviceSystem';
 import { FoodSystem } from './systems/FoodSystem';
 import { FOOD, FOOD_KINDS } from './data/food';
 import { AreaTool } from './ui/AreaTool';
@@ -170,7 +171,7 @@ import { WeaponGallery } from './ui/WeaponGallery';
 import { Sound } from './audio/Sound';
 import { CombatSounds } from './audio/CombatSounds';
 import { ArrowFx } from './render/ArrowFx';
-import { onSettings, settings as userSettings } from './core/Settings';
+import { onSettings, setSetting, settings as userSettings } from './core/Settings';
 import type { ResourceId } from './data/resources';
 import { VillagerSystem } from './systems/VillagerSystem';
 import { newPerson } from './systems/People';
@@ -210,6 +211,9 @@ import { SquadInput } from './ui/SquadInput';
 import { DutyPanels } from './ui/DutyPanels';
 import { reportFailure, safe, watchGlobalErrors } from './ui/ErrorBanner';
 import { HUD } from './ui/HUD';
+import { isKey } from './core/Keys';
+import { DISPLAY } from './data/display';
+import { Notices } from './ui/Notices';
 import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
 import { ConstructionDebug } from './ui/ConstructionDebug';
@@ -402,7 +406,19 @@ const combatSounds = new CombatSounds(state, game.bus, sound, arrowFx, (x, z) =>
 cam.guard = new CameraGuard(state, (uid) => { const m = buildings.visual(uid)?.model; return m && m.ridge.y + 0.5; });
 cam.setMaxDistance(korea ? korea.length * KOREA.map.max : terrain.size * MAP.camera.maxDistanceK);
 if (korea && world) setupOpenView(korea, world);
-cam.panSpeed = MAP.camera.panSpeed;
+/** 화면 설정 적용 (data/display) — 바꾸면 바로 */
+const applyDisplay = () => {
+  const q = DISPLAY.quality[userSettings.quality];
+  cam.panSpeed = MAP.camera.panSpeed * userSettings.camSpeed;
+  cam.edgeScroll = userSettings.edgeScroll;
+  document.documentElement.style.setProperty('--ui', String(userSettings.uiScale));
+  const pr = Math.min(window.devicePixelRatio, q.pixelRatio);
+  if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
+  const sh = rig.sun.shadow, size = IN_LOBBY ? Math.min(LOBBY.shadowMap, q.shadow) : q.shadow;
+  if (size && sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
+};
+applyDisplay();
+onSettings(applyDisplay);
 const roadView = new RoadRenderer(terrain, roadNet);
 rig.scene.add(roadView.group);
 const vehicles = new VehicleRenderer(terrain, state, people);
@@ -451,14 +467,11 @@ toolbars.className = 'toolbars';
 ui.appendChild(toolbars);
 const roadBar = new RoadBar(toolbars);
 roadBar.onPick = (m) => {
-  placer.cancel();
-  plotTool.cancel();
-  fortTool.cancel();
-  earthTool.cancel();
+  dropTools('road');
   if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
 };
 roadTool.onChange = (m) => roadBar.setActive(m);
-placer.onChange = (on) => { if (!on && veinAuto) { setVeinOverlay(false); veinAuto = false; } if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { roadTool.cancel(); plotTool.cancel(); fortTool.cancel(); earthTool.cancel(); pitTool.cancel(); if (areaTool.active) areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' })); } };
+placer.onChange = (on) => { if (!on && veinAuto) { setVeinOverlay(false); veinAuto = false; } if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { dropTools('place'); } };
 
 // ── 부지 ─────────────────────────────
 const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
@@ -621,10 +634,7 @@ function updateWallStall(dt: number) {
 const plotTool = new PlotTool(roadNet, plots, plotView, terrain, labels, rig.scene);
 const plotBar = new PlotBar(toolbars);
 plotBar.onPick = (t) => {
-  placer.cancel();
-  roadTool.cancel();
-  fortTool.cancel();
-  earthTool.cancel();
+  dropTools('plot');
   if (plotTool.type === t) plotTool.cancel(); else plotTool.start(t);
 };
 plotBar.onSplit = (on) => plotTool.setSplit(on);
@@ -881,7 +891,9 @@ const mineView = new MineView(labels, (id) => state.vein(id));
 rig.scene.add(mineView.group);
 mineView.dust = (x, y, z, m) => people.renderer.dust.burst(x, y, z, 'dust', m);
 gather.mineDust = (b) => mineView.dustAt(b);
-new SettingsPanel(ui, hud.settingsButton, state);
+// 상단 줄이 두 줄이 되면 아래 창들도 그만큼 내려간다
+new ResizeObserver(() => document.documentElement.style.setProperty('--hud-h', `${Math.round(hud.el.getBoundingClientRect().bottom + 10)}px`)).observe(hud.el);
+const settingsPanel = new SettingsPanel(ui, hud.settingsButton, state);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
 const panel = new BuildingPanel(ui, construction, gather, stock, labor);
@@ -1151,7 +1163,7 @@ combatSounds.yOf = (u) => combat.yOf(u);
 const fortBar = new FortBar(ui, toolbars);
 fortTool.unlocked = fortBar.unlocked = researched;
 fortBar.techName = (id) => research.item(id)?.name ?? id;
-fortBar.onPick = (m) => { placer.cancel(); roadTool.cancel(); plotTool.cancel(); earthTool.cancel(); if (fortTool.mode === m) fortTool.cancel(); else fortTool.start(m); };
+fortBar.onPick = (m) => { dropTools('fort'); if (fortTool.mode === m) fortTool.cancel(); else fortTool.start(m); };
 fortBar.onAuto = (on) => { fortTool.autoChi = on; fortBar.setAuto(on); };
 fortBar.onHide = () => fortTool.cancel();
 fortTool.onChange = (m) => fortBar.setActive(m);
@@ -1197,7 +1209,7 @@ faction.earth = {
 };
 const earthTool = new EarthTool(earth, earthView, faction, terrain, labels);
 const earthBar = new EarthBar(toolbars);
-earthBar.onPick = (m) => { placer.cancel(); roadTool.cancel(); plotTool.cancel(); fortTool.cancel(); if (earthTool.mode === m) earthTool.cancel(); else earthTool.start(m); };
+earthBar.onPick = (m) => { dropTools('earth'); if (earthTool.mode === m) earthTool.cancel(); else earthTool.start(m); };
 earthTool.onChange = (m) => earthBar.setActive(m);
 const earthCrew = new EarthCrew(earth, forts);
 earthCrew.onHit = (x, z, kind) => fortCrew.onHit(x, z, kind);
@@ -1451,6 +1463,10 @@ const exams = new ExamSystem(state, faction);
 const offices = new OfficeSystem(state, faction);
 offices.halt = () => !!state.alarm;
 school.season = () => eco.season();
+const advice = new AdviceSystem(state, game.bus, stock, foodSys, labor);
+advice.season = () => eco.season();
+homes.foodDays = () => advice.foodDays();
+game.addSystem(advice);
 school.canFarm = (u) => labor.can(u, 'farming');
 const pname = (u: UnitStateData) => { const h = state.households.find((x) => x.id === u.household); return `${h?.surname ?? u.surname ?? ''}씨네 ${callName(u.given ?? '아이')}`; };
 school.onGraduate = (u) => toast(`<b>${pname(u)}</b>가 서당을 마쳤습니다`, 4);
@@ -1529,14 +1545,10 @@ placer.extraCheck = (def, fp) => {
 const researchPanel = new ResearchPanel(ui, research);
 researchPanel.onClose = () => researchPanel.toggle(false);
 hud.onResearch = () => researchPanel.toggle();
-function toast(html: string, sec = 3.2) {
-  const el = document.createElement('div');
-  el.className = 'toast hanji passthrough';
-  el.innerHTML = html;
-  ui.appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; }, sec * 1000);
-  setTimeout(() => el.remove(), sec * 1000 + 500);
-}
+const notices = new Notices(ui, () => dateText(state.time));
+hud.onNews = () => notices.toggle();
+function toast(html: string, sec = 3.2) { notices.add(html, sec); }
+game.bus.on('advice', ({ title, text, urgent }) => toast(`<b${urgent ? ' style="color:var(--accent)"' : ''}>${title}</b><br>${text}`, 8));
 game.bus.on('research:completed', ({ name }) => toast(`<b>${name}</b> 연구를 마쳤습니다`));
 game.bus.on('military:trained', () => toast('훈련을 마친 장정이 <b>포졸</b>이 되었습니다', 2.4));
 game.bus.on('school:graduated', () => toast('어른이 된 학생이 서당을 그만두었습니다 (학업은 그대로)', 2.4));
@@ -1622,7 +1634,7 @@ panel.onEditArea = (uid) => {
   const b = state.building(uid);
   const g = b && gatherOf(Registry.building(b.defId));
   if (!b || !g) return;
-  placer.cancel(); roadTool.cancel(); plotTool.cancel(); pitTool.cancel();
+  dropTools('area');
   const wa = b.workArea ?? { center: [b.x, b.z] as [number, number], radius: g.workArea?.defaultRadius ?? 25 };
   areaTool.start(uid, [b.x, b.z], wa.center, wa.radius, g.node === 'soil' ? 'soil' : 'tree');
   selArea.hide();
@@ -1638,7 +1650,7 @@ panel.onPlacePit = (uid) => {
   const b = state.building(uid);
   const fp = b && occupancy.footprintOf(uid);
   if (!b || !fp) return;
-  placer.cancel(); roadTool.cancel(); plotTool.cancel(); areaTool.active && areaTool.key(new KeyboardEvent('keydown', { code: 'Escape' }));
+  dropTools();
   pendingQuarry = null;
   pitTool.start(b.x, b.z, polysOf(fp), b.rot);
   quarryGhost.hide();
@@ -1827,7 +1839,7 @@ plotPanel.onAct = (act, v, plotId) => {
         selectPlot(f.id);
         const [fx, fz] = centroid(f.poly);
         cam.lookAt(fx, fz);
-        landTool.start(f, 'poly');
+        dropTools(); landTool.start(f, 'poly');
       } else if (v.startsWith('addon:')) {
         const id = v.slice(6);
         const ok = Registry.building(id).allowedPlots?.includes(p.type);
@@ -2306,7 +2318,7 @@ function wellTest(perf: boolean) {
   state.waterGrace = 0;
   state.foodGrace = 0;
   waterSys.reset();
-  foodSys.reset();
+  foodSys.reset(); advice.reset();
   if (!(state.clock > WATER.hours[0] && state.clock < WATER.hours[1] - 0.1)) dev.onTimeSkip('morning');
   const pts = [...houses, ...wells];
   if (pts.length) {
@@ -3987,11 +3999,16 @@ function inputMode(): InputMode {
   if (squadUi.active) return 'squad';
   return 'default';
 }
-function resetInput() {
-  placer.cancel(); roadTool.cancel(); fortTool.cancel(); earthTool.cancel(); plotTool.cancel(); pitTool.cancel(); areaTool.cancel(); landTool.cancel();
-  plotEdit.release();
+const TOOLS = { place: placer, road: roadTool, fort: fortTool, earth: earthTool, plot: plotTool, pit: pitTool, area: areaTool, land: landTool };
+/** 도구는 한 번에 하나: 켜려는 것(keep) 말고는 모두 끈다 */
+function dropTools(keep?: keyof typeof TOOLS) {
+  for (const k of Object.keys(TOOLS) as (keyof typeof TOOLS)[]) if (k !== keep && TOOLS[k].active) TOOLS[k].cancel();
   if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
   gateDrag = false;
+}
+function resetInput() {
+  dropTools();
+  plotEdit.release();
   squadUi.cancel();
   researchPanel.toggle(false);
   down = null; rdown = null;
@@ -4002,37 +4019,33 @@ hud.onSpeed = setSpeed;
 let lastSpeed = 1;
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') roadTool.key(e); plotTool.modKey(e); placer.keyup(e); });
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement) return;
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
   if (IN_LOBBY) return;
+  const esc = isKey(e, 'escape');
   // 멈춤 메뉴·대화 상자가 떠 있으면 Esc만 (맨 위 상자부터 닫는다)
-  if (pause.isOpen || dialogOpen()) { if (e.code === 'Escape') pause.toggle(); return; }
-  if (campaignMap.on && (!world || e.code === 'Escape' || e.code === 'KeyM')) { if (e.code === 'Escape' || e.code === 'KeyM') { e.preventDefault(); campaignMap.hide(); } return; }
-  if (e.code === 'KeyM' && cp) { campaignMap.show(); return; }
-  if (pitTool.key(e)) return;
-  if (areaTool.key(e)) return;
-  if (landTool.key(e)) return;
-  if (roadTool.key(e)) return;
-  if (fortTool.key(e)) return;
-  if (earthTool.key(e)) return;
-  if (plotTool.key(e)) return;
-  if (placer.key(e)) return;
-  if (e.code === 'Tab') e.preventDefault();
-  if (e.code === 'Space') { e.preventDefault(); if (game.speed) { lastSpeed = game.speed; setSpeed(0); } else setSpeed(lastSpeed); }
-  if (e.code === 'Digit1') setSpeed(1);
-  if (e.code === 'Digit2') setSpeed(2);
-  if (e.code === 'Digit3') setSpeed(3);
-  if (e.code === 'KeyH') help.classList.toggle('hidden');
-  if (e.code === 'KeyT') researchPanel.toggle();
-  if (e.code === 'KeyA' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); squadUi.selectAll(); return; }
-  if (e.code === 'F3') { e.preventDefault(); debug.el.classList.toggle('hidden'); }
-  if (e.code === 'F4') { e.preventDefault(); dev.el.classList.toggle('hidden'); }
-  if (e.code === 'Escape') {
-    // 어떤 입력 모드든 Esc 한 번이면 기본 모드로 (그다음 Esc: 선택 풀기 → 멈춤 메뉴)
+  if (pause.isOpen || dialogOpen()) { if (esc) pause.toggle(); return; }
+  if (campaignMap.on && (!world || esc || isKey(e, 'map'))) { if (esc || isKey(e, 'map')) { e.preventDefault(); campaignMap.hide(); } return; }
+  if (esc) {
+    // 어떤 도구든 Esc 한 번이면 기본 모드로 → 떠 있는 창 닫기 → 고른 것 풀기 → 멈춤 메뉴
     if (inputMode() !== 'default') resetInput();
-    else if (gatePlot != null) { plotPanel.gateMode = false; gatePlot = null; }
+    else if (settingsPanel.open || notices.open || !help.classList.contains('hidden')) { settingsPanel.toggle(false); notices.toggle(false); help.classList.add('hidden'); }
     else if (buildings.selected != null || plotPanel.shown != null || fortPanel.shown != null) { select(null); selectPlot(null); selectFort(null); }
     else pause.toggle();
+    return;
   }
+  if (pitTool.key(e) || areaTool.key(e) || roadTool.key(e) || fortTool.key(e) || earthTool.key(e) || plotTool.key(e) || placer.key(e)) return;
+  if (isKey(e, 'map') && cp) campaignMap.show();
+  else if (isKey(e, 'variant')) e.preventDefault();
+  else if (isKey(e, 'pause')) { e.preventDefault(); if (game.speed) { lastSpeed = game.speed; setSpeed(0); } else setSpeed(lastSpeed); }
+  else if (isKey(e, 'speed1')) setSpeed(1);
+  else if (isKey(e, 'speed2')) setSpeed(2);
+  else if (isKey(e, 'speed3')) setSpeed(3);
+  else if (isKey(e, 'help')) help.classList.toggle('hidden');
+  else if (isKey(e, 'news')) notices.toggle();
+  else if (isKey(e, 'research')) researchPanel.toggle();
+  else if (isKey(e, 'allSquads')) { e.preventDefault(); squadUi.selectAll(); }
+  else if (isKey(e, 'debug')) { e.preventDefault(); debug.el.classList.toggle('hidden'); }
+  else if (isKey(e, 'dev')) { e.preventDefault(); dev.el.classList.toggle('hidden'); }
 });
 /** Esc 메뉴: 열려 있는 동안 게임을 멈추고 카메라 입력을 막는다 */
 let pausedSpeed = 1;
@@ -4094,7 +4107,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   if (e.button === 0 && squadUi.boxEnd(e.clientX, e.clientY, e.shiftKey)) { down = null; return; }
   if (e.button === 2 && rdown) {
     // 우클릭(끌지 않음): 부지 그리는 중이면 마지막 점 취소, 아니면 배치 취소
-    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !landTool.undo() && !plotTool.undo() && !fortTool.undo() && !earthTool.undo()) { pitTool.cancel(); placer.cancel(); roadTool.cancel(); fortTool.cancel(); earthTool.cancel(); plotTool.cancel(); }
+    if (Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) < 5 && !landTool.undo() && !plotTool.undo() && !fortTool.undo() && !earthTool.undo()) dropTools();
     rdown = null;
     return;
   }
@@ -4313,7 +4326,7 @@ function koreaZoom(k: KoreaScene) {
 }
 function koreaFrame(dt: number) {
   korea!.frame(dt, cam, koreaAt, rig.scene.fog as THREE.Fog, rig.sky);
-  rig.sun.castShadow = cam.distance < 700;
+  rig.sun.castShadow = cam.distance < 700 && DISPLAY.quality[userSettings.quality].shadow > 0;
   document.body.classList.toggle('map-view', mapView());
   towns?.update(dt, dt * game.speed, cam.camera, cam.target, cam.distance, mapView());
   if (armyView) { armyView.selected = campaignMap.army; armyView.update(dt, cp, state.time, cam.camera, cam.target, cam.distance, mapView()); }
@@ -5088,17 +5101,25 @@ function campaignTest(years = 10, seed = 4242, size = world?.size.id) {
   sim.maxHours = 1e9;
   const walls: string[] = [];
   sim.hooks.notify = (t, r) => { if (r && t.includes('다 지었')) walls.push(`${r} ${(c.last / CAMPAIGN.year).toFixed(1)}년 ${t.replace(/<[^>]+>|.*에 /g, '').replace(' 다 지었습니다', '')}`); };
-  const rows: { year: number; ms: number; factions: { id: string; regions: number; pop: number; garrison: number; tech: number; weary: number; food: number }[]; wars: number; armies: number; battles: number }[] = [];
+  let warNow = new Set<string>(), warCount = 0, first: number | undefined; const turns: string[] = [], owners: Record<string, string | null> = {};
+  const rows: { year: number; ms: number; factions: { res: Record<string, number>; id: string; regions: number; pop: number; garrison: number; tech: number; weary: number; food: number }[]; wars: number; armies: number; battles: number }[] = [];
   for (let y = 1; y <= years; y++) {
     const ty = performance.now();
-    sim.advance(y * CAMPAIGN.year);
+    // 닷새마다 보며 새 전쟁과 주인 바뀜을 센다
+    for (let d = 5; d <= CAMPAIGN.year; d += 5) {
+      sim.advance((y - 1) * CAMPAIGN.year + d);
+      const at = +((y - 1) + d / CAMPAIGN.year).toFixed(2), now = new Set(c.relations.filter((q) => q.state === 'war').map((q) => `${q.a}-${q.b}`));
+      for (const k of now) if (!warNow.has(k)) { warCount++; first ??= at; }
+      warNow = now;
+      for (const q of Object.values(c.regions)) { if (owners[q.id] !== undefined && owners[q.id] !== q.owner) turns.push(`${at}년 ${q.id} ${owners[q.id] ?? '빈땅'}→${q.owner ?? '빈땅'}`); owners[q.id] = q.owner; }
+    }
     rows.push({
       year: y, ms: Math.round(performance.now() - ty),
-      factions: Object.values(c.factions).map((f) => { const rr = regionsOf(c, f.id); return { id: f.id, regions: rr.length, pop: Math.round(rr.reduce((a, r) => a + r.pop, 0)), garrison: Math.round(rr.reduce((a, r) => a + r.garrison, 0)), tech: f.tech.length, weary: Math.round(f.weary), food: Math.round(rr.reduce((a, r) => a + foodOf(r.res), 0) / Math.max(1e-6, rr.reduce((a, r) => a + foodNeed(r), 0))) }; }),
+      factions: Object.values(c.factions).map((f) => { const rr = regionsOf(c, f.id); const res: Record<string, number> = {}; for (const q of rr) for (const k of ['rice', 'wood', 'stone', 'clay', 'straw', 'tile'] as const) res[k] = Math.round((res[k] ?? 0) + (q.res[k] ?? 0)); return { id: f.id, res, regions: rr.length, pop: Math.round(rr.reduce((a, r) => a + r.pop, 0)), garrison: Math.round(rr.reduce((a, r) => a + r.garrison, 0)), tech: f.tech.length, weary: Math.round(f.weary), food: Math.round(rr.reduce((a, r) => a + foodOf(r.res), 0) / Math.max(1e-6, rr.reduce((a, r) => a + foodNeed(r), 0))) }; }),
       wars: c.relations.filter((r) => r.state === 'war').length, armies: c.armies.length, battles: c.reports[0]?.id ?? 0,
     });
   }
-  return { c, crossed: sim.crossed, ms: Math.round(performance.now() - t0), msPerDay: (performance.now() - t0) / (years * CAMPAIGN.year), rows, walls, fallen: Object.values(c.factions).filter((f) => !f.alive).map((f) => f.name), log: c.log.slice(0, 30).map((l) => `${dateText(l.day)} ${l.text.replace(/<[^>]+>/g, '')}`) };
+  return { c, first, warCount, turns, crossed: sim.crossed, ms: Math.round(performance.now() - t0), msPerDay: (performance.now() - t0) / (years * CAMPAIGN.year), rows, walls, fallen: Object.values(c.factions).filter((f) => !f.alive).map((f) => f.name), log: c.log.slice(0, 30).map((l) => `${dateText(l.day)} ${l.text.replace(/<[^>]+>/g, '')}`) };
 }
 /** 보정: 지금 지역의 실제 하루 생산(장부) 대 같은 건물·사람으로 간추린 셈 하루 */
 function campaignCalibrate() {
@@ -5281,7 +5302,7 @@ Object.assign(window as object, {
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings, BUILDING_LOD,
-  school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
+  advice, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,

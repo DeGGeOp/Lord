@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { PICKABLE_PLOTS, PLOT_RULES, plotType, type PlotTypeId } from '../data/plots';
 import { roadGrade } from '../data/roads';
@@ -104,13 +105,9 @@ export class PlotTool {
 
   key(e: KeyboardEvent): boolean {
     if (!this.type) return false;
-    if (e.code === 'Escape') {
-      if (this.phase !== 'idle') { this.reset(); this.refresh(); } else this.cancel();
-      return true;
-    }
-    if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) { this.setFollow(!this.follow); return true; }
+    if (isKey(e, 'follow')) { this.setFollow(!this.follow); return true; }
     if (e.key === 'Shift' || e.key === 'Alt') return this.modKey(e);
-    if (this.mode === 'draw' && this.phase === 'draw' && e.code === 'Backspace') { e.preventDefault(); this.undo(); return true; }
+    if (this.mode === 'draw' && this.phase === 'draw' && isKey(e, 'undo')) { e.preventDefault(); this.undo(); return true; }
     return false;
   }
 

@@ -52,6 +52,7 @@ export class HUD {
       <button class="btn" data-landview title="땅 소유 (나라 땅 연회색 · 자작지 가구 색)">땅 소유</button>
       <button class="btn" data-research title="발전표 (T)">발전표</button>
       <button class="btn" data-campaign title="팔도 지도 (M) — 지도를 보는 동안에도 시간이 흐른다">팔도 지도<span class="badge" data-cbadge></span></button>
+      <button class="btn" data-news title="지난 소식 (N)">소식</button>
       <button class="btn hud-set" data-settings title="설정">설정</button>`;
     root.appendChild(this.el);
     this.el.querySelectorAll<HTMLElement>('[data-r]').forEach((e) => this.values.set(e.dataset.r!, e));
@@ -76,6 +77,7 @@ export class HUD {
     }));
     this.bindVein();
     this.el.querySelector('[data-research]')!.addEventListener('click', () => this.onResearch());
+    this.el.querySelector('[data-news]')!.addEventListener('click', () => this.onNews());
     this.el.querySelector('[data-campaign]')!.addEventListener('click', () => this.onCampaign());
     const lv = this.el.querySelector<HTMLButtonElement>('[data-landview]')!;
     lv.addEventListener('click', () => { lv.classList.toggle('on'); this.onLandView(lv.classList.contains('on')); });
@@ -99,6 +101,8 @@ export class HUD {
   /** 팔도 지도 단추 · 읽지 않은 서찰 수 */
   onCampaign: () => void = () => {};
   setCampaignBadge(n: number) { const b = this.el.querySelector<HTMLElement>('[data-cbadge]'); if (b) b.textContent = n ? String(n) : ''; }
+  /** 지난 소식 단추 */
+  onNews: () => void = () => {};
   /** 발전표 단추 */
   onResearch: () => void = () => {};
   /** 학식: 쌓인 양 · 하루 증가 */

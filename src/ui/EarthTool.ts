@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import type { P2 } from '../core/geom';
 import { EARTH_RULES as R } from '../data/earthworks';
@@ -33,8 +34,7 @@ export class EarthTool {
   }
   key(e: KeyboardEvent): boolean {
     if (!this.mode) return false;
-    if (e.code === 'Escape') { if (this.pts.length) { this.pts = []; this.lift = 0; this.refresh(); } else this.cancel(); return true; }
-    if (e.code === 'Backspace') { this.undo(); return true; }
+    if (isKey(e, 'undo')) { this.undo(); return true; }
     return false;
   }
   undo() { if (!this.mode || !this.pts.length) return false; this.pts.pop(); this.lift = 0; this.refresh(); return true; }

@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { ROAD_ORDER, ROAD_RULES, ROAD_GRADES, roadGrade, type RoadGradeId } from '../data/roads';
 import type { RoadEdge } from '../entities/Road';
@@ -60,13 +61,9 @@ export class RoadTool {
 
   key(e: KeyboardEvent): boolean {
     if (!this.mode) return false;
-    if (e.code === 'Escape') {
-      if (this.ctrl.length) { this.ctrl = []; this.refresh(); } else this.cancel();
-      return true;
-    }
     if (e.key === 'Shift') { this.shift = e.type === 'keydown'; this.refresh(); return false; }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') { this.confirm(); return true; }
-    if (e.code === 'Backspace') { this.ctrl.pop(); this.refresh(); return true; }
+    if (isKey(e, 'confirm')) { this.confirm(); return true; }
+    if (isKey(e, 'undo')) { this.ctrl.pop(); this.refresh(); return true; }
     return false;
   }
 

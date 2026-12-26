@@ -151,6 +151,9 @@ export function createCampaign(seed: number, playerRegion: string, playerSeed: n
 // ── 간추린 셈 (한 지역 · days 동안) ──
 function jobKey(b: AbsBuilding) { return b.defId; }
 
+/** 모자라서 주워야 하는 자재 */
+const foragable = (rs: RegionSim) => (Object.keys(ABSTRACT.forage) as ResourceId[]).filter((r) => (rs.res[r] ?? 0) < (ABSTRACT.forageBelow[r] ?? 0));
+
 /** 일꾼 나누기 → 일마다 일꾼 수 */
 export function allocate(rs: RegionSim, labor: Record<string, number> | null): Map<string, { slots: number; got: number }> {
   const jobs = new Map<string, { slots: number; got: number }>();
@@ -166,6 +169,8 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
     jobs.set(k, j);
   }
   let free = Math.max(0, rs.pop * ABSTRACT.adultFrac - rs.garrison);
+  const picking = foragable(rs).length ? free * ABSTRACT.forageShare : 0;
+  free -= picking;
   const hungry = foodOf(rs.res) < foodNeed(rs) * ABSTRACT.priorityDays;
   if (hungry) for (const k of ABSTRACT.foodJobs) {
     const j = jobs.get(k);
@@ -195,6 +200,7 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
     free -= used;
   }
   // 일자리 없는 어른: 손 채집
+  free += picking;
   if (free > 1e-6) jobs.set('forage', { slots: free, got: free });
   return jobs;
 }
@@ -225,9 +231,10 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
       add(rs.res, F.out, v); add(rs.made, F.out, v);
       add(rs.res, 'straw', v * F.straw); add(rs.made, 'straw', v * F.straw);
     } else if (k === 'forage') {
-      for (const [r, per] of Object.entries(ABSTRACT.forage)) {
-        if ((rs.res[r as ResourceId] ?? 0) > ABSTRACT.saturate) continue;
-        const v = j.got * (per ?? 0) * mul * days / Object.keys(ABSTRACT.forage).length * 2;
+      // 모자란 것부터, 없으면 덜 쌓인 것을 고루
+      const low = foragable(rs), pick = low.length ? low : (Object.keys(ABSTRACT.forage) as ResourceId[]).filter((r) => (rs.res[r] ?? 0) <= ABSTRACT.saturate);
+      for (const r of pick) {
+        const v = j.got * (ABSTRACT.forage[r] ?? 0) * mul * days / pick.length;
         add(rs.res, r as ResourceId, v); add(rs.made, r as ResourceId, v);
       }
     } else {
@@ -245,6 +252,9 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
     rs.res[f] = have - e; need -= e; rs.ate += e;
     if (need <= 1e-9) break;
   }
+  // 넘치는 자재는 삭거나 버린다
+  const cap = ABSTRACT.keepMax.base + rs.pop * ABSTRACT.keepMax.perPop;
+  for (const r of Object.keys(rs.res) as ResourceId[]) if (!ABSTRACT.foods.includes(r) && rs.res[r]! > cap) rs.res[r] = cap;
   // 늘고 줄기
   // 굶주림: 모자란 몫만큼 (전부 모자라면 하루 starve) — 병사는 먼저 먹는다고 보고 백성만 준다
   const want = rs.pop * ABSTRACT.eat * days + rs.garrison * ABSTRACT.soldierRice * days;

@@ -13,6 +13,8 @@ export interface GameEvents {
   'construction:stalled': { uid: number; missing: Partial<Record<string, number>> };
   'construction:completed': { uid: number; defId: string };
   'school:graduated': { uid: number; unit: number };
+  /** 막힘 조언 (systems/AdviceSystem) */
+  'advice': { id: string; title: string; text: string; urgent: boolean };
   'research:completed': { tree: 'tech' | 'civic'; id: string; name: string };
   'military:trained': { uid: number; unit: number };
   'military:disbanded': { unit: number };

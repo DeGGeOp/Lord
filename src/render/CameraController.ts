@@ -1,3 +1,4 @@
+import { held } from '../core/Keys';
 import * as THREE from 'three';
 import { clamp } from '../core/rng';
 import { MAP } from '../data/map';
@@ -67,7 +68,7 @@ export class CameraController {
 
   private bind() {
     window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey) return;
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -167,7 +168,7 @@ export class CameraController {
 
   update(dt: number) {
     if (this.pinned) {
-      if (this.input && (this.drag || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((c) => this.keys.has(c)))) this.pinned = null;
+      if (this.input && (this.drag || (['forward', 'back', 'left', 'right', 'turnLeft', 'turnRight'] as const).some((c) => held(this.keys, c)))) this.pinned = null;
       else {
         this.camera.position.copy(this.pinned.eye);
         this.camera.lookAt(this.pinned.to);
@@ -177,10 +178,10 @@ export class CameraController {
     const k = this.input ? this.keys : NO_KEYS;
     const speed = this.goal.distance * 1.1 * this.panSpeed * dt;
     let right = 0, fwd = 0;
-    if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1;
-    if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1;
-    if (k.has('KeyD') || k.has('ArrowRight')) right += 1;
-    if (k.has('KeyA') || k.has('ArrowLeft')) right -= 1;
+    if (held(k, 'forward')) fwd += 1;
+    if (held(k, 'back')) fwd -= 1;
+    if (held(k, 'right')) right += 1;
+    if (held(k, 'left')) right -= 1;
     if (this.input && this.edgeScroll && this.mouse.inside && !this.drag && document.hasFocus()) {
       const m = 10, w = window.innerWidth, h = window.innerHeight;
       if (this.mouse.x <= m) right -= 1;
@@ -189,10 +190,10 @@ export class CameraController {
       if (this.mouse.y >= h - m) fwd -= 1;
     }
     if (right || fwd) this.panLocal(right * speed, fwd * speed);
-    if (k.has('KeyQ')) this.goal.yaw += 1.6 * dt;
-    if (k.has('KeyE')) this.goal.yaw -= 1.6 * dt;
-    if (k.has('PageUp')) this.goal.pitch = clamp(this.goal.pitch + dt, this.limits.minPitch, this.limits.maxPitch);
-    if (k.has('PageDown')) this.goal.pitch = clamp(this.goal.pitch - dt, this.limits.minPitch, this.limits.maxPitch);
+    if (held(k, 'turnLeft')) this.goal.yaw += 1.6 * dt;
+    if (held(k, 'turnRight')) this.goal.yaw -= 1.6 * dt;
+    if (held(k, 'tiltUp')) this.goal.pitch = clamp(this.goal.pitch + dt, this.limits.minPitch, this.limits.maxPitch);
+    if (held(k, 'tiltDown')) this.goal.pitch = clamp(this.goal.pitch - dt, this.limits.minPitch, this.limits.maxPitch);
 
     // 감쇠 수렴 (프레임레이트 독립)
     const a = 1 - Math.exp(-dt * this.ease);

@@ -75,7 +75,7 @@ export const SIEGE_WAR = {
   // ── AI 공격의 셈 ──
   /** 바로 총공격 (이길 셈) · 무기를 다 만든 뒤 총공격 · 군량이 떨어져 갈 때 마지막 승부 */
   assault: 1.55,
-  assaultReady: 1.15,
+  assaultReady: 0.8,
   assaultLast: 0.95,
   /** 군량이 며칠치 남으면 결정하나 · 처음 인원의 이 몫 아래로 줄면 물러남 */
   foodLow: 2,

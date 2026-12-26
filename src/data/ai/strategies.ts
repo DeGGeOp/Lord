@@ -43,8 +43,8 @@ export const STRATEGIES: Record<string, Strategy> = {
   }),
   gyeonggi: S({
     focus: '상업·학문 — 장시와 서당',
-    build: { seodang: 2, house: 3.5, 'field:paddy': 2, storehouse: 1.5, lumber_camp: 1.2, quarry: 1, granary: 1, yeonmujang: 0.8 },
-    labor: { 'field:paddy': 2, lumber_camp: 1, quarry: 1, fishing_hut: 0.8 },
+    build: { seodang: 1.5, house: 3.5, 'field:paddy': 3, 'field:dryfield': 2, fishing_hut: 2, storehouse: 1, lumber_camp: 1.2, quarry: 1, granary: 1, yeonmujang: 0.8 },
+    labor: { 'field:paddy': 2.5, 'field:dryfield': 1.5, fishing_hut: 1.5, lumber_camp: 1, quarry: 1 },
     research: ['cheonjamun', 'cart', 'market', 'hopae', 'seodang_expand', 'coin', 'hyanggyo', 'militia_drill', 'palisade_earth', 'rammed_earth', 'tools', 'siege_tools', 'masonry', 'fortress', 'ongseong'],
     wall: 0.55,
     military: { stance: 'balanced', soldierFrac: 0.12, warLust: 1 },
@@ -52,8 +52,8 @@ export const STRATEGIES: Record<string, Strategy> = {
   }),
   haeseo: S({
     focus: '광업·공예 — 광산과 채석장',
-    build: { mine: 2, quarry: 2, lumber_camp: 1.5, house: 3, 'field:dryfield': 2, 'field:paddy': 1.5, storehouse: 1.2, yeonmujang: 0.8 },
-    labor: { mine: 2, quarry: 1.5, lumber_camp: 1, 'field:dryfield': 1.5 },
+    build: { mine: 2, quarry: 2, lumber_camp: 1.5, house: 3, 'field:dryfield': 3.5, 'field:paddy': 2, fishing_hut: 1.5, storehouse: 1.2, yeonmujang: 0.8 },
+    labor: { mine: 1, quarry: 1, lumber_camp: 1, 'field:dryfield': 2.5, 'field:paddy': 1.5, fishing_hut: 1.5 },
     research: ['tools', 'smithy', 'masonry', 'palisade_earth', 'smelter', 'rammed_earth', 'militia_drill', 'compost', 'siege_tools', 'fortress', 'catapult'],
     wall: 1,
     military: { stance: 'balanced', soldierFrac: 0.12, warLust: 1 },
@@ -88,8 +88,8 @@ export const STRATEGIES: Record<string, Strategy> = {
   }),
   hoseo: S({
     focus: '학문·양반 — 서당과 기와집',
-    build: { seodang: 2.2, house: 3.5, 'field:paddy': 2.5, 'field:dryfield': 1.2, lumber_camp: 1.2, quarry: 1, granary: 1, yeonmujang: 0.7 },
-    labor: { 'field:paddy': 2, 'field:dryfield': 1, lumber_camp: 1, quarry: 0.8 },
+    build: { seodang: 1.6, house: 3.5, 'field:paddy': 3, 'field:dryfield': 2, fishing_hut: 1.5, hunting_lodge: 1.2, lumber_camp: 1.2, quarry: 1, granary: 1, yeonmujang: 0.7 },
+    labor: { 'field:paddy': 2.5, 'field:dryfield': 1.5, fishing_hut: 1.2, hunting_lodge: 1, lumber_camp: 1, quarry: 0.8 },
     research: ['cheonjamun', 'compost', 'seodang_expand', 'palisade_earth', 'hyanggyo', 'rammed_earth', 'tile_kiln', 'hopae', 'seowon', 'militia_drill', 'siege_tools', 'tools', 'masonry', 'fortress'],
     wall: 0.8,
     military: { stance: 'defensive', soldierFrac: 0.1, warLust: 0.8 },

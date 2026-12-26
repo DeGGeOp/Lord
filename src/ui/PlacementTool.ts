@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import { BUILDING_LOD } from '../data/renderLod';
 import type { Podium } from '../entities/PodiumGeom';
 import * as THREE from 'three';
@@ -145,12 +146,12 @@ export class PlacementTool {
   /** true면 처리한 키 */
   key(e: KeyboardEvent): boolean {
     if (!this.active || !this.def) return false;
-    if (e.code === 'KeyR') {
+    if (isKey(e, 'rotate')) {
       e.preventDefault();
       if (!e.repeat && !this.hold) this.hold = { x0: this.px, rot0: this.rot, dragged: false, ccw: e.shiftKey };
       return true;
     }
-    if (e.code === 'Tab') {
+    if (isKey(e, 'variant')) {
       e.preventDefault();
       if (this.def.structure === 'mine') return true;
       const list = variantsOf(this.def);
@@ -164,10 +165,6 @@ export class PlacementTool {
       this.refresh();
       return true;
     }
-    if (e.code === 'Escape') {
-      this.cancel();
-      return true;
-    }
     return false;
   }
 
@@ -176,7 +173,7 @@ export class PlacementTool {
 
   /** 키를 놓음: R을 끌지 않았으면 한 단위, 끌었으면 단위로 스냅 (Alt면 그대로) */
   keyup(e: KeyboardEvent): boolean {
-    if (!this.active || e.code !== 'KeyR' || !this.hold) return false;
+    if (!this.active || !isKey(e, 'rotate') || !this.hold) return false;
     const h = this.hold;
     this.hold = null;
     const u = this.unit;

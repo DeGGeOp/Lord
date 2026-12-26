@@ -137,7 +137,7 @@ export function diplomacyDay(c: CampaignState, ev: DipEvents) {
         else if (acceptsPeace(c, foe, f.id)) makePeace(c, f.id, foe, ev);
       }
     }
-    if (Math.floor(c.last) % DIPLOMACY.war.checkDays !== 0 || rnd() > 0.6) continue;
+    if (Math.floor(c.last) % DIPLOMACY.war.checkDays !== 0 || rnd() > 0.6 || c.last - c.startDay < DIPLOMACY.war.openingDays) continue;
     const st = STRATEGIES[f.strategy] ?? STRATEGIES.gyeonggi;
     const busy = enemiesOf(c, f.id).length;
     let best: { id: string; s: number } | null = null;
@@ -148,7 +148,7 @@ export function diplomacyDay(c: CampaignState, ev: DipEvents) {
       if (o.player && c.last - c.startDay < graceDaysOf(c)) continue;
       if (st.diplomacy.isolation && !bordering(c, f.id, o.id) && rnd() < st.diplomacy.isolation) continue;
       const pa = factionPower(c, f.id), pb = Math.max(1, factionPower(c, o.id));
-      const s = (-r.score * DIPLOMACY.war.relW + (pa / pb - 1) * DIPLOMACY.war.powerW + (bordering(c, f.id, o.id) ? DIPLOMACY.war.neighbor : -15) - busy * DIPLOMACY.war.busyW - farCost(c, f.id, o.id))
+      const s = (-r.score * DIPLOMACY.war.relW + (pa / pb - 1) * DIPLOMACY.war.powerW + (bordering(c, f.id, o.id) ? DIPLOMACY.war.neighbor + Math.min(DIPLOMACY.war.restlessMax, (c.last - r.since) * DIPLOMACY.war.restless) : -15) - busy * DIPLOMACY.war.busyW - farCost(c, f.id, o.id))
         * st.military.warLust * st.diplomacy.expansion * AI_LEVELS.aggression[c.settings.aggression].war;
       if (s > DIPLOMACY.war.threshold && (!best || s > best.s)) best = { id: o.id, s };
     }

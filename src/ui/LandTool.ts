@@ -51,12 +51,6 @@ export class LandTool {
     this.onEnd();
   }
 
-  key(e: KeyboardEvent): boolean {
-    if (!this.active) return false;
-    if (e.code === 'Escape') { this.end(); return true; }
-    return false;
-  }
-
   /** 우클릭: 마지막 점 취소 (없으면 끄기) */
   undo(): boolean {
     if (!this.active) return false;

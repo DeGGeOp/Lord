@@ -1,15 +1,13 @@
+import { keyName } from '../core/Keys';
+import { MOUSE } from '../data/keys';
+import { keyTable } from './SettingsPanel';
+
+/** 조작법 창 (data/keys의 표 그대로) */
 export function createHelp(root: HTMLElement): HTMLElement {
   const el = document.createElement('div');
-  el.className = 'help hanji';
-  el.innerHTML = `
-    <span class="close" title="닫기 (H)">✕</span>
-    <h3>조작법</h3>
-    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · 화면 가장자리 — 이동<br>
-    마우스 휠 — 확대·축소<br>
-    <kbd>Q</kbd><kbd>E</kbd> — 회전 · 가운데 버튼 끌기 — 회전·기울기<br>
-    오른쪽 버튼 끌기 — 지도 끌기<br>
-    <kbd>Space</kbd> 일시정지 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 배속<br>
-    <kbd>H</kbd> 도움말 · <kbd>F3</kbd> 디버그`;
+  el.className = 'help hanji hidden';
+  el.innerHTML = `<span class="close" title="닫기 (${keyName('help')})">✕</span><h3>조작법</h3>
+    <div class="keys"><div class="key-group">마우스</div>${MOUSE.map(([a, b]) => `<div class="key-row"><kbd>${a}</kbd><span>${b}</span></div>`).join('')}${keyTable()}</div>`;
   root.appendChild(el);
   el.querySelector('.close')!.addEventListener('click', () => el.classList.add('hidden'));
   return el;

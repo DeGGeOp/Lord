@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { FOREST } from '../data/forestry';
 import type { ResourceNode } from '../entities/ResourceNode';
@@ -52,8 +53,7 @@ export class AreaTool {
 
   key(e: KeyboardEvent): boolean {
     if (!this.active) return false;
-    if (e.code === 'Escape') { this.end(); return true; }
-    if (e.code === 'Enter') { this.confirm(); return true; }
+    if (isKey(e, 'confirm')) { this.confirm(); return true; }
     return false;
   }
 

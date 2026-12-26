@@ -69,9 +69,17 @@ export const ABSTRACT = {
    * 첫 집을 짓는다). 한 명 하루 양. 벌목장이 생기면 그쪽 일자리로 간다.
    */
   forage: FORAGE.perDay,
+  /**
+   * 이보다 적은 자재가 있으면 어른 가운데 forageShare는 늘 줍는다 — 채석장 한 채(돌 22) 값은 모을 수 있게.
+   * (일자리가 사람보다 많으면 줍는 사람이 없어 돌 0에서 몇 해씩 멈추던 막힘)
+   */
+  forageBelow: { wood: 45, stone: 40, clay: 30, straw: 30 } as Partial<Record<ResourceId, number>>,
+  forageShare: 0.12,
   /** 쌓인 양이 이만큼 넘는 자재를 내는 일에는 일꾼을 덜 보낸다 (무게 × saturateW). 먹을거리는 foodEnoughDays로 본다 */
   saturate: 400,
   saturateW: 0.1,
+  /** 먹을거리가 아닌 자원이 쌓일 수 있는 양 = base + 사람 × perPop. 넘치면 삭거나 버린다 (볏짚이 끝없이 쌓이던 것) */
+  keepMax: { base: 800, perPop: 6 },
   /** 모자란 자재 → 그것을 내는 건물 */
   producer: { wood: 'lumber_camp', stone: 'quarry', clay: 'clay_pit', straw: 'field:paddy', meat: 'hunting_lodge', fish: 'fishing_hut', rice: 'field:paddy' } as Partial<Record<ResourceId, string>>,
   /** 일꾼 나누기 차례: 먹을 것이 모자라면 먹을거리 일이 먼저 (AI 노동 비율이 이 뒤에 무게를 바꾼다) */

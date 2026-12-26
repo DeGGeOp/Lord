@@ -173,6 +173,8 @@ export class HouseholdSystem implements System {
 
   // ── 가구 만들기·옮기기 ─────────────────
 
+  /** 마을에 먹을 것이 며칠치 있나 (main: AdviceSystem.foodDays) */
+  foodDays: () => number = () => Infinity;
   /** 이주 빠르기 배율 (main: 향리 호적 정리 — OfficeSystem.immigrationMul) */
   immMul: () => number = () => 1;
 
@@ -422,7 +424,7 @@ export class HouseholdSystem implements System {
   private immigrate() {
     // 마을 만족도 = 가구 평균 (가구가 없으면 1)
     const avg = this.list.length ? this.list.reduce((a, h) => a + this.satisfactionOf(h), 0) / this.list.length : 1;
-    if (avg < HOUSEHOLD.immigrationSatisfaction) return;
+    if (avg < HOUSEHOLD.immigrationSatisfaction || this.foodDays() < HOUSEHOLD.immigrationFoodDays) return;
     const p = this.vacant(HOUSEHOLD.immigrationNeedsRoad)[0];
     if (!p) return;
     const h = this.settle(p);

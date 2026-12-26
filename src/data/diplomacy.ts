@@ -43,6 +43,10 @@ export const DIPLOMACY = {
    * × 전략 warLust × 설정 공격성. threshold를 넘으면 (이유를 하나 골라) 선전포고.
    */
   war: { relW: 0.6, powerW: 30, neighbor: 10, busyW: 35, threshold: 40, checkDays: 5, minPeaceDays: 30,
+    /** 새 판이 시작되고 이 날까지는 AI끼리도 전쟁을 걸지 않는다 (사람 스무 명 남짓한 고을이 병사 셋에 무너지지 않게) */
+    openingDays: 270,
+    /** 땅 욕심: 맞닿은 이웃과 평화로운 하루마다 쌓이는 전쟁 생각 · 한도 (힘이 비슷해도 언젠가는 다툰다) */
+    restless: 0.08, restlessMax: 45,
     /** 멀수록 덜 친다 (한반도 한 장 지도에서만): 1/50 기준 행군 일수가 nearDays를 넘는 하루마다 뺀다 */
     nearDays: 6, dayW: 2 },
   /** 선전포고 이유 (조건을 만족하는 첫 이유) — 플레이어는 이유 없이도 할 수 있지만 벌점 */

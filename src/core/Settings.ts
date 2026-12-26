@@ -1,3 +1,4 @@
+import { DISPLAY, type QualityId } from '../data/display';
 import { SOUND } from '../data/sound';
 import { ROTATION } from '../data/occupancy';
 
@@ -12,6 +13,14 @@ export interface UserSettings {
   /** 효과음 크기 (0~1) · 끄기 */
   sfxVolume: number;
   sfxMute: boolean;
+  /** 화면 (data/display) */
+  quality: QualityId;
+  uiScale: number;
+  camSpeed: number;
+  /** 마우스가 화면 가장자리에 닿으면 이동 */
+  edgeScroll: boolean;
+  /** 바꾼 글쇠 (data/keys id → code) */
+  keys: Record<string, string>;
   /** 첫 실행 성능 측정 (core/perfProbe) — 없으면 아직 안 쟀다 */
   perf?: PerfResult;
   /** 숨은 값: 지도 크기에 맞춰 첫 공격 유예·AI 전쟁 판단을 보정 (개발자 도구에서 끈다) */
@@ -21,7 +30,7 @@ export interface UserSettings {
 export interface PerfResult { gpuMs: number; cpuMs: number; memGB: number }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, worldTune: true };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'high', uiScale: 1, camSpeed: 1, edgeScroll: true, keys: {}, worldTune: true };
 
 function load(): UserSettings {
   try {
@@ -32,6 +41,11 @@ function load(): UserSettings {
       workerBadgesAlways: typeof raw.workerBadgesAlways === 'boolean' ? raw.workerBadgesAlways : DEFAULTS.workerBadgesAlways,
       sfxVolume: typeof raw.sfxVolume === 'number' ? Math.max(0, Math.min(1, raw.sfxVolume)) : DEFAULTS.sfxVolume,
       sfxMute: typeof raw.sfxMute === 'boolean' ? raw.sfxMute : DEFAULTS.sfxMute,
+      quality: raw.quality && raw.quality in DISPLAY.quality ? raw.quality : DEFAULTS.quality,
+      uiScale: DISPLAY.uiScale.includes(raw.uiScale as number) ? raw.uiScale! : DEFAULTS.uiScale,
+      camSpeed: typeof raw.camSpeed === 'number' ? Math.max(DISPLAY.camSpeed[0], Math.min(DISPLAY.camSpeed[1], raw.camSpeed)) : DEFAULTS.camSpeed,
+      edgeScroll: typeof raw.edgeScroll === 'boolean' ? raw.edgeScroll : DEFAULTS.edgeScroll,
+      keys: raw.keys && typeof raw.keys === 'object' ? Object.fromEntries(Object.entries(raw.keys).filter(([, v]) => typeof v === 'string')) : {},
       perf: raw.perf && [raw.perf.gpuMs, raw.perf.cpuMs, raw.perf.memGB].every((v) => typeof v === 'number') ? raw.perf : undefined,
       worldTune: raw.worldTune !== false,
     };

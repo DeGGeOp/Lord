@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { bboxOf, pointInPoly, polyCapsules, polysOverlap, wrapAngle, type P2 } from '../core/geom';
 import { settings } from '../core/Settings';
@@ -17,7 +18,7 @@ export interface PitDraft { x: number; z: number; rot: number; w: number; d: num
  * 채석 구덩이 놓기 — 채석장과 한 세트.
  * - 채석장을 놓으면 바로 구덩이 고스트가 마우스를 따른다 (채석장에서 PIT.maxDist 안, 점선으로 이음)
  * - 클릭: 그 자리에 고정 → 네 변 핸들을 끌어 크기(최소~최대), 안쪽을 끌어 옮기기, 바깥 클릭은 거기로 다시 고정
- * - R / Shift+R 회전 (설정 단위), T 계단 벽 바꾸기 (기본: 채석장 쪽 벽)
+ * - R / Shift+R 회전 (설정 단위), Tab 계단 벽 바꾸기 (기본: 채석장 쪽 벽)
  * - Enter 또는 안쪽 클릭 = 확정 (그때 채석장도 확정), Esc / 우클릭 = 둘 다 취소
  */
 export class PitTool {
@@ -77,16 +78,15 @@ export class PitTool {
 
   key(e: KeyboardEvent): boolean {
     if (!this.active) return false;
-    if (e.code === 'Escape') { this.cancel(); return true; }
-    if (e.code === 'Enter') { this.confirm(); return true; }
-    if (e.code === 'KeyR') {
+    if (isKey(e, 'confirm')) { this.confirm(); return true; }
+    if (isKey(e, 'rotate')) {
       e.preventDefault();
       const step = (settings.rotStep || 15) * DEG;
       this.dft.rot = wrapAngle(this.dft.rot + (e.shiftKey ? step : -step));
       this.refresh();
       return true;
     }
-    if (e.code === 'KeyT' || e.code === 'Tab') {
+    if (isKey(e, 'variant')) {
       e.preventDefault();
       this.dft.stair = (this.dft.stair + 1) % 4;
       this.manualStair = true;
@@ -267,7 +267,7 @@ export class PitTool {
     this.line.visible = true;
     const dist = Math.hypot(D.x - this.q.x, D.z - this.q.z);
     const hint = this.pinned ? '변 끌기: 크기 · 안쪽 끌기: 옮기기 · 안쪽 클릭/Enter: 확정' : '클릭: 자리 고정';
-    const html = `<b>채석 구덩이</b> ${D.w}×${D.d}m · 채석장에서 ${dist.toFixed(0)}m${ok ? '' : ` · <b class="bp-full">${this.why}</b>`}<br><span class="muted">${hint} · R 회전 · T 계단 벽 · Esc 취소</span>`;
+    const html = `<b>채석 구덩이</b> ${D.w}×${D.d}m · 채석장에서 ${dist.toFixed(0)}m${ok ? '' : ` · <b class="bp-full">${this.why}</b>`}<br><span class="muted">${hint} · R 회전 · Tab 계단 벽 · Esc 취소</span>`;
     const pos = this.labelPos();
     this.labels.set('pitghost', html, ok ? 'ghost' : 'ghost warn', () => pos);
   }

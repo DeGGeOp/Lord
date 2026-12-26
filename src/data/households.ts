@@ -33,6 +33,8 @@ export const HOUSEHOLD = {
   starve: { days: 10, minLeft: 3 },
   /** 이주 가구가 길에 이어진 부지에만 들어오는가 */
   immigrationNeedsRoad: true,
+  /** 마을에 먹을 것이 며칠치 있어야 새 가구가 들어오나 (빈 창고를 보고 이사 오지 않는다) */
+  immigrationFoodDays: 6,
   /** 이주 부부 나이 (남, 여) */
   coupleAge: { m: [22, 38] as [number, number], f: [19, 34] as [number, number] },
   /** 이주 가구가 데려오는 아이 수, 나이 */

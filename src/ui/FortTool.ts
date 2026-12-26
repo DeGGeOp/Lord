@@ -1,3 +1,4 @@
+import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { FORT_ORDER, FORT_PARTS, FORT_RULES, fortDef, type FortId } from '../data/walls';
 import { RES_BY_ID, type ResourceId } from '../data/resources';
@@ -50,9 +51,8 @@ export class FortTool {
 
   key(e: KeyboardEvent): boolean {
     if (!this.mode) return false;
-    if (e.code === 'Escape') { if (this.ctrl.length) { this.ctrl = []; this.refresh(); } else this.cancel(); return true; }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') { this.confirm(); return true; }
-    if (e.code === 'Backspace') { this.ctrl.pop(); this.refresh(); return true; }
+    if (isKey(e, 'confirm')) { this.confirm(); return true; }
+    if (isKey(e, 'undo')) { this.ctrl.pop(); this.refresh(); return true; }
     return false;
   }
   undo() { if (!this.mode || !this.ctrl.length) return false; this.ctrl.pop(); this.refresh(); return true; }

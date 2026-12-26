@@ -64,6 +64,10 @@ export const ARMY = {
   /** AI: 성벽이 있는 고을을 칠 때 군량 배율 · 떠나는 고을에 남겨 둘 먹을 것 (며칠치) · 원군은 공격군의 이 몫 이상일 때 보낸다 */
   siegeRations: 1.8,
   keepDays: 20,
+  /** AI: 전쟁 중 고을에 남겨 두는 병사 몫 (원하는 병사 수의 몇 할 — 태세별) */
+  keepAtWar: { aggressive: 0.15, balanced: 0.22, defensive: 0.35 },
+  /** AI: 성벽 없는 고을은 나갈 병사가 지키는 병사의 이 배 이상이면 친다 */
+  attackOdds: 0.8,
   reliefMin: 0.8,
   /** 군량이 떨어지면 하루에 이 비율씩 달아난다 · 사기가 lowMorale 아래면 그 절반씩 */
   desertNoFood: 0.06,
@@ -153,5 +157,5 @@ export const OCCUPY = {
   /** 점령하면 그 지역 자원 가운데 이만큼을 전리품으로 */
   plunder: 0.35,
   /** 점령하고 남는 병사(지킴이)로 두는 몫 */
-  keep: 0.5,
+  keep: 0.75,
 };

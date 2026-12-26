@@ -1,66 +1,110 @@
 import { JUNGIN_RULES, type JunginRule } from '../data/education';
-import { onSettings, setSetting, settings } from '../core/Settings';
+import { setSetting, settings } from '../core/Settings';
 import type { GameState } from '../core/GameState';
+import { DISPLAY, type QualityId } from '../data/display';
+import { keyGroups, keyName } from '../core/Keys';
+import type { KeyId } from '../data/keys';
+import { setShown, isShown } from './visibility';
 import { ROTATION } from '../data/occupancy';
 import { LABOR, buildRuleOf, type BuildLaborRule } from '../data/labor';
 
+/** 게임 규칙을 바꿀 수 있는 판 (로비에서는 없다) */
+let game: GameState | null = null;
+
+/** 단축키 목록 (조작법 창과 설정이 같이 쓴다) */
+export const keyTable = () => keyGroups().filter((g) => g.name !== '개발').map((g) =>
+  `<div class="key-group">${g.name}</div>${g.keys.map((k) => `<div class="key-row"><kbd>${keyName(k.id as KeyId)}</kbd><span>${k.name}</span></div>`).join('')}`).join('');
+
 /**
- * 설정 창 (상단 HUD '설정' 버튼)
- * - 사용자 설정: 회전 단위, 길 정렬 스냅 (localStorage)
- * - 게임 규칙: 건설 노동 (세이브 파일에 저장, 바꾸면 바로 적용 — 다음 배정 확인 때 현장 일꾼이 할 일을 다시 고른다)
+ * 설정 내용 — 로비, 멈춤 메뉴, 게임 화면 '설정' 단추가 모두 이것을 쓴다.
+ * - 사용자 설정: localStorage (core/Settings), 바꾸면 바로 적용
+ * - 게임 규칙: 저장 파일에 함께 (판이 있을 때만)
  */
+export function settingsView(): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'set-body';
+  const seg = (k: string, list: [string | number, string][], cur: string | number) =>
+    `<span class="seg">${list.map(([v, n]) => `<button class="btn ${v === cur ? 'on' : ''}" data-set="${k}" data-v="${v}">${n}</button>`).join('')}</span>`;
+  const row = (name: string, ctl: string, hint = '') => `<div class="set-row"><span>${name}</span>${ctl}</div>${hint ? `<div class="set-hint">${hint}</div>` : ''}`;
+  const chk = (name: string, k: string, on: boolean, hint = '') => `<label class="set-row chk"><span>${name}</span><input type="checkbox" data-chk="${k}" ${on ? 'checked' : ''}></label>${hint ? `<div class="set-hint">${hint}</div>` : ''}`;
+  const range = (k: string, min: number, max: number, step: number, v: number, text: string) => `<span class="seg"><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-range="${k}"><i data-out="${k}">${text}</i></span>`;
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+  const render = () => {
+    const [cmin, cmax, cstep] = DISPLAY.camSpeed;
+    let h = `<div class="dbg-title">화면</div>`
+      + row('그래픽 품질', seg('quality', (Object.keys(DISPLAY.quality) as QualityId[]).map((q) => [q, DISPLAY.quality[q].name]), settings.quality), '느리면 낮춘다. 낮음은 그림자를 그리지 않는다')
+      + row('창과 글자 크기', seg('uiScale', DISPLAY.uiScale.map((v) => [v, pct(v)]), settings.uiScale))
+      + `<div class="dbg-title">카메라</div>`
+      + row('이동 빠르기', range('camSpeed', cmin, cmax, cstep, settings.camSpeed, pct(settings.camSpeed)))
+      + chk('화면 가장자리로 이동', 'edgeScroll', settings.edgeScroll)
+      + `<div class="dbg-title">짓기</div>`
+      + row('회전 단위', seg('rotStep', ROTATION.steps.map((d) => [d, d ? `${d}°` : '자유']), settings.rotStep), `${keyName('rotate')}을 한 번 누를 때 도는 각. 누른 채 마우스를 움직이면 자유롭게 돈다`)
+      + chk('길 방향 자동 정렬', 'roadSnap', settings.roadSnap, '길 근처에서 건물 문이 길을 보게 돌린다')
+      + chk('일꾼 머리 아이콘 항상 보이기', 'workerBadgesAlways', settings.workerBadgesAlways, '끄면 일꾼이 모자란 건물 위에만 뜬다')
+      + `<div class="dbg-title">소리</div>`
+      + chk('효과음', 'sound', !settings.sfxMute)
+      + row('효과음 크기', range('sfxVolume', 0, 1, 0.05, settings.sfxVolume, pct(settings.sfxVolume)));
+    if (game) {
+      const cur = game.rules.buildLabor, jcur = game.rules.junginRule ?? 'exam';
+      h += `<div class="dbg-title">게임 규칙 <span class="muted">(저장 파일에 함께 저장)</span></div>`
+        + row('건설 노동', seg('rule', (Object.keys(LABOR.build.rules) as BuildLaborRule[]).map((k) => [k, LABOR.build.rules[k].name]), cur), `${LABOR.build.rules[cur].desc}. 자격이 안 되는 단계에서는 자재를 나른다`)
+        + row('중인 승급 방식', seg('jrule', (Object.keys(JUNGIN_RULES) as JunginRule[]).map((k) => [k, JUNGIN_RULES[k].name]), jcur), JUNGIN_RULES[jcur].desc);
+    }
+    h += `<div class="dbg-title">단축키</div><div class="keys">${keyTable()}</div>`;
+    const top = el.scrollTop;
+    el.innerHTML = h;
+    el.scrollTop = top;
+  };
+
+  el.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-set]');
+    if (!t) return;
+    const v = t.dataset.v!;
+    switch (t.dataset.set) {
+      case 'quality': setSetting('quality', v as QualityId); break;
+      case 'uiScale': setSetting('uiScale', Number(v)); break;
+      case 'rotStep': setSetting('rotStep', Number(v)); break;
+      case 'rule': if (game) game.rules.buildLabor = buildRuleOf(v); break;
+      case 'jrule': if (game) game.rules.junginRule = v === 'graduate' ? 'graduate' : 'exam'; break;
+    }
+    render();
+  });
+  el.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    const k = t.dataset.chk;
+    if (k === 'sound') setSetting('sfxMute', !t.checked);
+    else if (k === 'edgeScroll' || k === 'roadSnap' || k === 'workerBadgesAlways') setSetting(k, t.checked);
+  });
+  el.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement, k = t.dataset.range;
+    if (k !== 'camSpeed' && k !== 'sfxVolume') return;
+    setSetting(k, Number(t.value));
+    el.querySelector(`[data-out="${k}"]`)!.textContent = pct(Number(t.value));
+  });
+  render();
+  return el;
+}
+
+/** 게임 화면의 설정 창 (상단 '설정' 단추) */
 export class SettingsPanel {
   readonly el: HTMLDivElement;
 
-  constructor(root: HTMLElement, button: HTMLElement, private state: GameState) {
+  constructor(root: HTMLElement, button: HTMLElement, state: GameState) {
+    game = state;
     this.el = document.createElement('div');
     this.el.className = 'settings hanji hidden';
     root.appendChild(this.el);
-    button.addEventListener('click', () => { this.render(); this.el.classList.toggle('hidden'); });
-    this.el.addEventListener('click', (e) => {
-      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-step]');
-      if (t) setSetting('rotStep', Number(t.dataset.step));
-      const r = (e.target as HTMLElement).closest<HTMLElement>('[data-rule]');
-      if (r) { this.state.rules.buildLabor = buildRuleOf(r.dataset.rule); this.render(); }
-      const j = (e.target as HTMLElement).closest<HTMLElement>('[data-jrule]');
-      if (j) { this.state.rules.junginRule = j.dataset.jrule === 'graduate' ? 'graduate' : 'exam'; this.render(); }
-    });
-    this.el.addEventListener('change', (e) => {
-      const t = e.target as HTMLInputElement;
-      if (t.dataset.snap !== undefined) setSetting('roadSnap', t.checked);
-      if (t.dataset.badges !== undefined) setSetting('workerBadgesAlways', t.checked);
-      if (t.dataset.mute !== undefined) setSetting('sfxMute', !t.checked);
-    });
-    this.el.addEventListener('input', (e) => {
-      const t = e.target as HTMLInputElement;
-      if (t.dataset.vol !== undefined) { settings.sfxVolume = Number(t.value) / 100; setSetting('sfxVolume', settings.sfxVolume); }
-    });
-    onSettings(() => { if (!this.el.contains(document.activeElement) || (document.activeElement as HTMLElement).dataset.vol === undefined) this.render(); });
-    this.render();
+    button.addEventListener('click', () => this.toggle());
+    this.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.close')) this.toggle(false); });
   }
 
-  private render() {
-    const steps = ROTATION.steps.map((d) => `<button class="btn ${settings.rotStep === d ? 'on' : ''}" data-step="${d}">${d ? `${d}°` : '자유'}</button>`).join('');
-    const cur = this.state.rules.buildLabor;
-    const rules = (Object.keys(LABOR.build.rules) as BuildLaborRule[]).map((k) =>
-      `<button class="btn ${cur === k ? 'on' : ''}" data-rule="${k}">${LABOR.build.rules[k].name}</button>`).join('');
-    const jcur = this.state.rules.junginRule ?? 'exam';
-    const jr = (Object.keys(JUNGIN_RULES) as JunginRule[]).map((k) => `<button class="btn ${jcur === k ? 'on' : ''}" data-jrule="${k}">${JUNGIN_RULES[k].name}</button>`).join('');
-    this.el.innerHTML = `
-      <div class="dbg-title">설정</div>
-      <div class="set-row"><span>회전 단위</span><span class="seg">${steps}</span></div>
-      <div class="set-hint">R / Shift+R 한 번에 이만큼. R을 누른 채 마우스 좌우 = 자유 회전 (놓으면 단위로 맞춤, Alt는 그대로)</div>
-      <label class="set-row chk"><span>길 방향 자동 정렬</span><input type="checkbox" data-snap ${settings.roadSnap ? 'checked' : ''}></label>
-      <div class="set-hint">길 근처에서 건물 출입구가 길을 보게 돌린다</div>
-      <label class="set-row chk"><span>일꾼 머리 아이콘 항상 보이기</span><input type="checkbox" data-badges ${settings.workerBadgesAlways ? 'checked' : ''}></label>
-      <div class="set-hint">끄면 인원이 모자란 생산 건물 위에만 머리 아이콘 줄이 뜬다 (누르면 그 건물 패널)</div>
-      <label class="set-row chk"><span>효과음</span><input type="checkbox" data-mute ${settings.sfxMute ? '' : 'checked'}></label>
-      <div class="set-row"><span>효과음 크기</span><input type="range" min="0" max="100" step="5" data-vol value="${Math.round(settings.sfxVolume * 100)}" style="width:9em"></div>
-      <div class="set-hint">찌르기·막기·맞기·북·발소리·함성 (모두 코드로 만든 소리). 소리는 화면을 처음 누를 때 켜진다</div>
-      <div class="dbg-title">게임 규칙 <span class="muted">(저장 파일에 함께 저장)</span></div>
-      <div class="set-row"><span>건설 노동</span><span class="seg" data-rules>${rules}</span></div>
-      <div class="set-hint">${LABOR.build.rules[cur].desc}. 자격이 안 되는 단계에서는 자재를 나른다.</div>
-      <div class="set-row"><span>중인 승급 방식</span><span class="seg">${jr}</span></div>
-      <div class="set-hint">${JUNGIN_RULES[jcur].desc}</div>`;
+  get open() { return isShown(this.el); }
+  toggle(on = !this.open) {
+    if (on) {
+      this.el.innerHTML = '<span class="close" title="닫기 (Esc)">✕</span>';
+      this.el.appendChild(settingsView());
+    }
+    setShown(this.el, on);
   }
 }
