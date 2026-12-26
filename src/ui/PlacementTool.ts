@@ -1,3 +1,4 @@
+import type { Podium } from '../entities/PodiumGeom';
 import * as THREE from 'three';
 import { Registry } from '../core/Registry';
 import { buildingStages, pickVariant, resolveVariant, variantsOf, type BuildingDef } from '../data/buildings/types';
@@ -27,6 +28,8 @@ export interface Placement {
   fit?: PlotFit;
   /** (광산) 깎인 벽 높이 */
   wall?: number;
+  /** 높은 기단 (비탈) */
+  podium?: Podium;
 }
 
 /**
@@ -239,7 +242,7 @@ export class PlacementTool {
   click(shift: boolean) {
     if (!this.active || !this.def || !this.last) return;
     if (!this.last.ev.ok) return;
-    this.onPlace({ defId: this.def.id, variantId: this.variantId, seed: this.seed, fp: this.last.fp, baseY: this.last.ev.baseY, fit: this.last.fit, wall: this.last.ev.wall });
+    this.onPlace({ defId: this.def.id, variantId: this.variantId, seed: this.seed, fp: this.last.fp, baseY: this.last.ev.baseY, fit: this.last.fit, wall: this.last.ev.wall, podium: this.last.ev.podium });
     if (shift) {
       this.newRoll();
       this.refresh();
@@ -290,7 +293,7 @@ export class PlacementTool {
         fp = this.occ.footprint(this.def, this.variantId, this.seed, this.at.x, this.at.z, this.rot);
       }
     }
-    let ev = this.occ.evaluate(fp);
+    let ev = this.occ.evaluate(fp, -1, { podium: true });
     const fit = this.plotFit ? this.plotFit(fp) : undefined;
     if (ev.ok && fit && !fit.ok) ev = { ...ev, ok: false, reason: fit.reason };
     // 우물: 물이 나오는 자리인가 (지금은 늘 참 — 나중에 수맥)
@@ -336,7 +339,7 @@ export class PlacementTool {
       ? `<span class="vlist">${variants.map((x) => `<i class="${x.id === v.id ? 'on' : this.fits.get(x.id) === false ? 'off' : ''}">${x.name}</i>`).join('')}</span>` : '';
     const html = `<b>${mine ? v.name : this.def.name}${many ? ` · ${v.name}` : ''}</b>`
       + (this.suggestNote ? `<span class="suggest">${this.suggestNote}</span>` : '')
-      + this.costLine() + vlist
+      + this.costLine() + (ev.podium ? `<span class="suggest">높은 기단 ${ev.podium.h.toFixed(1)}m · 석재 +${ev.podium.stone}</span>` : '') + vlist
       + `<span>${ev.ok ? (fit?.auto ? `클릭해서 짓기 · ${fit.autoType === 'public' ? '공공' : '생산'} 부지 자동` : '클릭해서 짓기') : ev.reason}${this.showLink(fp)}${many ? ' · Tab 변형' : ''} · R 회전 · Esc 취소</span>`
       + (this.hint ? this.hint(fp, fit) : '')
       + `<span class="ang">${showDeg(this.rot)}°${settings.rotStep ? '' : ' 자유'}${this.ctx && !this.manualRot ? (this.ctx[0] === 'p' ? ' · 부지 정면' : this.ctx[0] === 'w' ? ' · 물 쪽' : this.ctx[0] === 'm' ? ' · 산 아래 쪽' : ' · 길 정렬') : ''}</span>`;

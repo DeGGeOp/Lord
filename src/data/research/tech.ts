@@ -13,6 +13,8 @@ const TECH: ResearchItem[] = [
     effects: [{ kind: 'unlockMechanic', mechanic: 'furrow', text: '고랑 파종' }] },
   { id: 'irrigation', name: '수리 시설', category: 'agri', era: 'mid', cost: 170, requires: ['compost'], desc: '보와 저수지로 물을 댄다',
     effects: [{ kind: 'unlockBuilding', building: 'reservoir', text: '저수지' }] },
+  { id: 'terrace_field', name: '계단식 논밭', category: 'agri', era: 'mid', cost: 150, requires: ['farm_tools'], desc: '비탈에 돌단을 쌓아 논밭을 층층이 낸다',
+    effects: [{ kind: 'unlockMechanic', mechanic: 'terraceField', text: '가파른 논·밭 부지가 돌단으로 나뉜다' }] },
   { id: 'double_crop', name: '이모작', category: 'agri', era: 'late', cost: 340, requires: ['transplant'], desc: '한 해에 두 번 거둔다',
     effects: [{ kind: 'unlockMechanic', mechanic: 'doubleCrop', text: '두 번 짓기' }] },
   { id: 'cash_crop', name: '상품 작물', category: 'agri', era: 'late', cost: 360, requires: ['furrow'], desc: '담배·인삼을 길러 판다',

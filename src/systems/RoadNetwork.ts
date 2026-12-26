@@ -451,6 +451,9 @@ export class RoadNetwork {
   }
 
   /** 길 아래 지형을 길 가운데 높이(앞뒤로 고른 값) 쪽으로 당긴다 */
+  /** 평탄화하지 않을 자리 (main: 축대·깎은 터) */
+  keepGround: (x: number, z: number) => boolean = () => false;
+
   private flatten(e: RoadEdge) {
     const t = this.terrain;
     const w = roadGrade(e.grade).width / 2, m = ROAD_RULES.flattenMargin;
@@ -475,6 +478,7 @@ export class RoadNetwork {
         if (this.occ.ownerOf(this.occ.cellOf(vx, vz))) continue;
         const k = Math.min(acc.length - 1, Math.max(0, Math.round(p.s / ROAD_RULES.sampleStep)));
         const target = smooth[Math.min(k, smooth.length - 1)];
+        if (this.keepGround(i * t.cell - t.half, j * t.cell - t.half)) continue;
         const old = t.heights[j * t.res + i];
         if (old < 0.3) continue;
         const wgt = ROAD_RULES.flatten * (p.d <= w ? 1 : 1 - (p.d - w) / m);

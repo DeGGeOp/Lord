@@ -11,7 +11,9 @@ import type { Footprint, Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
 import type { Terrain } from '../world/Terrain';
 
-export interface PlotEval { ok: boolean; reason: string; area: number; /** 문제 위치 (빨간 표시) */ at?: P2 }
+export interface PlotEval { ok: boolean; reason: string; area: number; /** 문제 위치 (빨간 표시) */ at?: P2   /** 덧붙임 (계단식 논밭: 단 수·돌) */
+  note?: string;
+}
 /** 그리기 스냅: 붙은 대상 */
 export type SnapKind = 'none' | 'start' | 'vertex' | 'edge' | 'road';
 /** 길 가장자리 위의 점 (길 간선·거리·쪽) */
@@ -146,6 +148,13 @@ export class PlotSystem {
   }
 
   /** 부지 자리 검사 (다각형) — 실패하면 문제 위치(at)도 */
+  /** 논·밭의 비탈 검사 (main: EarthworkSystem) — 안 되는 까닭 / 덧붙임 (계단 몇 단·돌) */
+  slopeCheck: (poly: P2[], type: PlotTypeId) => { why?: string; note?: string } = () => ({});
+  /** 계단식으로 만든 부지 (모양·종류를 못 바꾼다) */
+  locked: (id: number) => boolean = () => false;
+  /** 새 부지 (main: 가파른 논·밭이면 돌단 공사를 연다) */
+  onCreate: (p: PlotState) => void = () => {};
+
   evaluate(poly: P2[], type: PlotTypeId, opts: { ignore?: number; allow?: Set<number> } = {}): PlotEval {
     const area = polyArea(poly);
     const t = this.terrain;
@@ -176,10 +185,15 @@ export class PlotSystem {
       }
       const min = plotType(type).minArea;
       if (area < min) { at = centroid(poly); return `넓이 부족 (${min}㎡ 이상)`; }
+      if (opts.ignore != null && this.locked(opts.ignore)) return '계단식 논밭은 모양을 고칠 수 없음';
+      const sl = this.slopeCheck(poly, type);
+      if (sl.why) { at = centroid(poly); return sl.why; }
+      note = sl.note;
       return '';
     };
+    let note: string | undefined;
     const reason = why();
-    return { ok: !reason, reason, area, at: reason ? at : undefined };
+    return { ok: !reason, reason, area, at: reason ? at : undefined, note };
   }
 
   create(type: PlotTypeId, shape: PlotShape, auto = false): PlotState {
@@ -188,6 +202,7 @@ export class PlotSystem {
       area: polyArea(shape.poly), wall: emptyWall(), auto: auto || undefined,
     };
     this.plots.push(p);
+    this.onCreate(p);
     this.changed(p.id);
     return p;
   }
@@ -204,6 +219,7 @@ export class PlotSystem {
   canBe(p: PlotState, type: PlotTypeId): string | null {
     const t = plotType(type);
     if (p.area < t.minArea) return `넓이 부족 (${t.minArea}㎡ 이상)`;
+    if (this.locked(p.id)) { if (!t.field || type === 'hwajeon') return '계단식 논밭 — 논이나 밭으로만'; } else if (t.field && type !== p.type) { const w = this.slopeCheck(p.poly, type).why; if (w) return w; }
     if (wallRank(p.wall.type) < wallRank(t.minWall)) return '담장 등급이 모자람';
     for (const b of this.buildingsIn(p.id)) {
       if (!this.allowedOf(b.defId)?.includes(type)) return '지을 수 없는 건물이 있음';
@@ -317,7 +333,7 @@ export class PlotSystem {
     const bs = this.buildingsIn(p.id);
     const ev = this.evaluate(sh.poly, p.type, { ignore: p.id, allow: new Set(bs.map((b) => b.uid)) });
     if (!ev.ok) return ev;
-    if (!p.auto && !this.touchesRoad(sh.poly)) return { ...ev, ok: false, reason: '길에 닿아야 함' };
+    if (!p.auto && p.type !== 'hwajeon' && !this.touchesRoad(sh.poly)) return { ...ev, ok: false, reason: '길에 닿아야 함' };
     // 사각 부지는 볼록해야 (변을 곧게 본 기준)
     if (sh.verts.length === 4) {
       const k = quadConcave(sh.verts);
@@ -408,11 +424,11 @@ export class PlotSystem {
    * 찍은 점들 (+ 길 표시, 길 맞춤) → 부지 모양. 길에 닿은 변을 정면(0번째 변)으로 돌린다 (길 변이 있으면 가장 긴 길 변).
    * 어느 변도 길에 닿지 않으면 shape = null + 까닭
    */
-  drawShape(pts: P2[], marks: (RoadMark | null)[] = [], follow = false): { shape: PlotShape | null; reason: string } {
+  drawShape(pts: P2[], marks: (RoadMark | null)[] = [], follow = false, free = false): { shape: PlotShape | null; reason: string } {
     if (pts.length < 3) return { shape: null, reason: '점을 3개 이상 찍으세요' };
     const n = pts.length;
     const edges: PlotEdge[] = pts.map((_, i) => (follow ? this.followEdge(marks[i], marks[(i + 1) % n]) : null) ?? { k: 'line' });
-    const sh = this.orient(pts.map((q) => [q[0], q[1]] as P2), edges);
+    const sh = this.orient(pts.map((q) => [q[0], q[1]] as P2), edges, free);
     return sh ? { shape: sh, reason: '' } : { shape: null, reason: '한 변은 길에 닿아야 함' };
   }
 
@@ -420,12 +436,12 @@ export class PlotSystem {
    * 꼭짓점 4개 → 사각 부지. 찍은 순서가 꼬였으면(X자) 꼬이지 않는 순서로 다시 정렬한다 (찍은 순서가 괜찮으면 그대로).
    * 정렬한 뒤 이웃한 두 점이 같은 길 가장자리면 곡선 길 맞춤 변. 오목하면(변을 곧게 본 기준) shape는 있되 까닭·자리.
    */
-  quadShape(pts: P2[], marks: (RoadMark | null)[] = [], follow = false): { shape: PlotShape | null; reason: string; at?: P2 } {
+  quadShape(pts: P2[], marks: (RoadMark | null)[] = [], follow = false, free = false): { shape: PlotShape | null; reason: string; at?: P2 } {
     if (pts.length !== PLOT_RULES.draw.quadVerts) return { shape: null, reason: `점을 ${PLOT_RULES.draw.quadVerts}개 찍으세요` };
     const orders = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3]];
     const crossed = (o: number[]) => segsCross(pts[o[0]], pts[o[1]], pts[o[2]], pts[o[3]]) || segsCross(pts[o[1]], pts[o[2]], pts[o[3]], pts[o[0]]);
     const o = orders.find((x) => !crossed(x)) ?? orders[0];
-    const r = this.drawShape(o.map((i) => pts[i]), o.map((i) => marks[i] ?? null), follow);
+    const r = this.drawShape(o.map((i) => pts[i]), o.map((i) => marks[i] ?? null), follow, free);
     if (!r.shape) return r;
     const k = quadConcave(r.shape.verts);
     if (k >= 0) return { shape: r.shape, reason: '오목한 사각형은 안 됨', at: r.shape.verts[k] };
@@ -434,7 +450,7 @@ export class PlotSystem {
   }
 
   /** 정면 고르기: 가장 긴 길 변, 없으면 길에 닿은 변 중 길에 가장 가까운 변을 0번째로 */
-  private orient(verts: P2[], edges: PlotEdge[]): PlotShape | null {
+  private orient(verts: P2[], edges: PlotEdge[], free = false): PlotShape | null {
     const n = verts.length;
     let best = -1, bd = Infinity;
     for (let i = 0; i < n; i++) {
@@ -451,7 +467,7 @@ export class PlotSystem {
         if (d < bd) { bd = d; best = i; }
       }
     }
-    if (best < 0) return null;
+    if (best < 0) { if (!free) return null; best = 0; } // 산속 화전은 길에 닿지 않아도 된다
     return shapeOf([...verts.slice(best), ...verts.slice(0, best)], [...edges.slice(best), ...edges.slice(0, best)]);
   }
 

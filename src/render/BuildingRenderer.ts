@@ -68,7 +68,7 @@ export class BuildingRenderer {
 
   private create(b: BuildingState): BuildingVisual {
     const def = Registry.building(b.defId);
-    const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: def.structure === 'mine' ? 0 : this.padDepth(b), variantId: b.variantId, mineWall: b.mine?.wall });
+    const model = generateHanok(def, { seed: b.seed ?? b.uid, padDepth: def.structure === 'mine' ? 0 : this.padDepth(b), variantId: b.variantId, mineWall: b.mine?.wall, podium: b.podium });
     const v = new BuildingVisual(def, model);
     v.group.position.set(b.x, b.baseY, b.z);
     v.group.rotation.y = b.rot;

@@ -134,6 +134,51 @@ async function clickGwana(p, label) {
     const joint = await p.evaluate(() => { const r = wallJointCheck([4242], true); return { n: r.rows.length, bays: r.rows.reduce((s, x) => s + x['칸'], 0), total: r.total, where: r.where.slice(0, 3) }; });
     ok(joint.total === 0 && joint.bays > 400, `벽 맞물림 검사 ${joint.n}종 ${joint.bays}칸 경고 ${joint.total}${joint.total ? ': ' + joint.where.join(' / ') : ''}`);
 
+    console.log('5-2. 비탈 다루기 (축대 · 땅 깎기 · 높은 기단 · 화전 · 계단식 논밭)');
+    const ew = await p.evaluate(() => {
+      const auto = crew.autoSupply, speed = game.speed, H = (x, z) => terrain.heightAt(x, z), used = [];
+      crew.autoSupply = true; game.speed = 0;
+      // 비탈 g0~g1인 빈 네모 (가로 w · 오르막 d)
+      const find = (w, d, g0, g1, ok) => {
+        for (let r = 20; r < 420; r += 6) for (let a = 0; a < 6.28; a += 0.2) {
+          const x = Math.cos(a) * r, z = Math.sin(a) * r;
+          if (!terrain.inBounds(x, z, 50) || used.some((q) => Math.hypot(q[0] - x, q[1] - z) < 45)) continue;
+          const gx = (H(x + 8, z) - H(x - 8, z)) / 16, gz = (H(x, z + 8) - H(x, z - 8)) / 16, g = Math.hypot(gx, gz);
+          if (g < g0 || g > g1) continue;
+          const u = [gx / g, gz / g], v = [-u[1], u[0]], P = (s, t) => [x + v[0] * s + u[0] * t, z + v[1] * s + u[1] * t];
+          const quad = [P(-w / 2, -d / 2), P(w / 2, -d / 2), P(w / 2, d / 2), P(-w / 2, d / 2)], res = ok(quad, x, z, Math.atan2(-u[0], -u[1]));
+          if (res) { used.push([x, z]); return res; }
+        }
+        return null;
+      };
+      const out = {};
+      const works = (kind, w, d, g0, g1) => {
+        const pl = find(w, d, g0, g1, (q) => { const e = earth.plan(kind, q); return e.ok ? e : null; });
+        if (!pl) return '자리 없음';
+        const why = faction.buildEarth(pl); if (why) return why;
+        const k = earth.list[earth.list.length - 1];
+        for (let i = 0; i < 40000 && !earth.done(k); i++) earth.update(0.5);
+        const b = pl.benches[0], c = b.poly.reduce((a, q) => [a[0] + q[0] / b.poly.length, a[1] + q[1] / b.poly.length], [0, 0]);
+        return earth.done(k) && Math.abs(H(c[0], c[1]) - b.y) < 0.05 && terrain.slopeAt(c[0], c[1]) < 0.05 ? 'ok' : '평평하지 않음';
+      };
+      out.terrace = works('terrace', 14, 9, 0.2, 0.36);
+      out.grade = works('grade', 16, 12, 0.08, 0.2);
+      const def = Registry.building('choga_house'), vid = def.variants[0].id;
+      const pod = find(14, 12, 0.25, 0.5, (q, x, z, rot) => { const fp = occupancy.footprint(def, vid, 3, x, z, rot); if (occupancy.evaluate(fp).ok) return null; const e = occupancy.evaluate(fp, -1, { podium: true }); return e.ok && e.podium ? { fp, e } : null; });
+      if (pod) { const b = build('choga_house', vid, 3, pod.fp, pod.e.baseY, pod.e.podium); out.podium = construction.stages(b).find((s) => s.id === 'foundation').materials.stone > def.stages.find((s) => s.id === 'foundation').materials.stone ? 'ok' : '석재가 늘지 않음'; } else out.podium = '자리 없음';
+      const field = (type, g0, g1) => find(18, 14, g0, g1, (q) => { const s = plots.quadShape(q, [], false, true); return s.shape && !s.reason && (type === 'hwajeon' || earth.needsTerrace(s.shape.poly, type)) && plots.evaluate(s.shape.poly, type).ok ? plots.create(type, s.shape) : null; });
+      const had = state.research.done.includes('terrace_field');
+      if (!had) out.locked = field('dryfield', 0.36, 0.5) ? '연구 없이 됨' : 'ok';
+      const sw = field('hwajeon', 0.36, 0.7);
+      if (sw) { for (let i = 0; i < 2000 && sw.swid?.s !== 'ok'; i++) swidden.update(5); const f0 = sw.swid.fert; swidden.harvested(sw); out.swidden = sw.swid.s === 'ok' && sw.swid.fert < f0 ? 'ok' : '땅심이 줄지 않음'; } else out.swidden = '자리 없음';
+      state.research.done.push('terrace_field');
+      const tf = field('dryfield', 0.36, 0.5), tw = tf && earth.ofPlot(tf.id);
+      if (tw) { for (let i = 0; i < 80000 && !earth.done(tw); i++) earth.update(0.5); out.field = earth.done(tw) && tw.benches.length >= 3 ? 'ok' : '계단이 안 됨'; } else out.field = '자리 없음';
+      crew.autoSupply = auto; game.speed = speed;
+      return { out, n: earth.list.length };
+    });
+    for (const [k, v] of Object.entries(ew.out)) ok(v === 'ok', `${{ terrace: '축대가 완공되고 위가 평평함', grade: '땅 깎기가 완공되고 평평함', podium: '비탈의 집이 높은 기단으로 지어지고 석재가 더 듦', locked: '연구 전에는 가파른 밭을 못 만듦', swidden: '화전을 태워 밭이 되고 거두면 땅심이 줆', field: '계단식 논밭이 완공됨' }[k]} (${v})`);
+
     console.log('6. 저장 → 로비 → 불러오기');
     ok((await p.evaluate(() => saveToSlot('1'))) === null, '저장 칸 1에 저장');
     await p.waitForTimeout(1500); // 저장 칸은 IndexedDB에 뒤에서 써진다 (v23)
@@ -144,6 +189,7 @@ async function clickGwana(p, label) {
     await p.locator('.slot').first().click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '불러온 게임이 열림');
     await p.waitForTimeout(2000);
+    ok((await p.evaluate(() => earth.list.length)) === ew.n && (await p.evaluate(() => earth.list.every((w) => w.benches.every((b) => { const c = b.poly.reduce((a, q) => [a[0] + q[0] / b.poly.length, a[1] + q[1] / b.poly.length], [0, 0]); return Math.abs(terrain.heightAt(c[0], c[1]) - b.y) < 0.05; })))), `불러온 뒤에도 비탈 공사 ${ew.n}곳이 그대로 평평함`);
     await clickGwana(p, '불러온 게임');
 
     console.log('7. 한반도 지도 초안');

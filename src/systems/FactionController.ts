@@ -7,6 +7,7 @@ import honam from '../data/factions/honam';
 import laborTest from '../data/factions/labor_test';
 import type { FortId } from '../data/walls';
 import type { EngineId } from '../data/siege';
+import type { EarthPlan } from './EarthworkSystem';
 import type { FortPlan } from './FortSystem';
 import { PLACEHOLDER_FACTIONS } from '../data/factions/placeholders';
 
@@ -61,6 +62,11 @@ export class FactionController {
   /** 부대를 성벽 위(목책이면 뒤)에 세운다 */
   postWall(squad: number, line: number, s: number) { return this.fort ? this.fort.post(squad, line, s) : '성벽 없음'; }
 
+  /** 비탈 다루기 (systems/EarthworkSystem — main이 잇는다): 축대 · 땅 깎기 */
+  earth: EarthCommands | null = null;
+  buildEarth(plan: EarthPlan) { return this.earth ? this.earth.build(plan) : '없음'; }
+  demolishEarth(id: number) { return this.earth ? this.earth.demolish(id) : '없음'; }
+
   /** 공성 (systems/SiegeSystem — main이 잇는다) */
   siege: SiegeCommands | null = null;
   siegeCamp(squads: number[], line: number, s: number) { return this.siege?.camp(squads, line, s) ?? null; }
@@ -108,6 +114,12 @@ export function keyMatch(pattern: string, key: string): boolean {
   if (!pattern.includes('*')) return false;
   const a = pattern.split('.'), b = key.split('.');
   return a.length === b.length && a.every((x, i) => x === '*' || x === b[i]);
+}
+
+/** 돌려주는 글 = 안 되는 까닭 (null = 됨) */
+export interface EarthCommands {
+  build(plan: EarthPlan): string | null;
+  demolish(id: number): string | null;
 }
 
 export interface MilitaryCommands {

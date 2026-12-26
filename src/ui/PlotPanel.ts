@@ -208,7 +208,7 @@ export class PlotPanel {
       </div>
       ${tabs}
       <div class="bp-row"><span>넓이</span><span>${Math.round(p.area)}㎡${t.minArea ? ` (최소 ${t.minArea}㎡)` : ''}</span></div>
-      ${t.temporary ? '' : `<div class="bp-row"><span>종류</span><span class="seg">${types}</span></div>
+      ${t.temporary ? '' : `<div class="bp-row"><span>종류</span><span class="seg" style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:3px">${types}</span></div>
       <div class="bp-row"><span>담장</span><span class="seg">${walls}</span></div>`}
       ${wallInfo}
       ${farm}

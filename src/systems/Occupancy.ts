@@ -10,6 +10,8 @@ import { MILITARY } from '../data/military';
 /** 넓은 마당(연무장)은 터 닦기에서 고르게 깎고 메운다 → 높이 차이를 더 받는다 */
 const YARD_MAX_DIFF = Math.min(MILITARY.yardGrade.maxCut, MILITARY.yardGrade.maxFill + 0.5);
 import { mineDims } from '../entities/MineGeom';
+import { PODIUM } from '../data/earthworks';
+import { podiumEdges, podiumStair, type Podium } from '../entities/PodiumGeom';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Terrain } from '../world/Terrain';
 import { ShapeIndex, type IndexedShape, type ShapeKind } from './ShapeIndex';
@@ -41,8 +43,11 @@ export interface Evaluation {
   bad: { core: boolean[]; eave: boolean; clear: boolean };
   /** (광산) 깎인 벽 높이 — 마당 바닥에서 벽 바로 뒤 원래 땅까지 (m) */
   wall?: number;
+  /** 높은 기단으로 지을 수 있는 가파른 자리 */
+  podium?: Podium;
 }
 
+const STEEP = '경사가 급함';
 const BLOCK_REASON: Record<ShapeKind, string> = {
   core: '다른 건물과 겹침', eave: '다른 건물 처마와 겹침', clear: '다른 건물의 출입로', wall: '담장과 겹침',
   road: '길과 겹침', node: '나무·바위와 겹침', plot: '부지와 겹침',
@@ -176,8 +181,42 @@ export class Occupancy {
   }
 
   /** 놓을 수 있는가: 맵 밖·물·경사 (몸채 안 샘플 점) + 다각형 겹침 (공간 해시 후보 → 정밀) */
-  evaluate(fp: Footprint, ignoreUid = -1): Evaluation {
+  evaluate(fp: Footprint, ignoreUid = -1, opts: { podium?: boolean } = {}): Evaluation {
     if (fp.layout.mine) return this.evaluateMine(fp, ignoreUid);
+    const ev = this.evaluateFlat(fp, ignoreUid);
+    if (ev.ok || ev.reason !== STEEP || !opts.podium) return ev;
+    const p = this.podiumAt(fp);
+    if (typeof p === 'string') return { ...ev, reason: p };
+    const again = this.evaluateFlat(fp, ignoreUid, true);
+    return { ...again, baseY: p.y, podium: again.ok ? p.podium : undefined };
+  }
+
+  /** 높은 기단: 뒤쪽 땅 높이에 터를 맞추고 낮은 쪽을 돌로 높인다 */
+  private podiumAt(fp: Footprint): { y: number; podium: Podium } | string {
+    const t = this.terrain, def = fp.def;
+    if (fp.layout.yard || def.riverside || def.addon || fp.layout.gate || !def.stages.some((s) => s.id === 'foundation')) return STEEP;
+    let lo = Infinity, hi = -Infinity, slope = 0;
+    for (const c of fp.core) for (const [x, z] of [...samplesIn(c, 1), ...c]) { const h = t.heightAt(x, z); lo = Math.min(lo, h); hi = Math.max(hi, h); slope = Math.max(slope, t.slopeAt(x, z)); }
+    if (slope > PODIUM.maxSlope) return '높은 기단으로도 너무 가파름 — 축대로 터를 만드세요';
+    if (hi - lo > PODIUM.maxRise) return `높낮이가 ${(hi - lo).toFixed(1)}m — 높은 기단은 ${PODIUM.maxRise}m까지, 축대로 터를 만드세요`;
+    const y = hi - PODIUM.bury;
+    let face = 0;
+    for (const e of podiumEdges(fp.layout)) {
+      const [x, z] = localToWorld((e.a[0] + e.b[0]) / 2 + e.n[0] * 0.2, (e.a[1] + e.b[1]) / 2 + e.n[1] * 0.2, fp.x, fp.z, fp.rot);
+      face += Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) * Math.max(0, y - t.heightAt(x, z));
+    }
+    // 입구 앞 돌계단
+    const s = podiumStair(fp.layout), W = (d: number) => localToWorld(s.p[0] + s.n[0] * d, s.p[1] + s.n[1] * d, fp.x, fp.z, fp.rot);
+    let run = 0, drop = Math.max(0, y - t.heightAt(...W(0.2)));
+    if (drop > 0.3) {
+      for (run = 0.4; run <= 6; run += 0.2) { drop = y - t.heightAt(...W(run)); if (drop <= run * 0.8) break; }
+      if (run > 6) return '입구 앞이 너무 가파름 — 돌려 보세요 (R)';
+      face += drop * run * 0.8;
+    } else drop = 0;
+    return { y, podium: { h: y - lo, run, drop, stone: Math.max(1, Math.round(face * PODIUM.stonePerM2)), work: Math.round(face * PODIUM.workPerM2) } };
+  }
+
+  private evaluateFlat(fp: Footprint, ignoreUid: number, steepOk = false): Evaluation {
     const t = this.terrain;
     const R = OCCUPY_RULES;
     const bad = { core: fp.core.map(() => false), eave: false, clear: false };
@@ -192,7 +231,8 @@ export class Occupancy {
       for (const [x, z] of i === 0 ? pts : samplesIn(p, R.sampleStep)) {
         if (!t.inBounds(x, z, R.edgeMargin)) { bad.core[i] = true; fail('맵 밖'); return; }
         if (t.isWater(x, z) || t.heightAt(x, z) < R.waterHeight) { bad.core[i] = true; fail('물가'); return; }
-        if (t.slopeAt(x, z) > R.maxSlope || Math.abs(t.heightAt(x, z) - baseY) > (fp.layout.yard ? YARD_MAX_DIFF : R.maxHeightDiff)) { bad.core[i] = true; fail('경사가 급함'); return; }
+        if (steepOk) continue;
+        if (t.slopeAt(x, z) > R.maxSlope || Math.abs(t.heightAt(x, z) - baseY) > (fp.layout.yard ? YARD_MAX_DIFF : R.maxHeightDiff)) { bad.core[i] = true; fail(STEEP); return; }
       }
     });
     // 겹침

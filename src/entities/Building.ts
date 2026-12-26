@@ -1,3 +1,4 @@
+import type { Podium } from './PodiumGeom';
 import type { ResourceId } from '../data/resources';
 import { Registry } from '../core/Registry';
 import { bufferOf, gatherOf, jobOf, resolveVariant } from '../data/buildings/types';
@@ -56,6 +57,8 @@ export interface BuildingState {
   /** (낚시터) 고른 낚시 구간 (물 서식 구역 id — 없으면 부두가 닿는 구간) */
   fishZone?: number;
   /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
+  /** 높은 기단 (비탈에 지은 집) */
+  podium?: Podium;
   mine?: { vein: number; wall: number; day?: [number, number]; last?: number };
   /** (서당) 훈장 · 학생 · 패널에서 뺀 사람(자동 입학 제외) · 자동 입학 끄기 */
   /** 세력 (없으면 플레이어) */

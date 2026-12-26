@@ -12,7 +12,8 @@ export class Smoke {
   private next = 0;
   private timers = new Map<number, number>();
 
-  constructor() {
+  /** size: 덩이 크기 · bright: 밝기 (1 = 흰 연기) */
+  constructor(size = 1.6, private bright = 1) {
     this.pos = new Float32Array(this.max * 3);
     this.col = new Float32Array(this.max * 4);
     this.vel = new Float32Array(this.max * 3);
@@ -22,7 +23,7 @@ export class Smoke {
     geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(this.col, 4));
     const mat = new THREE.PointsMaterial({
-      size: 1.6, map: puffTexture(), transparent: true, depthWrite: false,
+      size, map: puffTexture(), transparent: true, depthWrite: false,
       vertexColors: true, sizeAttenuation: true,
     });
     this.points = new THREE.Points(geo, mat);
@@ -51,7 +52,7 @@ export class Smoke {
       this.pos[i * 3] += this.vel[i * 3] * dt * (0.3 + k);
       this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt * (1 - k * 0.5);
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      const g = 0.92 - k * 0.1;
+      const g = (0.92 - k * 0.1) * this.bright;
       this.col.set([g, g, g * 0.98, Math.min(1, k * 6) * (1 - k) * 0.55], i * 4);
     }
     this.points.geometry.attributes.position.needsUpdate = true;

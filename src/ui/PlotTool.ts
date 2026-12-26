@@ -219,7 +219,7 @@ export class PlotTool {
     const marks = c && n ? [...this.marks, mark] : this.marks;
     let shape: PlotShape | null = null, ev: PlotEval | null = null, why = '', at: P2 | null = null;
     if (pts.length === N) {
-      const q = this.plots.quadShape(pts, marks, this.follow);
+      const q = this.plots.quadShape(pts, marks, this.follow, this.type === 'hwajeon');
       shape = q.shape; why = q.reason; at = q.at ?? null;
       if (shape && !why) { ev = this.plots.evaluate(shape.poly, this.type!); if (!ev.ok) { why = ev.reason; at = ev.at ?? null; } }
     }
@@ -311,7 +311,7 @@ export class PlotTool {
     const sn = c && snapTxt[c.kind] ? ` · ${snapTxt[c.kind]}에 붙음` : '';
     const area = pv.ev?.area ?? 0;
     const n = this.pts.length;
-    const msg = n === 0 ? `꼭짓점 ${N}개를 찍으세요 (한 변은 길에 닿게)` : n < N - 1 ? `${n + 1}번째 점` : pv.why || '클릭하면 확정';
+    const msg = n === 0 ? `꼭짓점 ${N}개를 찍으세요 (한 변은 길에 닿게)` : n < N - 1 ? `${n + 1}번째 점` : pv.why || (pv.ev?.note ? `${pv.ev.note} · 클릭하면 확정` : '클릭하면 확정');
     const follow = this.follow ? ' · 곡선 길 맞춤' : '';
     this.labels.set('plot', `<b>${t.name}${area ? ` ${Math.round(area)}㎡` : ''}</b><span>${msg}${sn}${follow} · Shift 직각 · Alt 스냅 끔 · Backspace·우클릭 한 점 취소 · Esc</span>`, pv.why ? 'ghost bad' : 'ghost', () => pos);
   }

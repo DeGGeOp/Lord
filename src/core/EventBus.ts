@@ -65,6 +65,10 @@ export interface GameEvents {
   'fort:progress': { line: number; seg?: number };
   /** 성벽 모양이 바뀜 (새로 짓기·허물기·개축) */
   'fort:changed': { line: number };
+  /** 축대·땅 깎기·계단식 논밭 (id 0 = 모두) */
+  'earth:changed': { id: number };
+  'swidden:changed': { id: number };
+  'earth:progress': { id: number };
   'fort:breach': { line: number; seg?: number; gate?: number };
   'fort:gate': { line: number; gate: number; open: boolean };
   /** 성벽 위 돌 던지기 · 투석기 · 불화살 (그림·소리) */

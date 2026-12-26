@@ -1,3 +1,4 @@
+import { emptyEarth, type EarthState } from '../entities/Earthwork';
 import type { CampaignState } from '../campaign/types';
 import type { JunginRule } from '../data/education';
 import { emptyResearch, type ResearchState } from '../entities/Research';
@@ -96,6 +97,8 @@ export class GameState {
   nextSquadId = 1;
   /** 성벽 (systems/FortSystem) */
   forts: FortState = emptyForts();
+  /** 축대 · 땅 깎기 · 계단식 논밭 (systems/EarthworkSystem) */
+  earth: EarthState = emptyEarth();
   /** 공성 진·무기 (systems/SiegeSystem) */
   siege: SiegeState = emptySiege();
 

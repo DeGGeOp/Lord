@@ -80,8 +80,11 @@ import { WATER, WELL } from '../data/water';
  * v23: 팔도 전략 (campaign: 세력·지역 간추린 목록·관계·부대·서찰·전투 보고). 예전 한 지역 저장은 불러올 때
  *      그 지역을 플레이어 땅으로 하는 새 팔도(AI 세력 기본 설정)를 만든다 — main.loadGame.
  * v24: 성벽(forts: 줄·구간 공정·내구도·성문·치·해자)과 공성(siege: 진·공성 무기). 예전 저장은 성벽 없음.
+ * v25: 비탈 다루기 (earth: 축대·땅 깎기·계단식 논밭의 터·벽·공정), 화전 부지(plots[].swid: 태우기 단계·땅심), 높은 기단(buildings[].podium).
+ *      예전 저장은 모두 없음 — 이미 있던 논·밭은 비탈이어도 그대로 둔다.
  */
-export const SAVE_VERSION = 24;
+export const SAVE_VERSION = 25;
+import { migrateEarth, type EarthState } from '../entities/Earthwork';
 import { migrateForts, type FortState } from '../entities/Fort';
 import { migrateSiege, type SiegeState } from '../entities/Siege';
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
@@ -145,6 +148,8 @@ export interface SaveData {
   campaign?: CampaignState;
   /** v24: 성벽 · 공성 */
   forts?: FortState;
+  /** v25: 축대 · 땅 깎기 · 계단식 논밭 */
+  earth?: EarthState;
   siege?: SiegeState;
 }
 
@@ -197,6 +202,7 @@ export function serialize(state: GameState): SaveData {
     threats: { ...state.threats },
     campaign: state.campaign ? copy(state.campaign) : undefined,
     forts: copy(state.forts),
+    earth: copy(state.earth),
     siege: copy(state.siege),
   };
 }
@@ -271,6 +277,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     threats: { bandits: r.threats?.bandits !== false, waegu: r.threats?.waegu !== false },
     campaign: (r.version ?? 1) >= 23 && r.campaign && typeof r.campaign === 'object' ? r.campaign : undefined,
     forts: migrateForts(r.forts),
+    earth: migrateEarth(r.earth),
     siege: migrateSiege(r.siege),
     fieldGrow: (r.version ?? 1) >= 17 && r.fieldGrow && typeof r.fieldGrow === 'object' ? { ...r.fieldGrow } : {},
     veins: (r.version ?? 1) >= 15 && Array.isArray(r.veins) ? r.veins : undefined,

@@ -1,3 +1,4 @@
+import { podiumEdges, podiumStair } from '../entities/PodiumGeom';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
@@ -93,6 +94,8 @@ export class ColliderSystem {
   private waitT = new Map<number, number>();
   private tick = 0;
   version = 0;
+  /** 맨땅 높이 (main) */
+  groundAt: (x: number, z: number) => number = () => 0;
 
   readonly sync: System = { name: 'colliders', update: () => this.syncAll() };
   readonly post: System = { name: 'collision', update: (dt) => this.resolveAll(dt) };
@@ -145,7 +148,7 @@ export class ColliderSystem {
       alive.add(b.uid);
       const src = this.idsOf(b);
       const e = this.per.get(b.uid);
-      const key = `${b.defId}|${b.variantId}|${b.seed}|${b.x}|${b.z}|${b.rot}|${b.baseY}`;
+      const key = `${b.defId}|${b.variantId}|${b.seed}|${b.x}|${b.z}|${b.rot}|${b.baseY}|${b.podium?.run ?? ''}`;
       const complete = b.status === 'complete';
       if (!src) { if (e) this.drop(b.uid); continue; }
       if (e && e.key === key && e.ver === src.ver && e.complete === complete) continue;
@@ -160,6 +163,7 @@ export class ColliderSystem {
     const W = (x: number, z: number) => localToWorld(x, z, b.x, b.z, b.rot);
     const on = (id: string) => id === 'pile' ? !complete && b.stageIndex > 0 : ids.has(id);
     const shapes: WShape[] = [];
+    let podPortal: [P2, P2] | null = null;
     for (const s of C.shapes) {
       if (!on(s.id)) continue;
       shapes.push(this.worldShape(s, b.uid, W));
@@ -176,6 +180,24 @@ export class ColliderSystem {
         wf.slope = { ox, oz, nx, nz, len: f.slope.len, y0: b.baseY + f.slope.y0 };
       }
       floors.push(wf);
+    }
+    // 높은 기단: 돌벽은 막고, 입구 앞 돌계단으로만 오른다
+    const pod = b.podium;
+    if (pod && ids.has('fnd')) {
+      for (const r of L.occupancy) { const pts = [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].map(([x, z]) => W(x, z)); floors.push({ pts, y: b.baseY, ramp: 0, box: bboxOf(pts), kind: 'foundation' }); }
+      const st = podiumStair(L), hw = st.w / 2, tx = -st.n[1], tz = st.n[0];
+      for (const e of podiumEdges(L, 0.8)) {
+        const m: P2 = [(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2], [gx, gz] = W(m[0] + e.n[0] * 0.3, m[1] + e.n[1] * 0.3);
+        if (b.baseY - this.groundAt(gx, gz) < 0.5) continue;
+        const u = Math.abs((m[0] - st.p[0]) * tx + (m[1] - st.p[1]) * tz), v = Math.abs((m[0] - st.p[0]) * st.n[0] + (m[1] - st.p[1]) * st.n[1]);
+        if (pod.run > 0 && v < 0.3 && u < hw + 0.35) continue;
+        shapes.push(this.worldShape({ id: 'fnd', k: 'seg', a: e.a, b: e.b, hw: 0.1, edge: true }, b.uid, W));
+      }
+      if (pod.run > 0) {
+        const q = (o: number, d: number) => W(st.p[0] + tx * o + st.n[0] * d, st.p[1] + tz * o + st.n[1] * d), pts = [q(-hw, -0.1), q(hw, -0.1), q(hw, pod.run), q(-hw, pod.run)], [ox, oz] = q(0, pod.run), n = rotN(st.n, b.rot);
+        floors.push({ pts, y: b.baseY, ramp: 0, box: bboxOf(pts), kind: 'stairs', slope: { ox, oz, nx: n[0], nz: n[1], len: pod.run, y0: b.baseY - pod.drop } });
+        podPortal = [q(0, pod.run + 0.5), q(0, -0.8)];
+      }
     }
     const entries: WEntry[] = L.entries.map((en: Entry, idx) => ({
       uid: b.uid, idx, p: W(en.p[0], en.p[1]), n: rotN(en.n, b.rot), out: W(en.out[0], en.out[1]), inn: W(en.inn[0], en.inn[1]),
@@ -194,7 +216,9 @@ export class ColliderSystem {
       const a = W(p.a[0], p.a[1]), q = W(p.b[0], p.b[1]);
       this.cellsNearSeg(a, q, COLLIDE.portalHalf, (c) => portalCells.push(c));
     }
+    if (podPortal) this.cellsNearSeg(podPortal[0], podPortal[1], COLLIDE.portalHalf, (c) => portalCells.push(c));
     let box = bboxOf(L.foundation.map(([x, z]) => W(x, z)), 1);
+    if (pod) for (const f of floors) box = union(box, f.box);
     for (const s of shapes) box = union(box, s.box);
     const old = this.per.get(b.uid);
     const same = old && sameCells(old.blockCells, blockCells) && sameCells(old.portalCells, portalCells);

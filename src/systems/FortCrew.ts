@@ -4,6 +4,7 @@ import type { FortSite, FortSystem } from './FortSystem';
 
 /** 들것 (두 사람이 앞뒤에서) — 그리기 자리 */
 export interface Litter { x: number; z: number; rot: number; load: 'stone' | 'earth' | null; on: boolean }
+export type CrewWant = Map<string, { x: number; z: number; act: string; fx: number; fz: number; litter?: number }>;
 interface Man { u: UnitStateData; tx: number; tz: number; act?: string; fx?: number; fz?: number; slot: string; leave: boolean; litter?: number; delay: number }
 
 /**
@@ -16,21 +17,23 @@ export class FortCrew {
   units: UnitStateData[] = [];
   litters: Litter[] = [{ x: 0, z: 0, rot: 0, load: null, on: false }, { x: 0, z: 0, rot: 0, load: null, on: false }];
   private men: Man[] = [];
-  private nextId = -900000;
-  private t = 0;
+  protected nextId = -900000;
+  protected t = 0;
   /** 화면 가까이일 때만 자세한 사람 수 */
   max = FORT_RULES.crew;
   onHit: (x: number, z: number, kind: 'clay' | 'wood' | 'stone' | 'dust') => void = () => {};
   private hitT = 0;
 
   constructor(private fort: FortSystem) {}
+  /** 지금 필요한 자리들 */
+  protected collect(want: CrewWant) { for (const [i, s] of this.fort.sites.slice(0, 2).entries()) this.plan(s, i, want); }
 
   reset() { this.men = []; this.units = []; for (const l of this.litters) l.on = false; }
 
   update(dt: number) {
     this.t += dt;
-    const want = new Map<string, { x: number; z: number; act: string; fx: number; fz: number; litter?: number }>();
-    for (const [i, s] of this.fort.sites.slice(0, 2).entries()) this.plan(s, i, want);
+    const want: CrewWant = new Map();
+    this.collect(want);
     // 자리 → 사람 (같은 자리는 같은 사람이 이어 맡는다)
     const free = this.men.filter((m) => !want.has(m.slot) || m.leave);
     for (const [slot, w] of want) {
@@ -80,7 +83,7 @@ export class FortCrew {
     return { u, tx: x, tz: z, slot, leave: false, delay: 0 };
   }
   /** 성안 쪽으로 조금 물러난 자리 */
-  private out(x: number, z: number): [number, number] {
+  protected out(x: number, z: number): [number, number] {
     const l = this.fort.lines.find((q) => { const B = this.fort.geo(q).box; return x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1; });
     if (!l) return [x + 6, z + 6];
     const n = this.fort.nearest(l, x, z), p = this.fort.at(l, n.s);
@@ -133,8 +136,11 @@ export class FortCrew {
   }
 
   /** 들것: 두 사람이 바깥(u1)에서 싣고 와 성벽 곁(u0)에 부린다 */
-  private haul(s: FortSite, i: number, u0: number, u1: number, load: 'stone' | 'earth', out: Map<string, { x: number; z: number; act: string; fx: number; fz: number; litter?: number }>) {
-    const lt = this.litters[i], p = this.fort.at(s.line, (s.s0 + s.s1) / 2), T = 24, t = ((this.t + i * 9) % T) / T;
+  private haul(s: FortSite, i: number, u0: number, u1: number, load: 'stone' | 'earth', out: CrewWant) {
+    this.carry(i, this.fort.at(s.line, (s.s0 + s.s1) / 2), u0, u1, load, out);
+  }
+  protected carry(i: number, p: { x: number; z: number; nx: number; nz: number }, u0: number, u1: number, load: 'stone' | 'earth', out: CrewWant) {
+    const lt = this.litters[i], T = 24, t = ((this.t + i * 9) % T) / T;
     // 0~.08 싣기 · ~.5 오기 · ~.58 부리기 · ~1 가기
     const k = t < 0.08 ? 1 : t < 0.5 ? 1 - (t - 0.08) / 0.42 : t < 0.58 ? 0 : (t - 0.58) / 0.42;
     const u = u0 + (u1 - u0) * k, coming = t < 0.54;

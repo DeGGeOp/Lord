@@ -26,7 +26,7 @@ export function classBadge(c: ClassId) {
   return `<span class="cls-badge" style="--cls:${hex(classEffect(c).color)}">${className(c)}</span>`;
 }
 
-export interface LandUI { land: LandSystem; classes: ClassSystem; addons: AddonSystem; household: (id: number) => Household | undefined; name: (h: Household) => string }
+export interface LandUI { land: LandSystem; classes: ClassSystem; addons: AddonSystem; household: (id: number) => Household | undefined; name: (h: Household) => string; /** 땅 상태 줄 (화전 땅심·돌단 공사) */ fieldNote?: (f: PlotState) => string }
 
 /** 가구: 신분 배지 · 상민이 되려면 · 유예 · 자작지 · 곳간 · 세금 · 일손 */
 export function householdHtml(u: LandUI, h: Household): string {
@@ -75,12 +75,12 @@ export function fieldHtml(u: LandUI, f: PlotState): string {
     const h = u.household(p.owner);
     return `<li><i class="swatch" style="background:${hex(u.land.colorOf(p.owner))}"></i>${h ? u.name(h) : '(떠난 가구)'} ${h ? classBadge(h.class ?? 'cheonmin') : ''} · ${Math.round(p.area)}㎡ <button class="btn small" data-act="revoke" data-v="${p.id}">회수</button></li>`;
   }).join('');
-  return `
+  return `${u.fieldNote?.(f) ?? ''}
     <div class="bp-row"><span>나라 땅</span><span>${Math.round(u.land.stateArea(f))}㎡ · ${u.land.stageName(g)} ${Math.round(g * 100)}% · 수확은 식량 창고로</span></div>
     <div class="bar"><i style="width:${g * 100}%"></i></div>
     <div class="bp-row"><span>자작지</span><span>${ps.length}곳 <button class="btn" data-act="give">땅 나눠 주기</button> <button class="btn" data-act="cut">한 줄 자르기</button></span></div>
     ${ps.length ? `<ul class="pp-list">${rows}</ul>` : ''}
-    <div class="bp-sub">작물: ${CROP_NAME[u.land.kindOf(f)]} · ㎡당 ${CROP.perM2[u.land.kindOf(f)]} · 나눠 준 땅은 그 집 식구가 일구고 그 집 곳간에 쌓인다 (세금은 식량 창고로)</div>`;
+    <div class="bp-sub">작물: ${CROP_NAME[u.land.kindOf(f)]} · ㎡당 ${(CROP.perM2[u.land.kindOf(f)] * u.land.soilOf(f)).toFixed(3).replace(/0$/, '')} · 나눠 준 땅은 그 집 식구가 일구고 그 집 곳간에 쌓인다 (세금은 식량 창고로)</div>`;
 }
 
 function effectText(e: AddonEffect): string {

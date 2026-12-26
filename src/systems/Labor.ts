@@ -102,13 +102,15 @@ export class LaborSystem implements System {
     return { key: `b${b.uid}`, role: j.role, id: b.uid, kinds: [j.kind], want: b.assigned ?? j.initial, max: j.max, x: b.x, z: b.z, name: def.name };
   }
 
+  fieldReady: (p: PlotState) => boolean = () => true;
   /** 논·밭 최대 인원 (넓이에 비례) */
   farmMax(p: PlotState) { return Math.max(1, Math.min(LABOR.farm.maxWorkers, Math.floor(p.area / LABOR.farm.areaPer))); }
 
   jobForPlot(p: PlotState): Job | undefined {
     const t = plotType(p.type);
     if (!t.labor) return undefined;
-    const max = this.farmMax(p);
+    // 돌단을 쌓는 중이거나 아직 태우는 화전에는 농사 일꾼을 보내지 않는다
+    const max = this.fieldReady(p) ? this.farmMax(p) : 0;
     let x = 0, z = 0;
     for (const [px, pz] of p.poly) { x += px; z += pz; }
     return { key: `p${p.id}`, role: 'farm', id: p.id, kinds: [t.labor], want: Math.min(max, p.farmers ?? 0), max, x: x / p.poly.length, z: z / p.poly.length, name: t.name };

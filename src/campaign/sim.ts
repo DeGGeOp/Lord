@@ -1,3 +1,4 @@
+import { AI_SLOPE, EARTH_RULES } from '../data/earthworks';
 import type { AbsBuilding, CampaignState, FactionSim, RegionSim, Res } from './types';
 import type { ResourceId } from '../data/resources';
 import type { FactionDef } from '../data/factions/types';
@@ -82,7 +83,7 @@ export function foodCapacity(rs: RegionSim): number {
   for (const b of rs.buildings) {
     if (!b.done) continue;
     if (b.defId.startsWith('field:')) {
-      const F = ABSTRACT.fields[b.defId.slice(6) as 'paddy' | 'dryfield'];
+      const F = ABSTRACT.fields[b.defId.slice(6) as AbsField];
       v += ((b.area ?? 0) / F.perWorker) * (ABSTRACT.workSec / F.workPerM2) * F.perM2 * sy;
     } else {
       const J = ABSTRACT.jobs[b.defId];
@@ -156,7 +157,7 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
     if (!b.done) continue;
     const k = jobKey(b);
     let slots = 0;
-    if (b.defId.startsWith('field:')) slots = (b.area ?? 0) / ABSTRACT.fields[b.defId.slice(6) as 'paddy' | 'dryfield'].perWorker;
+    if (b.defId.startsWith('field:')) slots = (b.area ?? 0) / ABSTRACT.fields[b.defId.slice(6) as AbsField].perWorker;
     else if (ABSTRACT.jobs[k]) slots = ABSTRACT.jobs[k].workers;
     if (slots <= 0) continue;
     const j = jobs.get(k) ?? { slots: 0, got: 0 };
@@ -172,7 +173,7 @@ export function allocate(rs: RegionSim, labor: Record<string, number> | null): M
     j.got += g; free -= g;
   }
   // 남은 일꾼: 무게 × 빈자리 비율로 (여러 번 나눠 넘치는 몫을 돌린다). 넘치게 쌓인 것을 내는 일은 무게를 줄인다
-  const outOf = (k: string): ResourceId[] => k.startsWith('field:') ? [ABSTRACT.fields[k.slice(6) as 'paddy' | 'dryfield'].out] : Object.keys(ABSTRACT.jobs[k]?.out ?? {}) as ResourceId[];
+  const outOf = (k: string): ResourceId[] => k.startsWith('field:') ? [ABSTRACT.fields[k.slice(6) as AbsField].out] : Object.keys(ABSTRACT.jobs[k]?.out ?? {}) as ResourceId[];
   // 넘침: 자재는 saturate, 먹을거리는 먹을 것 전체가 foodEnoughDays일치 넘을 때 (쌀 400에서 멈추면 비축이 안 된다)
   const foodFull = foodOf(rs.res) > foodNeed(rs) * ABSTRACT.foodEnoughDays;
   // 성벽 공사에 드는 자재는 그만큼 더 쌓는다 (토성 270m면 흙 1900)
@@ -218,7 +219,7 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
   for (const [k, j] of jobs) {
     if (j.got <= 0) continue;
     if (k.startsWith('field:')) {
-      const F = ABSTRACT.fields[k.slice(6) as 'paddy' | 'dryfield'];
+      const F = ABSTRACT.fields[k.slice(6) as AbsField];
       const v = j.got * (ABSTRACT.workSec / F.workPerM2) * F.perM2 * ABSTRACT.seasonYield[season] * mul * days;
       add(rs.res, F.out, v); add(rs.made, F.out, v);
       add(rs.res, 'straw', v * F.straw); add(rs.made, 'straw', v * F.straw);
@@ -289,14 +290,14 @@ export function pickBuild(f: FactionSim, rs: RegionSim, goal: string, rnd: () =>
   if (rs.buildings.filter((b) => !b.done).length >= 2) return null;
   const count = (id: string) => rs.buildings.filter((b) => b.defId === id).length;
   const boost: Record<string, Record<string, number>> = {
-    먹을거리: { 'field:paddy': 3, 'field:dryfield': 3, fishing_hut: 2.5, hunting_lodge: 2 },
+    먹을거리: { 'field:paddy': 3, 'field:dryfield': 3, 'field:hwajeon': 2.5, fishing_hut: 2.5, hunting_lodge: 2 },
     집: { house: 5 },
     방비: { yeonmujang: 4 },
     전쟁: { yeonmujang: 3 },
   };
   const land = LANDS[rs.id];
   // 논·밭: 일할 어른 몫까지만, 먹을 것이 넉넉하면 짓지 않는다
-  const fieldSlots = rs.buildings.reduce((a, b) => a + (b.defId.startsWith('field:') ? (b.area ?? 0) / ABSTRACT.fields[b.defId.slice(6) as 'paddy' | 'dryfield'].perWorker : 0), 0);
+  const fieldSlots = rs.buildings.reduce((a, b) => a + (b.defId.startsWith('field:') ? (b.area ?? 0) / ABSTRACT.fields[b.defId.slice(6) as AbsField].perWorker : 0), 0);
   const need = foodNeed(rs);
   const fieldOk = fieldSlots < rs.pop * ABSTRACT.adultFrac * ABSTRACT.farmShare
     && foodCapacity(rs) < need * (1 + ABSTRACT.foodSurplus) && foodOf(rs.res) < need * ABSTRACT.foodEnoughDays;
@@ -338,8 +339,12 @@ export function pickBuild(f: FactionSim, rs: RegionSim, goal: string, rnd: () =>
   return null;
 }
 
+type AbsField = keyof typeof ABSTRACT.fields;
+/** 고른 자리 · 비탈이라 더 드는 자재 (축대·높은 기단 / 계단식 논밭) */
+export interface AbsSpot { x: number; z: number; extra?: Res }
+
 /** 배치 관리자: 거친 지형(시드로 다시 만든 높이맵)에서 관아 둘레를 돌며 빈 평지 */
-export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }, rnd: () => number): [number, number] | null {
+export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }, rnd: () => number, tech: readonly string[] = []): AbsSpot | null {
   const t = coarseTerrain(rs.id, rs.seed);
   const r = radiusOf(b);
   const nearWater = b.defId === 'fishing_hut';
@@ -362,16 +367,21 @@ export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }
     }
     return false;
   };
-  for (let ring = 16; ring < 300; ring += 7) {
+  // 비탈 쓰기 (data/earthworks AI_SLOPE): 화전 · 계단식 논밭(배운 뒤) · 축대나 높은 기단 — 가까운 평지가 없을 때만
+  const field = b.defId.startsWith('field:'), flat = b.defId === 'field:hwajeon' ? AI_SLOPE.swidden : field ? AI_SLOPE.field : AI_SLOPE.building;
+  const steep = b.defId === 'field:hwajeon' || nearWater ? 0 : field ? (tech.includes(EARTH_RULES.paddy.tech) ? AI_SLOPE.terraced : 0) : defOf(b.defId)?.stages.some((s) => s.id === 'foundation') ? AI_SLOPE.podium : 0;
+  const cost = costOf(b.defId), extra = (field ? AI_SLOPE.terraceCost : AI_SLOPE.podiumCost) as Res;
+  const canSteep = steep > 0 && Object.entries(extra).every(([k, v]) => (rs.res[k as ResourceId] ?? 0) >= (cost[k as ResourceId] ?? 0) + (v ?? 0));
+  for (const [from, to, max] of [[16, 160, flat], [16, 160, canSteep ? steep : 0], [160, 300, flat], [160, 300, canSteep ? steep : 0]] as const) if (max) for (let ring = from; ring < to; ring += 7) {
     const n = Math.max(8, Math.floor((ring * 2 * Math.PI) / 10));
     for (let i = 0; i < n; i++) {
       const a = a0 + (i / n) * Math.PI * 2;
       const x = rs.hall[0] + Math.cos(a) * ring, z = rs.hall[1] + Math.sin(a) * ring;
       if (Math.abs(x) > t.half - 40 || Math.abs(z) > t.half - 40) continue;
-      if (t.isWater(x, z) || t.slopeAt(x, z) > (b.defId.startsWith('field:') ? 0.1 : 0.16)) continue;
+      if (t.isWater(x, z) || t.slopeAt(x, z) > max) continue;
       if (nearWater && ![[8, 0], [-8, 0], [0, 8], [0, -8], [14, 0], [-14, 0], [0, 14], [0, -14]].some(([dx, dz]) => t.isWater(x + dx, z + dz))) continue;
       if (hit(x, z)) continue;
-      return [x, z];
+      return { x, z, extra: t.slopeAt(x, z) > flat ? extra : undefined };
     }
   }
   return null;
@@ -422,10 +432,11 @@ export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boo
     }
   }
   if (pick) {
-    const at = placeBuilding(rs, pick, rnd);
+    const at = placeBuilding(rs, pick, rnd, f.tech);
     if (at) {
       pay(rs.res, costOf(pick.defId));
-      rs.buildings.push({ defId: pick.defId, x: at[0], z: at[1], rot: rnd() * Math.PI * 2, done: false, left: buildDays(pick.defId), area: pick.area });
+      if (at.extra) pay(rs.res, at.extra);
+      rs.buildings.push({ defId: pick.defId, x: at.x, z: at.z, rot: rnd() * Math.PI * 2, done: false, left: buildDays(pick.defId), area: pick.area });
     }
   }
   trainGarrison(f, rs, atWar, 1);

@@ -31,6 +31,8 @@ export interface Waterway {
 
 export const WATER_LEVEL = 0;
 
+interface Patch { poly: [number, number][]; y: number; ramp: boolean; y0: (x: number, z: number) => number }
+
 /**
  * 절차적 지형 (순수 데이터, Three.js 비의존).
  * - 가장자리로 갈수록 산이 둘러싸고 (배산임수), 가운데는 완만한 평지
@@ -309,6 +311,41 @@ export class Terrain {
 
   /** 임의 좌표의 높이 (삼각형 보간 — 렌더 메시와 정확히 일치) */
   heightAt(x: number, z: number): number {
+    if (this.patchN) { const p = this.patchAt(x, z); if (p) return p.ramp ? p.y0(x, z) : p.y; }
+    return this.groundAt(x, z);
+  }
+
+  // ── 흙판 (축대·계단식 논밭 — systems/EarthworkSystem) ─────────────
+  private patches: Patch[] = [];
+  private patchN = 0;
+  /** 칸마다 걸친 흙판 번호 (흙판이 있는 칸만) */
+  private patchCells = new Map<number, number[]>();
+  setPatches(list: { poly: [number, number][]; y: number; ramp?: { o: [number, number]; n: [number, number]; run: number; y0: number } }[]) {
+    this.patchCells.clear();
+    this.patches = list.map((p) => ({ poly: p.poly, y: p.y, ramp: !!p.ramp, y0: (x, z) => { const r = p.ramp!; const k = clamp(((x - r.o[0]) * r.n[0] + (z - r.o[1]) * r.n[1]) / r.run, 0, 1); return p.y + (r.y0 - p.y) * k; } }));
+    this.patchN = list.length;
+    this.patches.forEach((p, n) => {
+      const xs = p.poly.map((q) => q[0]), zs = p.poly.map((q) => q[1]), c = (v: number) => clamp(Math.floor((v + this.half) / this.cell), 0, this.res - 2);
+      for (let j = c(Math.min(...zs)); j <= c(Math.max(...zs)); j++) for (let i = c(Math.min(...xs)); i <= c(Math.max(...xs)); i++) {
+        const k = j * this.res + i, l = this.patchCells.get(k);
+        if (l) l.push(n); else this.patchCells.set(k, [n]);
+      }
+    });
+  }
+  private patchAt(x: number, z: number): Patch | null {
+    const l = this.patchCells.get(Math.floor((z + this.half) / this.cell) * this.res + Math.floor((x + this.half) / this.cell));
+    if (!l) return null;
+    for (const n of l) {
+      const p = this.patches[n].poly;
+      let inside = false;
+      for (let i = 0, j = p.length - 1; i < p.length; j = i++) if (p[i][1] > z !== p[j][1] > z && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) inside = !inside;
+      if (inside) return this.patches[n];
+    }
+    return null;
+  }
+
+  /** 흙판을 뺀 맨땅 높이 */
+  groundAt(x: number, z: number): number {
     const fx = (x + this.half) / this.cell;
     const fz = (z + this.half) / this.cell;
     const i = clamp(Math.floor(fx), 0, this.res - 2);
@@ -323,9 +360,11 @@ export class Terrain {
 
   /** 경사 (높이 변화량 / 거리). 0 = 평지, 1 = 45도 */
   slopeAt(x: number, z: number): number {
+    // 흙판 위는 평평하다 (돌계단은 오를 수 있는 비탈). 벽은 점유가 막는다
+    if (this.patchN) { const p = this.patchAt(x, z); if (p) return p.ramp ? 0.4 : 0; }
     const e = this.cell;
-    const dx = this.heightAt(x + e, z) - this.heightAt(x - e, z);
-    const dz = this.heightAt(x, z + e) - this.heightAt(x, z - e);
+    const dx = this.groundAt(x + e, z) - this.groundAt(x - e, z);
+    const dz = this.groundAt(x, z + e) - this.groundAt(x, z - e);
     return Math.sqrt(dx * dx + dz * dz) / (2 * e);
   }
 

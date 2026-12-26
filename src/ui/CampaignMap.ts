@@ -264,7 +264,7 @@ export class CampaignMap {
     const r = f && !mine ? rel(c, c.player, f.id) : null;
     const counts = new Map<string, number>();
     for (const b of rs.buildings) if (b.done) counts.set(b.defId, (counts.get(b.defId) ?? 0) + 1);
-    const bnames: Record<string, string> = { gwana: '관아', umak: '움막', choga_house: '초가집', 'field:paddy': '논', 'field:dryfield': '밭', lumber_camp: '벌목장', quarry: '채석장', fishing_hut: '낚시터', hunting_lodge: '사냥막', granary: '식량 창고', storehouse: '자재 창고', seodang: '서당', yeonmujang: '연무장', clay_pit: '흙채취장', mine: '광산' };
+    const bnames: Record<string, string> = { gwana: '관아', umak: '움막', choga_house: '초가집', 'field:paddy': '논', 'field:dryfield': '밭', 'field:hwajeon': '화전', lumber_camp: '벌목장', quarry: '채석장', fishing_hut: '낚시터', hunting_lodge: '사냥막', granary: '식량 창고', storehouse: '자재 창고', seodang: '서당', yeonmujang: '연무장', clay_pit: '흙채취장', mine: '광산' };
     const blist = [...counts].map(([k, n]) => `${bnames[k] ?? k} ${n}`).join(' · ');
     const top = ['rice', 'wood', 'stone', 'fish', 'meat', 'veg'].map((k) => `${RES_BY_ID[k as keyof typeof RES_BY_ID]?.name ?? k} ${Math.round(rs.res[k as keyof typeof rs.res] ?? 0)}`).join(' · ');
     const known = this.known(cp, id);

@@ -45,6 +45,11 @@ export class LandSystem implements System {
   private assignT = 0;
   /** 계절 수확 배율 (main: EcologySystem.yieldMul) */
   yieldMul: () => number = () => 1;
+  /** 땅마다: 농사를 지을 수 있나(돌단 공사·태우기가 끝났나) · 수확 배율(화전 땅심) · 일 배율 · 거둔 뒤 (main) */
+  ready: (f: PlotState) => boolean = () => true;
+  soilOf: (f: PlotState) => number = () => 1;
+  workOf: (f: PlotState) => number = () => 1;
+  onReap: (f: PlotState) => void = () => {};
   /** 가구 수정자 (main: 부속 건물 — 외양간 일 속도·거름더미 수확) */
   farmSpeedOf: (h: Household) => number = () => 1;
   farmYieldOf: (h: Household) => number = () => 1;
@@ -161,20 +166,21 @@ export class LandSystem implements System {
   fieldGrown(f: PlotState) { return this.state.fieldGrow[f.id] ?? 0; }
   /** 가구 색 (경계 말뚝·땅 소유 보기) */
   colorOf(hid: number) { const c = LAND.householdColors; return c[((hid % c.length) + c.length) % c.length]; }
-  fieldNeed(f: PlotState) { return this.stateArea(f) * CROP.workPerM2[this.kindOf(f)]; }
-  parcelNeed(p: LandParcel) { return p.area * CROP.workPerM2[p.kind]; }
+  fieldNeed(f: PlotState) { return this.stateArea(f) * CROP.workPerM2[this.kindOf(f)] * this.workOf(f); }
+  parcelNeed(p: LandParcel) { const f = this.field(p.field); return p.area * CROP.workPerM2[p.kind] * (f ? this.workOf(f) : 1); }
   stageName(frac: number) { return CROP.stages[Math.min(CROP.stages.length - 1, Math.floor(frac * CROP.stages.length))]; }
   /** 다음 수확 예상 (패널): 거둘 양 */
-  expected(p: LandParcel, h?: Household) { return p.area * CROP.perM2[p.kind] * this.yieldMul() * this.faction.apply('farm.yield', 1) * (h ? this.farmYieldOf(h) : 1); }
+  expected(p: LandParcel, h?: Household) { const f = this.field(p.field); return p.area * CROP.perM2[p.kind] * (f ? this.soilOf(f) : 1) * this.yieldMul() * this.faction.apply('farm.yield', 1) * (h ? this.farmYieldOf(h) : 1); }
 
   /** 나라 땅 김매기 한 번 (FarmSystem) */
   fieldWork(f: PlotState, w: number) {
     const need = this.fieldNeed(f);
-    if (need <= 0) return;
+    if (need <= 0 || !this.ready(f)) return;
     const g = (this.state.fieldGrow[f.id] ?? 0) + w;
     if (g < need) { this.state.fieldGrow[f.id] = g; return; }
     this.state.fieldGrow[f.id] = 0;
-    const amt = this.stateArea(f) * CROP.perM2[this.kindOf(f)] * this.yieldMul() * this.faction.apply('farm.yield', 1);
+    const amt = this.stateArea(f) * CROP.perM2[this.kindOf(f)] * this.soilOf(f) * this.yieldMul() * this.faction.apply('farm.yield', 1);
+    this.onReap(f);
     const [x, z] = centroid(f.poly);
     const put = this.toState(amt, [x, z], f.id, '수확');
     this.onHarvest(x, z, put, false);
@@ -195,6 +201,8 @@ export class LandSystem implements System {
 
   /** 자작지 김매기 한 번 */
   parcelWork(p: LandParcel, w: number) {
+    const pf = this.field(p.field);
+    if (pf && !this.ready(pf)) return;
     p.grow += w;
     const need = this.parcelNeed(p);
     if (p.grow < need) return;
@@ -203,6 +211,7 @@ export class LandSystem implements System {
     if (!h) return;
     const amt = this.expected(p, h);
     p.harvested = (p.harvested ?? 0) + amt;
+    if (pf) this.onReap(pf);
     const tax = amt * this.taxRate(h);
     let keep = amt - tax;
     const cap = this.granaryCap(h);

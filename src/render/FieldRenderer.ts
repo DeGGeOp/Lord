@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FIELD_LOOK, plotType } from '../data/plots';
-import { offsetPoly, type P2 } from '../core/geom';
+import { offsetPoly, pointInPoly, type P2 } from '../core/geom';
 import type { PlotState } from '../entities/Plot';
 import type { PlotSystem } from '../systems/PlotSystem';
 import type { Terrain } from '../world/Terrain';
@@ -25,6 +25,11 @@ export class FieldRenderer {
     for (const m of [this.ground, this.ridges]) { m.frustumCulled = false; this.group.add(m); }
   }
 
+  /** 계단식 논밭의 단들 (null = 보통 밭 · 빈 목록 = 아직 돌단을 쌓는 중) */
+  benchesOf: (p: PlotState) => P2[][] | null = () => null;
+  /** 화전: 불이 번지는 차례 (0 아래 → 1 위) */
+  frontOf: (p: PlotState) => (x: number, z: number) => number = () => () => 0;
+
   changed() { this.dirty = true; }
 
   frame() {
@@ -34,7 +39,10 @@ export class FieldRenderer {
     for (const p of this.plots.plots) {
       const f = plotType(p.type).field;
       if (!f) continue;
-      this.build(p, f, gp, gc, rp, rc);
+      if (p.type === 'hwajeon') { this.swidden(p, gp, gc, rp, rc); continue; }
+      const bs = this.benchesOf(p);
+      if (!bs) this.build(p, p.poly, f, gp, gc, rp, rc);
+      else for (const b of bs) this.build(p, b, f, gp, gc, rp, rc);
     }
     const put = (m: THREE.Mesh, pos: number[], col: number[]) => {
       m.geometry.dispose();
@@ -50,16 +58,45 @@ export class FieldRenderer {
 
   private h(x: number, z: number) { return Math.max(this.terrain.heightAt(x, z), 0.02); }
 
-  private build(p: PlotState, kind: 'furrow' | 'paddy', gp: number[], gc: number[], rp: number[], rc: number[]) {
+  /** 화전: 벤 자리 → 타는 중 → 검은 재 밭 (땅심이 빠지면 누렇게). 이랑 대신 드문 줄 + 타다 남은 둥치 */
+  private swidden(p: PlotState, gp: number[], gc: number[], rp: number[], rc: number[]) {
+    const S = FIELD_LOOK.swidden, w = p.swid, inner = offsetPoly(p.poly, -0.5), C = (h: number) => new THREE.Color(h);
+    const rich = C(S.rich), poor = C(S.poor), green = C(S.green), char = C(S.char), log = C(S.log);
+    const rnd = (k: number) => Math.abs(Math.sin(k * 127.1 + p.id * 311.7) * 43758.5453) % 1;
+    const ok = w?.s === 'ok', f = this.frontOf(p), t = w?.s === 'burn' ? w.t : 0;
+    const soil = rich.clone().lerp(poor, Math.max(0, Math.min(1, 1 - (w?.fert ?? 1))));
+    const patchy = (x: number, z: number) => 0.88 + 0.24 * (Math.abs(Math.sin(x * 1.7 + z * 2.3) * 971.3) % 1);
+    this.fill(inner, 0.04, (x, z) => (ok ? soil : f(x, z) < t ? char : green).clone().multiplyScalar(patchy(x, z)), gp, gc);
+    const g = this.plots.frontDir(p), ux = -g[1], uz = g[0];
+    if (ok) {
+      const rcol = soil.clone().multiplyScalar(1.5);
+      for (const [i, [a, b]] of this.hatch(inner, ux, uz, S.rowGap).entries()) {
+        const at = (k: number): P2 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], c = 0.35 + rnd(i) * 0.3;
+        this.ridge(at(0), at(c - 0.05), 0.42, 0.12, rcol, rp, rc);
+        this.ridge(at(c + 0.05), at(1), 0.42, 0.12, rcol, rp, rc);
+      }
+    }
+    // 벤 나무 (태운 뒤에는 검은 둥치 몇 개)
+    const n = Math.round((p.area / 22) * (ok ? 0.45 : 1)), B = { x0: Math.min(...inner.map((q) => q[0])), x1: Math.max(...inner.map((q) => q[0])), z0: Math.min(...inner.map((q) => q[1])), z1: Math.max(...inner.map((q) => q[1])) };
+    for (let i = 0; i < n; i++) {
+      const x = B.x0 + (B.x1 - B.x0) * rnd(i * 3 + 1), z = B.z0 + (B.z1 - B.z0) * rnd(i * 3 + 2), a = rnd(i * 3 + 3) * Math.PI, l = ok ? 0.7 : 1.5 + rnd(i) * 1.2;
+      const e: P2 = [x + Math.cos(a) * l, z + Math.sin(a) * l];
+      if (!pointInPoly(x, z, inner) || !pointInPoly(e[0], e[1], inner)) continue;
+      this.ridge([x, z], e, 0.34, 0.26, ok || f(x, z) < t ? char : log, rp, rc);
+    }
+  }
+
+  private build(p: PlotState, poly: P2[], kind: 'furrow' | 'paddy', gp: number[], gc: number[], rp: number[], rc: number[]) {
     const L = FIELD_LOOK, C = L.colors;
-    const inner = offsetPoly(p.poly, -L.edgeInset);
+    const inner = offsetPoly(poly, -L.edgeInset);
     // 바닥
     const col = new THREE.Color(kind === 'paddy' ? C.water : C.soil);
     this.fill(inner, kind === 'paddy' ? 0.06 : 0.03, col, gp, gc);
     // 가장 긴 변 방향
     let best = 0, ux = 1, uz = 0;
-    for (let i = 0; i < p.verts.length; i++) {
-      const a = p.verts[i], b = p.verts[(i + 1) % p.verts.length];
+    const vs = poly === p.poly ? p.verts : poly;
+    for (let i = 0; i < vs.length; i++) {
+      const a = vs[i], b = vs[(i + 1) % vs.length];
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (l > best) { best = l; ux = (b[0] - a[0]) / l; uz = (b[1] - a[1]) / l; }
     }
@@ -122,7 +159,7 @@ export class FieldRenderer {
   }
 
   /** 다각형 바닥 (2m 아래로 나눠 지형에 붙임) */
-  private fill(poly: P2[], lift: number, col: THREE.Color, pos: number[], cols: number[]) {
+  private fill(poly: P2[], lift: number, col0: THREE.Color | ((x: number, z: number) => THREE.Color), pos: number[], cols: number[]) {
     if (poly.length < 3) return;
     const tris = THREE.ShapeUtils.triangulateShape(poly.map(([x, z]) => new THREE.Vector2(x, z)), []);
     const emit = (a: P2, b: P2, c: P2, d: number) => {
@@ -135,7 +172,7 @@ export class FieldRenderer {
       // 위에서 보아 반시계 → 법선 위로
       const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
       const vs = cross > 0 ? [a, c, b] : [a, b, c];
-      for (const [x, z] of vs) { pos.push(x, this.h(x, z) + lift, z); cols.push(col.r, col.g, col.b); }
+      for (const [x, z] of vs) { const col = typeof col0 === 'function' ? col0(x, z) : col0; pos.push(x, this.h(x, z) + lift, z); cols.push(col.r, col.g, col.b); }
     };
     for (const [i, j, k] of tris) emit(poly[i], poly[j], poly[k], 0);
   }

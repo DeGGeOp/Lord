@@ -1,3 +1,4 @@
+import type { Swid } from '../systems/SwiddenSystem';
 import type { ResourceId } from '../data/resources';
 import { PLOT_RULES, PLOT_TYPES, WALLS, type PlotTypeId, type WallId } from '../data/plots';
 import { quadPts } from '../core/geom';
@@ -59,6 +60,8 @@ export interface PlotState {
   linkedPlots?: number[];
   /** (논·밭) 배정할 농사 일꾼 수 */
   farmers?: number;
+  /** (화전) 태우기 단계 · 땅심 */
+  swid?: Swid;
 }
 
 /** 변을 곧게 본 사각형(꼭짓점 4개)이 볼록한가 — 아니면 오목한 꼭짓점 번호, 꼬였으면 -2 */
@@ -203,7 +206,7 @@ export function migratePlots(raw: unknown): PlotState[] {
       edges = verts.map((_, i) => (i === 0 && fn > 2 ? { k: 'road', road: -1, s0: 0, s1: 0, side: 1, pts: front } : { k: 'line' }) as PlotEdge);
     }
     const { poly, frontN } = buildPoly(verts, edges);
-    out.push({ id: p.id, type, verts, edges, poly, frontN, area: polyArea(poly), wall, auto: p.auto, farmers: typeof p.farmers === 'number' ? p.farmers : undefined });
+    out.push({ id: p.id, type, verts, edges, poly, frontN, area: polyArea(poly), wall, auto: p.auto, farmers: typeof p.farmers === 'number' ? p.farmers : undefined, swid: p.swid && typeof p.swid.fert === 'number' ? { ...p.swid } : undefined });
   }
   return out;
 }

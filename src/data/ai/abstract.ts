@@ -42,6 +42,8 @@ export const ABSTRACT = {
   fields: {
     paddy: { workPerM2: 8, perM2: 0.05, out: 'rice' as ResourceId, perWorker: 260, straw: 0.4 },
     dryfield: { workPerM2: 6, perM2: 0.04, out: 'veg' as ResourceId, perWorker: 220, straw: 0.2 },
+    /** 화전: 일은 적게 들지만 땅심이 빠져 소출이 적다 (묵히는 땅까지 친 평균) */
+    hwajeon: { workPerM2: 4, perM2: 0.018, out: 'veg' as ResourceId, perWorker: 260, straw: 0.05 },
   },
   /**
    * 논·밭 짓기: 한 해 평균 소출(일꾼이 다 찼을 때)이 먹는 양 × (1 + foodSurplus)에 못 미치면 더 짓는다.
@@ -71,7 +73,7 @@ export const ABSTRACT = {
   /** 모자란 자재 → 그것을 내는 건물 */
   producer: { wood: 'lumber_camp', stone: 'quarry', clay: 'clay_pit', straw: 'field:paddy', meat: 'hunting_lodge', fish: 'fishing_hut', rice: 'field:paddy' } as Partial<Record<ResourceId, string>>,
   /** 일꾼 나누기 차례: 먹을 것이 모자라면 먹을거리 일이 먼저 (AI 노동 비율이 이 뒤에 무게를 바꾼다) */
-  foodJobs: ['field:paddy', 'field:dryfield', 'fishing_hut', 'hunting_lodge'],
+  foodJobs: ['field:paddy', 'field:dryfield', 'field:hwajeon', 'fishing_hut', 'hunting_lodge'],
 
   /** 집 (사람 수 한도) — 건물 role housing capacity를 그대로 쓰고, 관아는 이만큼 */
   hqHousing: 0,

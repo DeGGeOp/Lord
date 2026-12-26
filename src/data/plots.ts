@@ -5,7 +5,7 @@ import type { LaborKind } from './labor';
  * 건축 부지.
  * 길을 따라 부지를 잡고 그 안에 건물을 짓는다. 넓이 단위는 ㎡(= 칸).
  */
-export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy' | 'camp' | 'public';
+export type PlotTypeId = 'commoner' | 'gentry' | 'work' | 'dryfield' | 'paddy' | 'hwajeon' | 'camp' | 'public';
 export type WallId = 'none' | 'fence' | 'lowstone' | 'stonewall';
 
 export interface PlotType {
@@ -33,6 +33,8 @@ export const PLOT_TYPES: PlotType[] = [
   { id: 'work', name: '생산 부지', minArea: 0, minWall: 'none', residential: false, color: 0x70a8d8 },
   { id: 'dryfield', name: '밭', minArea: 60, minWall: 'none', residential: false, color: 0xb08a50, field: 'furrow', labor: 'farming' },
   { id: 'paddy', name: '논', minArea: 120, minWall: 'none', residential: false, color: 0x6fb0a8, field: 'paddy', labor: 'farming' },
+  // 화전: 가파른 숲을 태운 밭 (data/earthworks SWIDDEN — 처음부터)
+  { id: 'hwajeon', name: '화전', minArea: 80, minWall: 'none', residential: false, color: 0xc07a48, field: 'furrow', labor: 'farming' },
   // 공공 부지: 서당·연무장(나중에 향교·서원·관청). 담장 없음 허용 — 건물이 plotWall로 정한다
   { id: 'public', name: '공공 부지', minArea: 150, minWall: 'none', residential: false, color: 0xd08a5a },
   { id: 'camp', name: '임시 거처', minArea: 0, minWall: 'none', residential: true, color: 0xc8a878, temporary: true },
@@ -110,6 +112,8 @@ export const FIELD_LOOK = {
   furrowGap: 0.9, ridgeWidth: 0.45, ridgeHeight: 0.12,
   /** 논두렁 간격·폭·높이 (m), 가장자리 두렁 안쪽 들임 */
   leveeGap: 9, leveeWidth: 0.5, leveeHeight: 0.18, edgeInset: 0.3,
+  /** 화전: 그을린 흙 → 땅심이 빠진 흙 · 타다 남은 나무 */
+  swidden: { rich: 0x4a4036, poor: 0x9a8258, green: 0x7c8a4c, char: 0x231f1c, log: 0x6b5138, rowGap: 1.35 },
   colors: { soil: 0x7a5a38, ridge: 0x8e6a42, sprout: 0x7d9a48, water: 0x6b8f88, levee: 0x7d6a45 },
 };
 

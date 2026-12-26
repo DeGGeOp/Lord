@@ -1,3 +1,4 @@
+import { podiumEdges, podiumStair, type Podium } from '../../entities/PodiumGeom';
 import type { LatticePattern } from './materials';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
@@ -89,7 +90,7 @@ export const GABLE_INSET = 0.14;
 /** 도리 끝은 풍판·합각 밖으로 이만큼(m)만 나온다 */
 export const DORI_PEEK = 0.04;
 
-export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string; mineWall?: number }): HanokModel {
+export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: number; variantId?: string; mineWall?: number; podium?: Podium }): HanokModel {
   /** 기와 결 기록 (기와 지붕일 때만 tileRoof가 채운다) */
   let grain: RoofGrain[] | undefined;
   /** 마루 들뜸 검사 (기와 지붕만) */
@@ -227,6 +228,35 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
         matrix: seg(p.clone().setY(0.48), q.clone().setY(0.48), 0.025, 0.025), appear: 'fade', removeAt: 'pillars',
       });
     });
+  }
+
+  // ── 높은 기단: 낮은 쪽을 받치는 돌벽 + 입구 앞 돌계단 (data/earthworks PODIUM) ──
+  if (opts.podium) {
+    const depth = opts.padDepth, hc = 0.34, n = Math.max(1, Math.ceil(depth / hc)), stone = s.foundation.material === 'stone' ? 'stone' : 'fieldstone';
+    const edges = podiumEdges(L, 0.8);
+    for (let c = 0; c < n; c++) {
+      const y = -depth + hc * (c + 0.5), out = 0.02 + (-y) * 0.09;
+      if (y > 0) break;
+      edges.forEach((e, i) => {
+        const len = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]), dx = (e.b[0] - e.a[0]) / len, dz = (e.b[1] - e.a[1]) / len, sh = c % 2 ? 0.2 : -0.2;
+        add({
+          stage: 'foundation', order: -100000 + c * 1000 + i, geom: 'box', mat: stone,
+          matrix: boxAt((e.a[0] + e.b[0]) / 2 + dx * sh + e.n[0] * (out + jitter(0.03)), y + jitter(0.02), (e.a[1] + e.b[1]) / 2 + dz * sh + e.n[1] * (out + jitter(0.03)), len * (0.94 + rand() * 0.1), hc * (0.98 + rand() * 0.08), 0.42, Math.atan2(-dz, dx) + jitter(0.05)),
+          tint: 0.82 + rand() * 0.26, appear: 'drop', dropH: 0.5,
+        });
+      });
+    }
+    const P = opts.podium;
+    if (P.run > 0) {
+      const st = podiumStair(L), k = Math.max(2, Math.round(P.drop / 0.21)), yaw = Math.atan2(-st.n[0], -st.n[1]), run = P.run / k;
+      for (let i = 0; i < k; i++) {
+        const top = -(P.drop * (i + 1)) / (k + 1), h = P.drop + top + 0.5;
+        for (const j of [-1, 0, 1]) {
+          const o = (j * st.w) / 3, u = run * (i + 0.5);
+          add({ stage: 'foundation', order: -50000 + (k - i) * 4 + j, geom: 'box', mat: stone, matrix: boxAt(st.p[0] + st.n[0] * u - st.n[1] * o, top - h / 2, st.p[1] + st.n[1] * u + st.n[0] * o, st.w / 3 - 0.02, h, run + 0.08, yaw + jitter(0.02)), tint: 0.88 + rand() * 0.16, appear: 'drop', dropH: 0.4 });
+        }
+      }
+    }
   }
 
   // ─────────────────────────── 2. 기단 ───────────────────────────

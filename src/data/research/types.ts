@@ -94,6 +94,7 @@ export const MECHANICS: Record<string, { name: string; ready: boolean }> = {
   stoneFort: { name: '석축 읍성 쌓기', ready: true },
   ongseong: { name: '옹성 · 치', ready: true },
   moat: { name: '해자 · 목익', ready: true },
+  terraceField: { name: '계단식 논밭', ready: true },
   siegeTools: { name: '운제 · 공성탑 · 당차 · 분온차', ready: true },
   catapult: { name: '투석기', ready: true },
 };

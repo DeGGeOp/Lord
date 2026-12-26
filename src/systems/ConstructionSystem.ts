@@ -33,7 +33,10 @@ export class ConstructionSystem implements System {
 
   /** 변형(마루 목재 등)까지 반영한 공정표 */
   stages(b: BuildingState): StageDef[] {
-    return buildingStages(this.def(b), b.variantId);
+    const st = buildingStages(this.def(b), b.variantId), p = b.podium;
+    if (!p) return st;
+    // 높은 기단: 기단 쌓기에 돌과 품이 더 든다
+    return st.map((s) => (s.id === 'foundation' ? { ...s, work: s.work + p.work, materials: { ...s.materials, stone: (s.materials.stone ?? 0) + p.stone } } : s));
   }
 
   stage(b: BuildingState): StageDef | null {
