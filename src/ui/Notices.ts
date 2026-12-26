@@ -1,4 +1,5 @@
 import { DISPLAY } from '../data/display';
+import { fixJosa } from '../core/josa';
 import { isShown, passthrough, setShown } from './visibility';
 
 interface Entry { key: string; html: string; n: number; date: string; at: number; el?: HTMLElement; timer?: number }
@@ -24,7 +25,8 @@ export class Notices {
     this.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.close')) this.toggle(false); });
   }
 
-  add(html: string, sec: number) {
+  add(raw: string, sec: number) {
+    const html = fixJosa(raw);
     const now = performance.now() / 1000, key = keyOf(html);
     let e = this.list[0]?.key === key || this.list.some((x) => x.key === key && x.el) ? this.list.find((x) => x.key === key) : undefined;
     if (e && now - e.at < DISPLAY.notices.group) {

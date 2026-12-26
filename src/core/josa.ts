@@ -22,3 +22,7 @@ export function josa(word: string, kind: Josa): string {
 }
 /** 말 + 조사 */
 export const jo = (word: string, kind: Josa) => word + josa(word, kind);
+const PAIR: Record<string, Josa> = { '이(가)': '이', '을(를)': '을', '은(는)': '은', '와(과)': '와', '(으)로': '로' };
+/** 글 속의 '이(가)·을(를)·은(는)·와(과)·(으)로'를 앞 글자의 받침에 맞게 바꾼다 (사이의 꺾쇠 태그는 그대로) */
+export const fixJosa = (s: string) => s.replace(/([가-힣])((?:<\/?[^>]+>)*)(이\(가\)|을\(를\)|은\(는\)|와\(과\)|\(으\)로)/g,
+  (_, c: string, tag: string, j: string) => c + tag + josa(c, PAIR[j]));

@@ -19,6 +19,9 @@ export interface UserSettings {
   camSpeed: number;
   /** 마우스가 화면 가장자리에 닿으면 이동 */
   edgeScroll: boolean;
+  /** 측정 표시(F3)·개발 도구(F4)를 열어 두었나 */
+  showDebug: boolean;
+  showDev: boolean;
   /** 바꾼 글쇠 (data/keys id → code) */
   keys: Record<string, string>;
   /** 첫 실행 성능 측정 (core/perfProbe) — 없으면 아직 안 쟀다 */
@@ -30,7 +33,7 @@ export interface UserSettings {
 export interface PerfResult { gpuMs: number; cpuMs: number; memGB: number }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'high', uiScale: 1, camSpeed: 1, edgeScroll: true, keys: {}, worldTune: true };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'high', uiScale: 1, camSpeed: 1, edgeScroll: true, showDebug: false, showDev: false, keys: {}, worldTune: true };
 
 function load(): UserSettings {
   try {
@@ -45,6 +48,8 @@ function load(): UserSettings {
       uiScale: DISPLAY.uiScale.includes(raw.uiScale as number) ? raw.uiScale! : DEFAULTS.uiScale,
       camSpeed: typeof raw.camSpeed === 'number' ? Math.max(DISPLAY.camSpeed[0], Math.min(DISPLAY.camSpeed[1], raw.camSpeed)) : DEFAULTS.camSpeed,
       edgeScroll: typeof raw.edgeScroll === 'boolean' ? raw.edgeScroll : DEFAULTS.edgeScroll,
+      showDebug: raw.showDebug === true,
+      showDev: raw.showDev === true,
       keys: raw.keys && typeof raw.keys === 'object' ? Object.fromEntries(Object.entries(raw.keys).filter(([, v]) => typeof v === 'string')) : {},
       perf: raw.perf && [raw.perf.gpuMs, raw.perf.cpuMs, raw.perf.memGB].every((v) => typeof v === 'number') ? raw.perf : undefined,
       worldTune: raw.worldTune !== false,

@@ -1,3 +1,4 @@
+import { fixJosa } from '../core/josa';
 import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -60,7 +61,7 @@ export class OfficeSystem implements System {
     if (isChild(u)) return '아직 아이';
     if (o.sex && u.sex !== o.sex) return o.sex === 'm' ? '남자만' : '여자만';
     const c = this.clsOf(u);
-    if (!o.classes.includes(c)) return `${className(c)}은(는) 못 한다 (${o.classes.map(className).join('·')}만)`;
+    if (!o.classes.includes(c)) return fixJosa(`${className(c)}은(는) 못 한다 (${o.classes.map(className).join('·')}만)`);
     if (o.exam && u.exam?.passed == null) return '잡과 합격자만';
     if (u.office && u.office !== o.id) return `이미 ${officeDef(u.office)?.name ?? '관직'}`;
     if (this.busyElsewhere(u)) return '포졸·훈련 중';

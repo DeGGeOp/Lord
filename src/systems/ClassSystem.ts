@@ -100,7 +100,7 @@ export class ClassSystem implements System {
         this.notify(`${this.nameOf(h)} — ${className(cls)} 조건을 잃었습니다 (${reason}). ${Math.round(keep.graceDays)}일 안에 되찾지 못하면 ${className(keep.from[0])}으로 내려갑니다`, 'warn');
       } else if (t >= h.rise.graceUntil) {
         this.setClass(h, keep.from[0]);
-        this.notify(`${this.nameOf(h)}이 ${className(keep.from[0])}으로 내려갔습니다`, 'down');
+        this.notify(`${this.nameOf(h)}이(가) ${className(keep.from[0])}으로 내려갔습니다`, 'down');
       }
       if (this.cls(h) === cls) return;
     }
@@ -112,7 +112,7 @@ export class ClassSystem implements System {
     if (h.rise?.since === undefined) { h.rise = { since: t }; return; }
     if (t - h.rise.since >= this.faction.apply(`class.${tg.to}.promoteDays`, tg.rule.promoteDays) - 1e-6) {
       this.setClass(h, tg.to);
-      this.notify(`${this.nameOf(h)}이 ${className(tg.to)}이 되었습니다`, 'up');
+      this.notify(`${this.nameOf(h)}이(가) ${className(tg.to)}이 되었습니다`, 'up');
     }
   }
 

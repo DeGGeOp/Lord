@@ -8,6 +8,7 @@
   --accent: #8e2f25;      /* 인주 빛 */
   --accent-soft: #b9574a;
   --ui: 1;                /* 창·글자 크기 배율 (설정) */
+  --bar-h: 56px;          /* 아래 도구 막대 높이 (main이 잰다) */
   --hud-h: 58px;          /* 상단 줄 아래 끝 (main이 잰다) */
   --font: var(--font-menu, "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif);
 }
@@ -245,8 +246,10 @@ html, body {
 .toolbars .btn, .toolbars label, .toolbars .rb-title { white-space: nowrap; }
 
 /* 성벽 도구 (막대 위에 펼쳐진다) · 성벽 패널 */
-.fortbar { bottom: 64px; flex-wrap: wrap; justify-content: center; max-width: min(94vw, 980px); }
+.fortbar { bottom: calc((var(--bar-h) + 8px) / var(--ui)); flex-wrap: wrap; justify-content: center; max-width: calc(min(94vw, 980px) / var(--ui)); }
 .fortbar.hidden { display: none; }
+.buildbar { gap: 6px 14px; }
+.bb-group { display: inline-flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
 .fortbar .btn, .fortbar label { white-space: nowrap; }
 .fortbar .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .fortbar .hud-sep { width: 1px; height: 18px; background: rgba(60,45,25,.3); margin: 0 4px; }
@@ -302,8 +305,8 @@ html, body {
 .news li { display: flex; gap: 8px; padding: 5px 0; border-top: 1px dotted var(--border); line-height: 1.45; }
 .news li small { flex: 0 0 7.2em; color: var(--ink-soft); }
 /* 창·글자 크기 설정 (화면 위 이름표처럼 자리를 재는 것은 빼고, 창만) · 작은 화면에서 창이 밖으로 나가지 않게 */
-.hud-top, .help, .bpanel, .settings, .news, .toasts, .toolbars, .siegepanel, .squad-bar, .dlg { zoom: var(--ui); }
-.bpanel { max-height: calc((100vh - var(--hud-h) - 90px) / var(--ui)); overflow-y: auto; }
+.hud-top, .help, .bpanel, .settings, .news, .toasts, .toolbars, .fortbar, .siegepanel, .squad-bar, .dlg { zoom: var(--ui); }
+.bpanel { max-height: calc((100vh - var(--hud-h) - var(--bar-h) - 34px) / var(--ui)); overflow-y: auto; }
 .help { max-width: calc((100vw - 20px) / var(--ui)); }
 .settings { max-width: calc((100vw - 16px) / var(--ui)); }
 .set-row { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 2px; gap: 8px; }

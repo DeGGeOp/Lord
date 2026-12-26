@@ -188,7 +188,7 @@ export class FortBar {
     this.el.addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.dataset.auto) this.onAuto(i.checked); });
   }
   onHide: () => void = () => {};
-  show(on: boolean) { this.el.classList.toggle('hidden', !on); this.toggle.classList.toggle('on', on); if (on) this.render(); else this.onHide(); }
+  show(on: boolean) { this.el.classList.toggle('hidden', !on); this.toggle.classList.toggle('on', on); if (on) { this.render(); this.el.dispatchEvent(new Event('shown')); } else this.onHide(); }
   private act: FortMode | null = null;
   private auto = true;
   render() {
