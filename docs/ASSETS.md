@@ -32,3 +32,18 @@
 | battle_ambience | 위 파일들을 섞어 만듦 | 원재료의 라이선스가 확인되지 않았다 |
 
 라이선스를 확인하고(예: Freesound 페이지에서 CC0인지 확인) 파일을 `public/sounds`에 넣으면, `src/data/sound.ts`의 `SAMPLES` 표에 이름을 더해 합성음 대신 쓸 수 있다.
+
+## 지리 자료 (한반도 지도)
+
+원본은 저장소에 넣지 않는다. `tools/korea/fetch.py <폴더>`가 내려받고 `tools/korea/build.py <폴더> src/korea/data`가 작은 결과물로 바꾼다.
+
+| 자료 | 쓰는 곳 | 출처 | 라이선스 (2026-12-26 확인) |
+|---|---|---|---|
+| Natural Earth 1:10m 땅·행정 경계(admin 1)·강 | 해안선, 아홉 지역 국경, 압록강·두만강·한강·낙동강 자리 | https://www.naturalearthdata.com/about/terms-of-use/ (받은 곳: github.com/nvkelso/natural-earth-vector) | 퍼블릭 도메인. 허락·표기 없이 쓸 수 있다고 밝힘 |
+| SRTM (NASA·USGS) | 높이, 물이 모이는 길에서 뽑은 강·개울 | AWS Terrain Tiles 9단계 (https://registry.opendata.aws/terrain-tiles/) | 미국 정부 자료, 퍼블릭 도메인 |
+| GMTED2010 (USGS·NGA), ETOPO1 (NOAA) | SRTM이 빈 곳과 바다 (같은 타일 안에 섞여 있음) | 위와 같음 | 미국 정부 자료, 퍼블릭 도메인 |
+
+- 타일 묶음에는 다른 나라 자료(라이선스가 다른 것)도 섞일 수 있어서, 타일마다 머리글의 출처를 읽어 SRTM·GMTED2010·ETOPO1이 아니면 내려받기를 멈춘다. 한반도 범위에서는 이 셋만 나왔다.
+- 표기(예의): SRTM and GMTED2010 data courtesy of the U.S. Geological Survey. ETOPO1: NOAA National Centers for Environmental Information. Made with Natural Earth.
+- 결과물 크기: `korea.bin` 767KB (1km 격자 860×1230: 높이·해안 거리·지역, 압축), `korea.json` 49KB (압축하면 18KB: 국경 14줄, 강 179줄기).
+- 고개·나루·산·산줄기의 자리는 글로 적은 대략의 동경·북위다 (`src/data/koreaWorld.ts`). 설한령·아호비령·자비령은 추정이다.

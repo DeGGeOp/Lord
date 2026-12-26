@@ -9,7 +9,7 @@ import { cutsOf, trunkLen } from '../systems/Forest';
 import { MAP } from '../data/map';
 
 /** 지오메트리에 단색 정점색을 입힌다 (병합 후에도 부위별 색 유지). */
-function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+export function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
   const n = g.attributes.position.count;
   const arr = new Float32Array(n * 3);
@@ -20,7 +20,7 @@ function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeome
 }
 
 /** 저폴리 소나무: 굽은 줄기 + 층층이 얹힌 원뿔 */
-function pineGeometry(): THREE.BufferGeometry {
+export function pineGeometry(): THREE.BufferGeometry {
   const trunk = paint(new THREE.CylinderGeometry(0.12, 0.22, 3.2, 5).translate(0, 1.6, 0), PALETTE.trunk);
   const parts = [trunk];
   const layers = [
@@ -39,7 +39,7 @@ function pineGeometry(): THREE.BufferGeometry {
 }
 
 /** 저폴리 활엽수: 줄기 + 뭉게 수관 두 덩이 */
-function broadleafGeometry(): THREE.BufferGeometry {
+export function broadleafGeometry(): THREE.BufferGeometry {
   const trunk = paint(new THREE.CylinderGeometry(0.14, 0.22, 2.2, 5).translate(0, 1.1, 0), PALETTE.trunk);
   const a = paint(new THREE.IcosahedronGeometry(1.35, 0).translate(0, 2.9, 0), PALETTE.leaf);
   const b = paint(new THREE.IcosahedronGeometry(0.9, 0).translate(0.6, 3.5, 0.3), PALETTE.leaf.clone().offsetHSL(0, 0, 0.04));
@@ -47,14 +47,14 @@ function broadleafGeometry(): THREE.BufferGeometry {
 }
 
 /** 먼 곳 소나무: 원뿔 하나 */
-function pineFarGeometry(): THREE.BufferGeometry {
+export function pineFarGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     paint(new THREE.CylinderGeometry(0.18, 0.2, 1.6, 3).translate(0, 0.8, 0), PALETTE.trunk),
     paint(new THREE.ConeGeometry(1.45, 3.4, 5).translate(0, 3.05, 0), PALETTE.pine),
   ])!;
 }
 /** 먼 곳 활엽수: 팔면체 수관 하나 */
-function broadleafFarGeometry(): THREE.BufferGeometry {
+export function broadleafFarGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     paint(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 3).translate(0, 0.9, 0), PALETTE.trunk),
     paint(new THREE.OctahedronGeometry(1.55, 0).scale(1, 0.9, 1).translate(0.15, 3.0, 0.1), PALETTE.leaf),
@@ -64,11 +64,11 @@ function broadleafFarGeometry(): THREE.BufferGeometry {
 /** 현무암 (제주처럼 검은 바위 지역 — data/land darkRock) */
 const BASALT = new THREE.Color(0x55524d);
 
-function rockFarGeometry(color: THREE.Color = PALETTE.stone): THREE.BufferGeometry {
+export function rockFarGeometry(color: THREE.Color = PALETTE.stone): THREE.BufferGeometry {
   return paint(new THREE.OctahedronGeometry(0.85, 0).scale(1.2, 0.6, 1).translate(0, 0.25, 0), color);
 }
 
-function rockGeometry(color: THREE.Color = PALETTE.stone): THREE.BufferGeometry {
+export function rockGeometry(color: THREE.Color = PALETTE.stone): THREE.BufferGeometry {
   const g = new THREE.DodecahedronGeometry(0.8, 0);
   const pos = g.attributes.position;
   // 납작하고 불규칙하게

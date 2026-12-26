@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+import '../ui/hanji.css';
+import '../ui/fonts.css';
+import '../ui/lobby.css';
+import './korea.css';
+import { DAY } from '../data/daynight';
+import { ECONOMY } from '../data/economy';
+import { KOREA, KOREA_DEFAULT, KOREA_SIZES, type KoreaSize } from '../data/koreaWorld';
+import { REGIONS } from '../data/regions';
+import { CameraController } from '../render/CameraController';
+import { PALETTE } from '../render/palette';
+import { createRenderer } from '../render/Renderer';
+import { buildSky } from '../render/SceneSetup';
+import { Loading } from '../ui/Loading';
+import { watchGlobalErrors } from '../ui/ErrorBanner';
+import { KoreaTerrain, loadKorea, prepare, type Pad } from './KoreaTerrain';
+import { makeUniforms, seaMaterial, terrainMaterial } from './look';
+import { NatureView } from './NatureView';
+import { Labels, markerMesh, Minimap, rangeMesh } from './Overlay';
+import { findPlaces, findSites, sizeTable } from './places';
+import { RiverView } from './RiverView';
+import { TileTree } from './TileTree';
+import { Villages } from './Villages';
+import { Workers } from './Workers';
+
+/** 한반도 지도 초안: 건물·백성 없이 지형·강·바다·숲·국경만 (개발자 도구 → 한반도 지도 초안, 주소 ?korea=100) */
+watchGlobalErrors();
+const t0 = performance.now();
+const q = new URLSearchParams(location.search);
+const sizeOf = (id: string | null) => KOREA_SIZES.find((s) => s.id === id) ?? KOREA_SIZES.find((s) => s.id === KOREA_DEFAULT)!;
+const loading = new Loading('한반도', '하나의 땅 · 지도 초안');
+await loading.step(0.05, '지도 자료를 펴는 중');
+const raw = await loadKorea();
+const tData = performance.now() - t0;
+const ui = document.getElementById('ui')!;
+const renderer = createRenderer(document.getElementById('app')!);
+renderer.info.autoReset = false;
+
+const scene = new THREE.Scene();
+scene.background = PALETTE.skyHorizon.clone();
+const fog = new THREE.Fog(PALETTE.paper, 150, 900); scene.fog = fog;
+const sky = buildSky(); scene.add(sky);
+scene.add(new THREE.HemisphereLight(0xf1ead8, 0x7d7a66, 1.35));
+const sun = new THREE.DirectionalLight(PALETTE.sun, 1.9);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.12;
+scene.add(sun, sun.target);
+const sunDir = new THREE.Vector3(-0.55, 0.75, 0.38).normalize();
+
+const opts = { tint: false, border: true, villages: true, nature: true, fast: false };
+/** 지도 좌표로 그리는 것은 모두 이 안에 — 원점(origin)을 카메라 둘레로 옮겨 좌표가 커져도 떨리지 않게 */
+const world = new THREE.Group(); scene.add(world);
+const origin = new THREE.Vector3();
+
+type World = ReturnType<typeof buildWorld>;
+function buildWorld(size: KoreaSize) {
+  const s0 = performance.now();
+  const prep = prepare(raw, size.scale), t = new KoreaTerrain(prep);
+  prep.pads = findSites(t, raw.v);
+  const places = findPlaces(t);
+  prep.clear = places.filter((p) => p.kind === 'pass' || p.kind === 'ferry').map((p) => ({ x: p.x, z: p.z, r: 10 }));
+  const w = new Workers(prep, KOREA.tile.inflight), u = makeUniforms(prep, raw.v, raw.sdf);
+  const mat = terrainMaterial(u), tiles = new TileTree(t, w, mat), nature = new NatureView(t, w), rivers = new RiverView(prep, u), range = rangeMesh(t), marks = markerMesh(places), vill = new Villages(t, prep.pads);
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(u));
+  sea.renderOrder = 1; sea.frustumCulled = false; sea.receiveShadow = true;
+  world.add(tiles.group, nature.group, rivers.group, range, marks, vill.group, sea); scene.add(vill.people.group);
+  const labels = new Labels(t, raw.v, places, (x, z) => descend(x, z)), mini = new Minimap(t, (x, z) => { cam.ease = 5; cam.lookAt(x, z); });
+  ui.append(labels.el, mini.el);
+  return { size, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
+    dispose() {
+      w.dispose(); tiles.dispose(); nature.dispose(); rivers.dispose(); vill.dispose();
+      world.clear(); scene.remove(vill.people.group); labels.el.remove(); mini.el.remove();
+      range.geometry.dispose(); sea.geometry.dispose(); mat.dispose(); u.uRegion.value.dispose(); u.uLines.value.dispose();
+    } };
+}
+// 카메라가 딛는 땅은 지금 세상을 따라간다 (크기를 바꿔도 카메라는 그대로)
+let W!: World;
+const ground = {
+  get half() { return W ? W.t.halfX : 1e4; }, get halfZ() { return W ? W.t.halfZ : 1e4; },
+  heightAt: (x: number, z: number) => (W ? W.t.heightAt(x, z) : 0),
+  raycast: (a: number, b: number, c: number, d: number, e: number, f: number) => W.t.raycast(a, b, c, d, e, f),
+};
+const cam = new CameraController(ground, renderer.domElement);
+cam.edgeScroll = false;
+const L = () => KOREA.realLength * W.t.km;
+
+function setSize(size: KoreaSize) {
+  const old = W, at = old ? [cam.target.x / old.t.km, cam.target.z / old.t.km, cam.goalDistance > L() * KOREA.map.from ? cam.goalDistance / old.t.km : 0] : null;
+  if (old) old.dispose();
+  W = buildWorld(size);
+  cam.setMaxDistance(L() * KOREA.map.max);
+  if (at) { cam.lookAt(at[0] * W.t.km, at[1] * W.t.km); cam.setView(at[2] ? { distance: at[2] * W.t.km } : {}, true); }
+  history.replaceState(null, '', `?korea=${size.id}`);
+  applyOpts(); drawPanel();
+}
+function applyOpts() { W.u.uTint.value = opts.tint ? 1 : 0; W.u.uBorder.value = opts.border ? 1 : 0; W.vill.enabled = opts.villages; W.nature.enabled = opts.nature; W.marks.visible = opts.border; cam.panSpeed = opts.fast ? KOREA.fast : 1; }
+/** 지도에서 고른 곳으로 내려간다 */
+function descend(x: number, z: number) { cam.ease = 2.6; cam.lookAt(x, z); cam.setView({ distance: KOREA.map.landDistance, pitch: 0.72 }); }
+function gotoRegion(i: number, instant = false) { const s = W.prep.pads[i]; cam.ease = 3; cam.lookAt(s.x, s.z); cam.setView({ distance: 120, pitch: 0.7 }, instant); }
+/** 전체 지도가 한눈에 드는 거리 (지도 남북 길이 × 값) */
+const WHOLE = 1.52;
+/** 전체 지도로 */
+function wholeMap() { cam.ease = 3; cam.lookAt(0, L() * 0.015); cam.setView({ distance: L() * WHOLE }); }
+
+// ── 화면 ──
+const panel = document.createElement('div'); panel.className = 'korea-panel hanji'; ui.append(panel);
+const hint = document.createElement('div'); hint.className = 'korea-hint hanji'; ui.append(hint);
+let table: HTMLElement | null = null;
+function drawPanel() {
+  panel.innerHTML = `<h2>한반도 지도 초안</h2><div class="sub">건물과 사람 크기는 그대로, 땅만 줄였습니다</div>
+    <h3>크기</h3><div class="row">${KOREA_SIZES.map((s) => `<button data-size="${s.id}" class="${s.id === W.size.id ? 'on' : ''}">${s.name}<br>1/${s.id}</button>`).join('')}</div>
+    <div class="row" style="grid-template-columns:1fr 1fr;margin-top:4px"><button data-table>넓이·거리 표</button><button data-map>전체 지도 (M)</button></div>
+    <h3>지역으로 가기</h3><div class="row">${REGIONS.map((r, i) => `<button data-go="${i}">${r.name}</button>`).join('')}</div>
+    <h3>보기</h3>
+    ${([['border', '국경'], ['tint', '지역 색'], ['nature', '숲과 바위'], ['villages', '지역마다 비교용 마을'], ['fast', '빠른 이동']] as const).map(([k, n]) => `<label><input type="checkbox" data-opt="${k}" ${opts[k] ? 'checked' : ''}>${n}</label>`).join('')}
+    <h3>성능</h3><div class="perf"></div><div class="row" style="grid-template-columns:1fr 1fr;margin-top:5px"><button data-bench>성능 재기</button><button data-exit>게임으로</button></div>`;
+  panel.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => b.addEventListener('click', () => void change(sizeOf(b.dataset.size!))));
+  panel.querySelectorAll<HTMLElement>('[data-go]').forEach((b) => b.addEventListener('click', () => gotoRegion(Number(b.dataset.go))));
+  panel.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((b) => b.addEventListener('change', () => { opts[b.dataset.opt as keyof typeof opts] = b.checked; applyOpts(); b.blur(); }));
+  panel.querySelector('[data-map]')!.addEventListener('click', wholeMap);
+  panel.querySelector('[data-table]')!.addEventListener('click', toggleTable);
+  panel.querySelector('[data-bench]')!.addEventListener('click', () => void bench());
+  panel.querySelector('[data-exit]')!.addEventListener('click', () => { location.search = ''; });
+}
+async function change(s: KoreaSize) {
+  if (s.id === W.size.id) return;
+  const l = new Loading('한반도', `${s.name} · 1/${s.id}`); await l.step(0.3, '땅을 다시 빚는 중');
+  setSize(s); await l.step(0.8, '산과 강을 놓는 중'); l.done();
+  if (table) { toggleTable(); toggleTable(); }
+}
+const n1 = (v: number, d = 1) => v.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d });
+/** 게임 속 걷는 시간 글: 하루 = DAY.length초 */
+const walkText = (days: number) => (days < 1 ? `${n1(days * 24, 1)}시간` : `${n1(days, 1)}일`);
+const tableOf = (s: KoreaSize, sites?: Pad[]) => {
+  const r = sizeTable(raw.v, REGIONS.map((x) => x.name), s.scale, ECONOMY.walkSpeed, DAY.length, sites);
+  let lo = 1e9, hi = -1e9; for (let k = 0; k < raw.reg.length; k++) if (raw.reg[k] && raw.reg[k] < 10) { const x = k % raw.v.w; if (x < lo) lo = x; if (x > hi) hi = x; }
+  r.ew = (hi - lo) * s.scale; return r;
+};
+function toggleTable() {
+  if (table) { table.remove(); table = null; return; }
+  const el = document.createElement('div'); el.className = 'korea-table hanji'; table = el;
+  const T = KOREA_SIZES.map((s) => tableOf(s)), now = tableOf(W.size, W.prep.pads);
+  el.innerHTML = `<div style="float:right"><button data-x>닫기</button></div><h3>세 크기 견주기</h3>
+    <table><tr><th></th>${KOREA_SIZES.map((s) => `<th>${s.name} 1/${s.id}</th>`).join('')}</tr>
+    ${[['남북 길이', T.map((r) => `${n1(r.ns)} km`)], ['동서 길이 (섬까지)', T.map((r) => `${n1(r.ew)} km`)], ['땅 넓이', T.map((r) => `${n1(r.land)} km²`)], ['지금 게임 지도의', T.map((r) => `${n1(r.vsGame, 0)}배`)], ['Manor Lords 지도의', T.map((r) => `${n1(r.vsML)}배`)]].map(([a, b]) => `<tr><td>${a as string}</td>${(b as string[]).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}
+    ${REGIONS.map((g, i) => `<tr><td>${g.name}</td>${T.map((r) => `<td>${n1(r.regions[i].km2, 2)} km² <span class="note">(게임 지도 ${n1(r.regions[i].vsGame)}장)</span></td>`).join('')}</tr>`).join('')}</table>
+    <h3>${W.size.name} (1/${W.size.id}): 지역 가운데 사이를 걷는 시간</h3>
+    <table><tr><th></th>${REGIONS.map((r) => `<th>${r.name}</th>`).join('')}</tr>${REGIONS.map((r, i) => `<tr><td>${r.name}</td>${now.walks[i].map((c, j) => `<td>${i === j ? '·' : walkText(c.days)}</td>`).join('')}</tr>`).join('')}</table>
+    <div class="note">걷는 빠르기 초당 ${ECONOMY.walkSpeed}m, 하루 ${DAY.length / 60}분(1배속), 길이 굽는 만큼 ${KOREA.detour}배. 제주는 뱃길 없이 거리만 셌습니다. Manor Lords 지도는 개발자가 말한 약 ${KOREA.compare.manorLords}km²로 어림했습니다.</div>`;
+  el.querySelector('[data-x]')!.addEventListener('click', toggleTable);
+  ui.append(el);
+}
+window.addEventListener('keydown', (e) => { if (e.code === 'KeyM') wholeMap(); if (e.code === 'Escape' && table) toggleTable(); });
+
+// 지도 보기에서 누른 곳으로 내려가기 (끌기와 구별)
+let down: [number, number] | null = null;
+renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 0) down = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('mouseup', (e) => {
+  if (e.button || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || W.u.uMap.value < 0.4) return;
+  const p = cam.pickGround(e.clientX, e.clientY); if (p) descend(p.x, p.z);
+});
+window.addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.resize(innerWidth, innerHeight); });
+
+// ── 프레임 ──
+const abs = new THREE.Vector3(), ray = new THREE.Vector3();
+let last = performance.now(), fps = 60, cpu = 0, hud = 0, firstReady = 0, hintKey = '';
+function frame(dt: number) {
+  const c0 = performance.now(), M = KOREA.map;
+  const mapT = THREE.MathUtils.smoothstep(cam.distance, L() * M.from, L() * M.to);
+  cam.mapBlend = mapT; cam.zoomSpeed = 1 + 1.6 * THREE.MathUtils.smoothstep(cam.distance, 60, 500);
+  cam.update(dt);
+  const c = cam.camera; abs.copy(c.position);
+  if (Math.hypot(abs.x - origin.x, abs.z - origin.z) > KOREA.originStep) { origin.set(Math.round(abs.x), 0, Math.round(abs.z)); world.position.set(-origin.x, 0, -origin.z); }
+  c.position.sub(origin); cam.offset.copy(origin);
+  const d = cam.distance;
+  c.near = THREE.MathUtils.clamp((abs.y - Math.max(0, W.t.heightAt(abs.x, abs.z))) * 0.12, 0.4, 400); c.far = Math.max(6000, d * 3.5 + 4000); c.updateProjectionMatrix(); c.updateMatrixWorld();
+  W.u.uOrigin.value.set(origin.x, origin.z); W.u.uMap.value = mapT; W.u.uPx.value = (2 * Math.tan((c.fov * Math.PI) / 360)) / innerHeight;
+  fog.near = d * 1.1 + 60 + mapT * 1e6; fog.far = d * 2.8 + 750 + mapT * 2e6;
+  sky.position.set(c.position.x, 0, c.position.z); sky.visible = mapT < 1; sky.scale.setScalar(Math.max(1, (c.far * 0.9) / 4000));
+  const sw = c.far * 2.2; W.sea.scale.set(sw, 1, sw); W.sea.position.set(abs.x, 0, abs.z);
+  (W.range.material as THREE.MeshBasicMaterial).opacity = mapT; W.range.visible = mapT > 0.01;
+  // 그림자는 보는 곳 둘레만
+  const ext = THREE.MathUtils.clamp(d * 1.1, 40, 220), sc = sun.shadow.camera; sun.castShadow = d < 700;
+  if (sc.right !== ext) { sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 800; sc.updateProjectionMatrix(); }
+  const tx = (ext * 2) / 2048, sx = Math.round(cam.target.x / tx) * tx - origin.x, sz = Math.round(cam.target.z / tx) * tx - origin.z;
+  sun.target.position.set(sx, cam.target.y, sz); sun.position.copy(sunDir).multiplyScalar(300).add(sun.target.position);
+  W.tiles.splitK = KOREA.tile.splitK + (KOREA.tile.splitMapK - KOREA.tile.splitK) * mapT;
+  W.tiles.update(abs); W.nature.update(abs); W.vill.update(dt, abs, c, origin); W.w.pump();
+  renderer.info.reset(); renderer.render(scene, c);
+  W.labels.update(c, origin, d, fog.far * (mapT > 0.5 ? 1e6 : 0.6));
+  cpu += (performance.now() - c0 - cpu) * 0.1;
+  if (!firstReady && W.tiles.ready && W.w.pending === 0) firstReady = performance.now() - t0;
+  hud += dt;
+  if (hud > 0.4) {
+    hud = 0;
+    const view = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([a, b]): [number, number] => {
+      ray.set(a, b, 0.5).unproject(c).sub(c.position).normalize();
+      const k = ray.y < -0.02 ? Math.min(-c.position.y / ray.y, d * 4) : d * 4; return [abs.x + ray.x * k, abs.z + ray.z * k];
+    });
+    W.mini.draw(cam.target, view);
+    const s = stats();
+    panel.querySelector('.perf')!.textContent = `초당 ${s.fps}장 · 계산 ${s.cpuMs}ms\n그리기 묶음 ${s.calls} · 삼각형 ${n1(s.tris / 1e4, 0)}만\n지형 타일 ${s.shown}/${s.kept} · 나무 ${n1(s.trees, 0)}\n메모리 ${s.heapMB}MB · 처음 불러오기 ${n1(s.loadMs / 1000)}초`;
+    const h = mapT > 0.4 ? '지도에서 원하는 곳을 누르면 내려갑니다' : `${regionName()} · WASD 이동 · 휠 확대·축소 · Q·E 회전`;
+    if (h !== hintKey) hint.textContent = hintKey = h;
+  }
+}
+const regionName = () => { const r = W.t.regionAt(cam.target.x, cam.target.z); return r === 0 ? '바다' : r === 10 ? '국경 너머' : REGIONS[r - 1].name; };
+function stats() {
+  const i = renderer.info.render, mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+  return { fps: Math.round(fps), cpuMs: Math.round(cpu * 10) / 10, calls: i.calls, tris: i.triangles, ...W.tiles.stats, tileMB: Math.round(W.tiles.memoryMB), trees: W.nature.instances, heapMB: mem ? Math.round(mem.usedJSHeapSize / 1e6) : 0, loadMs: Math.round(firstReady), dataMs: Math.round(tData), buildMs: Math.round(W.buildMs), pending: W.w.pending, geos: renderer.info.memory.geometries };
+}
+/** 성능 재기: 세 크기 × 가까이·중간·지도 — 지금 이 컴퓨터에서 */
+async function bench() {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), out: string[] = [], back = W.size;
+  for (const s of KOREA_SIZES) {
+    setSize(s);
+    for (const [n, dist] of [['가까이', 90], ['중간', 700], ['지도', L() * WHOLE]] as [string, number][]) {
+      gotoRegion(3, true); cam.setView({ distance: dist }, true); if (n === '지도') { cam.lookAt(0, 0); cam.setView({}, true); }
+      for (let k = 0; k < 40 && (k < 4 || W.w.pending); k++) await wait(250);
+      frames = 0; const a = performance.now(); await wait(2000);
+      const st = stats(); out.push(`<tr><td>${s.name} ${n}</td><td>${Math.round((frames * 1000) / (performance.now() - a))}</td><td>${st.cpuMs}</td><td>${st.calls}</td><td>${n1(st.tris / 1e4, 0)}만</td><td>${st.heapMB}</td></tr>`);
+    }
+  }
+  setSize(back); if (table) toggleTable();
+  const el = document.createElement('div'); el.className = 'korea-table hanji'; table = el;
+  el.innerHTML = `<div style="float:right"><button data-x>닫기</button></div><h3>이 컴퓨터에서 잰 성능</h3><table><tr><th></th><th>초당 장</th><th>계산 ms</th><th>그리기 묶음</th><th>삼각형</th><th>메모리 MB</th></tr>${out.join('')}</table>`;
+  el.querySelector('[data-x]')!.addEventListener('click', toggleTable); ui.append(el);
+}
+let frames = 0;
+function loop(now: number) {
+  requestAnimationFrame(loop);
+  const dt = Math.min((now - last) / 1000, 0.25); last = now; frames++;
+  if (dt > 0) fps += (1 / dt - fps) * 0.08;
+  frame(dt);
+}
+
+await loading.step(0.3, '산과 강을 빚는 중');
+setSize(sizeOf(q.get('korea')));
+cam.resize(innerWidth, innerHeight);
+await loading.step(0.7, '바다를 채우는 중');
+cam.lookAt(0, L() * 0.015); cam.setView({ distance: L() * WHOLE, yaw: 0, pitch: 0.75 }, true);
+requestAnimationFrame(loop);
+for (let k = 0; k < 200 && !W.tiles.ready; k++) await new Promise((r) => setTimeout(r, 30));
+loading.done();
+Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });

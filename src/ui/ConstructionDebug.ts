@@ -1,3 +1,4 @@
+import { KOREA_SIZES } from '../data/koreaWorld';
 import { VEIN } from '../data/ores';
 import { Registry } from '../core/Registry';
 import { BUILDING_TAGS, menuTag } from '../data/buildingTags';
@@ -177,6 +178,9 @@ export class ConstructionDebug {
         return ds.length ? `<div class="dbg-cat">${t.name}</div><div class="dbg-grid">${ds.map((d) => `<button class="btn" data-spawn="${d.id}">${d.name}</button>`).join('')}</div>` : '';
       }).join('')}
       <div class="dbg-hint">클릭 짓기 · R 회전 · Tab 변형 · Shift+클릭 계속 짓기 · Esc 취소</div>
+      <div class="dbg-sec">한반도 지도 초안</div>
+      <div class="dbg-hint">한반도 전체가 하나인 새 지도를 둘러봅니다. 지금 게임은 닫힙니다 (저장하지 않은 진행은 사라짐)</div>
+      <div class="dbg-grid">${KOREA_SIZES.map((k) => `<button class="btn" data-korea="${k.id}">${k.name} (1/${k.id})</button>`).join('')}</div>
       <div class="dbg-sec">건물 갤러리</div>
       <div class="dbg-grid"><button class="btn" data-act="gallery">모든 건물·변형 펼치기</button></div>
       <div class="dbg-row"><button class="btn" data-act="jointcheck">벽 맞물림 검사 (모든 건물)</button></div>
@@ -429,6 +433,7 @@ export class ConstructionDebug {
     this.el.querySelector('[data-act="perf"]')!.addEventListener('click', () => this.onPerf());
     this.el.querySelector('[data-act="load"]')!.addEventListener('click', () => this.onLoad());
     this.el.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.onReset());
+    this.el.querySelectorAll<HTMLElement>('[data-korea]').forEach((b) => b.addEventListener('click', () => { location.search = `?korea=${b.dataset.korea}`; }));
     this.el.querySelector('[data-act="gallery"]')!.addEventListener('click', () => this.onGallery());
     this.el.querySelector('[data-act="people"]')!.addEventListener('click', () => this.onPeople());
     this.el.querySelector('[data-act="age"]')!.addEventListener('click', () => this.onAge(5));

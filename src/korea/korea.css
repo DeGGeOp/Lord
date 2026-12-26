@@ -1,0 +1,28 @@
+.korea-panel { position: absolute; top: 12px; left: 12px; width: 268px; padding: 12px 14px; font-size: 13px; max-height: calc(100vh - 24px); overflow: auto; }
+.korea-panel h2 { margin: 0 0 2px; font: 26px/1.1 var(--font-title); color: var(--accent); }
+.korea-panel .sub { color: var(--ink-soft); font-size: 12px; margin-bottom: 8px; }
+.korea-panel h3 { margin: 10px 0 5px; font-size: 12.5px; color: var(--ink-soft); font-weight: 600; border-bottom: 1px solid rgba(156,138,108,.4); padding-bottom: 2px; }
+.korea-panel .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.korea-panel button, .korea-table button { font: inherit; padding: 5px 4px; border: 1px solid var(--border); background: rgba(255,255,255,.35); color: var(--ink); border-radius: 2px; cursor: pointer; }
+.korea-panel button:hover, .korea-table button:hover { background: rgba(255,255,255,.7); }
+.korea-panel button.on { background: var(--accent); color: #f6eedb; border-color: var(--accent); }
+.korea-panel label { display: flex; align-items: center; gap: 6px; padding: 2.5px 0; cursor: pointer; }
+.korea-panel .perf { font-size: 11.5px; line-height: 1.55; color: var(--ink-soft); white-space: pre-line; font-variant-numeric: tabular-nums; }
+.korea-mini { position: absolute; right: 12px; bottom: 12px; padding: 5px; line-height: 0; }
+.korea-mini canvas { cursor: pointer; }
+.korea-hint { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 14px; font-size: 13px; }
+.korea-panel, .korea-mini, .korea-hint { z-index: 2; } .korea-table { z-index: 3; }
+.korea-labels { position: absolute; inset: 0; overflow: hidden; }
+.kl { position: absolute; left: 0; top: 0; white-space: nowrap; transition: opacity .25s; opacity: 0; color: #2a2520; font-size: 13px; text-shadow: 0 0 3px #efe5cb, 0 0 6px #efe5cb, 0 0 2px #efe5cb; pointer-events: none; }
+.kl.region { writing-mode: vertical-rl; font: 36px/1 var(--font-title); letter-spacing: -.12em; cursor: pointer; padding: 6px 2px; color: #231e19; }
+.kl.region:hover { color: var(--accent); }
+.kl.river { color: #29474e; font-style: italic; }
+.kl.pass::before { content: '⌃ '; color: var(--accent); } .kl.ferry::before { content: '≈ '; color: #29474e; } .kl.peak::before { content: '▲ '; font-size: 9px; vertical-align: 1px; }
+.kl.isle { font-size: 12.5px; }
+.kl.pass, .kl.ferry { font-size: 12.5px; }
+.korea-table { position: absolute; inset: 40px 40px auto 300px; max-width: 940px; max-height: calc(100vh - 80px); overflow: auto; padding: 16px 20px; font-size: 13px; }
+.korea-table table { border-collapse: collapse; width: 100%; margin: 6px 0 14px; font-variant-numeric: tabular-nums; }
+.korea-table th, .korea-table td { padding: 4px 7px; border-bottom: 1px solid rgba(156,138,108,.35); text-align: right; } .korea-table th:first-child, .korea-table td:first-child { text-align: left; }
+.korea-table th { color: var(--ink-soft); font-weight: 600; }
+.korea-table h3 { margin: 4px 0; } .korea-table .note { color: var(--ink-soft); font-size: 12px; }
+@media (max-width: 760px) { .korea-panel { width: 210px; } .korea-table { inset: 12px; } }

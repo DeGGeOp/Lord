@@ -3,7 +3,7 @@ import { Noise2D } from '../core/rng';
 import { PALETTE } from './palette';
 
 /** 하늘 돔: 위는 옅은 회청, 지평선은 한지빛으로 번지는 그라데이션. */
-function buildSky(): THREE.Mesh {
+export function buildSky(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(4000, 24, 12);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,

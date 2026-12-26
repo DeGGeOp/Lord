@@ -145,6 +145,17 @@ async function clickGwana(p, label) {
     ok(await waitGame(p), '불러온 게임이 열림');
     await p.waitForTimeout(2000);
     await clickGwana(p, '불러온 게임');
+
+    console.log('7. 한반도 지도 초안');
+    const ready = () => p.waitForFunction(() => window.korea && korea.stats().loadMs > 0 && korea.stats().pending === 0, null, { timeout: 180000 });
+    await p.goto(`${URL}?korea=150`, { waitUntil: 'commit' });
+    await ready();
+    const kr = await p.evaluate(() => { const W = korea.W, t = W.t; return { sites: W.prep.pads.filter((s, i) => t.regionAt(s.x, s.z) === i + 1 && s.y > 0).length, places: W.places.length, seoul: t.regionAt(-46 * t.km, 54 * t.km), sea: t.heightAt(250 * t.km, 0), north: t.regionAt(0, -500 * t.km) }; });
+    ok(kr.sites === 9 && kr.seoul === 4 && kr.sea < 0 && kr.north === 10, `아홉 지역의 마을 자리·한양은 경기·동해는 바다·북쪽 너머 (${JSON.stringify(kr)})`);
+    await p.evaluate(() => { const s = korea.W.prep.pads[6]; korea.descend(s.x, s.z); });
+    ok(await p.waitForFunction(() => korea.cam.distance < 130, null, { timeout: 90000 }).then(() => true, () => false), '지도에서 고른 곳(호남)으로 내려감');
+    await p.click('[data-size="70"]', { noWaitAfter: true });
+    ok(await p.waitForFunction(() => korea.W.size.id === '70' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 크게(1/70)로 바꿈');
   } catch (e) {
     ok(false, `예외: ${e.message}`);
   }

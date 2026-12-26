@@ -1,9 +1,17 @@
 import * as THREE from 'three';
 import { clamp } from '../core/rng';
 import { MAP } from '../data/map';
-import { Terrain } from '../world/Terrain';
 
 const NO_KEYS = new Set<string>();
+
+/** 카메라가 딛는 땅 (게임 지형·한반도 지도) */
+export interface CameraGround {
+  readonly half: number;
+  /** 세로로 긴 지도면 남북 반 길이 */
+  readonly halfZ?: number;
+  heightAt(x: number, z: number): number;
+  raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number): { x: number; y: number; z: number } | null;
+}
 
 export interface CameraLimits {
   minDistance: number;
@@ -31,6 +39,11 @@ export class CameraController {
   edgeScroll = true;
   /** 이동 속도 배율 (data/map MAP.camera.panSpeed) */
   panSpeed = 1;
+  zoomSpeed = 1;
+  /** 목표로 다가가는 빠르기 (클수록 빨리 — 멀리 날아갈 때 낮춘다) */
+  ease = 10;
+  /** 지도 보기 0~1: 위에서 곧게, 북쪽이 위로 (한반도 지도) */
+  mapBlend = 0;
   /** false면 키·마우스·휠을 받지 않는다 (로비·멈춤 메뉴) */
   input = true;
 
@@ -43,7 +56,7 @@ export class CameraController {
     minPitch: THREE.MathUtils.degToRad(22), maxPitch: THREE.MathUtils.degToRad(80),
   };
 
-  constructor(private terrain: Terrain, private dom: HTMLElement) {
+  constructor(private terrain: CameraGround, private dom: HTMLElement) {
     this.camera = new THREE.PerspectiveCamera(45, 1, MAP.camera.near, 9000);
     this.bind();
     this.apply();
@@ -89,7 +102,8 @@ export class CameraController {
       if (!this.input) return;
       if (this.wheelHook?.(e.deltaY)) return;
       this.pinned = null;
-      const f = Math.exp(e.deltaY * 0.0012);
+      const f = Math.exp(e.deltaY * 0.0012 * this.zoomSpeed);
+      this.ease = 10;
       this.goal.distance = clamp(this.goal.distance * f, this.limits.minDistance, this.limits.maxDistance);
     }, { passive: false });
   }
@@ -99,13 +113,14 @@ export class CameraController {
 
   /** 카메라 기준(화면 좌우/앞뒤)으로 목표를 이동 */
   private panLocal(right: number, forward: number) {
-    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const sin = Math.sin(this.viewYaw), cos = Math.cos(this.viewYaw);
     // 카메라는 목표에서 (sin, cos) 방향 뒤쪽에 있으므로 앞 = -(sin, cos)
     this.goal.x += right * cos - forward * sin;
     this.goal.z += -right * sin - forward * cos;
-    const h = this.terrain.half - 10;
+    const h = this.terrain.half - 10, hz = (this.terrain.halfZ ?? this.terrain.half) - 10;
     this.goal.x = clamp(this.goal.x, -h, h);
-    this.goal.z = clamp(this.goal.z, -h, h);
+    this.goal.z = clamp(this.goal.z, -hz, hz);
+    this.ease = 10;
   }
 
   /** 가장 멀리 볼 수 있는 거리 (맵 크기에 맞춰 — data/map MAP.camera) */
@@ -176,7 +191,7 @@ export class CameraController {
     if (k.has('PageDown')) this.goal.pitch = clamp(this.goal.pitch - dt, this.limits.minPitch, this.limits.maxPitch);
 
     // 감쇠 수렴 (프레임레이트 독립)
-    const a = 1 - Math.exp(-dt * 10);
+    const a = 1 - Math.exp(-dt * this.ease);
     this.target.x += (this.goal.x - this.target.x) * a;
     this.target.z += (this.goal.z - this.target.z) * a;
     this.distance += (this.goal.distance - this.distance) * a;
@@ -189,9 +204,10 @@ export class CameraController {
     const groundY = Math.max(this.terrain.heightAt(this.target.x, this.target.z), 0);
     // 목표 높이도 부드럽게 따라가 언덕 넘을 때 덜컥거리지 않게
     this.target.y += (groundY - this.target.y) * (1 - Math.exp(-dt * 6));
-    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const m = this.mapBlend, pitch = this.pitch + (Math.PI / 2 - 0.02 - this.pitch) * m;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), yaw = this.viewYaw;
     const cam = this.camera.position;
-    this.dir.set(Math.sin(this.yaw) * cp, sp, Math.cos(this.yaw) * cp);
+    this.dir.set(Math.sin(yaw) * cp, sp, Math.cos(yaw) * cp);
     const back = 1 - Math.exp(-dt * 4);
     const need = this.guard ? this.guard.exit(this.target, this.dir, this.distance) - this.distance : 0;
     this.push = need > this.push ? need : this.push + (need - this.push) * back;
@@ -206,6 +222,12 @@ export class CameraController {
     this.camera.lookAt(this.target);
   }
 
+  /** 지도 보기에서 북쪽이 위로 돌아간 방향 */
+  private get viewYaw() { return this.yaw + (Math.round(this.yaw / (Math.PI * 2)) * Math.PI * 2 - this.yaw) * this.mapBlend; }
+  /** 원점을 옮긴 장면: 화면 카메라 자리에 더할 값 (지도 좌표로) */
+  readonly offset = new THREE.Vector3();
+  get goalDistance() { return this.goal.distance; }
+
   /** 화면 좌표 → 지면 좌표 */
   pickGround(clientX: number, clientY: number): THREE.Vector3 | null {
     const rect = this.dom.getBoundingClientRect();
@@ -215,7 +237,7 @@ export class CameraController {
     );
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    const o = ray.ray.origin, d = ray.ray.direction;
+    const o = ray.ray.origin.add(this.offset), d = ray.ray.direction;
     const hit = this.terrain.raycast(o.x, o.y, o.z, d.x, d.y, d.z);
     return hit ? new THREE.Vector3(hit.x, hit.y, hit.z) : null;
   }
