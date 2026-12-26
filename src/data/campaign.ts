@@ -83,6 +83,10 @@ export const ARMY = {
   /** 병사 한 명이 하루에 먹는 군량 (쌀) · 출정할 때 기본으로 지고 가는 날 수 */
   ration: 0.6,
   rationDays: 12,
+  /** 땅 위 행군의 군량 날 수 = 가는 날 × rationTrip + rationStay (적어도 rationMin) */
+  rationTrip: 2,
+  rationStay: 4,
+  rationMin: 6,
   /** AI: 성벽이 있는 고을을 칠 때 군량 배율 · 떠나는 고을에 남겨 둘 먹을 것 (며칠치) · 원군은 공격군의 이 몫 이상일 때 보낸다 */
   siegeRations: 1.8,
   keepDays: 20,
@@ -107,6 +111,35 @@ export const ARMY = {
   /** 보급 수레: 한 수레에 싣는 양 · 걷는 빠르기 배율 */
   cartCap: 120,
   cartSpeed: 0.8,
+};
+
+/**
+ * 땅 위 행군 (한반도 한 장). 길은 실제 지형에서 찾고, 걸리는 날은 거리와 험함에서 나온다.
+ * 기준: 병사는 초속 2.4m로 걷지만 하루의 절반쯤만 걷는다 (쉬고 밥 짓고 진 치는 시간).
+ */
+export const MARCH = {
+  /** 굵은 칸 한 변 (실제 km — 1/50이면 40m) */
+  cellKm: 2,
+  /** 들길로 하루에 가는 거리 (m) · 기울기 1당 더디어지는 배수와 그 한도 */
+  perDay: 900,
+  slope: 5,
+  slopeMax: 4,
+  /** 배로 하루에 가는 거리 (m) · 배를 대고 타고 내리는 날 */
+  boatPerDay: 1500,
+  embark: 1,
+  /** 걸어서 건너는 냇물 폭 (m) · 물 건너는 데 드는 날: 여울 · 나루 없는 큰 강 · 나루 */
+  fordW: 9,
+  cross: { ford: 0.05, wide: 0.9, ferry: 0.2 },
+  /** 겨울: 모든 길에 더하는 몫 · 기울기 몫 · 높은 곳(지도 높이/실제 km 단위)과 그 몫 · 한도 */
+  winter: { base: 0.15, slope: 2.5, high: 6, highAdd: 0.4, max: 1.2 },
+  /** 두 부대가 이 거리(m) 안에 들면 싸운다 */
+  meet: 90,
+  /** 국경 경보: 적이 우리 땅까지 이만큼(m, 1/50 기준 — 크기 보정 borderAlert) 남으면 알린다 */
+  alert: 900,
+  /** 화친 중인 남의 땅을 지나면 깎이는 관계 점수 · 도발 */
+  trespass: { score: 6, provoked: 4 },
+  /** 화면: 한 부대에 보이는 사람 수 · 보이는 거리(m) · 줄 사이(m) */
+  view: { men: 40, near: 600, row: 1.7 },
 };
 
 /**

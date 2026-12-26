@@ -2,8 +2,7 @@ import { DIPLOMACY } from '../data/diplomacy';
 import { STRATEGIES } from '../data/ai/strategies';
 import { AI_LEVELS } from '../data/ai/difficulty';
 import type { CampaignState, FactionSim, Relation } from './types';
-import { adjacent, findPath, routeDays } from './geo';
-import { routesOf } from '../data/campaign';
+import { adjacent, findPath, meanDays, openLand, routeDays } from './geo';
 import { graceFor, tune, warDays, worldSize } from '../data/worldSizes';
 import { power } from './battle';
 import { mulberry32 } from '../core/rng';
@@ -20,8 +19,9 @@ export function rel(c: CampaignState, a: string, b: string): Relation {
 export function graceDaysOf(c: CampaignState): number {
   const S = c.settings;
   if (!S.world) return S.graceDays;
-  const me = Object.values(c.factions).find((f) => f.player)?.id, rs = me ? routesOf(me) : [];
-  return graceFor(worldSize(S.world), S.graceDays, rs.length ? rs.reduce((s, r) => s + r.days, 0) / rs.length : 0, S.tune !== false);
+  const me = Object.values(c.factions).find((f) => f.player)?.id, size = worldSize(S.world), d = me ? meanDays(me) : 0;
+  // 땅 위 길의 일수는 이미 크기를 따른다 → 1/50의 일수로 되돌려 넘긴다
+  return graceFor(size, S.graceDays, openLand() ? d / tune(size, 'marchDays') : d, S.tune !== false);
 }
 /** 선전포고 점수에서 빼는 먼 길 값 (한반도 한 장 지도에서만) */
 export function farCost(c: CampaignState, a: string, b: string): number {
@@ -29,7 +29,7 @@ export function farCost(c: CampaignState, a: string, b: string): number {
   if (!S.world) return 0;
   const size = worldSize(S.world), p = findPath(a, b, c.last);
   if (!p) return 0;   // 겨울에 막힌 길은 이웃 값이 이미 다룬다
-  const d = warDays(size, p.reduce((s, r) => s + routeDays(r, c.last), 0) * tune(size, 'marchDays'), S.tune !== false);
+  const d = warDays(size, p.reduce((s, r) => s + routeDays(r, c.last), 0) * (openLand() ? 1 : tune(size, 'marchDays')), S.tune !== false);
   return Math.max(0, d - DIPLOMACY.war.nearDays) * DIPLOMACY.war.dayW;
 }
 export const alive = (c: CampaignState) => Object.values(c.factions).filter((f) => f.alive);

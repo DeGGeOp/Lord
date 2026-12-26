@@ -1,3 +1,5 @@
+import { CAMPAIGN, ROUTES } from '../data/campaign';
+import { Marches } from './Marches';
 import { REGIONS } from '../data/regions';
 import { WORLD_SIZES, worldSize } from '../data/worldSizes';
 import { WORLD } from '../data/world';
@@ -32,6 +34,8 @@ export class OpenWorld implements CoarseWorld {
       this.towns[r.id] = { ox, oz, hall: [p.x - ox, p.z - oz] };
     });
     this.home = this.towns[region];
+    this.marches = new Marches(land.t, Object.fromEntries(REGIONS.map((r) => [r.id, this.hallAt(r.id)])), land.places);
+    this.borders();
     this.terrain = new WorldTerrain(land.t, seed, this.home.ox, this.home.oz);
   }
   get size() { return WORLD_SIZES.find((s) => s.den === this.den) ?? worldSize(); }
@@ -40,6 +44,35 @@ export class OpenWorld implements CoarseWorld {
     const s = KOREA.nature.tile, { ox, oz } = this.home, n = WORLD.home / s / 2, out: ResourceNode[] = [];
     for (let j = -n; j < n; j++) for (let i = -n; i < n; i++) for (const q of worldNodes(this.t, ox / s + i, oz / s + j)) { q.x -= ox; q.z -= oz; out.push(q); }
     return out;
+  }
+  readonly marches: Marches;
+  get cell() { return this.marches.cell; }
+  private near: Record<string, string[]> = {};
+  hallAt(region: string): [number, number] { const w = this.towns[region]; return [w.ox + w.hall[0], w.oz + w.hall[1]]; }
+  march(x: number, z: number, to: string) { return this.marches.path(x, z, to); }
+  neighbors(region: string) { return this.near[region] ?? []; }
+  private slopes = new Map<string, Map<number, number>>();
+  slope(region: string, x: number, z: number): number {
+    let m = this.slopes.get(region); if (!m) this.slopes.set(region, (m = new Map()));
+    const i = Math.round(x / 2), j = Math.round(z / 2), k = (i + 4096) * 8192 + j + 4096;
+    let v = m.get(k);
+    if (v === undefined) {
+      const w = this.towns[region], gx = i * 2 + w.ox, gz = j * 2 + w.oz, t = this.t, e = 2;
+      v = t.waterAt(gx, gz) > -Infinity ? Infinity : Math.hypot(t.heightAt(gx + e, gz) - t.heightAt(gx - e, gz), t.heightAt(gx, gz + e) - t.heightAt(gx, gz - e)) / (e * 2);
+      m.set(k, v);
+    }
+    return v;
+  }
+  owns(region: string, x: number, z: number) { const w = this.towns[region]; return this.regionId(this.t.regionAt(x + w.ox, z + w.oz)) === region; }
+  inside(region: string, x: number, z: number) { const w = this.towns[region], H = WORLD.home / 2 - CAMPAIGN.gate.inset; return Math.abs(x - w.ox) < H && Math.abs(z - w.oz) < H; }
+  regionId(n: number) { return REGIONS[n - 1]?.id ?? null; }
+  /** 국경을 맞댄 지역: 지역 격자에서 이웃한 칸이 충분히 많은 짝 (섬은 뱃길로 이어진 곳) */
+  private borders() {
+    const { reg, w, h } = this.t.p, n = new Map<number, number>();
+    for (let j = 0; j + 1 < h; j++) for (let i = 0; i + 1 < w; i++) { const a = reg[j * w + i]; if (!a || a > 9) continue; for (const b of [reg[j * w + i + 1], reg[(j + 1) * w + i]]) if (b && b < 10 && b !== a) { const k = Math.min(a, b) * 16 + Math.max(a, b); n.set(k, (n.get(k) ?? 0) + 1); } }
+    const add = (a: string, b: string) => { (this.near[a] ??= []).push(b); (this.near[b] ??= []).push(a); };
+    for (const [k, c] of n) if (c >= 12) add(REGIONS[(k >> 4) - 1].id, REGIONS[(k & 15) - 1].id);
+    for (const r of ROUTES) if (r.kind === 'sea') add(r.a, r.b);
   }
   coarse(region: string): WorldTerrain {
     if (region === this.region) return this.terrain;

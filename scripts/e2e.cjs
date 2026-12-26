@@ -208,7 +208,7 @@ async function clickGwana(p, label) {
     const hl = await p.evaluate(() => {
       const hill = ['gwanbuk', 'gwandong'].includes(state.region), min = plots.minArea('commoner');
       // 고갯길 방어: 관문 앞의 지키는 병사 · 관문에서 먼 병사
-      const g = gates().find((q) => !q.sea), at = (x, z) => combat.shelter({ x, z, faction: undefined });
+      const ps = window.world ? world.land.places.find((q) => q.kind === 'pass') : null, g = ps ? { x: ps.x - world.home.ox, z: ps.z - world.home.oz } : gates().find((q) => !q.sea), at = (x, z) => combat.shelter({ x, z, faction: undefined });
       return { hill, min, near: g ? at(g.x, g.z) : null, far: g ? at(g.x > 0 ? g.x - 400 : g.x + 400, g.z > 0 ? g.z - 400 : g.z + 400) : null };
     });
     ok(hl.hill ? hl.min === 64 && hl.near > 1.05 && hl.far === 1 : hl.min === 80 && (hl.near ?? 1) === 1, `부지 최소 넓이·고갯길 방어가 지역에 맞음 (민가 ${hl.min}㎡ · 관문 앞 ×${hl.near} · 멀리 ×${hl.far})`);

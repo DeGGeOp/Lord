@@ -21,7 +21,7 @@ import { Registry } from '../core/Registry';
 import { SIEGE_WAR } from '../data/siegeWar';
 import { wallDay, wallMats } from './walls';
 import { mulberry32 } from '../core/rng';
-import { coarseTerrain, hallSite } from './geo';
+import { coarseTerrain, hallSite, openLand } from './geo';
 
 /** 세력 정의 (수정자) — 플레이어와 AI 모두 같은 표 */
 const FACTION_DEFS: FactionDef[] = [haeseo, honam, ...PLACEHOLDER_FACTIONS];
@@ -346,7 +346,8 @@ export interface AbsSpot { x: number; z: number; extra?: Res }
 
 /** 배치 관리자: 거친 지형(시드로 다시 만든 높이맵)에서 관아 둘레를 돌며 빈 평지 */
 export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }, rnd: () => number, tech: readonly string[] = []): AbsSpot | null {
-  const t = coarseTerrain(rs.id, rs.seed);
+  const t = coarseTerrain(rs.id, rs.seed), land = openLand();
+  const slope = (x: number, z: number) => (land ? land.slope(rs.id, x, z) : t.isWater(x, z) ? Infinity : t.slopeAt(x, z));
   const r = radiusOf(b);
   const nearWater = b.defId === 'fishing_hut';
   const a0 = rnd() * Math.PI * 2;
@@ -373,18 +374,29 @@ export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }
   const steep = b.defId === 'field:hwajeon' || nearWater ? 0 : field ? (tech.includes(EARTH_RULES.paddy.tech) ? AI_SLOPE.terraced : 0) : defOf(b.defId)?.stages.some((s) => s.id === 'foundation') ? AI_SLOPE.podium : 0;
   const cost = costOf(b.defId), extra = (field ? AI_SLOPE.terraceCost : AI_SLOPE.podiumCost) as Res;
   const canSteep = steep > 0 && Object.entries(extra).every(([k, v]) => (rs.res[k as ResourceId] ?? 0) >= (cost[k as ResourceId] ?? 0) + (v ?? 0));
+  const sk = `${field || nearWater ? b.defId : 'house'}:${Math.round(r)}`, N = rs.buildings.length;
+  let seen = rs.spots?.[sk];
+  if (seen && seen[0] > N) seen = undefined;   // 헐린 것이 있으면 처음부터
+  if (seen && seen[1] < 0 && N < seen[0] + 1 && !canSteep) return null;
+  const start = seen && seen[1] > 0 ? seen[1] - 14 : 0;
+  const note = (ring: number) => { (rs.spots ??= {})[sk] = [N, ring]; };
   for (const [from, to, max] of [[16, 160, flat], [16, 160, canSteep ? steep : 0], [160, 300, flat], [160, 300, canSteep ? steep : 0]] as const) if (max) for (let ring = from; ring < to; ring += 7) {
+    if (ring < start) continue;
     const n = Math.max(8, Math.floor((ring * 2 * Math.PI) / 10));
     for (let i = 0; i < n; i++) {
       const a = a0 + (i / n) * Math.PI * 2;
-      const x = rs.hall[0] + Math.cos(a) * ring, z = rs.hall[1] + Math.sin(a) * ring;
+      let x = rs.hall[0] + Math.cos(a) * ring, z = rs.hall[1] + Math.sin(a) * ring;
+      if (land) { x = Math.round(x / 2) * 2; z = Math.round(z / 2) * 2; }
       if (Math.abs(x) > t.homeHalf - 40 || Math.abs(z) > t.homeHalf - 40) continue;
-      if (t.isWater(x, z) || t.slopeAt(x, z) > max) continue;
-      if (nearWater && ![[8, 0], [-8, 0], [0, 8], [0, -8], [14, 0], [-14, 0], [0, 14], [0, -14]].some(([dx, dz]) => t.isWater(x + dx, z + dz))) continue;
-      if (hit(x, z)) continue;
-      return { x, z, extra: t.slopeAt(x, z) > flat ? extra : undefined };
+      if (hit(x, z)) continue;   // 가장 싼 검사부터
+      if (slope(x, z) > max) continue;
+      if (land && !land.owns(rs.id, x, z)) continue;
+      if (nearWater && ![[8, 0], [-8, 0], [0, 8], [0, -8], [14, 0], [-14, 0], [0, 14], [0, -14]].some(([dx, dz]) => slope(x + dx, z + dz) === Infinity)) continue;
+      note(max === flat ? ring : seen?.[1] ?? 0);
+      return { x, z, extra: slope(x, z) > flat ? extra : undefined };
     }
   }
+  note(-1);
   return null;
 }
 

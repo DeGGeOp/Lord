@@ -90,6 +90,8 @@ export interface RegionSim {
   takenAt?: number;
   /** 간추린 목록으로 처음 활성이 될 때 쓴 관아 자리 (자연물을 같게 다시 만든다 — 그 뒤 통째 저장을 불러올 때도) */
   boot?: [number, number];
+  /** AI 짓기: 종류마다 [그때 건물 수, 자리를 찾은 고리(m)] — 안쪽은 이미 찼으므로 거기서부터 찾는다 (못 찾았으면 -1) */
+  spots?: Record<string, [number, number]>;
   /** 고을 성벽 · 지금 포위당함 */
   wall?: WallSim;
   siege?: SiegeSim;
@@ -153,6 +155,9 @@ export interface Army {
   from?: string;
   to?: string;
   t?: number;
+  /** 땅 위 행군 (한반도 한 장): 서 있는 자리 또는 지금 길을 떠난 자리 (지도 좌표) · 국경 경보를 울린 목표 */
+  pos?: [number, number];
+  warned?: string;
   /** 목적: 공격할 지역 · 돌아가기 · 지키기 */
   goal: 'attack' | 'return' | 'hold' | 'supply' | 'siege';
   target?: string;

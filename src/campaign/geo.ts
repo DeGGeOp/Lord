@@ -1,4 +1,5 @@
 import { CAMPAIGN, ROUTES, otherEnd, routesOf, type RouteDef } from '../data/campaign';
+import type { Army } from './types';
 import { KOREA_SHAPES } from '../data/koreaMap';
 import { LANDS } from '../data/land';
 import { MAP } from '../data/map';
@@ -19,6 +20,11 @@ export function routeDays(r: RouteDef, day: number): number {
 /** 지역 사이 가장 빠른 길 (데이크스트라) — [길 id들], 못 가면 null */
 export function findPath(from: string, to: string, day: number, ok: (region: string) => boolean = () => true): RouteDef[] | null {
   if (from === to) return [];
+  if (world) {
+    const p = world.march(...world.hallAt(from), to);
+    if (!p || (p.sea && isWinter(day))) return null;
+    return [marchRoute(p, from, to)];
+  }
   const dist = new Map<string, number>([[from, 0]]);
   const prev = new Map<string, RouteDef>();
   const open = new Set<string>([from]);
@@ -45,16 +51,73 @@ export function findPath(from: string, to: string, day: number, ok: (region: str
 export const routeById = (id: string) => ROUTES.find((r) => r.id === id);
 
 /** 길로 이웃한 두 지역인가 */
-export const adjacent = (a: string, b: string) => ROUTES.some((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
+export const adjacent = (a: string, b: string) => world ? world.neighbors(a).includes(b) : ROUTES.some((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
 
 // ── AI 배치용 거친 지형 (시드로 다시 만든다 · 최근 셋만 둔다) ──
 /** 한반도 한 장에서 벌이는 판: 지역마다 지도 위 제 고을 자리의 땅을 쓴다 (korea/OpenWorld) */
-export interface CoarseWorld { coarse(region: string): Terrain; hall(region: string): [number, number] }
-let open: CoarseWorld | null = null;
-export const setCoarseWorld = (w: CoarseWorld | null) => { open = w; };
+export interface CoarseWorld {
+  coarse(region: string): Terrain;
+  hall(region: string): [number, number];
+  /** 굵은 길 칸 한 변 (m) */
+  readonly cell: number;
+  /** 지도 좌표의 관아 자리 */
+  hallAt(region: string): [number, number];
+  /** 지도 위 자리에서 그 고을까지의 길 (못 가면 null) */
+  march(x: number, z: number, to: string): March | null;
+  /** 국경을 맞댄 지역 (바닷길로 이어진 섬 포함) */
+  neighbors(region: string): string[];
+  /** 그 고을 좌표의 자리: 기울기 (물이면 Infinity) — 2m 칸마다 기억해 둔다 */
+  slope(region: string, x: number, z: number): number;
+  /** 그 고을 좌표의 자리가 제 지역 땅인가 (국경을 넘지 않나) */
+  owns(region: string, x: number, z: number): boolean;
+  /** 다스리는 고을의 실제 지도 안인가 (여기 들면 부대가 실제 병사가 된다) */
+  inside(region: string, x: number, z: number): boolean;
+  regionId(n: number): string | null;
+}
+/** 땅 위 행군 길: 점마다 지도 자리 · 거기까지 거리(m)·날·겨울 날 · 지역 번호 */
+export interface March { x: Float32Array; z: Float32Array; m: Float32Array; day: Float32Array; win: Float32Array; reg: Uint8Array; sea: boolean; via: string[]; days: number; length: number }
+/** 길 위 자리: 걸린 날(보통 철) → [x, z, 거리, 점 번호] */
+export function marchAt(p: March, day: number, key: 'day' | 'm' = 'day'): { x: number; z: number; m: number; i: number } {
+  const a = p[key]; let lo = 0, hi = a.length - 1;
+  if (day <= 0) return { x: p.x[0], z: p.z[0], m: 0, i: 0 };
+  if (day >= a[hi]) return { x: p.x[hi], z: p.z[hi], m: p.m[hi], i: hi };
+  while (hi - lo > 1) { const q = (lo + hi) >> 1; if (a[q] <= day) lo = q; else hi = q; }
+  const f = (day - a[lo]) / Math.max(1e-9, a[hi] - a[lo]);
+  return { x: p.x[lo] + (p.x[hi] - p.x[lo]) * f, z: p.z[lo] + (p.z[hi] - p.z[lo]) * f, m: p.m[lo] + (p.m[hi] - p.m[lo]) * f, i: lo };
+}
+/** 땅 위 길이 있는 판인가 */
+export const openLand = () => world;
+/** 땅 위 길을 길 하나(RouteDef)로 — 걸리는 날·겨울·뱃길을 같은 방식으로 다룬다 */
+export function marchRoute(p: March, a: string, b: string): RouteDef {
+  return { id: MARCH_ID, a, b, kind: p.sea ? 'sea' : 'land', days: p.days, winter: p.sea ? 0 : p.win[p.win.length - 1] / Math.max(1e-6, p.days), name: p.via.length ? p.via.join(' · ') : '큰길' };
+}
+export const MARCH_ID = 'march';
+/** 부대가 걷는 땅 위 길 (걷는 중이 아니거나 땅 위 길이 없는 판이면 null) */
+export const marchOf = (a: Army): March | null => (world && a.route === MARCH_ID && a.pos && a.to ? world.march(a.pos[0], a.pos[1], a.to) : null);
+/** 부대가 지금 걷는 길 하나 */
+export function legOf(a: Army): RouteDef | undefined {
+  if (a.route !== MARCH_ID) return a.route ? routeById(a.route) : undefined;
+  const p = marchOf(a);
+  return p ? marchRoute(p, a.from!, a.to!) : undefined;
+}
+/** 부대의 지도 위 자리 (more = 마지막 셈 뒤로 흐른 날 — 화면을 부드럽게) */
+export function armyAt(a: Army, more = 0, speed = 1, day = 0): { x: number; z: number; m: number; i: number } | null {
+  if (!world) return null;
+  const p = marchOf(a);
+  if (p) return marchAt(p, Math.min(1, a.t! + (more * speed) / Math.max(0.01, routeDays(marchRoute(p, '', ''), day))) * p.days);
+  const [x, z] = a.pos ?? world.hallAt(a.at);
+  return { x, z, m: 0, i: 0 };
+}
+/** 이웃 고을까지 평균 행군 일수 */
+export function meanDays(region: string): number {
+  const d = world ? world.neighbors(region).map((b) => findPath(region, b, 0)?.reduce((s, r) => s + r.days, 0) ?? 0).filter((v) => v > 0) : routesOf(region).map((r) => r.days);
+  return d.length ? d.reduce((s, v) => s + v, 0) / d.length : 0;
+}
+let world: CoarseWorld | null = null;
+export const setCoarseWorld = (w: CoarseWorld | null) => { world = w; };
 const cache = new Map<string, Terrain>();
 export function coarseTerrain(region: string, seed: number): Terrain {
-  if (open) return open.coarse(region);
+  if (world) return world.coarse(region);
   const key = `${region}:${seed}`;
   let t = cache.get(key);
   if (t) { cache.delete(key); cache.set(key, t); return t; }
@@ -65,7 +128,7 @@ export function coarseTerrain(region: string, seed: number): Terrain {
 }
 /** 거친 지형에서 고른 관아 자리 (시작 자리 후보 첫째) */
 export function hallSite(region: string, seed: number): [number, number] {
-  if (open) return open.hall(region);
+  if (world) return world.hall(region);
   const t = coarseTerrain(region, seed);
   for (const k of [1, 1.4, 2, 3]) { const c = startCandidates(t, k)[0]; if (c) return c; }
   return [0, 0];

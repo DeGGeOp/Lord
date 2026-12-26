@@ -52,6 +52,7 @@ export class TownView {
   update(dt: number, gameDt: number, cam: THREE.PerspectiveCamera, target: THREE.Vector3, distance: number, map: boolean) {
     const c = this.state(), T = WORLD.towns, show: PersonView[] = [];
     if (!c) return;
+    this.marks(c, cam, map);
     let built = false;
     for (const rs of Object.values(c.regions)) {
       const [hx, hz] = this.hall(rs), d = Math.hypot(target.x - hx, target.z - hz);
@@ -77,6 +78,20 @@ export class TownView {
     this.people.update(show, cam);
   }
 
+  /** 지도 보기: 고을마다 주인 색 표와 사람 수 */
+  private pins = new Map<string, HTMLElement>();
+  private marks(c: CampaignState, cam: THREE.PerspectiveCamera, map: boolean) {
+    this.labels.classList.toggle('map', map);
+    if (!map) return;
+    for (const rs of Object.values(c.regions)) {
+      let e = this.pins.get(rs.id);
+      if (!e) { e = document.createElement('div'); e.className = 'town-pin'; e.addEventListener('click', () => this.onPick(rs.id)); this.labels.appendChild(e); this.pins.set(rs.id, e); }
+      const [x, z] = this.hall(rs); this.v.set(x, 0, z).project(cam);
+      const f = rs.owner ? c.factions[rs.owner] : undefined, text = `${Math.round(rs.pop)}명${rs.siege ? ' · 포위' : ''}`;
+      e.style.transform = `translate(${((this.v.x * 0.5 + 0.5) * innerWidth).toFixed(1)}px,${((0.5 - this.v.y * 0.5) * innerHeight).toFixed(1)}px) translate(-9px,-50%)`;
+      if (e.dataset.t !== text + rs.owner) { e.dataset.t = text + rs.owner; e.innerHTML = `<i style="background:${f ? FACTION_COLORS[f.id] : NEUTRAL_COLOR}"></i>${text}`; e.title = `${regionDef(rs.id).name} — ${f ? f.name : '주인 없는 고을'}`; e.classList.toggle('mine', !!f?.player); }
+    }
+  }
   /** 1초마다: 없어진 건물 치우기 · 공사 진행 · 성벽 · 사람 수 · 이름표 */
   private sync(t: Town, rs: RegionSim, c: CampaignState) {
     const live = new Set<AbsBuilding | string>(rs.buildings);

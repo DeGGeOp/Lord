@@ -37,3 +37,21 @@
 .town-label i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
 .town-label em { color: #a3271c; font-style: normal; }
 .town-label:hover { border-color: #8e2f25; }
+.town-pin { display: none; position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font-size: 13px; color: #2a2520; text-shadow: 0 0 3px #efe5cb, 0 0 6px #efe5cb, 0 0 2px #efe5cb; }
+.town-labels.map .town-pin { display: block; } .town-labels.map .town-label { display: none !important; }
+.town-pin i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; border: 2px solid #f3ead3; box-shadow: 0 0 0 1px #4a3a28; }
+.town-pin.mine { font-weight: 700; }
+/* 부대 깃발 */
+.army-labels { position: fixed; inset: 0; pointer-events: none; }
+.army-flag { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; padding-bottom: 12px; }
+.army-flag b { display: block; min-width: 26px; padding: 2px 5px; text-align: center; color: #fff8e6; background: var(--c); border: 1px solid #2a2520; font-size: 13px; clip-path: polygon(0 0, 100% 0, 88% 50%, 100% 100%, 0 100%); padding-right: 11px; }
+.army-flag::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: #2a2520; }
+.army-flag.sel b { outline: 2px solid #f6d77a; outline-offset: -2px; }
+/* 한반도 한 장: 팔도 화면은 지도 보기 위 옆 패널로 */
+.campaign-screen.docked { background: none; pointer-events: none; justify-content: flex-end; align-items: flex-start; padding: 60px 12px; box-sizing: border-box; }
+.campaign-screen.docked .campaign-sheet { pointer-events: auto; width: min(470px, 42vw); height: auto; max-height: calc(100vh - 290px); grid-template-columns: 1fr; padding: 12px 16px; }
+.campaign-screen.docked.gone .campaign-sheet { pointer-events: none; }
+.campaign-screen.docked .campaign-map { display: none; }
+.campaign-screen.docked .campaign-top { grid-column: 1; flex-wrap: wrap; }
+.campaign-screen.docked .cm-tabs { flex-wrap: wrap; justify-content: flex-start; }
+.map-view .squad-flag { display: none; }

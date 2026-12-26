@@ -9,7 +9,7 @@ import { UNITS } from '../data/units';
 import { dateText } from '../core/SaveSlots';
 import type { Campaign } from '../campaign/Campaign';
 import type { Army, RegionSim } from '../campaign/types';
-import { regionPoint, routeById } from '../campaign/geo';
+import { adjacent, legOf, regionPoint } from '../campaign/geo';
 import { rel, regionsOf, relationFactors, alive } from '../campaign/diplomacy';
 import { headcount } from '../campaign/battle';
 import { housing, foodOf } from '../campaign/sim';
@@ -42,7 +42,9 @@ export interface CampaignMapHooks {
   /** 지금 보는 지역(실제 지도)에서 벌어지는 포위: 성 안 먹을 것 며칠치 · 무기 진척 글 (없으면 null) */
   liveSiege(): { days: number; text: string; p: number } | null;
   /** 열리고 닫힘 (입력 모드) */
-  shown(on: boolean): void;
+  shown(on: boolean, map?: boolean): void;
+  /** 한반도 한 장: 지도 화면 대신 땅 위 지도 보기를 쓴다 (옆 패널만 띄운다) */
+  land?: { look(region: string): void };
 }
 
 type Tab = 'region' | 'dip' | 'list' | 'letters' | 'reports' | 'army';
@@ -95,6 +97,7 @@ export class CampaignMap {
       const t = e.target as HTMLInputElement;
       if (t.dataset.out != null) { const o = this.side.querySelector('[data-outv]'); if (o) o.textContent = t.value; }
     });
+    root.classList.toggle('docked', !!hooks.land);
     document.body.appendChild(root);
     this.el = root;
   }
@@ -138,8 +141,10 @@ export class CampaignMap {
   }
 
   /** 이 지역 패널을 바로 연다 (땅 위 고을 이름표) */
-  open(id: string) { this.sel = id; this.selArmy = null; this.tab = 'region'; this.show(); }
-  show() { if (!this.cp()) return; this.on = true; this.el.classList.remove('gone'); this.sel ??= this.cp()!.c.active; this.render(); this.hooks.shown(true); }
+  open(id: string) { if (this.on && this.picking) { this.clickRegion(id); return; } this.sel = id; this.selArmy = null; this.tab = 'region'; this.show(false); }
+  openArmy(id: number) { this.selArmy = id; this.tab = 'army'; this.show(false); }
+  get army() { return this.on ? this.selArmy : null; }
+  show(map = true) { if (!this.cp()) return; this.on = true; this.el.classList.remove('gone'); this.sel ??= this.cp()!.c.active; this.render(); this.hooks.shown(true, map); }
   hide() { this.on = false; this.picking = false; this.el.classList.add('gone'); this.hooks.shown(false); }
   toggle() { if (this.on) this.hide(); else this.show(); }
   openTab(t: Tab) { this.tab = t; this.show(); }
@@ -231,7 +236,7 @@ export class CampaignMap {
   private known(cp: Campaign, id: string) {
     const c = cp.c;
     return c.regions[id].owner === c.player || id === c.active || c.armies.some((a) => a.owner === c.player && !a.route && a.at === id)
-      || ROUTES.some((q) => (q.a === id || q.b === id) && regionsOf(c, c.player).some((p) => p.id === (q.a === id ? q.b : q.a)));
+      || regionsOf(c, c.player).some((p) => adjacent(p.id, id));
   }
 
   private drawArmies() {
@@ -271,7 +276,7 @@ export class CampaignMap {
     const blist = [...counts].map(([k, n]) => `${bnames[k] ?? k} ${n}`).join(' · ');
     const top = ['rice', 'wood', 'stone', 'fish', 'meat', 'veg'].map((k) => `${RES_BY_ID[k as keyof typeof RES_BY_ID]?.name ?? k} ${Math.round(rs.res[k as keyof typeof rs.res] ?? 0)}`).join(' · ');
     const known = this.known(cp, id);
-    let acts = '';
+    let acts = this.hooks.land ? `<button class="dlg-btn" data-act="look">땅에서 보기</button>` : '';
     if (mine && id !== c.active) {
       acts += `<button class="dlg-btn primary" data-act="switch">이 지역으로 가기</button>`;
       if (rs.garrison >= ARMY.minSize) acts += this.dispatchForm(cp, rs);
@@ -294,7 +299,7 @@ export class CampaignMap {
       <div class="cm-row"><span>성벽</span><span>${wallText(rs.wall)}</span></div>
       ${this.siegeHtml(cp, rs)}` : `<p class="cm-hint">멀리 있어 자세한 것은 모릅니다 (이웃 지역만 보입니다)</p>`}
       ${traitsOf(id).passDefense > 1 ? `<div class="cm-row"><span>고갯길</span><span>지키는 쪽 힘 +${Math.round((traitsOf(id).passDefense - 1) * 100)}%</span></div>` : ''}
-      <div class="cm-row"><span>길</span><span>${ROUTES.filter((q) => q.a === id || q.b === id).map((q) => `${rname(q.a === id ? q.b : q.a)} (${cp.routeText(q.id)})`).join('<br>')}</span></div>
+      <div class="cm-row"><span>길</span><span>${cp.waysText(id).join('<br>')}</span></div>
       <div class="cm-acts">${acts}</div>`;
   }
   /** 포위 상황 (지역 패널 · 부대 패널이 같이 쓴다) */
@@ -364,11 +369,11 @@ export class CampaignMap {
   }
   private armyHtml(cp: Campaign): string {
     const c = cp.c, a = c.armies.find((x) => x.id === this.selArmy);
-    if (!a) return '<h2 class="cm-h">부대</h2><p class="cm-hint">지도에서 부대 말을 누르세요</p>';
+    if (!a) return '<h2 class="cm-h">부대</h2><p class="cm-hint">지도에서 부대 깃발을 누르세요</p>';
     const mine = a.owner === c.player;
     const n = headcount(a.units);
     const units = Object.entries(a.units).map(([u, k]) => `${UNITS[u]?.name ?? u} ${Math.round(k)}`).join(' · ');
-    const where = a.route ? `${rname(a.from!)} → ${rname(a.to!)} (${routeById(a.route)?.name}, ${Math.round(a.t! * 100)}%)` : rname(a.at);
+    const where = a.route ? `${rname(a.from!)} → ${rname(a.to!)} (${legOf(a)?.name ?? '길 위'}, ${Math.round(a.t! * 100)}%${this.hooks.land ? ` · 지금 ${rname(a.at)} 땅` : ''})` : rname(a.at);
     const goal = { attack: '공격', return: '돌아가기', hold: '머물기', supply: '보급', siege: '포위' }[a.goal];
     const others = c.armies.filter((b) => b !== a && b.owner === a.owner && !b.route && !a.route && b.at === a.at);
     return `<h2 class="cm-h">부대 <small style="color:${c.factions[a.owner]?.color}">${c.factions[a.owner]?.name}</small></h2>
@@ -392,6 +397,7 @@ export class CampaignMap {
     if (!b || !cp) return;
     const c = cp.c;
     const act = b.dataset.act!;
+    if (act === 'look' && this.sel) { this.hooks.land?.look(this.sel); return; }
     if (act === 'switch' && this.sel) { this.hooks.switchTo(this.sel); return; }
     if (act === 'go' && b.dataset.r) { this.hooks.switchTo(b.dataset.r); return; }
     if (act === 'dispatch' && this.sel) {
@@ -421,7 +427,7 @@ export class CampaignMap {
       const half: Record<string, number> = {};
       for (const [k, v] of Object.entries(a.units)) { half[k] = Math.floor(v / 2); a.units[k] = v - half[k]; }
       const food = a.food / 2; a.food -= food;
-      const nb = cp.raiseArmy(a.owner, a.at, half, food, 'hold');
+      const nb = cp.raiseArmy(a.owner, a.at, half, food, 'hold', undefined, undefined, a.pos);
       nb.morale = a.morale;
       this.selArmy = nb.id;
     }

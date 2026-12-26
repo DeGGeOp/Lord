@@ -217,6 +217,8 @@ export class Occupancy {
     return { y, podium: { h: y - lo, run, drop, stone: Math.max(1, Math.round(face * PODIUM.stonePerM2)), work: Math.round(face * PODIUM.workPerM2) } };
   }
 
+  /** 땅 주인 규칙: 지을 수 없으면 까닭 (국경 너머 · 남의 땅) — main이 잇는다 */
+  landRule: ((x: number, z: number) => string) | null = null;
   private evaluateFlat(fp: Footprint, ignoreUid: number, steepOk = false): Evaluation {
     const t = this.terrain;
     const R = OCCUPY_RULES;
@@ -227,6 +229,8 @@ export class Occupancy {
     for (const [x, z] of pts) sum += t.heightAt(x, z);
     const baseY = sum / pts.length;
     const fail = (why: string) => { reason ||= why; };
+    const own = this.landRule?.(fp.x, fp.z);
+    if (own) { bad.core[0] = true; fail(own); }
     // 지형 (몸채 전부)
     fp.core.forEach((p, i) => {
       for (const [x, z] of i === 0 ? pts : samplesIn(p, R.sampleStep)) {
