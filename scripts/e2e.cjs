@@ -80,6 +80,9 @@ async function clickGwana(p, label) {
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
   try {
+    // --part game | korea: 서로 기대지 않는 두 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
+    const part = arg('--part', 'all');
+    if (part !== 'korea') {
     console.log('1. 로비 → 새 게임');
     await p.goto(URL);
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
@@ -201,6 +204,8 @@ async function clickGwana(p, label) {
     ok((await p.evaluate(() => earth.list.length)) === ew.n && (await p.evaluate(() => earth.list.every((w) => w.benches.every((b) => { const c = b.poly.reduce((a, q) => [a[0] + q[0] / b.poly.length, a[1] + q[1] / b.poly.length], [0, 0]); return Math.abs(terrain.heightAt(c[0], c[1]) - b.y) < 0.05; })))), `불러온 뒤에도 비탈 공사 ${ew.n}곳이 그대로 평평함`);
     await clickGwana(p, '불러온 게임');
 
+    }
+    if (part !== 'game') {
     console.log('7. 한반도 지도 초안');
     const ready = () => p.waitForFunction(() => window.korea && korea.stats().loadMs > 0 && korea.stats().pending === 0, null, { timeout: 180000 });
     await p.goto(`${URL}?korea=150`, { waitUntil: 'commit' });
@@ -213,6 +218,9 @@ async function clickGwana(p, label) {
     ok(await p.waitForFunction(() => korea.W.size.id === '50' && korea.W.tiles.ready, null, { timeout: 120000 }).then(() => true, () => false), '크기를 매우 크게(1/50)로 바꿈');
     const land = await p.evaluate(() => korea.landReport().map((r) => [r.before, r.after, r.site]));
     ok(land.every((r) => r[1] >= 0.2 && r[2]), `지형 보정: 모든 지역의 지을 땅 20% 이상, 시작 자리는 정착 지대 (${land.map((r) => `${Math.round(r[0] * 100)}→${Math.round(r[1] * 100)}`).join(' ')})`);
+    const tr = await p.evaluate(() => { const T = korea.tryVillages(korea.W.t, korea.raw), pk = korea.W.places.find((q) => q.name === '금강산'); return { n: T.length, bad: T.filter((q) => q.fails.length || q.room < 80).map((q) => `${q.name} ${q.fails.join('/')} ${q.room}`), peak: korea.tryVillage(korea.W.t, korea.raw, T[0].zone, pk).fails.length }; });
+    ok(tr.n > 40 && !tr.bad.length && tr.peak > 0, `관북·관동 정착 지대 ${tr.n}곳 모두 관아·초가집 5·밭·벌목장이 놓이고 80채 더 자랄 수 있음, 금강산 꼭대기에서는 실패 (${tr.bad.join(', ') || '못 놓은 곳 없음'})`);
+    }
   } catch (e) {
     ok(false, `예외: ${e.message}`);
   }

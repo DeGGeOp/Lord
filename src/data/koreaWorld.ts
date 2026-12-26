@@ -94,3 +94,13 @@ export const SAMPLE_VILLAGE: [string, string | undefined, number, number, number
   ['gwana', undefined, 0, -14, 0], ['choga_house', 'ilja', -30, 16, 20], ['choga_house', 'giyeok', -12, 26, -10], ['choga_house', 'ilja', 12, 24, 15],
   ['choga_house', 'nieun', 32, 14, -20], ['choga_house', 'ilja', -40, -8, 80], ['well', undefined, 2, 12, 0], ['quarry', undefined, 42, -22, -70],
 ];
+
+/**
+ * 마을 놓기 시험 (korea/villageTrial): 관북·관동 정착 지대마다 관아·초가집·밭·벌목장을 저절로 놓아 본다.
+ * half = 떠 오는 땅의 반 변(m), smallR = 넓은 터가 없을 때 찾는 작은 터, …R = 관아에서 찾는 거리(m), trees = 벌목 구역(treeR) 안에 있어야 할 나무 수
+ */
+export const VILLAGE_TRIAL = {
+  regions: ['gwanbuk', 'gwandong'], half: 240, smallR: 34, step: 6,
+  hallR: 80, houses: 5, houseR: 90, gap: 14, variants: ['ilja', 'giyeok', 'nieun'], field: [20, 16] as [number, number], fieldR: 120,
+  campR: 200, treeR: 25, trees: 8, growR: 150,
+};

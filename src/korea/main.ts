@@ -5,7 +5,8 @@ import '../ui/lobby.css';
 import './korea.css';
 import { DAY } from '../data/daynight';
 import { ECONOMY } from '../data/economy';
-import { KOREA, KOREA_DEFAULT, KOREA_SIZES, type KoreaSize } from '../data/koreaWorld';
+import { KOREA, KOREA_DEFAULT, KOREA_SIZES, type KoreaSize, VILLAGE_TRIAL } from '../data/koreaWorld';
+import { tryVillage, tryVillages } from './villageTrial';
 import { LAND_CURVE, LAND_RULES, SETTLE_ZONES } from '../data/settlements';
 import { REGIONS } from '../data/regions';
 import { CameraController } from '../render/CameraController';
@@ -47,7 +48,7 @@ sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.
 scene.add(sun, sun.target);
 const sunDir = new THREE.Vector3(-0.55, 0.75, 0.38).normalize();
 
-const opts = { tint: false, border: true, villages: true, nature: true, fast: false, reshape: true, zones: false };
+const opts = { tint: false, border: true, villages: true, nature: true, fast: false, reshape: true, zones: false, trial: false };
 /** 지도 좌표로 그리는 것은 모두 이 안에 — 원점(origin)을 카메라 둘레로 옮겨 좌표가 커져도 떨리지 않게 */
 const world = new THREE.Group(); scene.add(world);
 const origin = new THREE.Vector3();
@@ -61,14 +62,18 @@ function buildWorld(size: KoreaSize) {
   prep.pads = findSites(t, raw);
   const places = findPlaces(t);
   prep.clear = places.filter((p) => p.kind === 'pass' || p.kind === 'ferry').map((p) => ({ x: p.x, z: p.z, r: 10 }));
+  // 마을 놓기 시험: 집·밭 자리의 나무는 치우고 그린다
+  const trials = opts.trial ? tryVillages(t, raw) : [];
+  for (const q of trials) { for (const b of q.buildings) prep.clear.push({ x: q.x + b.x, z: q.z + b.z, r: b.id === 'gwana' ? 15 : 7 }); if (q.field) { const f = q.field.poly; prep.clear.push({ x: q.x + (f[0][0] + f[2][0]) / 2, z: q.z + (f[0][1] + f[2][1]) / 2, r: 12 }); } }
   const w = new Workers(prep, KOREA.tile.inflight), u = makeUniforms(prep, raw.v, raw.sdf);
-  const mat = terrainMaterial(u), tiles = new TileTree(t, w, mat), nature = new NatureView(t, w), rivers = new RiverView(prep, u), range = rangeMesh(t), marks = markerMesh(places), vill = new Villages(t, prep.pads);
+  const mat = terrainMaterial(u), tiles = new TileTree(t, w, mat), nature = new NatureView(t, w), rivers = new RiverView(prep, u), range = rangeMesh(t), marks = markerMesh(places), 
+    shown = trials.filter((q) => q.buildings.length), vill = opts.trial ? new Villages(t, shown.map((q) => ({ x: q.x, z: q.z, r: KOREA.siteR, y: t.heightAt(q.x, q.z) })), shown) : new Villages(t, prep.pads);
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(u));
   sea.renderOrder = 1; sea.frustumCulled = false; sea.receiveShadow = true;
   world.add(tiles.group, nature.group, rivers.group, range, marks, vill.group, sea); scene.add(vill.people.group);
   const labels = new Labels(t, raw.v, places, (x, z) => descend(x, z)), mini = new Minimap(t, (x, z) => { cam.ease = 5; cam.lookAt(x, z); });
   ui.append(labels.el, mini.el);
-  return { size, land: null as LandRow[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
+  return { size, trials, land: null as LandRow[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
     dispose() {
       w.dispose(); tiles.dispose(); nature.dispose(); rivers.dispose(); vill.dispose();
       world.clear(); scene.remove(vill.people.group); labels.el.remove(); mini.el.remove();
@@ -114,11 +119,11 @@ function drawPanel() {
     <div class="row" style="grid-template-columns:1fr 1fr;margin-top:4px"><button data-table>넓이·거리 표</button><button data-map>전체 지도 (M)</button></div>
     <h3>지역으로 가기</h3><div class="row">${REGIONS.map((r, i) => `<button data-go="${i}">${r.name}</button>`).join('')}</div>
     <h3>보기</h3>
-    ${([['border', '국경'], ['tint', '지역 색'], ['nature', '숲과 바위'], ['villages', '지역마다 비교용 마을'], ['zones', '정착 지대 표시'], ['reshape', '지형 보정 (끄면 보정 전)'], ['fast', '빠른 이동']] as const).map(([k, n]) => `<label><input type="checkbox" data-opt="${k}" ${opts[k] ? 'checked' : ''}>${n}</label>`).join('')}
+    ${([['border', '국경'], ['tint', '지역 색'], ['nature', '숲과 바위'], ['villages', '지역마다 비교용 마을'], ['zones', '정착 지대 표시'], ['reshape', '지형 보정 (끄면 보정 전)'], ['trial', '관북·관동 마을 놓기 시험'], ['fast', '빠른 이동']] as const).map(([k, n]) => `<label><input type="checkbox" data-opt="${k}" ${opts[k] ? 'checked' : ''}>${n}</label>`).join('')}
     <h3>성능</h3><div class="perf"></div><div class="row" style="grid-template-columns:1fr 1fr;margin-top:5px"><button data-bench>성능 재기</button><button data-exit>게임으로</button></div>`;
   panel.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => b.addEventListener('click', () => void change(sizeOf(b.dataset.size!))));
   panel.querySelectorAll<HTMLElement>('[data-go]').forEach((b) => b.addEventListener('click', () => gotoRegion(Number(b.dataset.go))));
-  panel.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((b) => b.addEventListener('change', () => { const k = b.dataset.opt as keyof typeof opts; opts[k] = b.checked; b.blur(); if (k === 'reshape') void remake('지형 보정', b.checked ? '켜는 중' : '끄는 중', W.size); else applyOpts(); }));
+  panel.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((b) => b.addEventListener('change', () => { const k = b.dataset.opt as keyof typeof opts; opts[k] = b.checked; b.blur(); if (k === 'reshape') void remake('지형 보정', b.checked ? '켜는 중' : '끄는 중', W.size); else if (k === 'trial') void remake('마을 놓기 시험', b.checked ? '관북·관동 정착 지대' : '끄는 중', W.size).then(() => { if (table) toggleTable(); if (b.checked) trialTable(); }); else applyOpts(); }));
   panel.querySelector('[data-map]')!.addEventListener('click', wholeMap);
   panel.querySelector('[data-table]')!.addEventListener('click', toggleTable);
   panel.querySelector('[data-bench]')!.addEventListener('click', () => void bench());
@@ -164,6 +169,18 @@ function toggleTable() {
     ${land.map((r, i) => `<tr><td>${REGIONS[i].name}</td><td>${n1(r.before * 100, 0)}%</td><td><b>${n1(r.after * 100, 0)}%</b></td><td>${n1(r.after * now.regions[i].km2, 2)} km²</td><td>${r.zones.count}곳</td><td>${n1(r.zones.km2, 2)} km²</td><td>${r.site}</td><td>${n1(r.flatBefore / 1e4)} → ${n1(r.flat / 1e4)} ha</td></tr>`).join('')}</table>
     <div class="note">걷는 빠르기 초당 ${ECONOMY.walkSpeed}m, 하루 ${DAY.length / 60}분(1배속), 길이 굽는 만큼 ${KOREA.detour}배. 제주는 뱃길 없이 거리만 셌습니다. Manor Lords 지도는 개발자가 말한 약 ${KOREA.compare.manorLords}km²로 어림했습니다.</div>`;
   el.querySelector('[data-x]')!.addEventListener('click', toggleTable);
+  ui.append(el);
+}
+/** 마을 놓기 시험 결과: 줄을 누르면 그 마을로 */
+function trialTable() {
+  const el = document.createElement('div'); el.className = 'korea-table hanji'; table = el;
+  const T = W.trials, ok = T.filter((q) => !q.fails.length).length;
+  el.innerHTML = `<div style="float:right"><button data-x>닫기</button></div><h3>마을 놓기 시험: ${T.length}곳 가운데 ${ok}곳 성공</h3>
+    <table><tr><th>지대 (누르면 가기)</th><th>초가집</th><th>밭 비탈</th><th>벌목장까지</th><th>높은 기단</th><th>더 지을 자리</th><th>결과</th></tr>
+    ${T.map((q, i) => `<tr><td><button data-t="${i}">${REGIONS[q.region - 1].name} ${q.name}</button></td><td>${q.buildings.filter((b) => b.id === 'choga_house').length}채</td><td>${q.field ? n1(q.field.slope, 2) : '-'}</td><td>${q.campDist ? `${n1(q.campDist, 0)} m` : '-'}</td><td>${q.buildings.filter((b) => b.podium).length || '-'}</td><td>${q.room}채</td><td>${q.fails.join(' / ') || '모두 놓음'}</td></tr>`).join('')}</table>
+    <div class="note">관아 1 · 초가집 ${VILLAGE_TRIAL.houses} · 밭 ${VILLAGE_TRIAL.field.join('×')}m · 벌목장 1. 시작 터를 고르지 않은 땅에, 지금 게임의 배치 규칙(경사·물·겹침·걸어서 닿기)으로 놓았습니다. 더 지을 자리: 관아 둘레 ${VILLAGE_TRIAL.growR}m 안에 더 들어가는 초가집 수.</div>`;
+  el.querySelector('[data-x]')!.addEventListener('click', toggleTable);
+  el.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => b.addEventListener('click', () => { const q = T[Number(b.dataset.t)]; if (table) toggleTable(); descend(q.x, q.z); }));
   ui.append(el);
 }
 window.addEventListener('keydown', (e) => { if (e.code === 'KeyM') wholeMap(); if (e.code === 'Escape' && table) toggleTable(); });
@@ -258,4 +275,4 @@ cam.lookAt(0, L() * 0.015); cam.setView({ distance: L() * WHOLE, yaw: 0, pitch: 
 requestAnimationFrame(loop);
 for (let k = 0; k < 200 && !W.tiles.ready; k++) await new Promise((r) => setTimeout(r, 30));
 loading.done();
-Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });
+Object.assign(window, { korea: { get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, tryVillages, tryVillage, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });
