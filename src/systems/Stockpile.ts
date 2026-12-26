@@ -158,8 +158,8 @@ export class Stockpile {
   economy(res: ResourceId): number {
     let t = 0;
     for (const b of this.state.buildings) t += (b.store?.[res] ?? 0) + (b.buffer?.[res] ?? 0) + (b.surplus?.[res] ?? 0);
-    // 채집 일꾼이 지고 오는 짐은 아직 생산 전 (헛간에 부릴 때 장부에 +)
-    for (const u of this.state.units) if (u.carry?.res === res && u.role !== 'gather') t += u.carry.amt;
+    // 채집 일꾼이 지고 오는 짐은 아직 생산 전 (헛간에 부릴 때 장부에 +). 적이 진 약탈품은 빼앗길 때 이미 장부에서 −
+    for (const u of this.state.units) if (u.carry?.res === res && u.role !== 'gather' && u.role !== 'warrior') t += u.carry.amt;
     return t;
   }
 

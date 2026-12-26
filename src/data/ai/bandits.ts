@@ -24,8 +24,8 @@ export const BANDITS = {
     /** 우리 마을(관아)에서 적어도 / 많아야 이만큼 (m) */
     minDist: 260,
     maxDist: 460,
-    /** 산채가 처음 서는 때: 게임 시작(또는 예전 저장을 불러온 때)에서 이만큼 뒤 (게임 날) */
-    firstDay: 1,
+    /** 산채가 처음 서는 때: 게임 시작(또는 예전 저장을 불러온 때)에서 이만큼 뒤 (게임 날). 첫 집과 일터가 선 뒤에 온다 */
+    firstDay: 14,
     /** 처음 도적 수 · 하루에 느는 수 · 가장 많은 수 (약탈품이 쌓이면 늘어난다: perLoot 자원당 1명) */
     men: 8,
     growPerDay: 1,
@@ -41,20 +41,20 @@ export const BANDITS = {
 
   raid: {
     /** 첫 습격까지 (산채가 선 뒤 게임 날) */
-    firstDelay: 1.5,
+    firstDelay: 8,
     /**
      * 습격 간격 (게임 날) = base ÷ (1 + 가구 수 × perHousehold + 창고 재고 ÷ stockRef), min ~ base 사이.
      * 마을이 크고 쌓인 것이 많을수록 자주 온다.
      */
-    base: 4,
-    min: 1.2,
+    base: 12,
+    min: 5,
     perHousehold: 0.05,
     stockRef: 600,
     /** 한 번에 오는 수 = base + 가구 수 × perHousehold (산채에 남은 도적 수 안에서) */
-    size: { base: 4, perHousehold: 0.4, max: 12 },
+    size: { base: 3, perHousehold: 0.4, max: 12 },
     /** 마을 안 우리 병사가 (습격 수 × 이 배) 이상이면 미룬다 · 미루는 날 수 */
     postponeRatio: 1.2,
-    postponeDays: 0.6,
+    postponeDays: 2,
     /** 고립된 건물: 다른 우리 건물이 이 거리(m) 안에 없음 */
     isolatedRadius: 35,
     /**

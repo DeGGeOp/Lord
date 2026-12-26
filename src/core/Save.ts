@@ -90,6 +90,7 @@ import { WATER, WELL } from '../data/water';
 export const SAVE_VERSION = 29;
 import { worldSize } from '../data/worldSizes';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
+import { HOUSEHOLD } from '../data/households';
 import { migrateForts, type FortState } from '../entities/Fort';
 import { migrateSiege, type SiegeState } from '../entities/Siege';
 import { migrateParcels, type FieldGrowth, type LandParcel } from '../entities/Land';
@@ -251,6 +252,8 @@ export function migrateSave(raw: unknown): SaveData | null {
   const units = (Array.isArray(r.units) ? r.units : []).map((u) => {
     const v = { ...u, align: undefined, rest: undefined, inside: undefined, ownFarm: undefined, state: u.state === 'sit' ? 'idle' as const : u.state, seatH: undefined };
     // 자작지 일은 다시 고른다 (밭으로 가던 사람은 멈춰 선다)
+    // v29 전: 나이가 실제 1분에 한 살이라 수백 살이 된 사람이 있다 → 어른은 20~49살로 (사람 번호로 정해져 늘 같다)
+    if ((r.version ?? 1) < 29 && (v.age ?? 0) > 50) v.age = 20 + (v.id * 7) % 30;
     if (u.ownFarm != null) { v.state = 'idle'; v.action = undefined; v.target = undefined; }
     // 예전 병종 이름 → 지금 병종 (data/military). 모르는 병종이면 마을 사람으로
     if (v.unitType) {
@@ -293,7 +296,9 @@ export function migrateSave(raw: unknown): SaveData | null {
     roads: r.roads ?? null,
     plots: (r.version ?? 1) >= 2 && Array.isArray(r.plots) ? r.plots : [],
     nextPlotId: r.nextPlotId ?? 1,
-    households: (r.version ?? 1) >= 2 && Array.isArray(r.households) ? r.households : [],
+    // v29 전: 출산 기다림이 '햇수(실제 분)' → 날
+    households: (r.version ?? 1) < 2 || !Array.isArray(r.households) ? [] : (r.version ?? 1) >= 29 ? r.households
+      : r.households.map((h) => ({ ...h, couples: (h.couples ?? []).map((c) => ({ ...c, wait: Math.min(HOUSEHOLD.birthInterval, (c.wait ?? 1) * 20) })) })),
     nextHouseholdId: r.nextHouseholdId ?? 1,
     // 규칙이 없던 세이브 → 기본 (건설 노동 = 단계별 구분)
     rules: { buildLabor: buildRuleOf(r.rules?.buildLabor), junginRule: r.rules?.junginRule === 'graduate' ? 'graduate' : 'exam' },

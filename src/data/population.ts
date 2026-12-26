@@ -1,3 +1,5 @@
+import { CAMPAIGN } from './campaign';
+
 /** 주민 나이·성별 설정 (인구 시스템은 4단계 — 지금은 일꾼·아이 생성과 성장에만 쓴다) */
 export const POPULATION = {
   /** 이 나이가 되면 어린이 → 성인 외형 (남자는 댕기머리 → 상투) */
@@ -12,8 +14,10 @@ export const POPULATION = {
   childAge: [3, 12] as [number, number],
   /** 완공된 초가집 한 채의 아이 수 범위 (임시: 인구 시스템 전) */
   childrenPerHouse: [0, 2] as [number, number],
-  /** 임시 시간 배율: 달력이 붙기 전까지 실제 1초에 지나는 햇수 (1/60 → 1분에 한 살) */
-  yearsPerSecond: 1 / 60,
+  /** 하루에 먹는 나이 (년): 달력 한 해(120일)에 한 살. 나이만 이 값을 따르고, 혼인·출산·이주는 data/households의 날수를 따른다 */
+  yearsPerDay: 1 / CAMPAIGN.year,
+  /** 늙어 죽음: from살부터 해마다 perYear 확률, 한 살 더할 때마다 grow씩 는다 (하루마다 나눠 본다) */
+  oldAge: { from: 60, perYear: 0.05, grow: 0.02 },
   /** 아이·쉬는 주민이 집 둘레를 돌아다니는 반경 (m) */
   wanderRadius: 9,
   /** 아이 뛰는 속도 (m/s) */

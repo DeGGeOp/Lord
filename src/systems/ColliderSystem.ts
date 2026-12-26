@@ -298,8 +298,9 @@ export class ColliderSystem {
 
   private rasterShapes(shapes: WShape[]): number[] {
     const out = new Set<number>();
-    const pad = COLLIDE.rasterPad;
     for (const s of shapes) {
+      // 얇은 벽이 칸 가운데와 가운데 사이에 걸치면 어느 칸도 막히지 않아 길이 벽을 뚫고 난다 → 벽은 적어도 한 줄은 막히게
+      const pad = s.k === 'seg' ? Math.max(COLLIDE.rasterPad, this.occ.cell / 2 - s.hw + 1e-3) : COLLIDE.rasterPad;
       const b = { x0: s.box.x0 - pad, z0: s.box.z0 - pad, x1: s.box.x1 + pad, z1: s.box.z1 + pad };
       this.eachCell(b, (c, x, z) => { if (shapeDist(s, x, z) < pad) out.add(c); });
     }

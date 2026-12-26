@@ -214,6 +214,7 @@ import { BuildingPanel } from './ui/BuildingPanel';
 import { ConstructionDebug } from './ui/ConstructionDebug';
 import { WorkerBadges } from './ui/WorkerBadges';
 import { WorldLabels } from './ui/WorldLabels';
+import { UpkeepSystem } from './systems/UpkeepSystem';
 import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
 import { SettingsPanel } from './ui/SettingsPanel';
@@ -928,7 +929,7 @@ combat.onDeath = (u, cause) => {
     (h.deaths ??= []).push({ name: u.given ?? '이름 없음', day: Math.floor(state.time), cause });
     h.members = h.members.filter((id) => id !== u.id);
     h.couples = h.couples.filter((c) => c.m !== u.id && c.f !== u.id);
-    toast(`<b>${h.surname}씨네 ${callName(u.given ?? '')}</b>가 ${cause === '습격' ? '적에게 해를 입어' : '싸우다'} 죽었습니다`, 4.5);
+    toast(`<b>${h.surname}씨네 ${callName(u.given ?? '')}</b>가 ${cause === '노환' ? '나이가 들어 세상을 떠났습니다' : `${cause === '습격' ? '적에게 해를 입어' : '싸우다'} 죽었습니다`}`, 4.5);
   }
   for (const o of state.units) if (o.spouse === u.id) o.spouse = undefined;
   u.spouse = undefined;
@@ -1422,7 +1423,26 @@ foodSys.riceSaving = (h) => addons.totals(h).riceSaving;
 foodSys.varietyBonus = (h) => addons.totals(h).variety;
 game.addSystem(addons);
 game.addSystem(classes);
+land.season = () => eco.season();
 game.addSystem(land);
+// 손 채집 · 기와 굽기
+const upkeep = new UpkeepSystem(state, stock, faction);
+upkeep.dailyNeed = () => foodSys.dailyNeed();
+upkeep.food = () => FOOD_KINDS.reduce((a, r) => a + stock.total(r), 0);
+game.addSystem(upkeep);
+// 늙어 죽음 · 굶주려 떠남
+const partWith = (us: UnitStateData[]) => {
+  const ids = new Set(us.map((u) => u.id)), army = us.some((u) => u.unitType);
+  for (const u of us) labor.release(u);
+  state.units = state.units.filter((u) => !ids.has(u.id));
+  for (const u of state.units) if (u.spouse != null && ids.has(u.spouse)) u.spouse = undefined;
+  if (army) military.cleanLoaded();
+};
+homes.onDie = (u, cause) => { const soldier = !!u.unitType; combat.onDeath(u, cause); state.units = state.units.filter((q) => q !== u); if (soldier) military.cleanLoaded(); };
+homes.onLeave = (h) => {
+  toast(`<b>${h.surname}씨네</b>가 ${Math.floor(h.hunger ?? 0)}일을 굶고 마을을 떠났습니다`, 6);
+  partWith(homes.members(h)); h.members = []; h.couples = [];
+};
 // ── 서당 수업료·결석·수료 · 잡과 · 관직(향리·생도) · 정해진 이주 ─────────
 const exams = new ExamSystem(state, faction);
 const offices = new OfficeSystem(state, faction);
@@ -2699,7 +2719,7 @@ dev.onTimeSkip = (to) => {
   const at = to === 'night' ? DAY.nightFrom + 0.01 : to === 'morning' ? DAY.nightTo + 0.005 : 0.5;
   state.time = day + at + (state.clock > at ? 1 : 0);
 };
-dev.onDaySpeed = (x) => { villagers.daySpeed = x; };
+dev.onDaySpeed = (x) => { villagers.daySpeed = x; homes.daySpeed = x; };
 dev.onWellTest = (perf) => wellTest(perf);
 dev.onWaterUse = (x) => { waterSys.useSpeed = x; };
 dev.onEmptyJars = () => { for (const h of state.households) waterSys.empty(h); };

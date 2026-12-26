@@ -1,3 +1,4 @@
+import { isChild } from './People';
 import { baseDamage, hitChance } from './combatMath';
 import { simRandom } from '../core/simRng';
 import type { EventBus } from '../core/EventBus';
@@ -110,7 +111,14 @@ export class CombatSystem implements System {
   onCivilianHit: (u: UnitStateData) => void = () => {};
   private plunderLog = new Map<number, { b?: number; got: Partial<Record<ResourceId, number>>; t: number }>();
   /** 창고에 약탈할 자원이 남았나 */
-  private lootable(b: BuildingState) { return COMBAT.plunder.order.some((r) => (b.store?.[r] ?? 0) >= 0.5); }
+  private raider(s: SquadState) { return !!s.faction && COMBAT.raiders.factions.includes(s.faction); }
+  private lootable(b: BuildingState) { return COMBAT.plunder.order.some((r) => this.lootOf(b, r) >= 0.5); }
+  /** 이 창고에서 털 수 있는 양: 우리 마을이면 숨겨 둔 몫(plunder.leave)은 빼고 */
+  private lootOf(b: BuildingState, r: ResourceId) {
+    const have = b.store?.[r] ?? 0, keep = b.faction ? 0 : COMBAT.plunder.leave[r] ?? 0;
+    if (!keep || !have) return have;
+    return Math.min(have, this.state.buildings.reduce((a, q) => a + (q.faction ? 0 : q.store?.[r] ?? 0), 0) - keep);
+  }
   private carried(u: UnitStateData) { return u.carry?.amt ?? 0; }
   private max(s: SquadState, key: 'morale' | 'hp') { return Math.max(1, this.military.stat(s.unit, key) * (key === 'morale' ? this.military.leaderBonus(s) * (s.wall ? this.faction.apply('fort.morale', 1) : 1) : 1)); }
   private reach(s: SquadState) { return this.military.stat(s.unit, 'reach'); }
@@ -223,6 +231,7 @@ export class CombatSystem implements System {
         if (!b) s.target = undefined;
         else {
           const p = this.edgePoint(b, c[0], c[1]); this.aim(s, c, p, 1.5);
+          if (this.raider(s) && COMBAT.raiders.spare.includes(b.defId) && !this.lootable(b)) { s.target = undefined; s.withdraw = true; }
           // 약탈하러 온 무리(가구 없는 세력)는 다 지거나 창고가 비면 물러난다
           if (s.faction && s.faction !== 'player' && b.store && s.members.some((id) => this.carried(this.unit(id)!) > 0)) {
             // 다 짐: 가득 졌거나, 지던 자원이 창고에 더 없음 (한 사람은 한 가지만 진다)
@@ -231,7 +240,7 @@ export class CombatSystem implements System {
               if (!u) return true;
               const have = this.carried(u);
               if (have >= COMBAT.plunder.carry - 1e-6) return true;
-              return have > 0 ? (b.store?.[u.carry!.res] ?? 0) < 0.5 : !this.lootable(b);
+              return have > 0 ? this.lootOf(b, u.carry!.res) < 0.5 : !this.lootable(b);
             });
             if (done) { s.target = undefined; s.withdraw = true; }
           }
@@ -386,7 +395,7 @@ export class CombatSystem implements System {
         const [px, pz] = this.edgePoint(b, u.x, u.z);
         u.fx = px; u.fz = pz; u.align = true; u.state = 'work';
         this.swing(u, f, s, dt, () => {
-          if (this.plunder(u, s, b)) return;
+          if (this.plunder(u, s, b) || (this.raider(s) && COMBAT.raiders.spare.includes(b.defId))) return;
           const att = this.military.stat(s.unit, 'attack');
           this.damageBuilding(b, att * COMBAT.building.hitMul * (0.85 + simRandom() * 0.3));
           this.bus.emit('combat:damage', { unit: u.id, target: -b.uid, amount: att * COMBAT.building.hitMul });
@@ -495,8 +504,8 @@ export class CombatSystem implements System {
   }
 
   /** 쓰러짐: 부대에서 빠지고, 부상 / 전사 */
-  fall(e: UnitStateData, es: SquadState | undefined, dirX: number, dirZ: number, cause: string) {
-    const injured = simRandom() < Math.min(1, COMBAT.fall.injured * this.faction.apply('combat.injured', 1));
+  fall(e: UnitStateData, es: SquadState | undefined, dirX: number, dirZ: number, cause: string, injuredAt = COMBAT.fall.injured) {
+    const injured = simRandom() < Math.min(1, injuredAt * this.faction.apply('combat.injured', 1));
     e.fallen = { t: 0, injured, dirX, dirZ };
     e.climb = undefined; e.weapon = undefined; e.fortAct = undefined; e.engine = undefined;
     e.state = 'work'; e.action = 'fall'; e.align = true; e.run = undefined;
@@ -525,11 +534,11 @@ export class CombatSystem implements System {
     const chance = Math.max(C.hit.min, Math.min(C.hit.max, C.hit.base + (atk - C.civilian.defense) * C.hit.perPoint + (side === 'front' ? 0 : C.flank.hitBonus[side])));
     this.onCivilianHit(e);
     if (simRandom() > chance) { this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: 0 }); return 0; }
-    const dmg = Math.max(C.damage.min, atk * C.damage.mul - C.civilian.defense * C.damage.defMul) * (1 + (simRandom() * 2 - 1) * C.damage.spread);
+    const dmg = Math.max(C.damage.min, atk * C.damage.mul - C.civilian.defense * C.damage.defMul) * (1 + (simRandom() * 2 - 1) * C.damage.spread) * (this.raider(s) ? C.raiders.civilian : 1);
     e.civHp = (e.civHp ?? C.civilian.hp) - dmg;
     const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
     if (e.civHp > 0) { e.x += (dx / d) * C.react.push; e.z += (dz / d) * C.react.push; e.run = true; }
-    else { e.civHp = undefined; this.fall(e, undefined, dx / d, dz / d, '습격'); }
+    else { e.civHp = undefined; this.fall(e, undefined, dx / d, dz / d, '습격', this.raider(s) ? (isChild(e) ? 1 : 1 - C.raiders.kill) : undefined); }
     this.bus.emit('combat:damage', { unit: u.id, target: e.id, amount: dmg });
     return dmg;
   }
@@ -540,9 +549,9 @@ export class CombatSystem implements System {
     if (!s.faction || s.faction === 'player' || !b.store) return false;
     const have = this.carried(u);
     if (have >= P.carry - 1e-6) return false;
-    const res = u.carry && have > 0 ? ((b.store[u.carry.res] ?? 0) >= 0.5 ? u.carry.res : undefined) : P.order.find((r) => (b.store?.[r] ?? 0) >= 0.5);
+    const res = u.carry && have > 0 ? (this.lootOf(b, u.carry.res) >= 0.5 ? u.carry.res : undefined) : P.order.find((r) => this.lootOf(b, r) >= 0.5);
     if (!res) return false;
-    const got = this.loot(b, res, Math.min(P.perHit, P.carry - have));
+    const got = this.loot(b, res, Math.min(P.perHit, P.carry - have, this.lootOf(b, res)));
     if (got <= 0) return false;
     u.carry = { res, amt: have + got };
     const log = this.plunderLog.get(s.id) ?? { b: b.uid, got: {}, t: this.clock };

@@ -28,7 +28,7 @@ interface Plan {
 
 /**
  * 주민 (인구 시스템 전 임시):
- * - 모든 사람은 나이를 먹는다 (POPULATION.yearsPerSecond). 아이가 성인 나이가 되면 '쉬는 주민'이 된다.
+ * - 모든 사람은 나이를 먹는다 (POPULATION.yearsPerDay). 아이가 성인 나이가 되면 '쉬는 주민'이 된다.
  * - 가구(HouseholdSystem)가 사람을 들이고 내보낸다. 여기서는 나이·하루·돌아다니기·쉬기.
  * - 하루 (data/daynight): 밤에는 가구원이 집 문으로 들어가 방에 앉아 쉬고(자리가 모자라면 마루·마당), 아침에 문으로 나온다.
  * - 쉬기 (data/restSpots): 마루 끝 걸터앉기 / 방 안 앉기(벽 기대기·책상다리) / 마당 서성이기 / 벽에 기대 서기.
@@ -63,7 +63,7 @@ export class VillagerSystem implements System {
     const st = this.state;
     st.time += (dt * this.daySpeed) / DAY.length;
     const P = POPULATION;
-    const years = dt * P.yearsPerSecond * this.ageSpeed;
+    const years = ((dt * this.daySpeed) / DAY.length) * P.yearsPerDay * this.ageSpeed;
     for (const u of st.units) {
       personDefaults(u);
       u.age! += years;

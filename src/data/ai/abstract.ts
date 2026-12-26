@@ -1,3 +1,5 @@
+import { FORAGE } from '../forage';
+import { CROP } from '../land';
 import type { ResourceId } from '../resources';
 
 /**
@@ -40,8 +42,8 @@ export const ABSTRACT = {
    */
   workSec: 400,
   fields: {
-    paddy: { workPerM2: 8, perM2: 0.05, out: 'rice' as ResourceId, perWorker: 260, straw: 0.4 },
-    dryfield: { workPerM2: 6, perM2: 0.04, out: 'veg' as ResourceId, perWorker: 220, straw: 0.2 },
+    paddy: { workPerM2: 8, perM2: 0.05, out: 'rice' as ResourceId, perWorker: 260, straw: CROP.straw.paddy },
+    dryfield: { workPerM2: 6, perM2: 0.04, out: 'veg' as ResourceId, perWorker: 220, straw: CROP.straw.dryfield },
     /** 화전: 일은 적게 들지만 땅심이 빠져 소출이 적다 (묵히는 땅까지 친 평균) */
     hwajeon: { workPerM2: 4, perM2: 0.018, out: 'veg' as ResourceId, perWorker: 260, straw: 0.05 },
   },
@@ -66,7 +68,7 @@ export const ABSTRACT = {
    * 손 채집: 일자리가 없는 어른은 둘레에서 나무·돌·흙을 조금씩 줍는다 (실제 게임의 시작 일꾼처럼 — 벌목장 없이도
    * 첫 집을 짓는다). 한 명 하루 양. 벌목장이 생기면 그쪽 일자리로 간다.
    */
-  forage: { wood: 1.2, stone: 0.6, clay: 0.6, straw: 0.4 } as Partial<Record<ResourceId, number>>,
+  forage: FORAGE.perDay,
   /** 쌓인 양이 이만큼 넘는 자재를 내는 일에는 일꾼을 덜 보낸다 (무게 × saturateW). 먹을거리는 foodEnoughDays로 본다 */
   saturate: 400,
   saturateW: 0.1,
@@ -96,7 +98,7 @@ export const ABSTRACT = {
   garrisonStart: 4,
   garrisonPerPop: 0.18,
   /** 겨울에는 논밭 소출이 없다 (계절 배율 — 생태와 같은 뜻) */
-  seasonYield: [1.1, 1.2, 1.4, 0.3],
+  seasonYield: CROP.season,
   /** 집 한 채 넓이로 보는 부지 (배치 간격 m) · 건물 사이 여백 (m) */
   spacing: 4,
 };

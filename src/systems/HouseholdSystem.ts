@@ -8,6 +8,7 @@ import { Registry } from '../core/Registry';
 import { resolveVariant } from '../data/buildings/types';
 import { HOUSEHOLD, satisfaction } from '../data/households';
 import { plotType, wallRank } from '../data/plots';
+import { DAY } from '../data/daynight';
 import { POPULATION } from '../data/population';
 import { LABOR } from '../data/labor';
 import { NAMES } from '../data/names';
@@ -126,7 +127,7 @@ export class HouseholdSystem implements System {
     const ok = h.couples.filter((c) => (this.unit(c.f)?.age ?? 99) <= HOUSEHOLD.maxMotherAge);
     if (!ok.length) return h.couples.length ? '아이 낳을 부부 없음' : '부부 없음';
     const w = Math.min(...ok.map((c) => c.wait));
-    return `가능 · 다음 확인 ${Math.max(0, w / POPULATION.yearsPerSecond / this.speed).toFixed(0)}초 뒤`;
+    return `가능 · 다음 확인 ${Math.max(0, w / this.speed).toFixed(1)}일 뒤`;
   }
 
   /** 주민 수 / 최대 (거주할 수 있는 부지들) */
@@ -138,18 +139,37 @@ export class HouseholdSystem implements System {
   }
 
   update(dt: number): void {
-    const years = dt * POPULATION.yearsPerSecond * this.speed;
+    const days = ((dt * this.daySpeed) / DAY.length) * this.speed;
     this.found();
     this.adoptOrphans();
     this.cleanup();
     this.relocate();
-    this.births(years);
-    if ((this.marryT += years) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
-    if ((this.moveT += years) >= HOUSEHOLD.moveInterval) { this.moveT = 0; this.moveOut(); }
-    if ((this.immT += years * this.immMul()) >= HOUSEHOLD.immigrationInterval) { this.immT = 0; this.immigrate(); }
+    this.births(days);
+    if (Math.floor(this.state.time) !== this.today) { this.today = Math.floor(this.state.time); this.daily(); }
+    if ((this.marryT += days) >= HOUSEHOLD.marriageInterval) { this.marryT = 0; this.marry(); }
+    if ((this.moveT += days) >= HOUSEHOLD.moveInterval) { this.moveT = 0; this.moveOut(); }
+    if ((this.immT += days * this.immMul()) >= HOUSEHOLD.immigrationInterval) { this.immT = 0; this.immigrate(); }
     if (this.vacant(GENTRY.immigrationNeedsRoad, 'gentry').length) {
-      if ((this.gentryT += years) >= GENTRY.immigrationInterval) { this.gentryT = 0; this.immigrateGentry(); }
+      if ((this.gentryT += days) >= GENTRY.immigrationInterval) { this.gentryT = 0; this.immigrateGentry(); }
     } else this.gentryT = GENTRY.immigrationInterval - GENTRY.immigrationWait;
+  }
+
+  private today = -1;
+  /** 하루 흐름 배속 (개발자 도구 — VillagerSystem과 같은 값) */
+  daySpeed = 1;
+  /** 죽음 · 마을을 떠남 (main: 배정·부대·알림까지 정리) */
+  onDie: (u: UnitStateData, cause: string) => void = () => {};
+  onLeave: (h: Household) => void = () => {};
+  /** 하루 한 번: 늙어 죽음 · 오래 굶은 가구가 떠남 */
+  private daily() {
+    const O = POPULATION.oldAge, S = HOUSEHOLD.starve;
+    for (const u of [...this.state.units]) {
+      const over = (u.age ?? 0) - O.from;
+      if (over < 0 || u.household == null || u.fallen) continue;
+      if (this.rand() < Math.min(1, this.faction.apply('death.old', O.perYear + O.grow * over)) * POPULATION.yearsPerDay) this.onDie(u, '노환');
+    }
+    const h = this.list.length > S.minLeft ? [...this.list].sort((a, b) => (b.hunger ?? 0) - (a.hunger ?? 0))[0] : undefined;
+    if (h && (h.hunger ?? 0) >= S.days) this.onLeave(h);
   }
 
   // ── 가구 만들기·옮기기 ─────────────────
@@ -299,15 +319,15 @@ export class HouseholdSystem implements System {
     this.changed(h.plot);
   }
 
-  private births(years: number) {
+  private births(days: number) {
     const H = HOUSEHOLD;
     for (const h of this.list) {
       const p = this.plots.plot(h.plot)!;
       if (plotType(p.type).temporary) continue;
       const cap = this.capacity(p);
       for (const c of h.couples) {
-        c.since += years;
-        c.wait -= years;
+        c.since += days;
+        c.wait -= days;
         if (c.wait > 0) continue;
         c.wait = H.birthInterval;
         if (h.members.length >= cap) continue;

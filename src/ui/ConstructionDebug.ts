@@ -170,7 +170,7 @@ export class ConstructionDebug {
         <span class="seg" data-g="speed">
           <button class="btn on" data-v="1">1×</button><button class="btn" data-v="5">5×</button><button class="btn" data-v="20">20×</button>
         </span></div>
-      <label class="dbg-row chk"><span>자재 자동 공급</span><input type="checkbox" id="dbg-supply" checked></label>
+      <label class="dbg-row chk"><span>자재 자동 공급</span><input type="checkbox" id="dbg-supply"></label>
       <label class="dbg-row chk"><span>자원 장부 검사 (콘솔 경고)</span><input type="checkbox" id="dbg-ledger"></label>
       <label class="dbg-row"><span>세력 (수정자)</span><select data-faction><option value="">없음</option>${FACTIONS.map((f) => `<option value="${f.id}">${f.name}</option>`).join('')}</select></label>
       <div class="dbg-sec">건물 짓기</div>

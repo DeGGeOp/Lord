@@ -11,10 +11,10 @@ export const GENTRY = {
   extraHouses: ['sarangchae'],
   /** 사랑채가 있으면 만족도에 더하는 값 (0~1) */
   sarangSatisfaction: 0.08,
-  /** 이주 확인 간격 (년) */
-  immigrationInterval: 1,
-  /** 처음 이주까지 기다리는 햇수 (조건이 갖춰진 뒤) */
-  immigrationWait: 0.15,
+  /** 이주 확인 간격 (날) */
+  immigrationInterval: 3,
+  /** 처음 이주까지 기다리는 날수 (조건이 갖춰진 뒤) */
+  immigrationWait: 0.5,
   /** 마을 만족도가 이 값 이상일 때만 */
   immigrationSatisfaction: 0.4,
   /** 길에 이어진 부지에만 */

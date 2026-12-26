@@ -28,8 +28,8 @@ export const FOREST = {
   branches: 6,
   /** 그루터기: 높이·반지름 (크기 1 기준)·충돌 반지름 */
   stump: { h: 0.34, r: 0.24, collideR: 0.26 },
-  /** 다시 자라기 (그루터기 → 묘목 → 다 자란 나무) — 기본 끔 */
-  regrow: { enabled: false, stumpTime: 900, growTime: 1500, saplingScale: 0.3 },
+  /** 다시 자라기 (그루터기 → 묘목 → 다 자란 나무) — 초. 그루터기 20일 → 묘목이 60일에 걸쳐 다 자란다 */
+  regrow: { enabled: true, stumpTime: 20 * 720, growTime: 60 * 720, saplingScale: 0.3 },
   /** 벌목 구역 */
   area: { minRadius: 3, farDist: 40, handlePx: 14 },
   /** 도구 꺼내기·넣기 (초) */

@@ -15,7 +15,7 @@ export const WAEGU = {
   think: 2,
 
   /** 첫 습격: 게임 시작(또는 예전 저장을 불러온 때)에서 이만큼 뒤 (게임 날) */
-  firstDay: 10,
+  firstDay: 24,
   /**
    * 습격 간격 (게임 날) = base ÷ (1 + 가구 수 × perHousehold + 창고 재고 ÷ stockRef), min ~ base 사이.
    * 그 날이 오는 철(seasons 밖, 겨울)이면 다음 철 첫날로 미룬다.

@@ -6,6 +6,7 @@ import { ACTIONS } from '../data/fidget';
 import { CROP, LAND } from '../data/land';
 import { LABOR } from '../data/labor';
 import { plotType } from '../data/plots';
+import type { ResourceId } from '../data/resources';
 import type { Household } from '../entities/Household';
 import type { LandParcel } from '../entities/Land';
 import type { P2, PlotState } from '../entities/Plot';
@@ -44,8 +45,9 @@ export class LandSystem implements System {
   readonly name = 'land';
   private spots = new Map<number, { key: string; pts: P2[] }>();
   private assignT = 0;
-  /** 계절 수확 배율 (main: EcologySystem.yieldMul) */
-  yieldMul: () => number = () => 1;
+  /** 철 (0 봄 ~ 3 겨울 — main: EcologySystem.season) → 자라는 빠르기 */
+  season: () => number = () => 0;
+  private growMul() { return CROP.season[this.season()] ?? 1; }
   /** 땅마다: 농사를 지을 수 있나(돌단 공사·태우기가 끝났나) · 수확 배율(화전 땅심) · 일 배율 · 거둔 뒤 (main) */
   ready: (f: PlotState) => boolean = () => true;
   soilOf: (f: PlotState) => number = () => 1;
@@ -171,32 +173,33 @@ export class LandSystem implements System {
   parcelNeed(p: LandParcel) { const f = this.field(p.field); return p.area * CROP.workPerM2[p.kind] * (f ? this.workOf(f) : 1); }
   stageName(frac: number) { return CROP.stages[Math.min(CROP.stages.length - 1, Math.floor(frac * CROP.stages.length))]; }
   /** 다음 수확 예상 (패널): 거둘 양 */
-  expected(p: LandParcel, h?: Household) { const f = this.field(p.field); return p.area * CROP.perM2[p.kind] * (f ? this.soilOf(f) : 1) * this.yieldMul() * this.faction.apply('farm.yield', 1) * (h ? this.farmYieldOf(h) : 1); }
+  expected(p: LandParcel, h?: Household) { const f = this.field(p.field); return p.area * CROP.perM2[p.kind] * (f ? this.soilOf(f) : 1) * this.faction.apply('farm.yield', 1) * (h ? this.farmYieldOf(h) : 1); }
 
   /** 나라 땅 김매기 한 번 (FarmSystem) */
   fieldWork(f: PlotState, w: number) {
     const need = this.fieldNeed(f);
     if (need <= 0 || !this.ready(f)) return;
-    const g = (this.state.fieldGrow[f.id] ?? 0) + w;
+    const g = (this.state.fieldGrow[f.id] ?? 0) + w * this.growMul();
     if (g < need) { this.state.fieldGrow[f.id] = g; return; }
     this.state.fieldGrow[f.id] = 0;
-    const amt = this.stateArea(f) * CROP.perM2[this.kindOf(f)] * this.soilOf(f) * this.yieldMul() * this.faction.apply('farm.yield', 1);
+    const amt = this.stateArea(f) * CROP.perM2[this.kindOf(f)] * this.soilOf(f) * this.faction.apply('farm.yield', 1);
     this.onReap(f);
     const [x, z] = centroid(f.poly);
     const put = this.toState(amt, [x, z], f.id, '수확');
+    this.toState(amt * CROP.straw[this.kindOf(f)], [x, z], f.id, '볏짚', 'straw');
     this.onHarvest(x, z, put, false);
   }
 
   /** 식량 창고(없으면 관아 임시 창고)로 바로 넣는다 — 넣은 양 (장부 +) */
-  private toState(amt: number, near: P2, uid: number, why: string): number {
+  private toState(amt: number, near: P2, uid: number, why: string, res: ResourceId = 'rice'): number {
     let left = amt;
     for (let i = 0; i < 4 && left > 1e-3; i++) {
-      const s = this.stock.nearestSpace(near[0], near[1], 'rice');
+      const s = this.stock.nearestSpace(near[0], near[1], res);
       if (!s) break;
-      left -= this.stock.deposit(s, 'rice', left);
+      left -= this.stock.deposit(s, res, left);
     }
     const put = amt - left;
-    if (put > 0) this.stock.ledger.produce('rice', put, uid, why);
+    if (put > 0) this.stock.ledger.produce(res, put, uid, why);
     return put;
   }
 
@@ -204,7 +207,7 @@ export class LandSystem implements System {
   parcelWork(p: LandParcel, w: number) {
     const pf = this.field(p.field);
     if (pf && !this.ready(pf)) return;
-    p.grow += w;
+    p.grow += w * this.growMul();
     const need = this.parcelNeed(p);
     if (p.grow < need) return;
     p.grow = 0;
@@ -213,6 +216,7 @@ export class LandSystem implements System {
     const amt = this.expected(p, h);
     p.harvested = (p.harvested ?? 0) + amt;
     if (pf) this.onReap(pf);
+    this.toState(amt * CROP.straw[p.kind], centroid(p.poly), p.field, '볏짚', 'straw');
     const tax = amt * this.taxRate(h);
     let keep = amt - tax;
     const cap = this.granaryCap(h);

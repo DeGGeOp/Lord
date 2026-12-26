@@ -48,6 +48,7 @@ export function migrateHouseholds(raw: unknown): Household[] {
     .map((h) => ({ id: h.id!, plot: h.plot!, surname: h.surname ?? '김', members: Array.isArray(h.members) ? h.members : [], couples: Array.isArray(h.couples) ? h.couples.map((c) => ({ m: c.m, f: c.f, since: c.since ?? 0, wait: c.wait ?? 1 })) : [], camp: h.camp || undefined, water: typeof h.water === 'number' ? h.water : undefined, dry: typeof h.dry === 'number' ? h.dry : undefined, hunger: typeof h.hunger === 'number' ? h.hunger : undefined, ate: h.ate && typeof h.ate === 'object' ? { ...h.ate } : undefined, class: loadClass(h.class),
       rise: h.rise && typeof h.rise === 'object' ? { since: num(h.rise.since), graceUntil: num(h.rise.graceUntil), reason: typeof h.rise.reason === 'string' ? h.rise.reason : undefined } : undefined,
       store: h.store && typeof h.store === 'object' ? { ...h.store } : undefined,
+      deaths: Array.isArray(h.deaths) ? h.deaths.map((x) => ({ ...x })) : undefined,
       taxDue: num(h.taxDue), taxPaid: num(h.taxPaid),
       grudge: h.grudge && typeof h.grudge === 'object' && num(h.grudge.until) !== undefined ? { amount: num(h.grudge.amount) ?? 0, from: num(h.grudge.from) ?? 0, until: h.grudge.until } : undefined }));
 }
