@@ -179,6 +179,15 @@ async function clickGwana(p, label) {
     });
     for (const [k, v] of Object.entries(ew.out)) ok(v === 'ok', `${{ terrace: '축대가 완공되고 위가 평평함', grade: '땅 깎기가 완공되고 평평함', podium: '비탈의 집이 높은 기단으로 지어지고 석재가 더 듦', locked: '연구 전에는 가파른 밭을 못 만듦', swidden: '화전을 태워 밭이 되고 거두면 땅심이 줆', field: '계단식 논밭이 완공됨' }[k]} (${v})`);
 
+    console.log('5-3. 산악 지역 보완');
+    const hl = await p.evaluate(() => {
+      const hill = ['gwanbuk', 'gwandong'].includes(state.region), min = plots.minArea('commoner');
+      // 고갯길 방어: 관문 앞의 지키는 병사 · 관문에서 먼 병사
+      const g = gates().find((q) => !q.sea), at = (x, z) => combat.shelter({ x, z, faction: undefined });
+      return { hill, min, near: g ? at(g.x, g.z) : null, far: g ? at(g.x > 0 ? g.x - 400 : g.x + 400, g.z > 0 ? g.z - 400 : g.z + 400) : null };
+    });
+    ok(hl.hill ? hl.min === 64 && hl.near > 1.05 && hl.far === 1 : hl.min === 80 && (hl.near ?? 1) === 1, `부지 최소 넓이·고갯길 방어가 지역에 맞음 (민가 ${hl.min}㎡ · 관문 앞 ×${hl.near} · 멀리 ×${hl.far})`);
+
     console.log('6. 저장 → 로비 → 불러오기');
     ok((await p.evaluate(() => saveToSlot('1'))) === null, '저장 칸 1에 저장');
     await p.waitForTimeout(1500); // 저장 칸은 IndexedDB에 뒤에서 써진다 (v23)

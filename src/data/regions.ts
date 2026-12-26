@@ -21,7 +21,7 @@ export interface RegionDef {
   land: LandParams;
   /** 시작 자원 보정: 기본 시작 자원에 더한다 (지금은 모두 0 — 구조만) */
   startBonus: Partial<Record<ResourceId, number>>;
-  /** 광맥 생길 확률 보정 (data/ores chance에 더한다) — 해서만 값, 나머지 0 */
+  /** 광맥 생길 확률 보정 (data/ores chance에 더한다) — 해서·관북·관동만 값, 나머지 0 */
   oreBonus: Record<OreId, number>;
   /** 지도 바탕색 (옅은 흙빛·붉은빛·청록빛) */
   mapColor: string;
@@ -29,9 +29,12 @@ export interface RegionDef {
 
 const ZERO_BONUS: Partial<Record<ResourceId, number>> = { wood: 0, stone: 0, clay: 0, straw: 0, tile: 0, rice: 0, fish: 0, meat: 0 };
 const PLACEHOLDER = '선택 지역에 관한 내용';
-/** 광맥 확률 보정: 해서는 광업이 발달한 고장 (+), 나머지는 아직 0 (제주 등 − 값은 나중에) */
+/** 광맥 확률 보정: 해서는 광업이 발달한 고장 (+), 관북·관동은 산이 많아 조금, 나머지는 아직 0 (제주 등 − 값은 나중에) */
 const ORE_BONUS: Record<string, Record<OreId, number>> = {
   haeseo: { copper: 0.15, iron: 0.2, gold: 0.1 },
+  // 산이 많은 관북·관동은 조금 (해서보다 작게)
+  gwanbuk: { copper: 0.08, iron: 0.12, gold: 0.06 },
+  gwandong: { copper: 0.1, iron: 0.1, gold: 0.06 },
 };
 
 export const REGIONS: RegionDef[] = [

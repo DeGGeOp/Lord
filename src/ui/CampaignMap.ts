@@ -1,3 +1,4 @@
+import { traitsOf } from '../data/regionTraits';
 import { jo } from '../core/josa';
 import { KOREA_SHAPES, KOREA_VIEW } from '../data/koreaMap';
 import { REGIONS, region as regionDef } from '../data/regions';
@@ -290,6 +291,7 @@ export class CampaignMap {
       <div class="cm-row"><span>관아</span><span>내구도 ${Math.round(rs.hallHp * 100)}%</span></div>
       <div class="cm-row"><span>성벽</span><span>${wallText(rs.wall)}</span></div>
       ${this.siegeHtml(cp, rs)}` : `<p class="cm-hint">멀리 있어 자세한 것은 모릅니다 (이웃 지역만 보입니다)</p>`}
+      ${traitsOf(id).passDefense > 1 ? `<div class="cm-row"><span>고갯길</span><span>지키는 쪽 힘 +${Math.round((traitsOf(id).passDefense - 1) * 100)}%</span></div>` : ''}
       <div class="cm-row"><span>길</span><span>${ROUTES.filter((q) => q.a === id || q.b === id).map((q) => `${rname(q.a === id ? q.b : q.a)} (${cp.routeText(q.id)})`).join('<br>')}</span></div>
       <div class="cm-acts">${acts}</div>`;
   }

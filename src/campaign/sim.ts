@@ -1,3 +1,4 @@
+import { traitsOf } from '../data/regionTraits';
 import { AI_SLOPE, EARTH_RULES } from '../data/earthworks';
 import type { AbsBuilding, CampaignState, FactionSim, RegionSim, Res } from './types';
 import type { ResourceId } from '../data/resources';
@@ -87,7 +88,7 @@ export function foodCapacity(rs: RegionSim): number {
       v += ((b.area ?? 0) / F.perWorker) * (ABSTRACT.workSec / F.workPerM2) * F.perM2 * sy;
     } else {
       const J = ABSTRACT.jobs[b.defId];
-      if (J) for (const f of ABSTRACT.foods) v += J.workers * (J.out[f] ?? 0);
+      if (J) for (const f of ABSTRACT.foods) v += J.workers * (J.out[f] ?? 0) * (traitsOf(rs.id).jobs[b.defId] ?? 1);
     }
   }
   return v;
@@ -231,7 +232,7 @@ export function stepRegion(c: CampaignState | null, rs: RegionSim, days: number,
       }
     } else {
       for (const [r, per] of Object.entries(ABSTRACT.jobs[k].out)) {
-        const v = j.got * (per ?? 0) * mul * days;
+        const v = j.got * (per ?? 0) * (traitsOf(rs.id).jobs[k] ?? 1) * mul * days;
         add(rs.res, r as ResourceId, v); add(rs.made, r as ResourceId, v);
       }
     }

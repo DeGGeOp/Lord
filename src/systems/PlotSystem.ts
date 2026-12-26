@@ -148,6 +148,10 @@ export class PlotSystem {
   }
 
   /** 부지 자리 검사 (다각형) — 실패하면 문제 위치(at)도 */
+  /** 지역에 따른 최소 넓이 배율 (data/regionTraits — main) */
+  minMul: (type: PlotTypeId) => number = () => 1;
+  minArea(type: PlotTypeId) { return Math.round(plotType(type).minArea * this.minMul(type)); }
+
   /** 논·밭의 비탈 검사 (main: EarthworkSystem) — 안 되는 까닭 / 덧붙임 (계단 몇 단·돌) */
   slopeCheck: (poly: P2[], type: PlotTypeId) => { why?: string; note?: string } = () => ({});
   /** 계단식으로 만든 부지 (모양·종류를 못 바꾼다) */
@@ -183,7 +187,7 @@ export class PlotSystem {
         for (const q of poly) { const r = this.net.nearest(q[0], q[1], 3); if (r && r.d < bd) { bd = r.d; at = q; } }
         return '길과 겹침';
       }
-      const min = plotType(type).minArea;
+      const min = this.minArea(type);
       if (area < min) { at = centroid(poly); return `넓이 부족 (${min}㎡ 이상)`; }
       if (opts.ignore != null && this.locked(opts.ignore)) return '계단식 논밭은 모양을 고칠 수 없음';
       const sl = this.slopeCheck(poly, type);
@@ -218,7 +222,7 @@ export class PlotSystem {
   /** 종류가 될 수 있는가 (넓이·담장·건물) */
   canBe(p: PlotState, type: PlotTypeId): string | null {
     const t = plotType(type);
-    if (p.area < t.minArea) return `넓이 부족 (${t.minArea}㎡ 이상)`;
+    if (p.area < this.minArea(type)) return `넓이 부족 (${this.minArea(type)}㎡ 이상)`;
     if (this.locked(p.id)) { if (!t.field || type === 'hwajeon') return '계단식 논밭 — 논이나 밭으로만'; } else if (t.field && type !== p.type) { const w = this.slopeCheck(p.poly, type).why; if (w) return w; }
     if (wallRank(p.wall.type) < wallRank(t.minWall)) return '담장 등급이 모자람';
     for (const b of this.buildingsIn(p.id)) {

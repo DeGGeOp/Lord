@@ -60,7 +60,8 @@ import type { RoofGrain } from './render/hanok/types';
 import { getLayout, rectToWorld, validateDoorMaru, type Rect } from './entities/BuildingLayout';
 import { migrateBuilding, type BuildingState } from './entities/Building';
 import { Terrain } from './world/Terrain';
-import { generateNature } from './world/NatureGen';
+import { traitsOf } from './data/regionTraits';
+import { addHillTrees, generateNature } from './world/NatureGen';
 import { generateHabitats } from './world/HabitatGen';
 import { generateVeins } from './world/VeinGen';
 import type { VeinState } from './entities/Vein';
@@ -270,6 +271,9 @@ if (LAND && BOOT_HALL) {
   }
   if (!made) { START = picks[0] ?? [0, 0]; made = generateNature(terrain, START); }
 } else made = generateNature(terrain);
+/** 산악 지역의 더 자란 나무 (이 번호부터) */
+const BASE_NODES = made.length;
+if (LAND && !IN_LOBBY) addHillTrees(terrain, START, made, traitsOf(REGION.id).extraTrees);
 const nature = made;
 state.nodes = nature;
 // 광맥 (data/ores): 시드·지형·시작 자리로 늘 같게 — 예전 세이브도 불러올 때 이것을 쓴다
@@ -508,7 +512,7 @@ people.jarOf = (hh) => { const h = state.households.find((x) => x.id === hh); re
 // 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
 game.addSystem(colliders.post);
 // 생태: 서식 구역 (숲·산 짐승 · 강 구간 물고기) · 개체 수
-const ecoCap = (id: string) => faction.apply(`eco.cap.${id}`, 1) * (LAND?.animals[id] ?? LAND?.fish[id] ?? 1);
+const ecoCap = (id: string) => faction.apply(`eco.cap.${id}`, 1) * (LAND?.animals[id] ?? LAND?.fish[id] ?? 1) * (LAND && speciesOf(id).habitat === 'land' ? traitsOf(REGION.id).game : 1);
 state.habitats = generateHabitats(terrain, nature, ecoCap);
 const eco = new EcologySystem(state, faction);
 game.addSystem(eco);
@@ -1046,7 +1050,15 @@ combat.topStep = (u, e, keep, dist) => { const l = forts.line(u.wall?.f); if (!l
 combat.topPush = (e, by, p) => { const l = forts.line(e.wall?.f); if (!l || !e.wall || e.wall.c != null) return; const d = forts.nearest(l, by.x, by.z).s, a = forts.delta(l, d, e.wall.s); const s = forts.wrap(l, e.wall.s + (Math.sign(a) || 1) * p); if (forts.along(l, e.wall.s, s) != null) { e.wall.s = s; wallTop.place(e); } };
 combat.barrier = (x0, z0, x1, z1) => forts.lines.length > 0 && !!forts.crosses(x0, z0, x1, z1);
 combat.hurtMul = (e) => (forts.lines.length ? wallTop.hurtMul(e) : 1);
-combat.shelter = (u) => { const f = u.faction === 'player' ? undefined : u.faction, e = forts.lines.length ? forts.eupseong(f) : undefined; return e && (u.wall?.f === e.id || forts.inside(e, u.x, u.z)) ? FORT_RULES.insideDefense : 1; };
+combat.shelter = (u) => passShelter(u) * fortShelter(u);
+/** 고갯길 방어 (data/regionTraits): 지역 주인 쪽 병사가 뭍길 관문 가까이에서 싸울 때 */
+const passShelter = (u: UnitStateData) => {
+  const T = traitsOf(cp?.c.active);
+  if (T.passDefense <= 1 || !cp) return 1;
+  const own = cp.c.regions[cp.c.active]?.owner ?? null, f = !u.faction || u.faction === 'player' ? cp.c.player : u.faction;
+  return f === own && gates.some((g) => !g.sea && Math.hypot(u.x - g.x, u.z - g.z) < T.passRange) ? T.passDefense : 1;
+};
+const fortShelter = (u: UnitStateData) => { const f = u.faction === 'player' ? undefined : u.faction, e = forts.lines.length ? forts.eupseong(f) : undefined; return e && (u.wall?.f === e.id || forts.inside(e, u.x, u.z)) ? FORT_RULES.insideDefense : 1; };
 // ── 공성 (data/siege · systems/SiegeSystem) ─────────────
 const siege = new SiegeSystem(state, game.bus, forts, combat, military, wallTop);
 siege.groundAt = (x, z) => terrain.heightAt(x, z);
@@ -1184,6 +1196,7 @@ plots.slopeCheck = (poly, type) => {
   const p = earth.planField(poly);
   return p.ok ? { note: `계단식 ${p.benches.length}단 · 석재 ${p.stone} · 약 ${Math.max(0.1, p.days).toFixed(1)}일` } : { why: p.reason };
 };
+if (LAND) plots.minMul = (type) => traitsOf(REGION.id).plotMin[type] ?? 1;
 plots.locked = (id) => !!earth.ofPlot(id);
 plots.onCreate = (p) => {
   if (p.type !== 'paddy' && p.type !== 'dryfield' || !researched(EARTH_RULES.paddy.tech) || !earth.needsTerrace(p.poly as P2[], p.type)) return;
@@ -3189,6 +3202,8 @@ function loadGame(raw: unknown): string | null {
   // 가구 없는 예전 일꾼·자격이 안 맞는 배정은 풀고 자격 있는 주민으로 다시 채운다 (콘솔에 수)
   buildCrew.reset();
   labor.cleanLoaded();
+  // v26 앞의 저장: 새로 늘어난 산비탈 나무 가운데 마을과 겹친 것을 치운다
+  if (((raw as { version?: number })?.version ?? 1) < 26) for (const n of nature.slice(BASE_NODES)) if (present(n) && (occupancy.blockedNear(n.x, n.z, 2, ['core', 'eave', 'clear', 'road', 'wall']) || plots.plotAt(n.x, n.z))) clearNode(n);
   warnOverlaps();
   homes.reset();
   villagers.reset();
@@ -5098,7 +5113,7 @@ Object.assign(window as object, {
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, gates: () => gates, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

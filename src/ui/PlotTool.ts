@@ -330,7 +330,7 @@ export class PlotTool {
     const pos = new THREE.Vector3(h.x, this.terrain.heightAt(h.x, h.z) + 3.2, h.z);
     const splitTxt = this.split ? ` · 분할 ${this.splitWidth}m (휠)` : '';
     if (this.phase === 'idle') {
-      this.labels.set('plot', `<b>${t.name}</b><span>빠른 그리기 · ${hit ? '눌러서 길을 따라 끌기' : '길 가장자리를 누르세요'} · 최소 ${t.minArea}㎡${splitTxt} · Esc 끝내기</span>`, hit ? 'ghost' : 'ghost bad', () => pos);
+      this.labels.set('plot', `<b>${t.name}</b><span>빠른 그리기 · ${hit ? '눌러서 길을 따라 끌기' : '길 가장자리를 누르세요'} · 최소 ${this.plots.minArea(t.id)}㎡${splitTxt} · Esc 끝내기</span>`, hit ? 'ghost' : 'ghost bad', () => pos);
       return;
     }
     const area = this.drafts.reduce((s, d) => s + d.area, 0);

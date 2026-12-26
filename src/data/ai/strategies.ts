@@ -61,12 +61,12 @@ export const STRATEGIES: Record<string, Strategy> = {
   }),
   gwanbuk: S({
     focus: '변경·사냥 — 사냥막과 굳센 병사',
-    build: { hunting_lodge: 2.5, lumber_camp: 1.5, yeonmujang: 1.8, house: 3, 'field:dryfield': 2.5, 'field:hwajeon': 2, quarry: 1, granary: 1 },
+    build: { hunting_lodge: 2.5, lumber_camp: 1.5, yeonmujang: 1.8, house: 3, 'field:dryfield': 2.5, 'field:hwajeon': 1.2, quarry: 1, granary: 1 },
     labor: { hunting_lodge: 2, 'field:dryfield': 1.5, 'field:hwajeon': 1.2, lumber_camp: 1.2 },
     research: ['militia_drill', 'palisade_earth', 'herbs', 'farm_tools', 'terrace_field', 'rammed_earth', 'siege_tools', 'tools', 'bow_shop', 'masonry', 'fortress', 'moat', 'catapult', 'ondol', 'beacon'],
     wall: 2,
-    military: { stance: 'aggressive', soldierFrac: 0.18, warLust: 1.3 },
-    diplomacy: { trust: 0.8, honor: 1, expansion: 1.2 },
+    military: { stance: 'aggressive', soldierFrac: 0.15, warLust: 0.8 },
+    diplomacy: { trust: 0.8, honor: 1, expansion: 1 },
   }),
   gwanseo: S({
     focus: '교역·길 — 수레와 장시',

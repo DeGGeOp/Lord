@@ -7,6 +7,7 @@ import { ENGINES, SIEGE } from '../data/siege';
 import { fortDef } from '../data/walls';
 import { SIEGE_WAR as W } from '../data/siegeWar';
 import { BATTLE, ARMY } from '../data/campaign';
+import { traitsOf } from '../data/regionTraits';
 import { ABSTRACT } from '../data/ai/abstract';
 import { region as regionDef } from '../data/regions';
 import { headcount, power, type Side } from './battle';
@@ -28,7 +29,8 @@ export function defSide(rs: RegionSim, as?: Assail): Side {
   const w = walled(rs);
   return {
     faction: rs.owner, units: { [BATTLE.garrisonUnit]: rs.garrison }, hp: w ? 1 : Math.max(0.3, rs.hallHp), morale: 1 - rs.unrest * 0.5,
-    mul: BATTLE.defender * (w ? wallMul(w, as, rs.garrison) : BATTLE.hall),
+    // 산악 지역은 드는 길이 모두 고개라 지키기 좋다 (data/regionTraits)
+    mul: BATTLE.defender * traitsOf(rs.id).passDefense * (w ? wallMul(w, as, rs.garrison) : BATTLE.hall),
   };
 }
 export const assailOf = (S: SiegeSim | undefined, men: number): Assail => ({ engines: S?.engines ?? {}, fill: S?.fill ?? 0, men });

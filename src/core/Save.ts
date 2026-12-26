@@ -81,9 +81,10 @@ import { WATER, WELL } from '../data/water';
  *      그 지역을 플레이어 땅으로 하는 새 팔도(AI 세력 기본 설정)를 만든다 — main.loadGame.
  * v24: 성벽(forts: 줄·구간 공정·내구도·성문·치·해자)과 공성(siege: 진·공성 무기). 예전 저장은 성벽 없음.
  * v25: 비탈 다루기 (earth: 축대·땅 깎기·계단식 논밭의 터·벽·공정), 화전 부지(plots[].swid: 태우기 단계·땅심), 높은 기단(buildings[].podium).
- *      예전 저장은 모두 없음 — 이미 있던 논·밭은 비탈이어도 그대로 둔다.
+ * v26: 형식은 같다. 관북·관동에 산비탈 나무가 늘었으므로(뒤 번호), 예전 저장은 건물·길·부지와 겹친 새 나무를 치운다.
+ *      (v25) 예전 저장은 모두 없음 — 이미 있던 논·밭은 비탈이어도 그대로 둔다.
  */
-export const SAVE_VERSION = 25;
+export const SAVE_VERSION = 26;
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
 import { migrateForts, type FortState } from '../entities/Fort';
 import { migrateSiege, type SiegeState } from '../entities/Siege';
