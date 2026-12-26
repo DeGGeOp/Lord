@@ -1,11 +1,12 @@
-import { closeTopDialog, confirmDialog, dialog, dialogOpen, settingsDialog, slotDialog, type Dialog } from './Dialog';
+import { closeTopDialog, confirmDialog, dialog, dialogOpen, settingsDialog, slotDialog, type Dialog, type SlotTools } from './Dialog';
 
 export interface PauseHooks {
   /** 열릴 때·닫힐 때 (게임 멈춤·다시 흐름) */
   onOpen(): void;
   onClose(): void;
-  /** 칸에 저장. 실패면 이유 글 */
-  onSave(slot: string): string | null;
+  /** 칸에 저장. 실패면 까닭 글 */
+  onSave(slot: string): Promise<string | null>;
+  tools: SlotTools;
   onLoad(slot: string): void;
   onLobby(): void;
   /** 마지막 저장 뒤 진행이 있는가 */
@@ -35,13 +36,12 @@ export class PauseMenu {
     const items: [string, () => void][] = [
       ['계속하기', () => this.close()],
       ['저장', () => slotDialog('save', (s) => {
-        const why = H.onSave(s);
-        dialog({ title: '저장', body: `<p class="dlg-note">${why ?? '저장했습니다'}</p>`, buttons: [{ label: '닫기', primary: true }] });
-      }, H.regionName)],
+        void H.onSave(s).then((why) => dialog({ title: '저장', body: `<p class="dlg-note">${why ?? '저장했습니다'}</p>`, buttons: [{ label: '닫기', primary: true }] }));
+      }, H.regionName, H.tools)],
       ['불러오기', () => slotDialog('load', (s) => {
         const go = () => { this.close(); H.onLoad(s); };
         if (H.dirty()) confirmDialog('불러오기', '저장하지 않은 진행이 사라집니다. 불러올까요?', '불러오기', go); else go();
-      }, H.regionName)],
+      }, H.regionName, H.tools)],
       ['설정', () => settingsDialog()],
       ['로비로 나가기', () => {
         if (H.dirty()) confirmDialog('로비로 나가기', '저장하지 않은 진행이 사라집니다. 나갈까요?', '나가기', () => H.onLobby());

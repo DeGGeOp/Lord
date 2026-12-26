@@ -1,10 +1,10 @@
-import { hasSaves } from '../core/SaveSlots';
-import { confirmDialog, dialog, settingsDialog, slotDialog } from './Dialog';
+import { confirmDialog, dialog, settingsDialog, slotDialog, type SlotTools } from './Dialog';
 
 export interface LobbyHooks {
   onNew(): void;
   onLoad(slot: string): void;
   regionName(id?: string): string;
+  tools: SlotTools;
 }
 
 /**
@@ -28,10 +28,9 @@ export class Lobby {
         <nav class="lobby-menu"></nav>
       </div>`;
     const menu = el.querySelector('.lobby-menu') as HTMLElement;
-    const noSave = !hasSaves();
     const items: { label: string; act: () => void; disabled?: boolean; hint?: string }[] = [
       { label: '새 게임', act: () => this.hooks.onNew() },
-      { label: '게임 불러오기', act: () => slotDialog('load', (s) => this.hooks.onLoad(s), this.hooks.regionName), disabled: noSave, hint: '저장한 게임이 없습니다' },
+      { label: '게임 불러오기', act: () => slotDialog('load', (s) => this.hooks.onLoad(s), this.hooks.regionName, this.hooks.tools) },
       { label: '설정', act: () => settingsDialog() },
       { label: '게임 종료', act: () => quit() },
     ];

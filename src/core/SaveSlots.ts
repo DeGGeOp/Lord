@@ -1,5 +1,6 @@
-import { SAVE_KEY, type SaveData } from './Save';
-import { idbGet, idbSet } from './idb';
+import { SAVE_KEY, saveProblem, type SaveData } from './Save';
+import { idbDel, idbError, idbGet, idbKeys, idbSet, idbSwap } from './idb';
+import { SAVES } from '../data/save';
 import { sizeLabel, worldSize } from '../data/worldSizes';
 
 /**
@@ -18,7 +19,8 @@ export interface SlotMeta {
   population: number;
 }
 
-export const SLOTS = ['1', '2', '3'] as const;
+export const SLOTS = SAVES.slots;
+const ALL = [...SAVES.slots, ...SAVES.auto.slots];
 export const LEGACY_SLOT = 'legacy';
 const META_KEY = 'sangryang.slots';
 const slotKey = (slot: string) => (slot === LEGACY_SLOT ? SAVE_KEY : `sangryang.slot.${slot}`);
@@ -31,38 +33,37 @@ export function dateText(days: number): string {
 }
 
 /**
- * v23부터 저장 칸은 IndexedDB에 둔다 (localStorage 5MB 한도 — 팔도 지역 통째 저장이 커서).
- * 시작할 때 initSlots()로 한 번 읽어 메모리에 두고, 쓰기는 메모리와 IndexedDB에 함께 쓴다 (읽기는 그대로 동기).
- * 예전 localStorage 칸은 처음 한 번 IndexedDB로 옮기고 지운다 ('예전 저장' SAVE_KEY는 그대로 둔다).
+ * 저장 칸은 IndexedDB에 둔다 (localStorage 5MB 한도 — 팔도 지역 통째 저장이 커서).
+ * 칸 하나 = 지금 지역 저장(slot:<칸>) + 다른 지역 통째 저장(snap:<칸>:<지역>) + 요약. 셋을 한 거래로 바꾼다.
+ * 예전 localStorage 칸은 처음 한 번 옮기고 지운다 ('예전 저장' SAVE_KEY는 그대로 둔다).
  */
-const cache = new Map<string, unknown>();
 let meta: Record<string, SlotMeta> = {};
 const IDB_META = 'slots:meta';
 const idbSlot = (slot: string) => `slot:${slot}`;
+const snapKey = (slot: string) => `snap:${slot}:`;
+/** 지금 판의 다른 지역 통째 저장 */
+export const LIVE_SNAP = 'snap:live:';
 
 /** 저장 칸 데이터에는 저장한 때도 적는다 */
 type Stamped = SaveData & { savedAt?: number };
-const metaOf = (slot: string, d: Partial<Stamped>): SlotMeta => ({ slot, savedAt: d.savedAt ?? 0, region: d.region, world: d.world, date: dateText(d.time ?? 0), population: d.units?.length ?? 0 });
+const metaOf = (slot: string, d: Partial<Stamped>): SlotMeta => ({
+  slot, savedAt: d.savedAt ?? 0, region: d.region, world: d.world, date: dateText(d.time ?? 0),
+  population: d.units?.filter((u) => u.household != null).length ?? 0,
+});
 
 export async function initSlots(): Promise<void> {
   meta = (await idbGet<Record<string, SlotMeta>>(IDB_META)) ?? {};
-  for (const s of SLOTS) {
-    const v = await idbGet(idbSlot(s));
-    // 요약은 저장 데이터에서 다시 만든다 (요약만 못 써지고 화면이 닫혀도 목록이 맞게)
-    if (v) { cache.set(s, v); const d = v as Stamped; if (d.savedAt || !meta[s]) meta[s] = metaOf(s, d); continue; }
-    // 옮기기: localStorage → IndexedDB
+  const keys = new Set(await idbKeys('slot:'));
+  for (const s of Object.keys(meta)) if (!keys.has(idbSlot(s))) delete meta[s];
+  for (const s of ALL) {
+    if (keys.has(idbSlot(s))) { if (!meta[s]) meta[s] = metaOf(s, (await idbGet<Stamped>(idbSlot(s))) ?? {}); continue; }
     const raw = localStorage.getItem(slotKey(s));
     if (!raw) continue;
     try {
-      const d = JSON.parse(raw);
-      if (await idbSet(idbSlot(s), d)) {
-        cache.set(s, d);
-        try { meta[s] = (JSON.parse(localStorage.getItem(META_KEY) ?? '{}') as Record<string, SlotMeta>)[s] ?? meta[s]; } catch { /* 없음 */ }
-        localStorage.removeItem(slotKey(s));
-      }
+      const d = JSON.parse(raw) as Stamped, m = { ...meta, [s]: metaOf(s, d) };
+      if (await idbSwap('', { [idbSlot(s)]: d, [IDB_META]: m })) { meta = m; localStorage.removeItem(slotKey(s)); }
     } catch { /* 깨진 칸 */ }
   }
-  await idbSet(IDB_META, meta);
 }
 
 function readLegacyMeta(): SlotMeta | undefined {
@@ -72,7 +73,7 @@ function readLegacyMeta(): SlotMeta | undefined {
 /** 저장 칸 목록 (빈 칸은 빠짐). 예전 저장은 요약이 없으면 데이터를 한 번 읽어 만든다 */
 export function listSlots(): SlotMeta[] {
   const out: SlotMeta[] = [];
-  for (const s of SLOTS) if (cache.has(s) || localStorage.getItem(slotKey(s))) out.push(meta[s] ?? { slot: s, savedAt: 0, date: '?', population: 0 });
+  for (const s of ALL) if (meta[s]) out.push(meta[s]);
   const legacy = localStorage.getItem(SAVE_KEY);
   if (legacy) {
     let m = readLegacyMeta();
@@ -89,29 +90,75 @@ export function listSlots(): SlotMeta[] {
 
 export function hasSaves(): boolean { return listSlots().length > 0; }
 
-/** 칸에 쓴다 (메모리 + IndexedDB, IndexedDB 쓰기는 뒤에서 마친다). 실패면 false */
-export function writeSlot(slot: string, d: SaveData, region?: string): boolean {
+/** 저장 실패 까닭을 사람 말로 */
+export const saveFailText = () => (idbError === 'QuotaExceededError'
+  ? '브라우저 저장 공간이 모자랍니다. 안 쓰는 저장 칸을 지우거나 파일로 내보낸 뒤 다시 저장해 주세요. 예전 저장은 그대로 남아 있습니다.'
+  : `저장하지 못했습니다 (${idbError || '까닭 모름'}). 예전 저장은 그대로 남아 있습니다.`);
+
+/** 칸에 쓴다. 지금 지역 · 다른 지역 · 요약이 모두 적혀야 바뀐다. 실패면 까닭 글 */
+export async function writeSlot(slot: string, d: SaveData, region?: string, snaps?: Record<string, unknown>): Promise<string | null> {
+  const copy: Stamped = { ...d, savedAt: Date.now(), region: d.region ?? region };
+  const m = { ...meta, [slot]: metaOf(slot, copy) }, put: Record<string, unknown> = { [idbSlot(slot)]: copy, [IDB_META]: m };
+  for (const [k, v] of Object.entries(snaps ?? (await readSnaps(LIVE_SNAP)))) put[snapKey(slot) + k] = v;
+  if (!(await idbSwap(snapKey(slot), put))) return saveFailText();
+  meta = m;
+  return null;
+}
+async function readSnaps(prefix: string): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  for (const k of await idbKeys(prefix)) out[k.slice(prefix.length)] = await idbGet(k);
+  return out;
+}
+
+export async function readSlot(slot: string): Promise<unknown> {
+  if (slot !== LEGACY_SLOT) return (await idbGet(idbSlot(slot))) ?? null;
+  try { return JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'); } catch { return null; }
+}
+
+/** 다음 자동 저장 칸: 빈 칸, 없으면 가장 오래된 칸 */
+export const nextAutoSlot = () => [...SAVES.auto.slots].sort((a, b) => (meta[a]?.savedAt ?? 0) - (meta[b]?.savedAt ?? 0))[0];
+
+export async function deleteSlot(slot: string): Promise<void> {
+  if (slot === LEGACY_SLOT) { localStorage.removeItem(SAVE_KEY); return; }
+  const m = { ...meta }; delete m[slot];
+  if (await idbSwap(snapKey(slot), { [IDB_META]: m })) { meta = m; await idbDel(idbSlot(slot)); }
+}
+
+/** 이 칸의 다른 지역들을 지금 판으로 옮긴다 (불러오기 바로 앞) */
+export async function snapsToLive(slot: string): Promise<boolean> {
+  const put: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(await readSnaps(snapKey(slot)))) put[LIVE_SNAP + k] = v;
+  return idbSwap(LIVE_SNAP, put);
+}
+export const clearLive = () => idbSwap(LIVE_SNAP, {});
+
+/** 다시 세운 뒤 불러올 저장 (다른 시드·지역·크기) */
+const PENDING = 'pending:load';
+export const setPending = (d: unknown) => idbSet(PENDING, d);
+export async function takePending(): Promise<unknown> { const d = await idbGet(PENDING); if (d) await idbDel(PENDING); return d ?? null; }
+
+// ── 파일 ──
+interface SaveFile { format: string; version: number; data: SaveData; snaps: Record<string, unknown> }
+const pipe = (b: Blob, s: GenericTransformStream) => new Response(b.stream().pipeThrough(s as ReadableWritablePair<Uint8Array, Uint8Array>)).blob();
+
+/** 저장 칸 → 파일 (다른 지역까지 한 파일, 압축) */
+export async function exportSlot(slot: string): Promise<{ name: string; blob: Blob } | null> {
+  const data = (await readSlot(slot)) as Stamped | null;
+  if (!data) return null;
+  const f: SaveFile = { format: SAVES.file.format, version: data.version, data, snaps: slot === LEGACY_SLOT ? {} : await readSnaps(snapKey(slot)) };
+  return { name: `상량_${data.region ?? ''}_${dateText(data.time ?? 0).replace(/ /g, '_')}${SAVES.file.ext}`, blob: await pipe(new Blob([JSON.stringify(f)]), new CompressionStream('gzip')) };
+}
+
+/** 파일 → 저장 칸. 실패면 까닭 글 (칸은 그대로) */
+export async function importFile(file: Blob, slot: string): Promise<string | null> {
+  let f: SaveFile;
   try {
-    const copy: Stamped = JSON.parse(JSON.stringify(d));
-    copy.savedAt = Date.now(); copy.region ??= region;
-    cache.set(slot, copy);
-    meta[slot] = metaOf(slot, copy);
-    void idbSet(idbSlot(slot), copy);
-    void idbSet(IDB_META, meta);
-    return true;
-  } catch { return false; }
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer()), gz = head[0] === 0x1f && head[1] === 0x8b;
+    f = JSON.parse(await (gz ? await pipe(file, new DecompressionStream('gzip')) : file).text()) as SaveFile;
+  } catch { return '파일을 읽을 수 없습니다. 내려받다 잘렸거나 저장 파일이 아닙니다.'; }
+  if (f?.format !== SAVES.file.format) return '이 게임의 저장 파일이 아닙니다.';
+  return saveProblem(f.data) ?? writeSlot(slot, f.data, f.data.region, f.snaps && typeof f.snaps === 'object' ? f.snaps : {});
 }
-/** 쓰기를 마칠 때까지 기다린다 (곧바로 페이지를 다시 읽을 때) */
-export async function writeSlotNow(slot: string, d: SaveData, region?: string): Promise<boolean> {
-  if (!writeSlot(slot, d, region)) return false;
-  return (await idbSet(idbSlot(slot), cache.get(slot))) && idbSet(IDB_META, meta);
-}
-
-export function readSlot(slot: string): unknown {
-  if (slot !== LEGACY_SLOT && cache.has(slot)) return JSON.parse(JSON.stringify(cache.get(slot)));
-  try { return JSON.parse(localStorage.getItem(slotKey(slot)) ?? 'null'); } catch { return null; }
-}
-
 /** 지도 크기 글: 저장에 적힌 분모 그대로 (크기 목록이 나중에 바뀌어도) */
 export function worldText(m: SlotMeta): string {
   const s = worldSize(m.world?.size);
@@ -120,5 +167,5 @@ export function worldText(m: SlotMeta): string {
 
 /** 칸 이름 (목록 표시) */
 export function slotName(slot: string): string {
-  return slot === LEGACY_SLOT ? '예전 저장' : `저장 ${slot}`;
+  return slot === LEGACY_SLOT ? '예전 저장' : slot[0] === 'a' ? `자동 저장 ${slot.slice(1)}` : `저장 ${slot}`;
 }

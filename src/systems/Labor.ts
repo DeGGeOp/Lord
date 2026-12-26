@@ -462,7 +462,8 @@ export class LaborSystem implements System {
       const st = u.state as string;
       if (st === 'climb' || st === 'chore' || st === 'sit' || (st === 'work' && !u.action && u.role !== 'gather' && u.role !== 'water')) { u.state = 'idle'; u.timer = 0; }
     }
-    const r = this.reconcile();
+    // 배정은 건드리지 않는다: 저장할 때 그대로 두고, 바뀔 것이 있으면 다음 살핌(update)이 놀 때와 똑같이 바꾼다
+    const r = legacy ? this.reconcile() : { released: 0, filled: 0 };
     const out = { legacy, mismatch: r.released, filled: r.filled };
     if (legacy || r.released || r.filled) {
       console.info(`[노동] 불러오기: 가구 없는 예전 일꾼 ${legacy}명 해제 · 자격 불일치 ${r.released}명 해제 · 자격 있는 주민 ${r.filled}명 다시 배정`);

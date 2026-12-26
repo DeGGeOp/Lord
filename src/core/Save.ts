@@ -223,6 +223,24 @@ export function serialize(state: GameState): SaveData {
   };
 }
 
+/** 예전 지도(지역별 지도, v28 전)의 저장: 땅이 달라 옮길 수 없다 */
+export const OLD_WORLD = '지도 구조가 바뀌어 예전 저장을 불러올 수 없습니다';
+
+/** 불러올 수 없는 저장이면 그 까닭 (세상을 다시 세우기 전에 본다). 괜찮으면 null */
+export function saveProblem(raw: unknown): string | null {
+  const r = raw as Partial<SaveData> | null;
+  if (!r || typeof r !== 'object') return '저장 데이터가 없습니다';
+  if (typeof r.version === 'number' && r.version > SAVE_VERSION) return '더 새 버전의 게임에서 만든 저장입니다. 게임을 새로고침해 새 버전으로 열어 주세요';
+  if (Array.isArray(r.buildings) && !r.open) return OLD_WORLD;
+  const list = (v: unknown, ok: (x: Record<string, unknown>) => boolean) => Array.isArray(v) && v.every((x) => !!x && typeof x === 'object' && ok(x as Record<string, unknown>));
+  const at = (x: Record<string, unknown>) => Number.isFinite(x.x) && Number.isFinite(x.z);
+  if (!list(r.buildings, (b) => at(b) && typeof b.uid === 'number' && typeof b.defId === 'string')) return '저장 데이터가 깨져 있습니다 (건물)';
+  if (!list(r.units, (u) => at(u) && typeof u.id === 'number')) return '저장 데이터가 깨져 있습니다 (사람)';
+  if (!list(r.plots, (p) => Array.isArray(p.poly)) || !list(r.households, (h) => Array.isArray(h.members))) return '저장 데이터가 깨져 있습니다 (부지·가구)';
+  if (!Array.isArray(r.nodes) || !Number.isFinite(r.time) || !Number.isFinite(r.seed)) return '저장 데이터가 깨져 있습니다';
+  return null;
+}
+
 /** 예전 형식 → 지금 형식 (없는 칸은 빈 값). 부지 없는 집 처리는 불러오는 쪽(main)에서 */
 export function migrateSave(raw: unknown): SaveData | null {
   if (!raw || typeof raw !== 'object') return null;

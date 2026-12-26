@@ -1,5 +1,5 @@
-// 통합 시험 (화면 없이 게임 규칙만 돌린다): 한 마을 · 같은 시드 같은 결과 · 팔도 10년 · 공성
-// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege]
+// 통합 시험 (화면 없이 게임 규칙만 돌린다): 한 마을 · 같은 시드 같은 결과 · 팔도 10년 · 공성 · 저장 왕복 · 저장 칸
+// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots]
 const { spawn } = require('child_process');
 const { serve, openGame, arg } = require('./lib/browser.cjs');
 const PARTS = {
@@ -48,6 +48,71 @@ const PARTS = {
     ok(r.n1 < r.n0, `싸움이 벌어짐 (${r.n0} → ${r.n1}명)`);
     ok(r.clip === 0 && r.bad === 0, `무기가 성벽을 뚫은 자리 ${r.clip} · 이상한 자리 ${r.bad}`);
     return g;
+  },
+  // 저장 왕복: 여러 순간에 저장 → 불러오기 → 다시 저장한 것이 같다.
+  // 다시 고르는 순간 동작(걷는 길·자세·맡은 자리)만 빼고 모두 본다 — 목록은 MOMENT
+  async save(url, ok) {
+    const g = await openGame(url, { region: 'honam' });
+    const r = await g.p.evaluate(async () => {
+      const MOMENT = /^\.units\.#\.(state|action|act|posture|inside|rest|align|duty|spot|hold|hit|timer|target|task|seatH|run|weapon|fortAct|engine|climb|rot|ownFarm|speed|water|aux)\b|^\.squads\.#\.rout|^\.siege\.engines\.#\.(crew|state)|^\.nextUnitId$|^\.campaign\.regions\.\w+\.(res|pop|garrison|labor|buildings|made)/;
+      const out = [], copy = (v) => JSON.parse(JSON.stringify(v));
+      // 없음·0·거짓·빈 묶음은 같은 뜻
+      const nil = (v) => v == null || v === 0 || v === false || (typeof v === 'object' && Object.values(v).every(nil));
+      const diff = (a, b, path = '', o = {}) => {
+        if (nil(a) && nil(b)) return o;
+        if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') { if (a !== b && !(typeof a === 'number' && Math.abs(a - b) < 1e-6) && !MOMENT.test(path)) (o[path] ??= []).push(`${JSON.stringify(a)}→${JSON.stringify(b)}`.slice(0, 90)); return o; }
+        for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) diff(a[k], b[k], `${path}.${/^\d+$/.test(k) ? '#' : k}`, o); return o;
+      };
+      const one = (name) => { const A = copy(serialize(state)), n = [state.units.filter((u) => u.carry).length, state.squads.length]; const why = loadGame(copy(A)), d = why ? { 불러오기: [why] } : diff(A, copy(serialize(state))); const k = Object.keys(d); out.push({ name: `${name} (짐 ${n[0]} · 부대 ${n[1]})`, n: k.length, d: k.slice(0, 8).map((x) => `${x} ${d[x].length}곳 ${d[x][0]}`) }); };
+      village.start({ threats: false }); one('시작');
+      await village.step(0.35); one('건설·운반 중'); await village.step(1.2); one('마을 이틀째');
+      camp().raiseArmy('yeongnam', 'yeongnam', { podol: 12 }, 40, 'attack', 'honam'); simStep(0.1); one('군대 이동 중');
+      state.threats = { bandits: true, waegu: false }; const T = siegeTest(['mokchaek', 'toseong'], 'honam'); T.forEach((t) => siegeAttack(t, ['bije'], { def: 'honam' }));
+      state.time = exams.next() + 0.35; simStep(0.03); one('잡과 날');
+      for (let i = 0; i < 4; i++) { simStep(20 / 720); one(`공성 ${(i + 1) * 20}초 무기 ${state.siege.engines.map((e) => e.state).join('·')}`); await new Promise((r) => setTimeout(r, 0)); }
+      const before = village.status(); simStep(0.1); const after = village.status();
+      return { out, before, after, bad: state.units.filter((u) => !Number.isFinite(u.x + u.z)).length };
+    });
+    for (const o of r.out) ok(o.n === 0, `왕복 — ${o.name}${o.n ? `: 다른 곳 ${o.n}\n      ${o.d.join('\n      ')}` : ''}`);
+    ok(r.bad === 0, '불러온 뒤에도 이어서 흐름');
+    return g;
+  },
+  // 저장 칸: 쓰기 · 용량 부족 · 자동 저장 · 파일 · 깨진 저장 · 다시 세워 불러오기
+  async slots(url, ok) {
+    const g = await openGame(url), { p } = g, text = () => p.evaluate(() => [...document.querySelectorAll('.dlg')].map((e) => e.textContent).join(' '));
+    const r = await p.evaluate(async () => {
+      const o = {}; village.start({ threats: false }); await village.step(0.2);
+      o.save = await saveToSlot('1'); const first = await readSlot('1');
+      // 용량 부족: 셋째 쓰기에서 실패하게
+      simStep(0.1); const put = IDBObjectStore.prototype.put; let n = 0;
+      IDBObjectStore.prototype.put = function (...a) { if (++n === 2) throw new DOMException('가득', 'QuotaExceededError'); return put.apply(this, a); };
+      o.quota = await saveToSlot('1'); IDBObjectStore.prototype.put = put;
+      o.kept = (await readSlot('1')).time === first.time && listSlots().find((s) => s.slot === '1').savedAt === first.savedAt;
+      // 파일로 내보냈다가 다른 칸에
+      const f = await exportSlot('1'); o.name = f.name; o.kb = Math.round(f.blob.size / 1024);
+      o.imp = await importFile(f.blob, '2'); const b = await readSlot('2'); delete first.savedAt; delete b.savedAt; o.same = JSON.stringify(first) === JSON.stringify(b);
+      o.junk = await importFile(new Blob(['안녕']), '2'); o.cut = await importFile(f.blob.slice(0, f.blob.size / 2), '2');
+      o.newer = saveProblem({ ...first, version: 9999 }); o.broken = saveProblem({ ...first, units: [{ id: 1 }] }); o.fine = saveProblem(first);
+      // 자동 저장 네 번 → 칸 셋을 돌아가며
+      game.speed = 1; for (let i = 0; i < 4; i++) { autoSave.season = -1; autoSave.tick(); while (autoSave.busy) await new Promise((r) => setTimeout(r, 20)); }
+      game.speed = 0; o.auto = listSlots().filter((s) => s.slot[0] === 'a').length; o.hash = first.buildings.length + '/' + first.units.length + '/' + first.time;
+      return o;
+    });
+    console.log('   ', JSON.stringify(r));
+    ok(r.save === null && r.quota?.includes('저장 공간이 모자랍니다') && r.kept, '용량이 모자라면 알리고 예전 저장은 그대로');
+    ok(r.imp === null && r.same, '내보낸 파일을 가져오면 같은 저장'); ok(!!r.junk && !!r.cut && !!r.newer && !!r.broken && r.fine === null, '이상한 파일·깨진 저장·더 새 버전은 까닭을 알림');
+    ok(r.auto === 3, '자동 저장은 칸 셋을 돌아가며');
+    // 칸에서 불러오기 (페이지를 다시 세운다)
+    await Promise.all([p.waitForEvent('load'), p.evaluate(() => void bootSlot('1'))]);
+    await p.waitForFunction(() => window.state && window.game && !document.querySelector('.loading:not(.gone)'));
+    ok((await p.evaluate(() => state.buildings.length + '/' + state.units.length)) === r.hash.split('/').slice(0, 2).join('/'), '칸에서 불러온 마을이 저장한 마을과 같음');
+    // 겉은 멀쩡하지만 속이 깨진 저장: 로비로 돌아와 알린다
+    await p.evaluate(async () => { const d = await readSlot('1'); d.buildings[0].defId = undefined; d.buildings[0] = { ...d.buildings[0], defId: 'choga_house', x: 0, z: 0, stageIndex: 'x', variantId: 7 }; d.households = [{ id: 1, members: [1], plot: 1, couples: null, surname: null }]; d.roads = { nodes: 5 }; const f = { format: 'sangryang-save', version: 29, data: d, snaps: {} }; await importFile(new Blob([JSON.stringify(f)]), '3'); });
+    g.errors.length = 0;
+    await Promise.all([p.waitForEvent('load'), p.evaluate(() => void bootSlot('3'))]);
+    await p.waitForSelector('.lobby .lobby-item', { timeout: 120000 }); await p.waitForSelector('.dlg');
+    const t = await text(); ok(t.includes('문제가 생겨 로비로'), `깨진 저장 → 로비에서 알림 (${t.slice(0, 90)})`);
+    g.errors.length = 0; return g;
   },
 };
 (async () => {

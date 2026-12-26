@@ -29,9 +29,10 @@ import { officeDef } from './data/offices';
 import { isChild } from './systems/People';
 import { Loading } from './ui/Loading';
 import { PauseMenu } from './ui/PauseMenu';
-import { confirmDialog, dialog, dialogOpen } from './ui/Dialog';
+import { confirmDialog, dialog, dialogOpen, type SlotTools } from './ui/Dialog';
+import { SAVES } from './data/save';
 import { worldSize } from './data/worldSizes';
-import { readSlot, writeSlot } from './core/SaveSlots';
+import { clearLive, deleteSlot, exportSlot, importFile, LEGACY_SLOT, listSlots, nextAutoSlot, readSlot, setPending, slotName, snapsToLive, takePending, writeSlot } from './core/SaveSlots';
 import { Campaign } from './campaign/Campaign';
 import { CampaignMap } from './ui/CampaignMap';
 import { createCampaign, foodNeed, foodOf, housingOf, stepRegion } from './campaign/sim';
@@ -48,7 +49,7 @@ import { walled, wallMul, wallText } from './campaign/walls';
 import { assailOf, burnRaid, defSide, engineList, foodDaysOf, insideDays, odds, oddsReady, sortie } from './campaign/siege';
 import { ARMY, BATTLE, CAMPAIGN, OCCUPY } from './data/campaign';
 import { DEFAULT_SETTINGS, type CampaignSettings } from './data/ai/difficulty';
-import { idbCopy, idbDel, idbGet, idbSet } from './core/idb';
+import { idbDel, idbGet, idbSet } from './core/idb';
 import { jo } from './core/josa';
 import { initSlots, dateText } from './core/SaveSlots';
 
@@ -216,7 +217,7 @@ import { WorldLabels } from './ui/WorldLabels';
 import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
 import { SettingsPanel } from './ui/SettingsPanel';
-import { SAVE_KEY, migrateSave, serialize, type SaveData } from './core/Save';
+import { migrateSave, OLD_WORLD, saveProblem, serialize, type SaveData } from './core/Save';
 import { migrateHouseholds, type Household } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
 import { area as polyAreaOf, bboxOf, centroid, distToEdges, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
@@ -255,8 +256,6 @@ const terrain: Terrain = world?.terrain ?? new Terrain({ seed: SEED, size: LOBBY
 if (world) state.open = OPEN;
 state.mapSize = terrain.size;
 await loading.step(0.3, '숲과 바위를 놓는 중');
-/** 다시 세운 뒤 불러올 세이브 (sessionStorage) */
-const PENDING_LOAD = 'sangryang.pendingLoad';
 /** 새 게임 설정 (지역 선택 화면 → 다시 세운 뒤 팔도를 만들 때) */
 const NEW_SETTINGS = 'sangryang.newSettings';
 /**
@@ -3064,48 +3063,68 @@ cam.setView({ distance: 52, pitch: 0.62 }, true);
 if (first) select(first.uid);
 
 // ── 저장·불러오기 ─────────────────────
-function saveGame(): SaveData {
-  const d = serialize(state);
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } catch { /* 저장 공간 없음 */ }
-  savedAt = state.time;
-  return d;
-}
 /** 마지막으로 저장·불러온 때 (게임 시간) — 그 뒤 진행이 있으면 나갈 때 묻는다 */
 let savedAt = state.time;
-/** 저장 칸에 쓴다 (멈춤 메뉴). 실패면 이유 */
-function saveToSlot(slot: string): string | null {
-  const d = serialize(state);
-  if (!writeSlot(slot, d, state.region)) return '저장 공간이 모자랍니다';
-  // 팔도: 다른 지역 통째 저장도 그 칸으로
-  void idbCopy('snap:live:', `snap:${slot}:`);
-  savedAt = state.time;
-  return null;
+/** 저장 칸에 쓴다 (멈춤 메뉴 · 자동 저장). 실패면 까닭 */
+async function saveToSlot(slot: string): Promise<string | null> {
+  const t = state.time, why = await writeSlot(slot, serialize(state), state.region);
+  if (!why) savedAt = t;
+  return why;
 }
-/** 예전 지도(지역별 지도)의 저장인가: 땅이 달라 옮길 수 없다 */
-const OLD_WORLD = '지도 구조가 바뀌어 예전 저장을 불러올 수 없습니다';
-const oldWorld = (raw: unknown) => !(raw as { open?: number } | null)?.open;
+// ── 자동 저장: 한 철마다, 그리고 실제 시간 몇 분마다 (data/save) ──
+const autoSave = { season: Math.floor(state.time / SAVES.auto.everyDays), real: performance.now(), busy: false, fails: 0, tick: () => autoSaveTick() };
+function autoSaveTick() {
+  if (IN_LOBBY || autoSave.busy || !game.speed || state.campaign?.over) return;
+  const season = Math.floor(state.time / SAVES.auto.everyDays), min = SAVES.auto.everyMinutes;
+  if (season === autoSave.season && !(min && performance.now() - autoSave.real > min * 60000)) return;
+  autoSave.season = season; autoSave.real = performance.now(); autoSave.busy = true;
+  void saveToSlot(nextAutoSlot()).then((why) => {
+    autoSave.busy = false;
+    if (!why) { autoSave.fails = 0; toast('자동 저장했습니다', 2); } else if (!autoSave.fails++) toast(`자동 저장 실패 — ${why}`, 8);
+  });
+}
+/** 불러올 수 없음을 알린다 */
+function loadFail(why: string) {
+  dialog({ title: '불러올 수 없는 저장', body: `<p class="dlg-note">${why.replace(/\.$/, '')}.${why === OLD_WORLD ? ' 이제 아홉 지역이 한반도 지도 한 장에 이어져 있습니다. 새 게임으로 시작해 주세요.' : ''} 저장은 지우지 않고 그대로 두었습니다.</p>`,
+    buttons: [{ label: '닫기' }, { label: '새 게임', primary: true, onClick: () => (newGame ? newGame() : reboot({})) }] });
+}
+/** 불러오다 실패해 로비로 돌아왔을 때 알릴 글 */
+const LOAD_ERROR = 'sangryang.loadError';
+function loadBroken(e: unknown) {
+  console.error('[불러오기]', e);
+  try { sessionStorage.setItem(LOAD_ERROR, `저장을 불러오다 문제가 생겨 로비로 돌아왔습니다 (${e instanceof Error ? e.message : String(e)})`); } catch { /* 없음 */ }
+  reboot({});
+}
 /** 저장 칸을 불러온다: 시드·지역·크기를 미리 읽어 그 값으로 바로 다시 세운다 (한 번만 다시 읽기) */
-function bootSlot(slot: string) {
-  const raw = readSlot(slot) as { seed?: number; region?: string; open?: number } | null;
-  if (!raw) return;
-  if (oldWorld(raw)) {
-    dialog({ title: '불러올 수 없는 저장', body: `<p class="dlg-note">${OLD_WORLD}. 이제 아홉 지역이 한반도 지도 한 장에 이어져 있습니다. 새 게임으로 시작해 주세요. 예전 저장은 지우지 않고 그대로 둡니다.</p>`,
-      buttons: [{ label: '닫기' }, { label: '새 게임', primary: true, onClick: () => (newGame ? newGame() : reboot({})) }] });
-    return;
-  }
-  void idbCopy(`snap:${slot}:`, 'snap:live:').then(() => reboot({ action: 'load', slot, seed: raw.seed, region: raw.region, open: raw.open }));
+async function bootSlot(slot: string) {
+  const raw = (await readSlot(slot)) as SaveData | null, why = saveProblem(raw);
+  if (why || !raw) { loadFail(why ?? '저장 데이터가 없습니다'); return; }
+  if (!(await snapsToLive(slot))) { loadFail('다른 지역의 저장을 옮기지 못했습니다. 브라우저 저장 공간을 확인해 주세요'); return; }
+  reboot({ action: 'load', slot, seed: raw.seed, region: raw.region, open: raw.open });
 }
+/** 저장 칸 단추 (목록 화면): 내보내기 · 지우기 · 파일에서 가져오기 */
+const slotTools: SlotTools = {
+  async exportFile(slot) {
+    const f = await exportSlot(slot);
+    if (!f) return '저장 데이터가 없습니다';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f.blob); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return null;
+  },
+  importFile, remove: deleteSlot,
+};
 /** 로비의 [새 게임] (게임 안에서는 로비로 돌아간다) */
 let newGame: (() => void) | null = null;
 const regionName = (id?: string) => region(id).name;
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
-  if (!d) return '저장 데이터가 없음';
-  if (oldWorld(raw)) return OLD_WORLD;
+  const bad = saveProblem(raw);
+  if (bad || !d) return bad ?? '저장 데이터가 없습니다';
   // 다른 시드·지역·지도 크기: 그 값으로 세상을 다시 세운 뒤 불러온다 (페이지 다시 읽기)
   if ((d.seed && d.seed !== state.seed) || IN_LOBBY || d.open !== OPEN || (d.region ?? DEFAULT_REGION) !== REGION.id) {
-    try { sessionStorage.setItem(PENDING_LOAD, JSON.stringify(raw)); } catch { return '저장 데이터가 너무 큼'; }
+    void setPending(raw);
     reboot({ seed: d.seed || state.seed, action: 'load', region: d.region, open: d.open });
     return '세상을 다시 세우는 중…';
   }
@@ -3148,6 +3167,7 @@ function loadGame(raw: unknown): string | null {
   // 예전 세이브: 부지 없는 집 → 자동 민가 부지, 부지 없는 생산 건물 → 자동 생산 부지
   for (const b of state.buildings) {
     if (b.plot != null && plots.plot(b.plot)) continue;
+    if (b.plot == null && (raw as SaveData).version >= 28) continue; // 처음부터 부지 없이 선 건물
     b.plot = undefined;
     const bd = Registry.building(b.defId);
     if (bd.publicSpace) continue; // 공용 우물: 부지 밖 그대로
@@ -3160,7 +3180,6 @@ function loadGame(raw: unknown): string | null {
   state.nextHouseholdId = Math.max(d.nextHouseholdId, ...state.households.map((h) => h.id + 1), 1);
   state.rules = { ...d.rules };
   state.time = d.time ?? state.time;
-  setSimRng(d.rng ?? d.seed);
   savedAt = state.time;
   state.waterGrace = d.waterGrace ?? 0;
   // 발전표·부대: 수정자는 마친 항목에서 다시 만든다. 서당·연무장의 걷던 길은 저장하지 않으므로 비운다
@@ -3190,6 +3209,9 @@ function loadGame(raw: unknown): string | null {
   safe('잡과', () => exams.cleanLoaded());
   safe('관직', () => { offices.cleanLoaded(); offices.schedule(); });
   safe('연무장', () => military.cleanLoaded());
+  // 성벽·공성 자료가 먼저 — 성벽 위 병사와 진에 딸린 부대가 제 성벽·진을 찾게
+  state.forts = structuredClone(d.forts ?? emptyForts());
+  state.siege = structuredClone(d.siege ?? emptySiege());
   safe('전투', () => { combat.cleanLoaded(); wallTop.cleanLoaded(); siege.cleanLoaded(); });
   squadUi.cancel();
   state.foodGrace = d.foodGrace ?? 0;
@@ -3203,9 +3225,7 @@ function loadGame(raw: unknown): string | null {
   animals.reset();
   // 흙채취장: 판 칸 깊이·흙빛을 지형에 다시
   gather.applyDig();
-  // 성벽 (예전 저장: 없음) — 해자·점유를 다시
-  state.forts = structuredClone(d.forts ?? emptyForts());
-  state.siege = structuredClone(d.siege ?? emptySiege());
+  // 성벽: 해자·점유를 다시 (자료는 위에서 되돌렸다)
   safe('성벽', () => { forts.rebuildAll(); fortView.reset(); });
   // 축대·땅 깎기·계단식 논밭 (예전 저장: 없음)
   state.earth = structuredClone(d.earth ?? emptyEarth());
@@ -3233,6 +3253,9 @@ function loadGame(raw: unknown): string | null {
   game.bus.emit('plots:changed', { id: 0 });
   wallView.changed();
   attachCampaign();
+  // 난수는 맨 끝에: 불러오는 동안 쓴 만큼 되돌린다
+  setSimRng(d.rng ?? d.seed);
+  autoSave.season = Math.floor(state.time / SAVES.auto.everyDays);
   return null;
 }
 /** 불러온 저장에 팔도가 없었나 (예전 한 지역 저장) */
@@ -3273,13 +3296,13 @@ function warnOverlaps() {
   // 예전 자유 다각형 부지(꼭짓점 4개가 아니거나 오목): 그대로 두되 모양 고치기는 막는다
   for (const p of ps) if (!p.auto && isLegacyShape(p)) console.warn(`[불러오기] 부지 #${p.id}는 구형 부지 (꼭짓점 ${p.verts.length}개${p.verts.length === 4 ? ', 오목' : ''}) — 그대로 두고 모양 고치기 핸들은 띄우지 않음`);
 }
-dev.onSave = () => { saveGame(); labels.flash('<b>저장했다</b>', 'info', cam.target.clone(), 1.6); };
-dev.onLoad = () => {
-  let raw: unknown = null;
-  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'); } catch { raw = null; }
+// 개발자 도구의 빠른 저장·불러오기: 자동 저장 칸을 쓴다
+let quickSlot = '';
+dev.onSave = () => { quickSlot = nextAutoSlot(); void saveToSlot(quickSlot).then((why) => labels.flash(`<b>${why ?? `저장했다 (${slotName(quickSlot)})`}</b>`, why ? 'warn' : 'info', cam.target.clone(), 1.6)); };
+dev.onLoad = () => void readSlot(quickSlot || LEGACY_SLOT).then((raw) => {
   const why = loadGame(raw);
   labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);
-};
+});
 dev.onBirthSpeed = (x) => { homes.speed = x; };
 // ── 디버그: 점유·길찾기 ──
 const occView = new OccDebugView(terrain, occupancy, pathfinder);
@@ -3873,8 +3896,9 @@ function lobbyScene() {
   };
   const lobby = new Lobby({
     onNew: newGame,
-    onLoad: bootSlot,
+    onLoad: (slot) => void bootSlot(slot),
     regionName,
+    tools: slotTools,
   });
   let regionSel: RegionSelect | null = null;
 }
@@ -3993,7 +4017,8 @@ const pause = new PauseMenu({
   onOpen() { pausedSpeed = game.speed; setSpeed(0); cam.input = false; },
   onClose() { setSpeed(pausedSpeed); cam.input = true; },
   onSave: saveToSlot,
-  onLoad: bootSlot,
+  onLoad: (slot) => void bootSlot(slot),
+  tools: slotTools,
   onLobby: () => reboot({}),
   dirty: () => state.time - savedAt > 0.01,
   regionName,
@@ -4291,6 +4316,7 @@ game.addFrameUpdater({
     arrowFx.frame(dt);
     waeguShip.update(dt, waegu.shipPose(), waegu.raid?.dx ?? 0, waegu.raid?.dz ?? 1);
     if (cp) { campaignTick(dt); campaignMap.update(dt); }
+    autoSaveTick();
     if (weaponGallery.on) {
       weaponGallery.tick(dt);
       if (weaponGallery.step !== galleryStep) {
@@ -4500,7 +4526,7 @@ function newCampaign() {
   { const s = worldSize(set.world); state.world = { size: s.id, den: s.den }; }
   state.campaign = createCampaign((Math.imul(SEED, 2654435761) ^ 0x5a17) >>> 0, state.region ?? DEFAULT_REGION, SEED, set, state.time);
   state.campaign.regions[state.region ?? DEFAULT_REGION].hall = [START[0], START[1]];
-  void idbCopy('snap:none:', 'snap:live:');
+  void clearLive();
 }
 function attachCampaign() {
   if (!state.campaign || IN_LOBBY) { cp = null; return; }
@@ -5154,14 +5180,16 @@ if (bootParams().action === 'switch') {
   else { newCampaign(); attachCampaign(); }
 }
 if (bootParams().action === 'load') {
-  let raw: unknown = null;
-  try { raw = JSON.parse(sessionStorage.getItem(PENDING_LOAD) ?? 'null'); sessionStorage.removeItem(PENDING_LOAD); } catch { raw = null; }
-  const slot = bootParams().slot;
-  if (!raw && slot) raw = readSlot(slot);
-  if (raw) {
+  const slot = bootParams().slot, raw = slot ? await readSlot(slot) : await takePending();
+  try {
     const why = loadGame(raw);
-    labels.flash(`<b>${why ?? '불러왔다'}</b>`, why ? 'warn' : 'info', cam.target.clone(), 2);
-  }
+    if (why) throw new Error(why);
+    toast('불러왔습니다', 2);
+  } catch (e) { loadBroken(e); }
+}
+if (IN_LOBBY) {
+  const why = sessionStorage.getItem(LOAD_ERROR);
+  if (why) { sessionStorage.removeItem(LOAD_ERROR); loadFail(why); }
 }
 // 시험용 주소 값 ?hold=1: 멈춘 채로 시작 (처음 몇 프레임이 컴퓨터마다 다르게 흐르지 않게)
 if (new URLSearchParams(location.search).get('hold')) setSpeed(0);
@@ -5185,7 +5213,7 @@ Object.assign(window as object, {
   school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, saveGame, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);
