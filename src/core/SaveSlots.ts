@@ -40,11 +40,16 @@ let meta: Record<string, SlotMeta> = {};
 const IDB_META = 'slots:meta';
 const idbSlot = (slot: string) => `slot:${slot}`;
 
+/** 저장 칸 데이터에는 저장한 때도 적는다 */
+type Stamped = SaveData & { savedAt?: number };
+const metaOf = (slot: string, d: Partial<Stamped>): SlotMeta => ({ slot, savedAt: d.savedAt ?? 0, region: d.region, world: d.world, date: dateText(d.time ?? 0), population: d.units?.length ?? 0 });
+
 export async function initSlots(): Promise<void> {
   meta = (await idbGet<Record<string, SlotMeta>>(IDB_META)) ?? {};
   for (const s of SLOTS) {
     const v = await idbGet(idbSlot(s));
-    if (v) { cache.set(s, v); continue; }
+    // 요약은 저장 데이터에서 다시 만든다 (요약만 못 써지고 화면이 닫혀도 목록이 맞게)
+    if (v) { cache.set(s, v); const d = v as Stamped; if (d.savedAt || !meta[s]) meta[s] = metaOf(s, d); continue; }
     // 옮기기: localStorage → IndexedDB
     const raw = localStorage.getItem(slotKey(s));
     if (!raw) continue;
@@ -87,9 +92,10 @@ export function hasSaves(): boolean { return listSlots().length > 0; }
 /** 칸에 쓴다 (메모리 + IndexedDB, IndexedDB 쓰기는 뒤에서 마친다). 실패면 false */
 export function writeSlot(slot: string, d: SaveData, region?: string): boolean {
   try {
-    const copy = JSON.parse(JSON.stringify(d)) as SaveData;
+    const copy: Stamped = JSON.parse(JSON.stringify(d));
+    copy.savedAt = Date.now(); copy.region ??= region;
     cache.set(slot, copy);
-    meta[slot] = { slot, savedAt: Date.now(), region, world: d.world, date: dateText(d.time ?? 0), population: d.units.length };
+    meta[slot] = metaOf(slot, copy);
     void idbSet(idbSlot(slot), copy);
     void idbSet(IDB_META, meta);
     return true;

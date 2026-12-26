@@ -113,6 +113,19 @@ export class Terrain {
     }
   }
 
+  // ── 마을이 쓰는 둘레 (지역 지도는 맵 전체, 한반도 한 장은 고을 둘레 — world/WorldTerrain) ──
+  /** 마을 둘레 반폭·한 변 (m): 자연물·광맥·서식 구역·도적·관문이 놓이는 범위 */
+  get homeHalf(): number { return this.half; }
+  get homeSize(): number { return this.homeHalf * 2; }
+  /** 이 자리 수면 높이 (한반도 한 장의 강은 바다보다 높다) */
+  waterY(_x: number, _z: number): number { return WATER_LEVEL; }
+  /** 검은 돌(현무암) 고장인가 */
+  get darkRock(): boolean { return !!this.land?.darkRock; }
+  /** 바다가 닿는 고장인가 (왜구) */
+  get coastal(): boolean { return !!(this.land?.sea || this.land?.island); }
+  /** 꺾은선으로 흐르는 강 (한반도 한 장): 줄기마다 [x, z, 폭] — 없으면 ways를 쓴다 */
+  channels(): { name: string; stream: boolean; pts: [number, number, number][] }[] | null { return null; }
+
   /** 물줄기 중심 (축 위 t에서) — [가로 좌표] */
   private wayCenter(w: Waterway, t: number): number {
     const s = this.size;

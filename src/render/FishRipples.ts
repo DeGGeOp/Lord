@@ -31,7 +31,7 @@ export class FishRipples {
       this.rings.push(r);
     }
     r.mesh.visible = true; r.t = 0; r.life = 2.2; r.size = size;
-    r.mesh.position.set(x, 0.04, z);
+    r.mesh.position.set(x, this.terrain.waterY(x, z) + 0.04, z);
   }
 
   update(dt: number, cam: THREE.Vector3) {
@@ -72,7 +72,7 @@ export class FishRipples {
       const k = j.t / 0.7;
       if (k >= 1) { this.ring(j.x + Math.sin(j.dir) * 0.8, j.z + Math.cos(j.dir) * 0.8, 0.6); this.group.remove(j.mesh); this.jumps.splice(i, 1); continue; }
       const d = k * 0.8;
-      j.mesh.position.set(j.x + Math.sin(j.dir) * d, Math.sin(k * Math.PI) * 0.55, j.z + Math.cos(j.dir) * d);
+      j.mesh.position.set(j.x + Math.sin(j.dir) * d, this.terrain.waterY(j.x, j.z) + Math.sin(k * Math.PI) * 0.55, j.z + Math.cos(j.dir) * d);
       j.mesh.rotation.set(-Math.cos(k * Math.PI) * 1.1, j.dir, 0, 'YXZ');
     }
   }

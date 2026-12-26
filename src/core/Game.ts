@@ -41,6 +41,14 @@ export class Game {
     requestAnimationFrame(this.loop);
   }
 
+  private stepOnce(step: number) {
+    for (const s of this.systems) { try { s.update(step); } catch (e) { this.onError(s.name, e); } }
+    this.tick++;
+    this.bus.emit('game:tick', { dt: step, tick: this.tick });
+  }
+  /** 화면 없이 셈만 앞으로 (시험용): sec초어치 틱 */
+  advance(sec: number) { for (let n = Math.round(sec * this.tickRate); n > 0; n--) this.stepOnce(1 / this.tickRate); }
+
   private loop = (now: number) => {
     if (!this.running) return;
     // 탭 전환 등으로 생긴 큰 공백은 잘라낸다
@@ -50,12 +58,7 @@ export class Game {
     const step = 1 / this.tickRate;
     this.acc += frameDt * this.speed;
     let guard = 0;
-    while (this.acc >= step && guard++ < 30) {
-      for (const s of this.systems) { try { s.update(step); } catch (e) { this.onError(s.name, e); } }
-      this.tick++;
-      this.bus.emit('game:tick', { dt: step, tick: this.tick });
-      this.acc -= step;
-    }
+    while (this.acc >= step && guard++ < 30) { this.stepOnce(step); this.acc -= step; }
     const alpha = this.acc / step;
     for (const f of this.frameUpdaters) { try { f.frame(frameDt, alpha); } catch (e) { this.onError('화면 갱신', e); } }
     requestAnimationFrame(this.loop);

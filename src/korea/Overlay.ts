@@ -106,9 +106,9 @@ export class Minimap {
   private cv = document.createElement('canvas');
   private bg: HTMLCanvasElement;
   private k: number;
-  constructor(private t: KoreaTerrain, onPick: (x: number, z: number) => void) {
-    const { w, h, reg, x0, z0 } = t.p, k = 210 / h; this.k = k;
-    this.el.className = 'korea-mini hanji'; this.cv.width = Math.round(w * k) * 2; this.cv.height = 420; this.cv.style.width = `${Math.round(w * k)}px`; this.cv.style.height = '210px';
+  constructor(private t: KoreaTerrain, onPick: (x: number, z: number) => void, H = 210) {
+    const { w, h, reg, x0, z0 } = t.p, k = H / h; this.k = k;
+    this.el.className = 'korea-mini hanji'; this.cv.width = Math.round(w * k) * 2; this.cv.height = H * 2; this.cv.style.width = `${Math.round(w * k)}px`; this.cv.style.height = `${H}px`;
     this.bg = document.createElement('canvas'); this.bg.width = w; this.bg.height = h;
     const c = this.bg.getContext('2d')!, d = c.createImageData(w, h);
     const cols = REGIONS.map((r) => parseInt(r.mapColor.slice(1), 16));

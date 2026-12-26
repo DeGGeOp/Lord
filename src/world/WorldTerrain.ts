@@ -20,9 +20,14 @@ export class WorldTerrain extends Terrain {
   private px: number;
   /** 새로 셈한 조각 수 (작업자가 만든 타일을 받아 쓰면 늘지 않는다) */
   made = 0;
-  constructor(readonly korea: KoreaTerrain, seed: number) {
+  /**
+   * ox, oz = 이 땅의 (0, 0)이 놓인 지도 자리 (128m의 배수). 고을 하나를 가운데에 두고 쓰면
+   * 마을 셈이 지역 지도와 같은 좌표로 돌아간다. 0이면 지도 좌표 그대로.
+   */
+  constructor(readonly korea: KoreaTerrain, seed: number, readonly ox = 0, readonly oz = 0) {
     // 한 변: 한반도를 감싸는 정사각형, 조각과 지형 타일이 맞물리게 128m의 짝수 배
-    super({ seed, size: Math.ceil(Math.max(korea.halfX, korea.halfZ) / 128) * 256, cell: WORLD.cell, paged: true });
+    super({ seed, size: Math.ceil(Math.max(korea.halfX + Math.abs(ox), korea.halfZ + Math.abs(oz)) / 128) * 256, cell: WORLD.cell, paged: true });
+    if (ox % 128 || oz % 128) throw new Error('원점은 128m의 배수여야 한다');
     this.px = Math.ceil(this.res / PS);
   }
 
@@ -33,7 +38,7 @@ export class WorldTerrain extends Terrain {
     else {
       p = new Float32Array(PS * PS);
       const pi = k % this.px, pj = (k - pi) / this.px, x0 = pi * PS * this.cell - this.half, z0 = pj * PS * this.cell - this.half;
-      for (let j = 0; j < PS; j++) for (let i = 0; i < PS; i++) p[(j << PB) | i] = this.korea.heightAt(x0 + i * this.cell, z0 + j * this.cell);
+      for (let j = 0; j < PS; j++) for (let i = 0; i < PS; i++) p[(j << PB) | i] = this.korea.heightAt(this.ox + x0 + i * this.cell, this.oz + z0 + j * this.cell);
       this.made++;
       this.keep(k, p);
     }
@@ -46,7 +51,7 @@ export class WorldTerrain extends Terrain {
     this.pages.set(k, p);
     if (this.pages.size > WORLD.heightPages) this.pages.delete(this.pages.keys().next().value!);
   }
-  /** 작업자가 만든 가장 고운 지형 타일(128m, 65×65 정점)의 처음 높이를 받아 다시 셈하지 않는다 */
+  /** (고을 좌표) 작업자가 만든 가장 고운 지형 타일(128m, 65×65 정점)의 처음 높이를 받아 다시 셈하지 않는다 */
   adopt(x0: number, z0: number, pos: Float32Array) {
     const i = (x0 + this.half) / this.cell, j = (z0 + this.half) / this.cell;
     if (i & PM || j & PM || i < 0 || j < 0 || i >= this.res || j >= this.res) return;
@@ -110,15 +115,40 @@ export class WorldTerrain extends Terrain {
   override isWater(x: number, z: number): boolean {
     const y = this.heightAt(x, z);
     if (y < WATER_LEVEL + 0.3) return true;
-    const r = this.korea.river(x, z);
+    const r = this.korea.river(x + this.ox, z + this.oz);
     return r.edge < 0.3 && y < r.y + 0.1;
   }
-  override inBounds(x: number, z: number, margin = 0): boolean { return Math.abs(x) < this.korea.halfX - margin && Math.abs(z) < this.korea.halfZ - margin; }
-  override seaDepth(x: number, z: number): number { return -this.korea.coast(x, z); }
+  override inBounds(x: number, z: number, margin = 0): boolean { return Math.abs(x + this.ox) < this.korea.halfX - margin && Math.abs(z + this.oz) < this.korea.halfZ - margin; }
+  override seaDepth(x: number, z: number): number { return -this.korea.coast(x + this.ox, z + this.oz); }
+  override waterY(x: number, z: number): number { const r = this.korea.river(x + this.ox, z + this.oz); return r.edge < 12 ? Math.max(WATER_LEVEL, r.y) : WATER_LEVEL; }
+  override get homeHalf(): number { return WORLD.home / 2; }
+  override get darkRock(): boolean { return this.korea.regionAt(this.ox, this.oz) === 9; }
+  override get coastal(): boolean {
+    const H = this.homeHalf;
+    for (let z = -H; z <= H; z += 64) for (let x = -H; x <= H; x += 64) if (this.seaDepth(x, z) > 8) return true;
+    return false;
+  }
+  override channels() {
+    const H = this.homeHalf + 60, out: { name: string; stream: boolean; pts: [number, number, number][] }[] = [];
+    for (const r of this.korea.p.rivers) {
+      let run: [number, number, number][] = [];
+      const end = () => { if (run.length > 2) out.push({ name: r.name, stream: !r.main, pts: run }); run = []; };
+      for (let k = 0; k + 7 < r.pts.length; k += 4) {
+        const ax = r.pts[k] - this.ox, az = r.pts[k + 1] - this.oz, bx = r.pts[k + 4] - this.ox, bz = r.pts[k + 5] - this.oz, n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 10));
+        for (let i = 0; i < n; i++) {
+          const f = i / n, x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+          if (Math.abs(x) < H && Math.abs(z) < H) run.push([x, z, r.pts[k + 2] + (r.pts[k + 6] - r.pts[k + 2]) * f]); else end();
+        }
+      }
+      end();
+    }
+    return out;
+  }
   override raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) {
     // 먼 곳은 셈으로 어림하고 (조각을 만들지 않게), 닿는 자리 가까이만 고친 땅까지 본다
-    const far = this.korea.raycast(ox, oy, oz, dx, dy, dz);
+    const far = this.korea.raycast(ox + this.ox, oy, oz + this.oz, dx, dy, dz);
     if (!far) return null;
+    far.x -= this.ox; far.z -= this.oz;
     const t = Math.max(0, Math.hypot(far.x - ox, far.y - oy, far.z - oz) - 30);
     return super.raycast(ox + dx * t, oy + dy * t, oz + dz * t, dx, dy, dz, 90) ?? far;
   }

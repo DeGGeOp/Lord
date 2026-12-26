@@ -48,8 +48,13 @@ export const routeById = (id: string) => ROUTES.find((r) => r.id === id);
 export const adjacent = (a: string, b: string) => ROUTES.some((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
 
 // ── AI 배치용 거친 지형 (시드로 다시 만든다 · 최근 셋만 둔다) ──
+/** 한반도 한 장에서 벌이는 판: 지역마다 지도 위 제 고을 자리의 땅을 쓴다 (korea/OpenWorld) */
+export interface CoarseWorld { coarse(region: string): Terrain; hall(region: string): [number, number] }
+let open: CoarseWorld | null = null;
+export const setCoarseWorld = (w: CoarseWorld | null) => { open = w; };
 const cache = new Map<string, Terrain>();
 export function coarseTerrain(region: string, seed: number): Terrain {
+  if (open) return open.coarse(region);
   const key = `${region}:${seed}`;
   let t = cache.get(key);
   if (t) { cache.delete(key); cache.set(key, t); return t; }
@@ -60,6 +65,7 @@ export function coarseTerrain(region: string, seed: number): Terrain {
 }
 /** 거친 지형에서 고른 관아 자리 (시작 자리 후보 첫째) */
 export function hallSite(region: string, seed: number): [number, number] {
+  if (open) return open.hall(region);
   const t = coarseTerrain(region, seed);
   for (const k of [1, 1.4, 2, 3]) { const c = startCandidates(t, k)[0]; if (c) return c; }
   return [0, 0];
@@ -71,7 +77,7 @@ export function hallSite(region: string, seed: number): [number, number] {
  * 뱃길은 그 쪽으로 가다 처음 만나는 바닷가 (나루터).
  */
 export function gatePos(t: Terrain, region: string, r: RouteDef, from: [number, number]): [number, number] {
-  const G = CAMPAIGN.gate, H = t.half - G.inset;
+  const G = CAMPAIGN.gate, H = t.homeHalf - G.inset;
   const a = regionPoint(region), b = regionPoint(otherEnd(r, region));
   let dx = b[0] - a[0], dz = b[1] - a[1];
   const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
@@ -79,7 +85,7 @@ export function gatePos(t: Terrain, region: string, r: RouteDef, from: [number, 
   if (r.kind === 'sea' || t.land?.island) {
     // 시작 자리에서 그 쪽으로 걸어가며 바다 깊이가 dockDepth를 넘는 첫 뭍
     let px = from[0], pz = from[1];
-    for (let s = 0; s < t.size; s += 4) {
+    for (let s = 0; s < t.homeSize; s += 4) {
       const x = from[0] + dx * s, z = from[1] + dz * s;
       if (Math.abs(x) > H || Math.abs(z) > H) break;
       const d = t.seaDepth(x, z);

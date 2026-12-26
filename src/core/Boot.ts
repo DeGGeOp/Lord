@@ -11,6 +11,8 @@ export interface BootParams {
   region?: string;
   /** 예전 세이브(v12 이하)를 불러오려고: 예전 지형 그대로 세운다 */
   legacy?: boolean;
+  /** 한반도 한 장에서 벌이는 판: 축소 분모 (50 = 1/50) */
+  open?: number;
   /** 다시 읽은 뒤 할 일: 'load' = 저장 슬롯 불러오기, 'new' = 새 게임 */
   action?: 'load' | 'new' | 'switch';
   slot?: string;
@@ -34,6 +36,8 @@ export function bootParams(): BootParams {
   const seed = Number(q.get('seed')), map = Number(q.get('map'));
   if (seed) p.seed = seed;
   if (Number.isFinite(map) && map >= 240 && map <= 4096) p.map = map;
+  const open = Number(q.get('open'));
+  if (open) p.open = open;
   const region = q.get('region');
   if (region) p.region = region;
   cached = p;
@@ -63,5 +67,5 @@ export function isLobby(): boolean {
   const p = bootParams();
   if (p.action) return false;
   const q = new URLSearchParams(location.search);
-  return !q.has('play') && !q.has('seed') && !q.has('map') && !q.has('region');
+  return !q.has('play') && !q.has('seed') && !q.has('map') && !q.has('open') && !q.has('region');
 }

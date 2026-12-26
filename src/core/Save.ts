@@ -85,7 +85,8 @@ import { WATER, WELL } from '../data/water';
  *      (v25) 예전 저장은 모두 없음 — 이미 있던 논·밭은 비탈이어도 그대로 둔다.
  * v27: 지도 크기 (world: 크기 id·축소 분모). 없는 저장은 '크게(1/50)'로 본다.
  */
-export const SAVE_VERSION = 27;
+/* v28: 한반도 한 장에서 벌이는 판 (open: 축소 분모). 좌표는 고을 좌표 — 원점은 지역과 크기로 늘 같게 정해진다. */
+export const SAVE_VERSION = 28;
 import { worldSize } from '../data/worldSizes';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
 import { migrateForts, type FortState } from '../entities/Fort';
@@ -107,6 +108,8 @@ export interface SaveData {
   region?: string;
   /** v27: 지도 크기 id · 축소 비율의 분모 */
   world?: { size: string; den: number };
+  /** v28: 한반도 한 장이면 축소 분모 (없으면 지역별 지도) */
+  open?: number;
   /** 시작 조건 버전 (data/startConditions — 없으면 v14 전 시작) */
   startVersion?: number;
   buildings: BuildingState[];
@@ -171,6 +174,7 @@ export function serialize(state: GameState): SaveData {
     faction: state.faction,
     region: state.region,
     world: state.world ? { ...state.world } : defaultWorld(),
+    open: state.open,
     startVersion: state.startVersion,
     buildings: copy(state.buildings),
     units: copy(state.units),
@@ -256,6 +260,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     faction: r.faction,
     region: typeof r.region === 'string' ? r.region : undefined,
     world: r.world && typeof r.world.size === 'string' && r.world.den > 0 ? { size: r.world.size, den: r.world.den } : defaultWorld(),
+    open: typeof r.open === 'number' && r.open > 0 ? r.open : undefined,
     startVersion: typeof r.startVersion === 'number' ? r.startVersion : undefined,
     // v3 전: rot 0~3 (90° 단위) → 라디안
     buildings: ((r.version ?? 1) < 3 ? r.buildings.map((b) => ({ ...b, rot: ((b.rot ?? 0) * Math.PI) / 2 })) : r.buildings)

@@ -378,7 +378,7 @@ export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }
     for (let i = 0; i < n; i++) {
       const a = a0 + (i / n) * Math.PI * 2;
       const x = rs.hall[0] + Math.cos(a) * ring, z = rs.hall[1] + Math.sin(a) * ring;
-      if (Math.abs(x) > t.half - 40 || Math.abs(z) > t.half - 40) continue;
+      if (Math.abs(x) > t.homeHalf - 40 || Math.abs(z) > t.homeHalf - 40) continue;
       if (t.isWater(x, z) || t.slopeAt(x, z) > max) continue;
       if (nearWater && ![[8, 0], [-8, 0], [0, 8], [0, -8], [14, 0], [-14, 0], [0, 14], [0, -14]].some(([dx, dz]) => t.isWater(x + dx, z + dz))) continue;
       if (hit(x, z)) continue;

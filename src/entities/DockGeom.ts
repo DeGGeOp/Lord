@@ -1,6 +1,5 @@
 import { FISH } from '../data/fishing';
 import type { Terrain } from '../world/Terrain';
-import { WATER_LEVEL } from '../world/Terrain';
 import { localToWorld } from './BuildingLayout';
 import type { Footprint } from '../systems/Occupancy';
 
@@ -59,7 +58,7 @@ export function dockFor(fp: Footprint, t: Terrain): { dock: Dock | null; reason:
   while (s1 > tw + 2 && !wet(ox + nx * s1, oz + nz * s1)) s1 -= 0.25;
   if (s1 < tw + 2) return { dock: null, reason: '강이 너무 좁음' };
   const sx = ox + nx * s0, sz = oz + nz * s0, ex = ox + nx * s1, ez = oz + nz * s1;
-  const deckY = Math.max(WATER_LEVEL + D.deckH, t.heightAt(sx, sz) + 0.12);
+  const deckY = Math.max(t.waterY(ex, ez) + D.deckH, t.heightAt(sx, sz) + 0.12);
   const head = Math.atan2(nx, nz);
   const spots: FishSpot[] = [
     { x: ex - nx * 0.3, z: ez - nz * 0.3, heading: head, sit: true, onDock: true },

@@ -14,6 +14,7 @@ import { TOOL_RULE } from './data/fidget';
 import './ui/fonts.css';
 import './ui/hanji.css';
 import './ui/lobby.css';
+import './korea/korea.css';
 import { LOBBY } from './data/lobby';
 import { Lobby } from './ui/Lobby';
 import { RegionSelect } from './ui/RegionSelect';
@@ -35,7 +36,10 @@ import { Campaign } from './campaign/Campaign';
 import { CampaignMap } from './ui/CampaignMap';
 import { GateFx, type GateMark } from './render/GateFx';
 import { createCampaign, foodNeed, foodOf, housingOf, stepRegion } from './campaign/sim';
-import { gatePos, findPath, hallSite } from './campaign/geo';
+import { gatePos, findPath, hallSite, setCoarseWorld } from './campaign/geo';
+import { KOREA } from './data/koreaWorld';
+import type { KoreaScene } from './korea/KoreaScene';
+import type { OpenWorld } from './korea/OpenWorld';
 import { regionsOf, rel, enemiesOf } from './campaign/diplomacy';
 import { autoResolve, headcount } from './campaign/battle';
 import type { AbsBuilding, Army, CampaignState, LiveForce, RegionSim, Res, WallSim } from './campaign/types';
@@ -230,6 +234,8 @@ if (IN_LOBBY) document.body.classList.add('in-lobby');
 const SEED = IN_LOBBY ? LOBBY.seed : (bootParams().seed || 20261219);
 /** 지역 지형: 로비·예전 세이브(v12 이하)는 예전 지형 그대로, 그 밖에는 고른 지역(없으면 경기)의 지형 성격 */
 const LEGACY_LAND = IN_LOBBY || !!bootParams().legacy;
+/** 한반도 한 장에서 벌이는 판 (축소 분모, 0 = 지역별 지도) */
+const OPEN = LEGACY_LAND ? 0 : bootParams().open ?? 0;
 const REGION = region(bootParams().region);
 const LAND = LEGACY_LAND ? undefined : REGION.land;
 const loading = new Loading(IN_LOBBY ? '상량' : REGION.name, IN_LOBBY ? '조선 후기 · 마을 짓기' : bootParams().action === 'load' ? '불러오는 중' : `시드 ${SEED}`);
@@ -243,7 +249,10 @@ const game = new Game();
 const state = new GameState(SEED);
 // 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
 state.foodGrace = state.time + FOOD.graceDays;
-const terrain = new Terrain({ seed: SEED, size: IN_LOBBY ? LOBBY.map : mapSize(), cell: MAP.cell, land: LAND });
+const world = OPEN ? await (await import('./korea/OpenWorld')).openWorld(OPEN, REGION.id, SEED) : null;
+setCoarseWorld(world);
+const terrain: Terrain = world?.terrain ?? new Terrain({ seed: SEED, size: IN_LOBBY ? LOBBY.map : mapSize(), cell: MAP.cell, land: LAND });
+if (world) state.open = OPEN;
 state.mapSize = terrain.size;
 await loading.step(0.3, '숲과 바위를 놓는 중');
 /** 다시 세운 뒤 불러올 세이브 (sessionStorage) */
@@ -257,7 +266,11 @@ const NEW_SETTINGS = 'sangryang.newSettings';
 let START: [number, number] = [0, 0];
 let made: ReturnType<typeof generateNature> | null = null;
 const BOOT_HALL = bootParams().hall;
-if (LAND && BOOT_HALL) {
+if (world) {
+  // 한반도 한 장: 지역의 시작 자리(data/settlements 지대에서 고른 터)와 그 둘레 타일의 나무·바위
+  START = world.home.hall;
+  made = world.nodes();
+} else if (LAND && BOOT_HALL) {
   // 팔도: 한 번도 활성이 아니었던 지역 — 간추린 셈의 관아 자리 그대로
   START = [BOOT_HALL[0], BOOT_HALL[1]];
   made = generateNature(terrain, START);
@@ -275,7 +288,7 @@ if (LAND && BOOT_HALL) {
 } else made = generateNature(terrain);
 /** 산악 지역의 더 자란 나무 (이 번호부터) */
 const BASE_NODES = made.length;
-if (LAND && !IN_LOBBY) addHillTrees(terrain, START, made, traitsOf(REGION.id).extraTrees);
+if (LAND && !IN_LOBBY && !world) addHillTrees(terrain, START, made, traitsOf(REGION.id).extraTrees);
 const nature = made;
 state.nodes = nature;
 // 광맥 (data/ores): 시드·지형·시작 자리로 늘 같게 — 예전 세이브도 불러올 때 이것을 쓴다
@@ -313,7 +326,9 @@ const occupancy = new Occupancy(terrain, nature);
 const roadNet = new RoadNetwork(state, terrain, occupancy, game.bus);
 const pathfinder = new Pathfinder(terrain, occupancy, roadNet);
 const mover = new Mover(state, roadNet, pathfinder);
-occupancy.onDirty = (b) => pathfinder.invalidateRect(b);
+/** 고을 둘레 밖의 화면용 나무: 건물·길이 놓이면 치운다 */
+let clearTrees: ((b: { x0: number; z0: number; x1: number; z1: number }) => void) | null = null;
+occupancy.onDirty = (b) => { pathfinder.invalidateRect(b); clearTrees?.(b); };
 // 건물 충돌체: 부재가 나타나면 켜진다 → 길찾기 래스터(막힘·문 통로), 이동 끝 밀어내기, 바닥 높이
 const colliders = new ColliderSystem(state, occupancy);
 colliders.onDirty = (b) => pathfinder.invalidateRect(b);
@@ -366,12 +381,16 @@ game.addSystem(villagers);
 
 // ── 렌더 ─────────────────────────────
 const renderer = createRenderer(app);
-const rig = setupScene(SEED, terrain.half);
+const rig = setupScene(SEED, terrain.homeHalf, !world);
 if (IN_LOBBY) rig.sun.shadow.mapSize.set(LOBBY.shadowMap, LOBBY.shadowMap);
-const terrainMesh = new TerrainChunks(terrain);
-rig.scene.add(terrainMesh.group);
-const water = buildWater(terrain);
-rig.scene.add(water);
+// 땅·물: 지역 지도는 청크 메시와 수면 한 장, 한반도 한 장은 타일·강·바다 (korea/KoreaScene)
+const terrainMesh = world ? null : new TerrainChunks(terrain);
+const water = world ? null : buildWater(terrain);
+if (terrainMesh && water) rig.scene.add(terrainMesh.group, water);
+/** 장면의 0이 놓인 지도 자리 = 고을 원점 */
+const koreaAt = new THREE.Vector3(world?.home.ox ?? 0, 0, world?.home.oz ?? 0);
+const korea = world ? new (await import('./korea/KoreaScene')).KoreaScene(world.raw, world.land, { go: (x, z) => descend(x - world.home.ox, z - world.home.oz), look: (x, z) => { cam.ease = 5; cam.lookAt(x - world.home.ox, z - world.home.oz); } }, 150) : null;
+if (korea) rig.scene.add(korea.group);
 const natureMesh = new NatureMesh(terrain, nature);
 rig.scene.add(natureMesh.group);
 game.bus.on('node:changed', ({ id, amount }) => natureMesh.setAmount(id, amount));
@@ -379,11 +398,10 @@ game.bus.on('tree:changed', ({ id }) => { const n = state.node(id); if (n) natur
 // 채석 구덩이: 지형·물에 구멍 + 벽·바닥·계단·말뚝
 const pitView = new PitRenderer(state, pits, terrain, game.bus);
 rig.scene.add(pitView.group);
-pitView.holes.patch(terrainMesh.material);
-pitView.holes.patch(water.material as THREE.Material);
+for (const m of korea ? [korea.mat, korea.sea.material as THREE.Material] : [terrainMesh!.material, water!.material as THREE.Material]) pitView.holes.patch(m);
 const people = new PeopleView(terrain, state);
 rig.scene.add(people.group);
-const cam = new CameraController(terrain, renderer.domElement);
+const cam: CameraController = new CameraController(world ? world.ground(() => !!cam && cam.distance > 700) : terrain, renderer.domElement);
 // 소리 (코드 합성, 처음 입력 때 켜짐) · 화살
 const sound = new Sound();
 sound.setVolume(userSettings.sfxVolume, userSettings.sfxMute);
@@ -394,7 +412,8 @@ const waeguShip = new WaeguShipFx();
 rig.scene.add(waeguShip.group);
 const combatSounds = new CombatSounds(state, game.bus, sound, arrowFx, (x, z) => terrain.heightAt(x, z));
 cam.guard = new CameraGuard(state, (uid) => { const m = buildings.visual(uid)?.model; return m && m.ridge.y + 0.5; });
-cam.setMaxDistance(terrain.size * MAP.camera.maxDistanceK);
+cam.setMaxDistance(korea ? korea.length * KOREA.map.max : terrain.size * MAP.camera.maxDistanceK);
+if (korea && world) setupOpenView(korea, world);
 cam.panSpeed = MAP.camera.panSpeed;
 const roadView = new RoadRenderer(terrain, roadNet);
 rig.scene.add(roadView.group);
@@ -701,7 +720,8 @@ function plotAround(b: BuildingState, type: PlotTypeId): PlotState {
 
 // 지형이 바뀌면 (길 아래 평탄화) 메시·길찾기·길 띠를 다시
 game.bus.on('terrain:changed', ({ x0, z0, x1, z1 }) => {
-  terrainMesh.changed(x0, z0, x1, z1);
+  terrainMesh?.changed(x0, z0, x1, z1);
+  if (korea && world) korea.tiles.changed(x0 + world.home.ox, z0 + world.home.oz, x1 + world.home.ox, z1 + world.home.oz);
   pathfinder.refreshTerrain(x0, z0, x1, z1);
   roadView.terrainChanged(x0, z0, x1, z1);
   fortView.terrainChanged(x0, z0, x1, z1);
@@ -822,7 +842,7 @@ rig.scene.add(ripples.group);
 gather.dockOf = dockOf;
 const spotOf = (u: UnitStateData) => { const b = state.building(u.home); const d = b ? dockOf(b) : null; return d && u.spot !== undefined ? d.spots[u.spot] : undefined; };
 people.fishSpot = (b, spot) => { const d = dockOf(b); return d && spot !== undefined ? d.spots[spot] : undefined; };
-const fishing = new FishingView((id) => people.bodyOf(id), (u) => !!spotOf(u)?.sit);
+const fishing = new FishingView((id) => people.bodyOf(id), (u) => !!spotOf(u)?.sit, (x, z) => terrain.waterY(x, z));
 fishing.ripple = (x, z, s) => ripples.ring(x, z, s);
 rig.scene.add(fishing.group);
 const isFisher = (u: UnitStateData) => { if (u.role !== 'gather') return false; const b = state.building(u.home); return !!b && Registry.building(b.defId).riverside === true; };
@@ -1290,7 +1310,7 @@ faction.world = {
 };
 const bandits = new BanditSystem(state, game.bus, faction);
 bandits.enabled = !IN_LOBBY;
-bandits.mapHalf = terrain.half;
+bandits.mapHalf = terrain.homeHalf;
 bandits.terrainOk = (x, z) => !terrain.isWater(x, z);
 bandits.soldierCount = (x, z, r) => {
   let n = 0;
@@ -1344,8 +1364,8 @@ game.addSystem(bandits);
 // 왜구: 바다가 닿는 지역에만 (data/land sea · island)
 const waegu = new WaeguSystem(state, game.bus, faction);
 waegu.enabled = !IN_LOBBY;
-waegu.coastal = !!(terrain.land?.sea || terrain.land?.island);
-waegu.mapHalf = terrain.half;
+waegu.coastal = terrain.coastal;
+waegu.mapHalf = terrain.homeHalf;
 waegu.seaDepth = (x, z) => terrain.seaDepth(x, z);
 waegu.isWater = (x, z) => terrain.isWater(x, z);
 waegu.soldierCount = bandits.soldierCount;
@@ -2495,24 +2515,27 @@ function fishTest(n = 4) {
   crew.autoSupply = false;
   const def = Registry.building('fishing_hut'), v = pickVariant(def, 0.3).id;
   let hut: BuildingState | null = null;
-  let side = 1;
-  for (let k = 0; k < 40 && !hut; k++) {
-    const z = Math.round(((k % 2 ? 1 : -1) * Math.ceil(k / 2) * 6));
-    for (const sd of [1, -1]) {
-      for (const off of [9, 11, 13, 15]) {
-        const x = Math.round(terrain.riverX(z) + sd * (terrain.riverWidth(z) + off));
-        let fp = occupancy.footprint(def, v, 7, x, z, 0);
-        const rot = placer.riverRot!(x, z, fp);
-        if (rot === null) continue;
-        fp = occupancy.footprint(def, v, 7, x, z, rot);
-        const ev = occupancy.evaluate(fp);
-        if (!ev.ok || !dockFor(fp, terrain).dock) continue;
-        hut = build('fishing_hut', v, 7, fp, ev.baseY);
-        side = sd;
-        break;
-      }
-      if (hut) break;
-    }
+  // 물가 후보: 큰 강 중심선(지역 지도) · 고을 둘레의 강 줄기(한반도 한 장)에서 양쪽 기슭
+  const banks: [number, number][] = [];
+  const chans = terrain.channels();
+  if (chans) for (const c of chans) c.pts.forEach(([x, z, w], i) => {
+    const q = c.pts[Math.min(i + 1, c.pts.length - 1)], p = c.pts[Math.max(0, i - 1)], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    for (const sd of [1, -1]) for (const off of [9, 11, 13, 15]) banks.push([Math.round(x - ((q[1] - p[1]) / L) * sd * (w / 2 + off)), Math.round(z + ((q[0] - p[0]) / L) * sd * (w / 2 + off))]);
+  });
+  else for (let k = 0; k < 40; k++) {
+    const z = Math.round((k % 2 ? 1 : -1) * Math.ceil(k / 2) * 6);
+    for (const sd of [1, -1]) for (const off of [9, 11, 13, 15]) banks.push([Math.round(terrain.riverX(z) + sd * (terrain.riverWidth(z) + off)), z]);
+  }
+  if (chans) banks.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+  for (const [x, z] of banks) {
+    let fp = occupancy.footprint(def, v, 7, x, z, 0);
+    const rot = placer.riverRot!(x, z, fp);
+    if (rot === null) continue;
+    fp = occupancy.footprint(def, v, 7, x, z, rot);
+    const ev = occupancy.evaluate(fp);
+    if (!ev.ok || !dockFor(fp, terrain).dock) continue;
+    hut = build('fishing_hut', v, 7, fp, ev.baseY);
+    break;
   }
   if (!hut) { console.warn('[낚시 장면] 자리를 못 찾음'); return; }
   const sdef = Registry.building('storehouse'), sv = pickVariant(sdef, 0.3).id;
@@ -2523,7 +2546,7 @@ function fishTest(n = 4) {
       const a = (i / k) * Math.PI * 2;
       const x = Math.round(hut.x + Math.cos(a) * r), z = Math.round(hut.z + Math.sin(a) * r);
       // 강 건너편·강가 쪽은 빼고 뭍 쪽으로
-      if ((x - terrain.riverX(z)) * side < terrain.riverWidth(z) + 8) continue;
+      if (Array.from({ length: 10 }, (_, q) => (q + 1) / 10).some((f) => terrain.isWater(hut!.x + (x - hut!.x) * f, hut!.z + (z - hut!.z) * f))) continue;
       const fp = occupancy.footprint(sdef, sv, 7, x, z, 0);
       const ev = occupancy.evaluate(fp);
       if (ev.ok) store = build('storehouse', sv, 7, fp, ev.baseY);
@@ -2916,7 +2939,7 @@ dev.onGallery = () => {
   };
   gallery = [];
   let first: [number, number] | null = null;
-  const half = state.mapSize / 2 - 20;
+  const half = terrain.homeHalf - 20;
   for (const row of rows) {
     const total = row.reduce((a, it) => a + it.w, 0) + gap * (row.length - 1);
     const depth = Math.max(...row.map((it) => it.d)) + 6;
@@ -3076,9 +3099,9 @@ function saveToSlot(slot: string): string | null {
   return null;
 }
 /** 세이브의 지형: v12 이하는 예전 지형, 그 뒤는 지역 (없으면 경기) */
-function worldOf(raw: unknown): { legacy: boolean; region: string } {
-  const r = (raw ?? {}) as { version?: number; region?: string };
-  return { legacy: (r.version ?? 1) < 13, region: r.region ?? DEFAULT_REGION };
+function worldOf(raw: unknown): { legacy: boolean; region: string; open?: number } {
+  const r = (raw ?? {}) as { version?: number; region?: string; open?: number };
+  return { legacy: (r.version ?? 1) < 13, region: r.region ?? DEFAULT_REGION, open: r.open || undefined };
 }
 /** 저장 칸을 불러온다: 시드·맵 크기·지형을 미리 읽어 그 값으로 바로 다시 세운다 (한 번만 다시 읽기) */
 function bootSlot(slot: string) {
@@ -3095,7 +3118,7 @@ function loadGame(raw: unknown): string | null {
   if (!d) return '저장 데이터가 없음';
   // 다른 시드·맵 크기·지형(지역 / 예전 지형): 그 값으로 세상을 다시 세운 뒤 불러온다 (페이지 다시 읽기)
   const w = worldOf(raw);
-  if ((d.seed && d.seed !== state.seed) || (d.mapSize ?? LEGACY_MAP_SIZE) !== terrain.size || IN_LOBBY || w.legacy !== LEGACY_LAND || (!w.legacy && w.region !== REGION.id)) {
+  if ((d.seed && d.seed !== state.seed) || (d.mapSize ?? LEGACY_MAP_SIZE) !== terrain.size || IN_LOBBY || w.legacy !== LEGACY_LAND || (w.open ?? 0) !== OPEN || (!w.legacy && w.region !== REGION.id)) {
     try { sessionStorage.setItem(PENDING_LOAD, JSON.stringify(raw)); } catch { return '저장 데이터가 너무 큼'; }
     reboot({ seed: d.seed || state.seed, map: d.mapSize ?? LEGACY_MAP_SIZE, action: 'load', ...w });
     return '세상을 다시 세우는 중…';
@@ -3104,6 +3127,7 @@ function loadGame(raw: unknown): string | null {
   removeAll();
   state.faction = d.faction;
   state.region = d.region ?? DEFAULT_REGION;
+  state.open = d.open;
   // v12부터는 손댄 노드만 저장 → 나머지는 처음 상태로
   if (d.version >= 12) for (const n of state.nodes) {
     if (n.amount === (n.max ?? n.amount) && (n.state ?? 'stand') === 'stand' && !n.grow) continue;
@@ -3861,7 +3885,7 @@ function lobbyScene() {
       lobby.hide();
       if (!regionSel) regionSel = new RegionSelect({
         onBack: () => { regionSel?.hide(); lobby.show(); },
-        onStart: (id, seed, set) => { if (set.world) { location.search = `?korea=${worldSize(set.world).den}&region=${id}`; return; } try { sessionStorage.setItem(NEW_SETTINGS, JSON.stringify(set)); } catch { /* 없음 */ } reboot({ action: 'new', region: id, seed, map: MAP.size }); },
+        onStart: (id, seed, set) => { try { sessionStorage.setItem(NEW_SETTINGS, JSON.stringify(set)); } catch { /* 없음 */ } reboot({ action: 'new', region: id, seed, map: MAP.size, open: set.world ? worldSize(set.world).den : undefined }); },
       });
       regionSel.show();
     },
@@ -3995,6 +4019,7 @@ let down: { x: number; y: number } | null = null;
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   down = { x: e.clientX, y: e.clientY };
+  if (mapView()) return;
   const gp = cam.pickGround(e.clientX, e.clientY);
   // 구덩이 핸들·안쪽 / 벌목 구역 원
   if (gp && pitTool.press(gp.x, gp.z)) down = null;
@@ -4025,8 +4050,13 @@ function dragGate(cx: number, cy: number, start: boolean): boolean {
 }
 window.addEventListener('mouseup', (e) => { if (e.button === 0) { pitTool.release(); areaTool.release(); roadTool.release(); plotTool.release(); plotEdit.release(); gateDrag = false; } });
 let rdown: { x: number; y: number } | null = null;
-renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2) { rdown = { x: e.clientX, y: e.clientY }; squadUi.rightDown(e.clientX, e.clientY); } });
+renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 2 && !mapView()) { rdown = { x: e.clientX, y: e.clientY }; squadUi.rightDown(e.clientX, e.clientY); } });
 renderer.domElement.addEventListener('mouseup', (e) => {
+  if (mapView()) {
+    // 지도 보기: 누른 곳으로 내려간다
+    if (e.button === 0 && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) { const g = cam.pickGround(e.clientX, e.clientY); if (g) descend(g.x, g.z); }
+    down = null; rdown = null; return;
+  }
   // 고른 부대: 오른쪽 클릭 = 이동 · 끌기 = 앞줄 폭·방향
   if (e.button === 2 && squadUi.rightUp(e.clientX, e.clientY, e.ctrlKey)) { rdown = null; return; }
   if (e.button === 0 && squadUi.boxEnd(e.clientX, e.clientY, e.shiftKey)) { down = null; return; }
@@ -4076,6 +4106,7 @@ resize();
 
 let hover = '-';
 renderer.domElement.addEventListener('mousemove', (e) => {
+  if (mapView()) return;
   const p = cam.pickGround(e.clientX, e.clientY);
   placer.pointer(e.clientX);
   placer.move(p);
@@ -4212,16 +4243,44 @@ function updateClock() {
   const txt = `${Math.floor(d / 120) + 1}년 ${SEASONS[Math.floor(d / 30) % 4]} ${(d % 30) + 1}일 ${clockText(state.clock)}${isNight(state.clock) ? ' 밤' : ''}`;
   if (txt !== clockShown) { clockShown = txt; hud.setDate(txt); }
 }
+// ── 한반도 한 장: 확대·축소에 따라 지도 보기로 ──
+/** 지도에서 고른 곳으로 내려간다 (고을 좌표) */
+function descend(x: number, z: number) { cam.ease = 2.6; cam.lookAt(x, z); cam.setView({ distance: KOREA.map.landDistance, pitch: 0.72 }); }
+/** 지도 보기인가 (건물·사람을 고르거나 짓지 않는다) */
+const mapView = () => cam.mapBlend > 0.4;
+function setupOpenView(k: KoreaScene, w: OpenWorld) {
+  const { ox, oz } = w.home, H = terrain.homeHalf;
+  k.tiles.ground = w.terrain;
+  k.mini.el.classList.add('in-game');
+  ui.prepend(k.labels.el, k.mini.el);
+  // 고을 둘레의 숲은 자원으로 그린다. 그 밖은 화면용 — 건물·길이 놓이면 치운다
+  const home = (x: number, z: number) => Math.abs(x - ox) < H && Math.abs(z - oz) < H;
+  k.nature.skip = (x, z, s) => x >= ox - H && z >= oz - H && x + s <= ox + H && z + s <= oz + H;
+  k.nature.hidden = (x, z) => home(x, z) || occupancy.blockedNear(x - ox, z - oz, 1.2, ['core', 'eave', 'clear', 'road', 'wall']);
+  clearTrees = (b) => { if (b.x0 < -H || b.x1 > H || b.z0 < -H || b.z1 > H) k.nature.rehide(b.x0 + ox - 2, b.z0 + oz - 2, b.x1 + ox + 2, b.z1 + oz + 2); };
+  natureMesh.fade(KOREA.nature.clumpFar * 0.86, KOREA.nature.clumpFar);
+}
+function koreaZoom(k: KoreaScene) {
+  cam.mapBlend = k.mapBlend(cam.distance);
+  cam.zoomSpeed = 1 + 1.6 * THREE.MathUtils.smoothstep(cam.distance, 60, 500);
+}
+function koreaFrame(dt: number) {
+  korea!.frame(dt, cam, koreaAt, rig.scene.fog as THREE.Fog, rig.sky);
+  rig.sun.castShadow = cam.distance < 700;
+  document.body.classList.toggle('map-view', mapView());
+}
 // ── 프레임 ───────────────────────────
 game.addFrameUpdater({
   frame(dt) {
     if (IN_LOBBY) lobbyFrame(dt);
+    if (korea) koreaZoom(korea);
     cam.update(dt);
-    terrainMesh.update(cam.camera.position);
+    terrainMesh?.update(cam.camera.position);
     natureMesh.lod(cam.camera.position);
     updateBufferHud(dt);
     updateClock();
     rig.follow(cam.target, cam.distance);
+    if (korea) koreaFrame(dt);
     buildings.frame(dt, state.buildings);
     damageView.update(state.buildings);
     updateAlarmBar();
@@ -4774,7 +4833,7 @@ async function switchRegion(target: string, siegeArmy?: Army) {
   for (const a of pending) { c.armies.push(a); cp.siege(a, old); }
   c.last = Math.max(c.last, state.time);
   await idbSet('pending:campaign', JSON.parse(JSON.stringify(c)));
-  reboot({ action: 'switch', region: target, seed: rs.seed, map: MAP.size, hall: rs.snap && rs.owner === c.player && !rs.boot ? undefined : (rs.boot ?? rs.hall) });
+  reboot({ action: 'switch', region: target, seed: rs.seed, map: MAP.size, open: OPEN || undefined, hall: rs.snap && rs.owner === c.player && !rs.boot ? undefined : (rs.boot ?? rs.hall) });
 }
 
 /** 'switch'로 다시 세운 뒤: 그 지역을 지도에 올린다 */
@@ -5111,6 +5170,7 @@ loading.done();
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
 Object.assign(window as object, {
+  korea, world, descend,
   pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, gateList: () => gates, gateFx, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,

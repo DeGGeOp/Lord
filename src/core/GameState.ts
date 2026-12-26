@@ -35,6 +35,8 @@ export class GameState {
   seed: number;
   /** 맵 한 변 (m) */
   mapSize = 960;
+  /** 한반도 한 장에서 벌이는 판이면 축소 분모 */
+  open?: number;
   buildings: BuildingState[] = [];
   nextUid = 1;
   /** 자원 노드 (나무·바위) — 남은 양(amount)까지 저장된다 */

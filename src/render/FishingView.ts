@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { FISH, rodPitch } from '../data/fishing';
 import type { UnitStateData } from '../entities/Unit';
-import { WATER_LEVEL } from '../world/Terrain';
 
 const SEG = 10;
 const MAXF = 64;
@@ -29,7 +28,7 @@ export class FishingView {
   ripple: (x: number, z: number, size: number) => void = () => {};
   private t = 0;
 
-  constructor(private bodyOf: (id: number) => Body | undefined, private sitOf: (u: UnitStateData) => boolean) {
+  constructor(private bodyOf: (id: number) => Body | undefined, private sitOf: (u: UnitStateData) => boolean, private waterY: (x: number, z: number) => number) {
     this.rods = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.008, 0.017, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: 0x9a8050, roughness: 0.8 }), MAXF);
     // 찌: 위는 붉고 아래는 흰 작은 공 (둘을 합친 하나)
     const bob = new THREE.SphereGeometry(0.06, 8, 6);
@@ -79,7 +78,7 @@ export class FishingView {
       const tip = hand.clone().addScaledVector(dir, FISH.rodLen - 0.35);
       seg(this.rods, n, butt, tip);
       // 찌 자리
-      const water = V(u.fx, WATER_LEVEL + 0.02, u.fz);
+      const water = V(u.fx, this.waterY(u.fx, u.fz) + 0.02, u.fz);
       const dangle = (len: number) => {
         const sw = Math.sin(this.t * 3 + u.id) * 0.12;
         return tip.clone().add(V(-fz * sw, -len, fx * sw));

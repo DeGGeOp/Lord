@@ -170,7 +170,7 @@ export class RegionSelect {
   private showWorld() {
     const on = this.korea;
     this.sizeSel.disabled = !on;
-    this.startBtn.textContent = on ? '지도 둘러보기' : '시작';
+    this.startBtn.textContent = '시작';
     if (!on) { this.worldEl.innerHTML = '<span class="note">지도 크기는 한반도 한 장 지도에만 적용됩니다</span>'; return; }
     const p = perfResult(), best = recommend(p), s = worldSize(this.sizeSel.value), i = worldInfo(s, this.chosen);
     for (const o of this.sizeSel.options) { const w = worldSize(o.value); o.textContent = sizeLabel(w) + (w.id === best.id ? ' · 추천' : ''); }
@@ -181,7 +181,7 @@ export class RegionSelect {
       <div>${name ? `걸어서: ${i.walks.map((w) => `${w.name} ${walkText(w.days)}${w.sea ? '(뱃길)' : ''}`).join(' · ')}` : '지역을 고르면 이웃 지역까지 걷는 시간을 보여줍니다'}</div>
       <div>첫 불러오기 약 ${loadSeconds(s, p)}초 · 성능 부담 <b class="burden b${s.burden}">${BURDEN[s.burden]}</b></div>
       ${s.warn ? `<div class="warn">${s.warn}</div>` : ''}
-      <div class="note">시험판: 땅을 둘러볼 수만 있습니다. 마을은 아직 지을 수 없고 AI·난이도 설정도 쓰이지 않습니다.</div>`;
+      <div class="note">시험판: 고른 지역의 고을을 한반도 지도 위에서 꾸립니다. <a href="?korea=${s.den}${this.chosen ? `&region=${this.chosen}` : ''}">땅만 둘러보기</a></div>`;
   }
 
   private showInfo(r: RegionDef | null) {

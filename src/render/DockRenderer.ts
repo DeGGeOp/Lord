@@ -5,7 +5,6 @@ import type { BuildingDef } from '../data/buildings/types';
 import type { BuildingState } from '../entities/Building';
 import type { Dock } from '../entities/DockGeom';
 import type { Terrain } from '../world/Terrain';
-import { WATER_LEVEL } from '../world/Terrain';
 
 const MAX = { pile: 400, beam: 400, plank: 1200, boat: 40 };
 
@@ -120,7 +119,7 @@ export class DockRenderer {
       }
       // 나룻배 (완공)
       if (done && n.boat < MAX.boat) {
-        const bt = d.boat, y = WATER_LEVEL + 0.12;
+        const bt = d.boat, y = this.terrain.waterY(bt.x, bt.z) + 0.12;
         put(this.boat[0], n.boat, bt.x, y + 0.2, bt.z, 1, 1, 1, bt.heading, 0.9 + rnd() * 0.15);
         const fx = Math.sin(bt.heading), fz = Math.cos(bt.heading);
         put(this.boat[1], n.boat * 2, bt.x + fx * 0.35, y + 0.1, bt.z + fz * 0.35, 1, 1, 1, bt.heading, 1);

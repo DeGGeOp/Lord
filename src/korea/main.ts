@@ -19,16 +19,12 @@ import { buildSky } from '../render/SceneSetup';
 import { Loading } from '../ui/Loading';
 import { watchGlobalErrors } from '../ui/ErrorBanner';
 import { KoreaTerrain, loadKorea, prepare, zoneRegion, type Pad } from './KoreaTerrain';
-import { makeUniforms, seaMaterial, terrainMaterial } from './look';
+import { KoreaScene, prepareLand } from './KoreaScene';
 import { NatureView } from './NatureView';
 import { LAND_TRIAL } from '../data/world';
 import { LandTrial, type LandTool } from './LandTrial';
-import { Labels, markerMesh, Minimap, rangeMesh } from './Overlay';
-import { findPlaces, findSites, buildableShare, flatAround, settleStats, siteInZone, sizeTable } from './places';
-import { RiverView } from './RiverView';
-import { TileTree } from './TileTree';
+import { findSites, buildableShare, flatAround, settleStats, siteInZone, sizeTable } from './places';
 import { Villages } from './Villages';
-import { Workers } from './Workers';
 
 /** 한반도 지도 초안: 건물·백성 없이 지형·강·바다·숲·국경만 (개발자 도구 → 한반도 지도 초안, 주소 ?korea=100) */
 watchGlobalErrors();
@@ -63,27 +59,17 @@ interface LandRow { before: number; after: number; zones: { count: number; km2: 
 type World = ReturnType<typeof buildWorld>;
 function buildWorld(size: KoreaSize) {
   const s0 = performance.now();
-  const prep = prepare(raw, size.scale, opts.reshape), t = new KoreaTerrain(prep);
-  prep.pads = findSites(t, raw);
-  const places = findPlaces(t);
-  prep.clear = places.filter((p) => p.kind === 'pass' || p.kind === 'ferry').map((p) => ({ x: p.x, z: p.z, r: 10 }));
+  const land = prepareLand(raw, size.scale, opts.reshape), { prep, t } = land;
   // 마을 놓기 시험: 집·밭 자리의 나무는 치우고 그린다
   const trials = opts.trial ? tryVillages(t, raw) : [];
   for (const q of trials) { for (const b of q.buildings) prep.clear.push({ x: q.x + b.x, z: q.z + b.z, r: b.id === 'gwana' ? 15 : 7 }); if (q.field) { const f = q.field.poly; prep.clear.push({ x: q.x + (f[0][0] + f[2][0]) / 2, z: q.z + (f[0][1] + f[2][1]) / 2, r: 12 }); } }
-  const w = new Workers(prep, KOREA.tile.inflight), u = makeUniforms(prep, raw.v, raw.sdf);
-  const mat = terrainMaterial(u), tiles = new TileTree(t, w, mat), nature = new NatureView(t, w), rivers = new RiverView(prep, u), range = rangeMesh(t), marks = markerMesh(places), 
-    shown = trials.filter((q) => q.buildings.length), vill = opts.trial ? new Villages(t, shown.map((q) => ({ x: q.x, z: q.z, r: KOREA.siteR, y: t.heightAt(q.x, q.z) })), shown) : new Villages(t, prep.pads);
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(u));
-  sea.renderOrder = 1; sea.frustumCulled = false; sea.receiveShadow = true;
-  world.add(tiles.group, nature.group, rivers.group, range, marks, vill.group, sea); scene.add(vill.people.group);
-  const labels = new Labels(t, raw.v, places, (x, z) => descend(x, z)), mini = new Minimap(t, (x, z) => { cam.ease = 5; cam.lookAt(x, z); });
-  ui.append(labels.el, mini.el);
-  return { size, trials, lab: null as LandTrial | null, land: null as LandRow[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
-    dispose() {
-      closeLab(this); w.dispose(); tiles.dispose(); nature.dispose(); rivers.dispose(); vill.dispose();
-      world.clear(); scene.remove(vill.people.group); labels.el.remove(); mini.el.remove();
-      range.geometry.dispose(); sea.geometry.dispose(); mat.dispose(); u.uRegion.value.dispose(); u.uLines.value.dispose(); u.uSettle.value.dispose();
-    } };
+  const k = new KoreaScene(raw, land, { go: (x, z) => descend(x, z), look: (x, z) => { cam.ease = 5; cam.lookAt(x, z); } });
+  const shown = trials.filter((q) => q.buildings.length), vill = opts.trial ? new Villages(t, shown.map((q) => ({ x: q.x, z: q.z, r: KOREA.siteR, y: t.heightAt(q.x, q.z) })), shown) : new Villages(t, prep.pads);
+  world.add(k.group, vill.group); scene.add(vill.people.group);
+  ui.append(k.labels.el, k.mini.el);
+  const { w, u, mat, tiles, nature, rivers, range, marks, sea, labels, mini, places } = k;
+  return { size, k, trials, lab: null as LandTrial | null, land: null as LandRow[] | null, prep, t, w, u, mat, tiles, nature, rivers, range, marks, vill, sea, labels, mini, places, buildMs: performance.now() - s0,
+    dispose() { closeLab(this); k.dispose(); vill.dispose(); world.clear(); scene.remove(vill.people.group); } };
 }
 /** 땅 놓기 시험: 켤 때 만들고 끄면 버린다 */
 function openLab() {
@@ -222,7 +208,7 @@ renderer.domElement.addEventListener('mousemove', (e) => { at[0] = e.clientX; at
 window.addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.resize(innerWidth, innerHeight); });
 
 // ── 프레임 ──
-const abs = new THREE.Vector3(), ray = new THREE.Vector3();
+const abs = new THREE.Vector3();
 let last = performance.now(), fps = 60, cpu = 0, hud = 0, firstReady = 0, hintKey = '';
 function frame(dt: number) {
   const c0 = performance.now(), M = KOREA.map;
@@ -230,35 +216,23 @@ function frame(dt: number) {
   cam.mapBlend = mapT; cam.zoomSpeed = 1 + 1.6 * THREE.MathUtils.smoothstep(cam.distance, 60, 500);
   cam.update(dt);
   const c = cam.camera; abs.copy(c.position);
-  if (Math.hypot(abs.x - origin.x, abs.z - origin.z) > KOREA.originStep) { origin.set(Math.round(abs.x), 0, Math.round(abs.z)); world.position.set(-origin.x, 0, -origin.z); }
+  if (Math.hypot(abs.x - origin.x, abs.z - origin.z) > KOREA.originStep) { origin.set(Math.round(abs.x), 0, Math.round(abs.z)); }
   c.position.sub(origin); cam.offset.copy(origin);
   const d = cam.distance;
-  c.near = THREE.MathUtils.clamp((abs.y - Math.max(0, W.t.heightAt(abs.x, abs.z))) * 0.12, 0.4, 400); c.far = Math.max(6000, d * 3.5 + 4000); c.updateProjectionMatrix(); c.updateMatrixWorld();
-  W.u.uOrigin.value.set(origin.x, origin.z); W.u.uMap.value = mapT; W.u.uPx.value = (2 * Math.tan((c.fov * Math.PI) / 360)) / innerHeight;
-  fog.near = d * 1.1 + 60 + mapT * 1e6; fog.far = d * 2.8 + 750 + mapT * 2e6;
-  sky.position.set(c.position.x, 0, c.position.z); sky.visible = mapT < 1; sky.scale.setScalar(Math.max(1, (c.far * 0.9) / 4000));
-  const sw = c.far * 2.2; W.sea.scale.set(sw, 1, sw); W.sea.position.set(abs.x, 0, abs.z);
-  (W.range.material as THREE.MeshBasicMaterial).opacity = mapT; W.range.visible = mapT > 0.01;
   // 그림자는 보는 곳 둘레만
   const ext = THREE.MathUtils.clamp(d * 1.1, 40, 220), sc = sun.shadow.camera; sun.castShadow = d < 700;
   if (sc.right !== ext) { sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 800; sc.updateProjectionMatrix(); }
   const tx = (ext * 2) / 2048, sx = Math.round(cam.target.x / tx) * tx - origin.x, sz = Math.round(cam.target.z / tx) * tx - origin.z;
   sun.target.position.set(sx, cam.target.y, sz); sun.position.copy(sunDir).multiplyScalar(300).add(sun.target.position);
-  W.tiles.splitK = KOREA.tile.splitK + (KOREA.tile.splitMapK - KOREA.tile.splitK) * mapT;
-  W.tiles.update(abs); W.nature.update(abs); W.vill.update(dt, abs, c, origin); W.w.pump();
+  W.k.frame(dt, cam, origin, fog, sky); W.vill.group.position.copy(W.k.group.position); if (W.lab) W.lab.group.position.copy(W.k.group.position);
+  W.vill.update(dt, abs, c, origin);
   if (W.lab) { if (moved && W.lab.tool) { const p = cam.pickGround(at[0], at[1]); if (p) W.lab.hover(p.x, p.z); } moved = false; W.lab.update(dt, abs, cam.target, c, origin); }
   renderer.info.reset(); renderer.render(scene, c);
-  W.labels.update(c, origin, d, fog.far * (mapT > 0.5 ? 1e6 : 0.6));
   cpu += (performance.now() - c0 - cpu) * 0.1;
   if (!firstReady && W.tiles.ready && W.w.pending === 0) firstReady = performance.now() - t0;
   hud += dt;
   if (hud > 0.4) {
     hud = 0;
-    const view = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([a, b]): [number, number] => {
-      ray.set(a, b, 0.5).unproject(c).sub(c.position).normalize();
-      const k = ray.y < -0.02 ? Math.min(-c.position.y / ray.y, d * 4) : d * 4; return [abs.x + ray.x * k, abs.z + ray.z * k];
-    });
-    W.mini.draw(cam.target, view);
     const s = stats();
     panel.querySelector('.perf')!.textContent = `초당 ${s.fps}장 · 계산 ${s.cpuMs}ms\n그리기 묶음 ${s.calls} · 삼각형 ${n1(s.tris / 1e4, 0)}만\n지형 타일 ${s.shown}/${s.kept} · 나무 ${n1(s.trees, 0)}\n메모리 ${s.heapMB}MB · 처음 불러오기 ${n1(s.loadMs / 1000)}초`;
     const box = panel.querySelector('.lab');

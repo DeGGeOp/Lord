@@ -75,19 +75,22 @@ function buildDistantRidges(seed: number, mapHalf: number): THREE.Group {
 }
 
 export interface SceneRig {
+  sky: THREE.Mesh;
   scene: THREE.Scene;
   sun: THREE.DirectionalLight;
   /** 카메라가 보는 지점·거리에 맞춰 그림자 범위와 안개를 갱신 */
   follow(target: THREE.Vector3, distance: number): void;
 }
 
-export function setupScene(seed: number, mapHalf: number): SceneRig {
+/** ridges = 맵 바깥을 두르는 먼 산 (한반도 한 장은 진짜 산이 이어지므로 없다) */
+export function setupScene(seed: number, mapHalf: number, ridges = true): SceneRig {
   const scene = new THREE.Scene();
   scene.background = PALETTE.skyHorizon.clone();
   scene.fog = new THREE.Fog(PALETTE.paper, 150, 900);
 
-  scene.add(buildSky());
-  scene.add(buildDistantRidges(seed, mapHalf));
+  const sky = buildSky();
+  scene.add(sky);
+  if (ridges) scene.add(buildDistantRidges(seed, mapHalf));
 
   const hemi = new THREE.HemisphereLight(0xf1ead8, 0x7d7a66, 1.35);
   scene.add(hemi);
@@ -105,6 +108,7 @@ export function setupScene(seed: number, mapHalf: number): SceneRig {
 
   return {
     scene,
+    sky,
     sun,
     follow(target, distance) {
       const extent = THREE.MathUtils.clamp(distance * 1.1, 40, 220);

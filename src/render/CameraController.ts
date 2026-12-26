@@ -9,6 +9,9 @@ export interface CameraGround {
   readonly half: number;
   /** 세로로 긴 지도면 남북 반 길이 */
   readonly halfZ?: number;
+  /** 지도 한가운데가 놓인 자리 (고을 좌표를 쓰는 한반도 지도) */
+  readonly cx?: number;
+  readonly cz?: number;
   heightAt(x: number, z: number): number;
   raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number): { x: number; y: number; z: number } | null;
 }
@@ -118,8 +121,9 @@ export class CameraController {
     this.goal.x += right * cos - forward * sin;
     this.goal.z += -right * sin - forward * cos;
     const h = this.terrain.half - 10, hz = (this.terrain.halfZ ?? this.terrain.half) - 10;
-    this.goal.x = clamp(this.goal.x, -h, h);
-    this.goal.z = clamp(this.goal.z, -hz, hz);
+    const cx = this.terrain.cx ?? 0, cz = this.terrain.cz ?? 0;
+    this.goal.x = clamp(this.goal.x, cx - h, cx + h);
+    this.goal.z = clamp(this.goal.z, cz - hz, cz + hz);
     this.ease = 10;
   }
 

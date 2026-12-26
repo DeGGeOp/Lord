@@ -78,7 +78,7 @@ async function clickGwana(p, label) {
   }
   // --part가 없으면 세 부분을 저마다 다른 브라우저로 나란히 돌리고 결과를 차례로 찍는다
   if (arg('--part', 'all') === 'all') {
-    const runs = await Promise.all(['game', 'korea', 'sizes'].map((part) => new Promise((done) => {
+    const runs = await Promise.all(['game', 'open', 'korea', 'sizes'].map((part) => new Promise((done) => {
       const c = spawn(process.execPath, [__filename, '--url', URL, '--part', part]); let out = '';
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => done({ out, code }));
@@ -94,8 +94,10 @@ async function clickGwana(p, label) {
   try {
     // --part game | korea | sizes: 서로 기대지 않는 세 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
     const part = arg('--part', 'all');
-    if (part === 'game') {
-    console.log('1. 로비 → 새 게임');
+    // open = game과 같은 차례를 한반도 한 장 지도에서
+    if (part === 'game' || part === 'open') {
+    const open = part === 'open';
+    console.log(open ? '1. 로비 → 새 게임 (한반도 한 장)' : '1. 로비 → 새 게임');
     await p.goto(URL);
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);
@@ -103,6 +105,7 @@ async function clickGwana(p, label) {
     await p.waitForSelector('.korea-region', { timeout: 30000 });
     await p.locator('.korea-tag').first().click();
     ok(await p.locator('.region-start').isEnabled(), '지역 이름표를 눌러 지역을 고름');
+    if (open) await p.selectOption('.world-map', 'korea');
     await p.locator('.region-start').click({ noWaitAfter: true }); // 세상을 다시 세우며 페이지를 다시 읽는다 — 느린 CI에서 클릭이 30초 넘게 기다리지 않게 (열림은 waitGame이 240초까지 본다)
     ok(await waitGame(p), '새 게임이 열림');
     await p.waitForTimeout(2000);
@@ -119,8 +122,12 @@ async function clickGwana(p, label) {
     console.log('3. 관아 클릭 → 패널');
     await clickGwana(p, '새 게임');
 
+    if (open) {
+      ok(await p.evaluate(() => state.open === 50 && !!korea && state.nodes.length > 1000 && state.veins.length > 0 && state.habitats.length > 3), '한반도 지도 위에 나무·광맥·서식 구역이 있음');
+    } else {
     const pg = await p.evaluate(() => pagedTest());
     ok(pg.cells > 0 && !pg.cellDiff && pg.found > 40 && !pg.pathDiff, `땅 격자를 조각으로 나눠도 막힌 칸과 길찾기가 같음 (${JSON.stringify(pg)})`);
+    }
 
     console.log('4. HUD 단추');
     await p.locator('[data-s="2"]').click();
@@ -158,7 +165,7 @@ async function clickGwana(p, label) {
       crew.autoSupply = true; game.speed = 0;
       // 비탈 g0~g1인 빈 네모 (가로 w · 오르막 d)
       const find = (w, d, g0, g1, ok) => {
-        for (let r = 20; r < 420; r += 6) for (let a = 0; a < 6.28; a += 0.2) {
+        for (let r = 20; r < 460; r += 4) for (let a = 0; a < 6.28; a += 0.15) {
           const x = Math.cos(a) * r, z = Math.sin(a) * r;
           if (!terrain.inBounds(x, z, 50) || used.some((q) => Math.hypot(q[0] - x, q[1] - z) < 45)) continue;
           const gx = (H(x + 8, z) - H(x - 8, z)) / 16, gz = (H(x, z + 8) - H(x, z - 8)) / 16, g = Math.hypot(gx, gz);
@@ -182,7 +189,7 @@ async function clickGwana(p, label) {
       out.terrace = works('terrace', 14, 9, 0.2, 0.36);
       out.grade = works('grade', 16, 12, 0.08, 0.2);
       const def = Registry.building('choga_house'), vid = def.variants[0].id;
-      const pod = find(14, 12, 0.25, 0.5, (q, x, z, rot) => { const fp = occupancy.footprint(def, vid, 3, x, z, rot); if (occupancy.evaluate(fp).ok) return null; const e = occupancy.evaluate(fp, -1, { podium: true }); return e.ok && e.podium ? { fp, e } : null; });
+      const pod = find(14, 12, 0.17, 0.5, (q, x, z, rot) => { const fp = occupancy.footprint(def, vid, 3, x, z, rot); if (occupancy.evaluate(fp).ok) return null; const e = occupancy.evaluate(fp, -1, { podium: true }); return e.ok && e.podium ? { fp, e } : null; });
       if (pod) { const b = build('choga_house', vid, 3, pod.fp, pod.e.baseY, pod.e.podium); out.podium = construction.stages(b).find((s) => s.id === 'foundation').materials.stone > def.stages.find((s) => s.id === 'foundation').materials.stone ? 'ok' : '석재가 늘지 않음'; } else out.podium = '자리 없음';
       const field = (type, g0, g1) => find(18, 14, g0, g1, (q) => { const s = plots.quadShape(q, [], false, true); return s.shape && !s.reason && (type === 'hwajeon' || earth.needsTerrace(s.shape.poly, type)) && plots.evaluate(s.shape.poly, type).ok ? plots.create(type, s.shape) : null; });
       const had = state.research.done.includes('terrace_field');
@@ -282,7 +289,7 @@ async function clickGwana(p, label) {
     ok(rec.n === 1 && rec.perf && rec.perf.gpuMs > 0, `추천은 하나, 측정 결과를 설정에 저장 (${JSON.stringify(rec.perf)})`);
     await p.selectOption('.world-size', 'small');
     await p.setViewportSize({ width: 640, height: 400 });   // 그래픽 카드 없는 곳에서 빨리 그리게
-    await p.locator('.region-start').click({ noWaitAfter: true });
+    await p.locator('.world-info a').click({ noWaitAfter: true }); // 땅만 둘러보기
     const ready = () => p.waitForFunction(() => window.korea && korea.stats().loadMs > 0 && korea.stats().pending === 0, null, { timeout: 180000 });
     for (const [den, id] of [[100, 'gyeonggi'], [70, 'gwanbuk'], [50, 'gwandong'], [40, 'jeju']]) {
       if (den !== 100) await p.goto(`${URL}?korea=${den}&region=${id}`, { waitUntil: 'commit' });

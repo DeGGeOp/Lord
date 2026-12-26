@@ -262,6 +262,17 @@ export class NatureMesh {
   private mat: THREE.MeshLambertMaterial;
   private hl: THREE.InstancedMesh;
   private byId = new Map<number, ResourceNode>();
+  /** 멀어지면 줄어 사라지게 (한반도 한 장: 둘레 숲과 같은 거리에서) */
+  fade(from: number, to: number) {
+    this.mat.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        transformed *= 1.0 - smoothstep(${from.toFixed(1)}, ${to.toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, cameraPosition));
+        #endif`);
+    };
+    this.mat.customProgramCacheKey = () => `fade${from},${to}`;
+    this.mat.needsUpdate = true;
+  }
   /** 나무가 땅에 닿음 (먼지) */
   onLand: (x: number, y: number, z: number) => void = () => {};
 
@@ -270,7 +281,7 @@ export class NatureMesh {
     const kinds: { geo: THREE.BufferGeometry; far: THREE.BufferGeometry; filter: (n: ResourceNode) => boolean }[] = [
       { geo: pineGeometry(), far: pineFarGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 0 },
       { geo: broadleafGeometry(), far: broadleafFarGeometry(), filter: (n) => n.kind === 'tree' && n.variant === 1 },
-      { geo: rockGeometry(terrain.land?.darkRock ? BASALT : undefined), far: rockFarGeometry(terrain.land?.darkRock ? BASALT : undefined), filter: (n) => n.kind === 'rock' },
+      { geo: rockGeometry(terrain.darkRock ? BASALT : undefined), far: rockFarGeometry(terrain.darkRock ? BASALT : undefined), filter: (n) => n.kind === 'rock' },
     ];
     const q = new THREE.Quaternion();
     const s = new THREE.Vector3();
@@ -280,7 +291,7 @@ export class NatureMesh {
     for (const n of nodes) this.byId.set(n.id, n);
 
     // 청크로 나누기: 가까운 모양은 MAP.natureChunk 청크마다, 먼 모양은 3×3 청크를 묶은 큰 청크마다 (드로우콜 줄이기)
-    const C = MAP.natureChunk, half = terrain.half, nc = Math.ceil(terrain.size / C);
+    const C = MAP.natureChunk, half = terrain.homeHalf, nc = Math.ceil(terrain.homeSize / C);
     const cOf = (n: ResourceNode) => {
       const ci = Math.min(nc - 1, Math.max(0, Math.floor((n.x + half) / C))), cj = Math.min(nc - 1, Math.max(0, Math.floor((n.z + half) / C)));
       return [ci, cj];

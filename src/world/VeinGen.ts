@@ -36,7 +36,7 @@ export function generateVeins(terrain: Terrain, start: [number, number], bonus: 
   }
 
   // ── 3) 산 후보 ──
-  const half = terrain.half;
+  const half = terrain.homeHalf;
   const all: Cand[] = [];
   for (let z = -half + V.edge; z <= half - V.edge; z += V.grid) for (let x = -half + V.edge; x <= half - V.edge; x += V.grid) {
     const h = terrain.heightAt(x, z);

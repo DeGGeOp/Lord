@@ -37,6 +37,8 @@ export class NatureView {
   enabled = true;
   /** 이 자리의 나무·바위를 치웠는가 (건물·길이 놓인 곳) */
   hidden: ((x: number, z: number) => boolean) | null = null;
+  /** 이 타일은 그리지 않는다 (고을 둘레 — 자원으로 따로 그린다) */
+  skip: ((x: number, z: number, size: number) => boolean) | null = null;
   instances = 0;
   constructor(private t: KoreaTerrain, private w: Workers) {
     const N = KOREA.nature;
@@ -116,6 +118,7 @@ export class NatureView {
         const x = i * size, z = j * size;
         const d = Math.hypot(Math.max(x - cam.x, 0, cam.x - x - size), Math.max(z - cam.z, 0, cam.z - z - size));
         if (d > r) continue;
+        if (this.skip?.(x, z, size)) continue;
         const k = `${clump ? 'c' : 'n'}${i},${j}`;
         let t = this.tiles.get(k);
         if (!t) {

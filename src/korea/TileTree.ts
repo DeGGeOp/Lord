@@ -60,8 +60,8 @@ export class TileTree {
       n.asked = false;
       if (!o) return;
       const d = o as TileOut, g = new THREE.BufferGeometry(), G = this.ground;
-      if (G && n.level === 0) G.adopt(n.x, n.z, d.pos);
-      if (G?.edited(n.x, n.z, n.x + n.size, n.z + n.size)) this.shift(n, d.pos, (x, z) => G.deltaAt(x, z));
+      if (G && n.level === 0) G.adopt(n.x - G.ox, n.z - G.oz, d.pos);
+      if (G?.edited(n.x - G.ox, n.z - G.oz, n.x + n.size - G.ox, n.z + n.size - G.oz)) this.shift(n, d.pos, (x, z) => G.deltaAt(x - G.ox, z - G.oz));
       g.setIndex(this.index);
       g.setAttribute('position', new THREE.BufferAttribute(d.pos, 3));
       g.setAttribute('color', new THREE.BufferAttribute(d.col, 3, true));
@@ -109,7 +109,7 @@ export class TileTree {
       pos[k * 3 + 1] = y + add(n.x + i * s, n.z + j * s, y);
     }
   }
-  /** 땅이 바뀐 범위 (월드 좌표): 걸친 타일의 정점을 새 높이로 */
+  /** 땅이 바뀐 범위 (지도 좌표): 걸친 타일의 정점을 새 높이로 */
   changed(x0: number, z0: number, x1: number, z1: number) {
     const G = this.ground; if (!G) return;
     const q = KOREA.tile.quads, m = q + 1;
@@ -119,7 +119,7 @@ export class TileTree {
       for (let k = 0; k < pos.length / 3; k++) {
         const skirt = k >= m * m, a = skirt ? edge(k) : k, i = a % m, j = (a - i) / m, x = n.x + i * s, z = n.z + j * s;
         if (x < x0 || x > x1 || z < z0 || z > z1) continue;
-        pos[k * 3 + 1] = G.vertexY(G.vertexOf(x, z)) - (skirt ? drop : 0);
+        pos[k * 3 + 1] = G.vertexY(G.vertexOf(x - G.ox, z - G.oz)) - (skirt ? drop : 0);
       }
       at.needsUpdate = true;
     }

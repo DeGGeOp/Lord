@@ -34,7 +34,7 @@ export function generateHabitats(terrain: Terrain, nodes: ResourceNode[], capMul
   const E = ECOLOGY;
   const rand = mulberry32(terrain.seed + 9001);
   const noise = new Noise2D(terrain.seed + 9002);
-  const half = terrain.half;
+  const half = terrain.homeHalf;
   const zones: HabitatZone[] = [];
   let id = 1;
 
@@ -67,7 +67,7 @@ export function generateHabitats(terrain: Terrain, nodes: ResourceNode[], capMul
       if (s >= E.minScore) cells.push({ x, z, s, trees, h, slope, zone: -1 });
     }
   }
-  const want = Math.max(E.landMin, Math.min(E.landMax, Math.round(((terrain.size * terrain.size) / 1e4) * E.landPer10k)));
+  const want = Math.max(E.landMin, Math.min(E.landMax, Math.round(((terrain.homeSize * terrain.homeSize) / 1e4) * E.landPer10k)));
   const seeds: Cell[] = [];
   for (const c of [...cells].sort((a, b) => b.s - a.s)) {
     if (seeds.length >= want) break;
@@ -118,7 +118,30 @@ export function generateHabitats(terrain: Terrain, nodes: ResourceNode[], capMul
   // ── 물: 강·개울 구간 (물줄기마다 축을 따라 일정 길이로 자른 띠) ──
   // seg: 같은 물줄기 안에서 이웃 구간끼리 1 차이 (물줄기마다 1000씩 띄운다 — 낚시터 구간 고르기)
   let seg = 1;
-  terrain.ways.forEach((w, wi) => {
+  const water = (left: P2[], right: P2[], mid: [number, number], name: string, stream: boolean, width: number) => {
+    const poly: P2[] = [...left, ...right.reverse()], ar = polyArea(poly), ids = E.waterMix[stream || width <= E.wideRiver ? 'narrow' : 'wide'];
+    zones.push({ id: id++, kind: 'water', name, poly, cx: Math.round(mid[0] * 10) / 10, cz: Math.round(mid[1] * 10) / 10, area: Math.round(ar), pop: popOf(ids, ar, capMul), lastTaken: -999, rest: 999, taken: [], seg });
+    seg++;
+  };
+  const chans = terrain.channels();
+  if (chans) chans.forEach((c, ci) => {
+    // 한반도 한 장: 꺾은선 강을 따라 10m 간격 점들을 구간 길이로 자른다
+    const step = Math.max(3, Math.round(E.riverSeg / 10)), r1 = (v: number) => Math.round(v * 10) / 10;
+    let n0 = 1;
+    for (let a = 0; a < c.pts.length - step * 0.4; a += step) {
+      const seg0 = c.pts.slice(a, a + step + 1).filter(([x, z]) => Math.abs(x) < half - E.edge && Math.abs(z) < half - E.edge);
+      if (seg0.length < 3 || seg0.filter(([x, z]) => terrain.isWater(x, z)).length < seg0.length * 0.5) continue;
+      const left: P2[] = [], right: P2[] = [];
+      seg0.forEach(([x, z, w], k) => {
+        const p = seg0[Math.max(0, k - 1)], q = seg0[Math.min(seg0.length - 1, k + 1)], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -(q[1] - p[1]) / L, nz = (q[0] - p[0]) / L, hw = w / 2 + E.riverPad;
+        left.push([r1(x - nx * hw), r1(z - nz * hw)]); right.push([r1(x + nx * hw), r1(z + nz * hw)]);
+      });
+      const m = seg0[Math.floor(seg0.length / 2)];
+      water(left, right, [m[0], m[1]], `${c.name || (c.stream ? '개울' : '강')}${!c.name && ci ? ` ${ci + 1}` : ''} ${n0++}구간`, c.stream, seg0.reduce((s, q) => s + q[2], 0) / seg0.length);
+    }
+    seg += 1000;
+  });
+  else terrain.ways.forEach((w, wi) => {
     let n0 = 1;
     const lo = Math.max(w.t0, -half + E.edge), hi = Math.min(w.t1, half - E.edge);
     for (let t0 = lo; t0 < hi - E.riverSeg * 0.4; t0 += E.riverSeg) {

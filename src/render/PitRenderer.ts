@@ -19,7 +19,9 @@ export class PitHoles {
   readonly n = { value: 0 };
 
   patch(mat: THREE.Material) {
-    mat.onBeforeCompile = (sh) => {
+    const prev = mat.onBeforeCompile;   // 한반도 지형처럼 이미 고친 셰이더 위에 얹는다
+    mat.onBeforeCompile = (sh, r) => {
+      prev.call(mat, sh, r);
       sh.uniforms.uPitA = this.a;
       sh.uniforms.uPitB = this.b;
       sh.uniforms.uPitN = this.n;
