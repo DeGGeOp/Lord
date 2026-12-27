@@ -802,7 +802,8 @@ export class FortRenderer {
     load.position.y = y; load.children[0].visible = t < 0.75;
     rope.position.y = (top + y + 0.6) / 2; rope.scale.y = Math.max(0.05, top - y - 0.6);
   }
-  private makeLift(lv: number) {
+  /** 녹로(1)·거중기(2) 모형 (성벽과 다리 공사가 함께 쓴다) */
+  makeLift(lv: number) {
     const g = new THREE.Group(), b = new Buf(), top = 7.4, X: V3 = [1, 0, 0], Z: V3 = [0, 0, 1];
     if (lv >= 2) {
       // 거중기: 네 다리 틀 + 위·아래 도르래 여덟 + 양옆 물레(소거)

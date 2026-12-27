@@ -7,6 +7,8 @@ import type { Terrain } from '../world/Terrain';
 export class LitterView {
   readonly group = new THREE.Group();
   private pool: { g: THREE.Group; stone: THREE.Mesh; earth: THREE.Mesh }[] = [];
+  /** 땅보다 높은 바닥 (짓는 다리 위) */
+  floor: (x: number, z: number) => number | null = () => null;
   constructor(private terrain: Terrain) {}
   private make() {
     const g = new THREE.Group(), C = FORT_LOOK.colors, lam = (c: number) => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
@@ -26,7 +28,7 @@ export class LitterView {
       const l = list[i];
       p.g.visible = !!l;
       if (!l) return;
-      p.g.position.set(l.x, this.terrain.heightAt(l.x, l.z) + 0.62, l.z);
+      p.g.position.set(l.x, (this.floor(l.x, l.z) ?? this.terrain.heightAt(l.x, l.z)) + 0.62, l.z);
       p.g.rotation.y = l.rot;
       p.stone.visible = l.load === 'stone'; p.earth.visible = l.load === 'earth';
     });

@@ -116,7 +116,9 @@ import { VehicleRenderer } from './render/VehicleRenderer';
 import { RoadBar, RoadTool } from './ui/RoadTool';
 import { BridgePicker, BridgeTool, bridgeButtons } from './ui/BridgeTool';
 import { BridgeSystem } from './systems/BridgeSystem';
-import { bridgeTest } from './systems/BridgeTest';
+import { BridgeCrew } from './systems/BridgeCrew';
+import { bridgeDef } from './data/bridges';
+import { bridgeTest, bridgeWorkTest } from './systems/BridgeTest';
 import { BridgeRenderer } from './render/BridgeRenderer';
 import { ROAD_RULES, roadGrade } from './data/roads';
 import { WATERWAYS } from './data/waterways';
@@ -225,7 +227,7 @@ import { recordCalls } from './core/CommandLog';
 import { HUD } from './ui/HUD';
 import { isKey } from './core/Keys';
 import { DISPLAY } from './data/display';
-import { calendarText } from './data/calendar';
+import { calendarText, seasonOf } from './data/calendar';
 import { Tutorial } from './ui/Tutorial';
 import { BuildBar } from './ui/BuildBar';
 import { Notices } from './ui/Notices';
@@ -472,7 +474,7 @@ people.malletStage = (u) => {
   return !!kind && Object.values(TOOL_RULE[kind] ?? {}).includes('mallet');
 };
 // 발 높이: 올라선 단(기단·마루·댓돌·방바닥·계단) — 충돌체 바닥 (부재가 나타나야 오른다)
-people.standY = (u, x, z, ground) => fortY(u, x, z) ?? deckAt(x, z) ?? colliders.floorAt(x, z, pits.groundAt(x, z, ground));
+people.standY = (u, x, z, ground) => (bridgeCrew.has(u.id) ? bridgeCrew.footY(x, z) : null) ?? fortY(u, x, z) ?? deckAt(x, z) ?? colliders.floorAt(x, z, pits.groundAt(x, z, ground));
 // 도끼·곡괭이가 맞는 순간: 나뭇조각 / 돌가루 · 나무가 땅에 닿음: 먼지
 game.bus.on('work:hit', ({ x, y, z, kind }) => people.renderer.dust.burst(x, y, z, kind));
 natureMesh.onLand = (x, y, z) => { for (let i = 0; i < 3; i++) people.renderer.dust.burst(x + (Math.random() - 0.5), y + 0.2, z + (Math.random() - 0.5), 'dust', 2); };
@@ -504,7 +506,15 @@ roadTool.onChange = (m) => roadBar.setActive(m);
 const bridges = new BridgeSystem(state, terrain, roadNet, occupancy, game.bus);
 bridges.onDecks = (list, rects) => pathfinder.setBridges(list, rects);
 bridges.canPay = (m) => crew.autoSupply || roadNet.canPay(m);
-bridges.pay = (m) => { if (!crew.autoSupply) for (const [k, v] of Object.entries(m)) stock.withdraw(k as ResourceId, v ?? 0, -1, '다리 공사'); };
+bridges.take = (m) => {
+  if (crew.autoSupply) return true;
+  if (!roadNet.canPay(m)) return false;
+  for (const [k, v] of Object.entries(m) as [ResourceId, number][]) stock.withdraw(k, v, -1, '다리 공사');
+  return true;
+};
+bridges.speed = () => crew.speed * crew.workRate;
+bridges.flooded = () => !!waterways?.flood;
+bridges.winter = () => seasonOf(state.time) === 3;
 bridges.refund = (m, x, z) => { for (const [k, v] of Object.entries(m) as [ResourceId, number][]) { const b = v > 0 ? stock.nearestSpace(x, z, k) : null; if (b) stock.ledger.produce(k, stock.deposit(b, k, v), b.uid, '다리 헐기'); } };
 if (world) bridges.fordDist = (x, z) => world.t.p.fords.reduce((m, f) => { const dx = x + world.home.ox - f.x, dz = z + world.home.oz - f.z; return Math.min(m, Math.hypot(dx, dz) - WATERWAYS.ford.half); }, Infinity);
 const bridgeView = new BridgeRenderer(bridges, terrain);
@@ -1241,7 +1251,7 @@ fortPanel.techName = fortBar.techName;
 fortPanel.onClose = () => selectFort(null);
 function selectFort(id: number | null) { fortPanel.show(id); fortView.select(id); }
 const fortCrew = new FortCrew(forts);
-people.extra = () => (earthCrew.units.length ? [...fortCrew.units, ...earthCrew.units] : fortCrew.units);
+people.extra = () => (earthCrew.units.length || bridgeCrew.units.length ? [...fortCrew.units, ...earthCrew.units, ...bridgeCrew.units] : fortCrew.units);
 fortCrew.onHit = (x, z, kind) => { if (Math.hypot(x - cam.target.x, z - cam.target.z) < 70) people.renderer.dust.burst(x, terrain.heightAt(x, z) + 0.15, z, kind, 1); };
 // ── 비탈 다루기 (data/earthworks): 축대 · 땅 깎기 · 계단식 논밭 · 화전 ─────────────
 const earth = new EarthworkSystem(state, terrain, occupancy, game.bus);
@@ -1281,6 +1291,45 @@ earthBar.onPick = (m) => { dropTools('earth'); if (earthTool.mode === m) earthTo
 earthTool.onChange = (m) => earthBar.setActive(m);
 const earthCrew = new EarthCrew(earth, forts);
 earthCrew.onHit = (x, z, kind) => fortCrew.onHit(x, z, kind);
+// ── 다리 공사 (data/bridgeStages): 인부 수와 일하는 때는 성벽 공사와 같다 ──
+bridges.crewCount = () => forts.crewCount();
+bridges.working = () => forts.working();
+game.addSystem(bridges);
+const bridgeCrew = new BridgeCrew(bridges, forts, (x, z) => terrain.groundAt(x, z), (x, z) => (terrain.isWater(x, z, true) ? terrain.waterY(x, z) : -Infinity));
+bridgeCrew.onHit = (x, z, kind) => fortCrew.onHit(x, z, kind);
+bridgeCrew.onSplash = (x, z, size) => { if (Math.hypot(x - cam.target.x, z - cam.target.z) < 60) ripples.ring(x, z, size); };
+people.wetOf = (id) => (bridgeCrew.has(id) ? bridgeCrew.wetOf(id) : 0);
+bridgeView.liftLevel = fortView.liftLevel;
+bridgeView.makeLift = (lv) => fortView.makeLift(lv);
+bridgeView.onLand = (x, y, z, wet, what) => {
+  if (Math.hypot(x - cam.target.x, z - cam.target.z) > 70) return;
+  if (wet) { ripples.ring(x, z, 0.7); people.renderer.dust.burst(x, y + 0.1, z, 'water', 2); }
+  else people.renderer.dust.burst(x, y + 0.1, z, what === 'wood' ? 'wood' : what === 'earth' ? 'clay' : 'stone', 1);
+  sound.play(what === 'stone' ? 'crash' : 'hitWood', x, y, z, 0.35, what === 'stone' ? 1.5 : 1);
+};
+bridges.onDone = (b) => { if (!IN_LOBBY) toast(`<b>${bridgeDef(b.kind).name}</b>가 다 놓여 건널 수 있습니다`, 4); };
+/** 짓는 다리 위의 표시: 공정과 진행, 멈춘 까닭 */
+const bridgeTags = new Set<string>();
+let bridgeTagT = 0;
+function bridgeTagFrame(dt: number) {
+  if ((bridgeTagT += dt) < 0.3) return;
+  bridgeTagT = 0;
+  const now = new Set<string>();
+  if (!IN_LOBBY) for (const b of bridges.list) {
+    const S = bridges.shape(b.id);
+    if (bridges.done(b) || !S || cam.distance > 170 || Math.hypot((S.a[0] + S.b[0]) / 2 - cam.target.x, (S.a[1] + S.b[1]) / 2 - cam.target.z) > 120) continue;
+    const q = bridges.status(b), key = `bridgework${b.id}`;
+    const why = q.stop === 'flood' ? '큰물로 공사 중지' : q.stop === 'mats' ? `자재를 기다림 — ${(Object.entries(q.lack!) as [ResourceId, number][]).map(([r, v]) => `${RESOURCES.find((x) => x.id === r)?.name ?? r} ${v}`).join(' · ')}` : q.stop === 'night' ? '밤에는 쉼' : q.stop === 'wait' ? '앞 공사를 기다림' : '';
+    const bad = q.stop === 'flood' || q.stop === 'mats';
+    const pos = new THREE.Vector3((S.a[0] + S.b[0]) / 2, Math.max(S.top(S.len / 2), S.water) + 2.4, (S.a[1] + S.b[1]) / 2);
+    labels.set(key, `<b>${bridgeDef(b.kind).name} ${Math.floor(q.total * 100)}%</b><span>${why || `${q.name}${q.of > 1 ? ` ${q.placed}/${q.of}` : ''}`}</span>`, bad ? 'ghost bad' : 'ghost', () => pos);
+    now.add(key);
+  }
+  for (const k of bridgeTags) if (!now.has(k)) labels.remove(k);
+  bridgeTags.clear(); for (const k of now) bridgeTags.add(k);
+}
+// 큰물이 들면 물일이 멈춘 다리를 알린다
+game.bus.on('water:flood', ({ until }) => { const n = until ? bridges.list.filter((b) => bridges.floodStop(b)).length : 0; if (n && !IN_LOBBY) toast(`큰물로 <b>다리 공사 ${n}곳</b>이 멈췄습니다. 물이 빠지면 이어서 합니다`, 5); });
 // 가파른 논·밭 → 계단식 (연구 뒤) · 화전은 더 가파른 곳까지
 plots.slopeCheck = (poly, type) => {
   if (type === 'hwajeon') { const g = earth.slopeOf(poly).g; return g > SWIDDEN.maxSlope ? { why: `화전도 못 일굴 만큼 가파름 (비탈 ${g.toFixed(2)})` } : {}; }
@@ -1341,6 +1390,7 @@ siegePanel.onBurn = (c) => {
 };
 const litterView = new LitterView(terrain);
 rig.scene.add(litterView.group);
+litterView.floor = (x, z) => (bridgeCrew.units.length ? bridgeCrew.footY(x, z) : null);
 // ── 경보 · 대피 · 약탈 (적 AI 2단계) ─────────────
 const alarm = new AlarmSystem(state, game.bus);
 const WORK_ROLES = new Set(['gather', 'haul', 'build', 'farm', 'water']);
@@ -2146,6 +2196,7 @@ const removeAll = () => {
   joinTest.stop();
   roadNet.clear();
   bridges.clear();
+  bridgeCrew.reset();
   plots.clear();
   pits.clear();
   state.households = [];
@@ -4500,7 +4551,10 @@ game.addFrameUpdater({
     wallView.frame(dt);
     fortCrew.update(dt * game.speed);
     earthCrew.update(dt * game.speed);
-    litterView.frame([...fortCrew.shown(), ...earthCrew.shown()]);
+    bridgeCrew.update(dt * game.speed);
+    bridgeView.frame(dt * game.speed, bridgeCrew.boats);
+    bridgeTagFrame(dt);
+    litterView.frame([...fortCrew.shown(), ...earthCrew.shown(), ...bridgeCrew.shown()]);
     swidFx.frame(dt * Math.min(3, game.speed), state.plots);
     fortView.frame(dt);
     fortPanel.frame(dt);
@@ -5417,6 +5471,18 @@ Object.assign(window as object, {
   },
   simRngState,
   korea, world, descend, towns, armyView, cpLive: cp, armyAt,
+  bridgeWorkTest: () => {
+    const lock = bridges.unlocked, free = crew.autoSupply, work = bridges.working, flooded = bridges.flooded;
+    bridges.unlocked = () => true; crew.autoSupply = true; bridges.working = () => true; bridges.flooded = () => false;
+    try {
+      return bridgeWorkTest(bridges, pathfinder, terrain, WORLD.home / 2, {
+        flood: (on) => { bridges.flooded = () => on; },
+        reload: () => { const why = loadGame(JSON.parse(JSON.stringify(serialize(state)))); crew.autoSupply = true; return why ? String(why) : null; },
+        frame: (dt) => { bridgeCrew.update(dt); bridgeView.frame(dt, bridgeCrew.boats); },
+        men: () => bridgeCrew.units.length,
+      });
+    } finally { bridges.unlocked = lock; crew.autoSupply = free; bridges.working = work; bridges.flooded = flooded; }
+  },
   bridgeTest: () => {
     const lock = bridges.unlocked, free = crew.autoSupply;
     bridges.unlocked = () => true; crew.autoSupply = true;
@@ -5430,7 +5496,7 @@ Object.assign(window as object, {
   advice, errorReport, reportFailure, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  waterways, flood, waterView, bridges, bridgeTool, bridgeView, bridgePicker, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  waterways, flood, waterView, bridges, bridgeTool, bridgeView, bridgePicker, bridgeCrew, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

@@ -32,6 +32,8 @@ export interface PersonView {
   water?: WaterView;
   /** 어둠 속으로 (광부가 갱도에 들어갈 때) 0~1 — 1이면 그리지 않는다 */
   dark?: number;
+  /** 젖은 높이 (발에서 m): 그 아래 옷은 짙어진다 */
+  wet?: number;
   /** 넘어짐 0~1 (1 = 뒤로 누움) · 땅으로 가라앉음 0~1 (전사자가 사라질 때 — systems/CombatSystem) */
   lie?: number;
   sink?: number;
@@ -43,7 +45,7 @@ export interface PersonView {
   /** 옷자락 스프링 상태 (렌더러가 채운다) */
   flap?: FlapState;
 }
-const _dk = new THREE.Color();
+const _dk = new THREE.Color(), _wet = new THREE.Color();
 
 export type PersonColors = Record<PartSlot, THREE.Color>;
 
@@ -191,7 +193,8 @@ export class PeopleRenderer {
       const push = k < 0.999 ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => this.inst.push(g, m, mx, _dk.copy(c).multiplyScalar(k)) : rec ? (g: THREE.BufferGeometry, m: THREE.Material, mx: THREE.Matrix4, c: THREE.Color) => { this.record(rec!, g, m, mx, c); this.inst.push(g, m, mx, c); } : this.pushFn;
       for (const p of t.parts) {
         if (far && p.lod) continue;
-        push(simple ? farGeo(p.geo) : p.geo, p.mat, p.obj.matrixWorld, v.colors[p.slot]);
+        const col = v.colors[p.slot], damp = v.wet && p.slot !== 'skin' && p.obj.matrixWorld.elements[13] < v.y + v.wet;
+        push(simple ? farGeo(p.geo) : p.geo, p.mat, p.obj.matrixWorld, damp ? _wet.copy(col).multiplyScalar(0.58) : col);
       }
       if (v.carry && this.carryProbe) this.carry.add(v.carry, r, false, (g, m, mx) => this.carryProbe!(v, r, g, m, mx));
       if (v.carry) this.carry.add(v.carry, r, far, simple ? (g, m, mx, c) => push(farGeo(g), m, mx, c) : push);

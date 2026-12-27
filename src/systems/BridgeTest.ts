@@ -32,6 +32,8 @@ export function bridgeTest(sys: BridgeSystem, roads: RoadNetwork, pf: Pathfinder
       if (!cp?.ok || cp.crosses.length !== 1 || cp.crosses[0].pick!.kind !== d.id) continue;
       const wetWas = t.isWater(...c.mid), nodes = roads.roads.nodes.length, edges = roads.roads.edges.length, o = cp.crosses[0].pick!, id = sys.build(o.kind, o.a, o.b, false), S = sys.shape(id), say = (s: string) => out.bad.push(`${d.name} (${Math.round(x)}, ${Math.round(z)}): ${s}`);
       if (!S) { say('놓이지 않음'); continue; }
+      if (t.deckAt(...c.mid)) say('짓기도 전에 건널 수 있음');
+      sys.finish(id);
       const made = cp.segs.flatMap((s) => roads.commit(s.ctrl, d.grade));
       out.built[d.id] = (out.built[d.id] ?? 0) + 1;
       if (cp.segs.length !== 2 || made.length < 2) say(`길이 ${made.length}토막`);
@@ -54,4 +56,55 @@ export function bridgeTest(sys: BridgeSystem, roads: RoadNetwork, pf: Pathfinder
     }
   }
   return out;
+}
+
+/**
+ * 짓는 시험 (콘솔 bridgeWorkTest()): 첫 자리에 다리를 놓아 공정이 끝까지 가는 것을 본다.
+ * 멈춘 때·이은 때를 바깥(main)에서 걸 수 있게 큰물과 저장은 함수로 받는다. 놓은 것은 치운다.
+ */
+export function bridgeWorkTest(sys: BridgeSystem, pf: Pathfinder, t: Terrain, half: number, h: { flood(on: boolean): void; reload(): string | null; frame(dt: number): void; men(): number }) {
+  const bad: string[] = [], stages: string[] = [];
+  let spot: { id: number; mid: P2 } | null = null;
+  for (const c of t.channels() ?? []) {
+    for (let k = 2; k + 2 < c.pts.length && !spot; k += 3) {
+      const [x, z] = c.pts[k], a = Math.atan2(c.pts[k + 1][0] - c.pts[k - 1][0], -(c.pts[k + 1][1] - c.pts[k - 1][1]));
+      if (Math.abs(x) > half - 80 || Math.abs(z) > half - 80) continue;
+      const q = sys.crossing([x, z], [Math.cos(a), Math.sin(a)], 2.5);
+      if (q.why) continue;
+      const L = q.wet / 2 + 22, cp = sys.planRoad([[x - Math.cos(a) * L, z - Math.sin(a) * L], [x + Math.cos(a) * L, z + Math.sin(a) * L]], 'medium', ['namu']);
+      if (cp?.ok && cp.crosses.length === 1 && cp.crosses[0].pick!.kind === 'namu') { const o = cp.crosses[0].pick!; spot = { id: sys.build(o.kind, o.a, o.b, false), mid: q.mid }; }
+    }
+    if (spot) break;
+  }
+  if (!spot) return { stages, bad, men: 0 };
+  const { id, mid } = spot, get = () => sys.get(id)!;
+  let men = 0, reloaded = false, flooded = false, last = -1;
+  for (let i = 0; i < 4000 && get() && !sys.done(get()); i++) {
+    const b = get(), q = sys.status(b);
+    if (stages[stages.length - 1] !== q.name) stages.push(q.name);
+    if (q.total < last - 1e-6) bad.push(`진행이 뒤로 감 ${last.toFixed(3)}→${q.total.toFixed(3)}`);
+    last = q.total;
+    if (t.deckAt(...mid)) { bad.push(`${q.name}: 짓는 중에 바닥이 있음`); break; }
+    if (!flooded && sys.stages(b)[b.stage!].st.at === 'water') {
+      flooded = true; h.flood(true);
+      sys.update(5); if (sys.status(b).stop !== 'flood' || sys.status(b).total !== last) bad.push('큰물에도 물일이 이어짐');
+      h.flood(false);
+    }
+    if (!reloaded && q.name === '널판 깔기' && q.placed > 2) {
+      reloaded = true;
+      const why = h.reload(), n = get() && sys.status(get());
+      if (why || !n || n.name !== q.name || n.placed !== q.placed) { bad.push(`불러오면 공사가 이어지지 않음 (${why ?? `${n?.name} ${n?.placed}`})`); break; }
+    }
+    sys.update(3); h.frame(0.5); men = Math.max(men, h.men());
+  }
+  if (!get() || !sys.done(get())) bad.push('다 지어지지 않음');
+  else {
+    if (!t.deckAt(...mid)) bad.push('다 지었는데 바닥이 없음');
+    const S = sys.shape(id)!, p = pf.find(S.a[0] - S.dir[0] * 3, S.a[1] - S.dir[1] * 3, S.b[0] + S.dir[0] * 3, S.b[1] + S.dir[1] * 3, 'foot', true);
+    if (!p) bad.push('다 지었는데 못 건넘');
+  }
+  if (!men) bad.push('일꾼이 없음');
+  if (!flooded || !reloaded) bad.push('큰물이나 불러오기를 재지 못함');
+  sys.remove(id);
+  return { stages, bad, men };
 }

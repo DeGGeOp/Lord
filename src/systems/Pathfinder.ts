@@ -477,6 +477,7 @@ export class Pathfinder {
     }
     for (const r of rects) this.refreshTerrain(r.x0, r.z0, r.x1, r.z1);
     this.islands = [];
+    this.graph = null;
     this.invalidate();
   }
   private paintCoarse(ci: number, cj: number) {
@@ -790,6 +791,8 @@ export class Pathfinder {
       // 모드별 1m 비용 [foot, cart] — 수레는 못 다니는 등급(소로)에 들어갈 수 없다
       const unit = (['foot', 'cart'] as TravelMode[]).map((m) => {
         const deck = e.bridge !== undefined ? this.terrain.deckAt(...e.pts[e.pts.length >> 1]) : null;
+        // 짓는 중인 다리는 바닥이 없다
+        if (e.bridge !== undefined && !deck) return Infinity;
         if (deck && ((m === 'cart' && !deck.cart) || (deck.floodShut && this.flood))) return Infinity;
         const mult = roadGrade(e.grade).allows.includes(m) ? speedMult(m, e.grade) * (deck?.speed ?? 1) : 0;
         return mult > 0 ? 1 / mult : Infinity;

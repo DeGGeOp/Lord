@@ -15,7 +15,7 @@ export const crossersOf = (id: BridgeId) => { const d = bridgeDef(id); return ['
 export const optionText = (o: BridgeOption) => {
   const d = bridgeDef(o.kind);
   const pier = o.kind === 'hongye' ? `${o.piers + 1}칸` : o.piers ? `${o.kind === 'jing' ? '디딤돌' : o.kind === 'bae' ? '배' : '기둥'} ${o.piers}` : '물속 기둥 없음';
-  return `길이 ${o.len.toFixed(0)}m · ${pier} · ${mats(o)} · ${BRIDGE_RULES.crew}명이 지으면 약 ${o.days}일 · ${crossersOf(o.kind)} · ${d.twoLane ? '두 줄' : '한 줄'}${d.floodShut ? ' · 큰물에 잠김' : ''}`;
+  return `길이 ${o.len.toFixed(0)}m · ${pier} · ${mats(o)} · ${o.short ? '모자란 자재는 들어오는 대로 · ' : ''}지금 인부로 약 ${o.days}일 · ${crossersOf(o.kind)} · ${d.twoLane ? '두 줄' : '한 줄'}${d.floodShut ? ' · 큰물에 잠김' : ''}`;
 };
 
 /** 다리 고르개: 이 물에 맞는 종류만 누를 수 있고, 나머지는 까닭을 붉게 적는다. 길 도구와 다리 도구가 함께 쓴다 */

@@ -1,10 +1,13 @@
 import type { EventBus } from '../core/EventBus';
+import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
+import { BRIDGE_STAGES, BRIDGE_WORK as K, type BridgeStage } from '../data/bridgeStages';
+import { DAY } from '../data/daynight';
 import { BRIDGES, BRIDGE_RULES as R, bridgeDef, type BridgeDef, type BridgeId } from '../data/bridges';
+import { FORT_OWNER, FORT_RULES } from '../data/walls';
 import type { ResourceId } from '../data/resources';
 import { ROAD_ORDER, ROAD_RULES, roadGrade, type RoadGradeId } from '../data/roads';
-import { FORT_OWNER } from '../data/walls';
-import { pierSpots, shapeOf, type BridgeShape, type BridgeState, type P2 } from '../entities/BridgeGeom';
+import { bridgeParts, pierSpots, shapeOf, type BridgeShape, type BridgeState, type P2, type Part } from '../entities/BridgeGeom';
 import { nearestOnPoly, polyLengths, spline } from '../entities/Road';
 import type { Deck, Terrain } from '../world/Terrain';
 import type { Occupancy } from './Occupancy';
@@ -14,7 +17,14 @@ type Rect = { x0: number; z0: number; x1: number; z1: number };
 /** 물을 가로지르는 줄 하나: 양쪽 마른 물가 a, b (다리머리는 종류마다 더 물러난다) */
 export interface Crossing { a: P2; b: P2; dir: P2; mid: P2; /** 물 폭·가장 깊은 곳 (m) */ wet: number; depth: number; /** 놓을 수 없는 까닭 (종류와 상관없이) */ why: string }
 /** 이 자리에 종류 하나를 놓으면 */
-export interface BridgeOption { kind: BridgeId; ok: boolean; why: string; a: P2; b: P2; len: number; piers: number; mats: Materials; /** 품 (인일) · 다섯이 지을 때 날수 */ work: number; days: number }
+export interface BridgeOption { kind: BridgeId; ok: boolean; why: string; a: P2; b: P2; len: number; piers: number; mats: Materials; /** 품 (인일) · 지금 인부로 걸리는 날수 */ work: number; days: number; /** 지금 가진 자재로는 모자란다 (공사가 기다린다) */ short: boolean }
+/** 공정 하나의 품(인일)과 자재 */
+export interface StagePlan { st: BridgeStage; labor: number; mats: Materials; skip: boolean }
+/** 부재 조각 하나: 어느 단계의 몇 번째 · 가운데 자리 (다리 좌표) */
+export interface Piece { g: number; n: number; s: number; y: number; v: number }
+/** 지금 일하는 공사 (인부·장치 그림이 본다) */
+export interface BridgeSite { id: number; st: BridgeStage; shape: BridgeShape; piece: Piece | null; deep: boolean }
+export type BridgeStop = 'flood' | 'mats' | 'night' | 'wait';
 export interface RoadCross { cross: Crossing; options: BridgeOption[]; pick: BridgeOption | null }
 export interface CrossPlan {
   /** 물에 닿은 곳마다 하나 */
@@ -29,7 +39,8 @@ export interface CrossPlan {
  * - 다리 바닥은 terrain.setDecks로 알린다 → 걷기·길찾기·클릭이 땅처럼 본다
  * - 길 그래프에는 다리 간선 하나로 들어간다 (RoadNetwork.addBridge) → 길을 따라 강 너머까지 이어진다
  */
-export class BridgeSystem {
+export class BridgeSystem implements System {
+  readonly name = 'bridges';
   /** 직각 맞춤 (끄면 그은 줄 그대로) */
   snap = true;
   private shapes = new Map<number, BridgeShape>();
@@ -37,9 +48,16 @@ export class BridgeSystem {
   unlocked: (tech?: string) => boolean = () => true;
   techName: (id: string) => string = (id) => id;
   canPay: (m: Materials) => boolean = () => true;
-  pay: (m: Materials) => void = () => {};
   refund: (m: Materials, x: number, z: number) => void = () => {};
   /** 여울까지의 거리 (m) · 물 위에 다른 것이 있는가 (부두) */
+  /** 자재를 쓴다 (모자라면 거짓) · 인부 수 · 일 빠르기 · 일하는 때 · 큰물 · 겨울 */
+  take: (m: Materials) => boolean = () => true;
+  crewCount: () => number = () => R.crew;
+  speed: () => number = () => 1;
+  working: () => boolean = () => true;
+  flooded: () => boolean = () => false;
+  winter: () => boolean = () => false;
+  onDone: (b: BridgeState) => void = () => {};
   fordDist: (x: number, z: number) => number = () => Infinity;
   blockWater: (x: number, z: number) => string | null = () => null;
   /** 바닥이 바뀜 → 길찾기 (rects = 바뀐 범위) */
@@ -52,7 +70,8 @@ export class BridgeSystem {
       const near = this.list.filter((b) => [b.a, b.b].some(([x, z]) => x > x0 - 6 && x < x1 + 6 && z > z0 - 6 && z < z1 + 6));
       if (!near.length) return;
       for (const b of near) this.shapes.set(b.id, shapeOf(terrain, b.kind, b.a, b.b));
-      terrain.setDecks([...this.shapes.values()]);
+      for (const b of near) this.piecesOf.delete(b.id);
+      terrain.setDecks(this.decks());
       bus.emit('bridges:changed', { ids: near.map((b) => b.id) });
     });
   }
@@ -60,6 +79,10 @@ export class BridgeSystem {
   get list(): BridgeState[] { return this.state.bridges; }
   get(id: number) { return this.list.find((b) => b.id === id); }
   shape(id: number) { return this.shapes.get(id); }
+  /** 다 지었는가 */
+  done(b: BridgeState) { return b.stage === undefined; }
+  /** 건널 수 있는 바닥 (짓는 중인 다리는 빠진다) */
+  private decks(): BridgeShape[] { return this.list.filter((b) => this.done(b)).map((b) => this.shapes.get(b.id)!).filter(Boolean); }
   /** 이 자리의 다리 */
   at(x: number, z: number, pad = 1): BridgeState | null {
     let best: BridgeState | null = null, bd = Infinity;
@@ -119,7 +142,7 @@ export class BridgeSystem {
     return c;
   }
 
-  private costOf(d: BridgeDef, len: number, piers: number): Materials {
+  costOf(d: BridgeDef, len: number, piers: number): Materials {
     const out: Materials = {};
     for (const [m, k] of [[d.perM, len], [d.perPier, piers]] as const) for (const [r, v] of Object.entries(m) as [ResourceId, number][]) out[r] = (out[r] ?? 0) + v * k;
     for (const r of Object.keys(out) as ResourceId[]) out[r] = Math.ceil(out[r]!);
@@ -149,7 +172,7 @@ export class BridgeSystem {
     };
     const a = head(c.a, -1), b = head(c.b, 1), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const arches = d.id === 'hongye' ? Math.max(1, Math.ceil(c.wet / d.span)) : 0, piers = arches ? arches - 1 : pierSpots(d.id, c.wet).length;
-    const mats = this.costOf(d, len, arches || piers), work = Math.round((d.workM * len + d.workPier * (arches || piers)) * 10) / 10;
+    const mats = this.costOf(d, len, arches || piers), work = Math.round(this.stagesFor(d, len, arches || piers, c.depth).reduce((t, q) => t + q.labor, 0) * 10) / 10;
     const ya = t.groundAt(...a), yb = t.groundAt(...b), water = t.waterY(...c.mid);
     const f = (v: number) => v.toFixed(v < 10 ? 1 : 0);
     const why = c.why
@@ -162,9 +185,8 @@ export class BridgeSystem {
       || (Math.abs(ya - yb) / len > R.maxTilt ? '양쪽 물가 높이가 너무 다름' : '')
       || (d.low && d.id !== 'jing' && Math.max(ya, yb) - water - d.clear > len * 0.12 ? '물가가 너무 높음' : '')
       || this.blocked(a, half) || this.blocked(b, half) || this.blocked(c.a, half) || this.blocked(c.b, half)
-      || (this.overlaps(a, b, half) ? '다른 다리와 겹침' : '')
-      || (this.canPay(mats) ? '' : '자재가 모자람');
-    return { kind: d.id, ok: !why, why, a, b, len, piers, mats, work, days: Math.max(1, Math.ceil(work / R.crew)) };
+      || (this.overlaps(a, b, half) ? '다른 다리와 겹침' : '');
+    return { kind: d.id, ok: !why, why, a, b, len, piers, mats, work, days: Math.max(1, Math.ceil(work / Math.max(1, this.crewCount()))), short: !this.canPay(mats) };
   }
   private overlaps(a: P2, b: P2, half: number) {
     const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
@@ -239,27 +261,135 @@ export class BridgeSystem {
     });
     // 줄이 아직 물 위에서 끝난다: 다리만 미리 보인다
     if (from.s === Infinity) out.ok = false; else seg(last, acc[acc.length - 1] + 1, null);
-    // 다리가 둘 이상이면 자재를 합쳐 본다
-    const sum: Materials = {};
-    for (const c of out.crosses) for (const [r, v] of Object.entries(c.pick?.mats ?? {}) as [ResourceId, number][]) sum[r] = (sum[r] ?? 0) + v;
-    if (out.crosses.length > 1 && !this.canPay(sum)) fail('자재가 모자람');
     return out;
+  }
+
+  // ── 공사 ──────────────────────────
+
+  /** 지금 일하는 공사 */
+  sites: BridgeSite[] = [];
+  /** 자재를 기다리는 공사 → 모자란 것과 다시 볼 때 */
+  private stalled = new Map<number, { lack: Materials; at: number }>();
+  private piecesOf = new Map<number, { parts: Part[]; list: Piece[][] }>();
+  private clock = 0;
+
+  /** 공정마다의 품과 자재. 기둥이 없는 다리는 기둥 단계를 건너뛰고 그 몫을 나머지에 나눈다 */
+  private stagesFor(d: BridgeDef, len: number, piers: number, depth: number): StagePlan[] {
+    const total = d.workM * len + d.workPier * piers, L = BRIDGE_STAGES[d.id], skip = L.map((q) => !!q.pier && !piers);
+    const sum = L.reduce((t, q, i) => t + (skip[i] ? 0 : q.share), 0), cost = this.costOf(d, len, piers), out: StagePlan[] = [];
+    const seen: Partial<Record<ResourceId, number>> = {}, used: Materials = {}, all: Partial<Record<ResourceId, number>> = {};
+    L.forEach((q, i) => { if (!skip[i]) for (const [r, v] of Object.entries(q.mats ?? {}) as [ResourceId, number][]) all[r] = (all[r] ?? 0) + v; });
+    L.forEach((st, i) => {
+      const mats: Materials = {};
+      if (!skip[i]) for (const [r, v] of Object.entries(st.mats ?? {}) as [ResourceId, number][]) {
+        // 어림이 쌓이지 않게 지금까지의 몫으로 셈한다
+        seen[r] = (seen[r] ?? 0) + v;
+        const upTo = Math.round(((cost[r] ?? 0) * seen[r]!) / all[r]!), n = upTo - (used[r] ?? 0);
+        used[r] = upTo; if (n > 0) mats[r] = n;
+      }
+      const wet = st.at === 'water' && !st.afloat ? (depth > K.wade ? K.deep : K.shallow) : 1;
+      out.push({ st, labor: skip[i] ? 0 : ((total * st.share) / sum) * wet, mats, skip: skip[i] });
+    });
+    return out;
+  }
+  stages(b: BridgeState): StagePlan[] {
+    const S = this.shapes.get(b.id);
+    return S ? this.stagesFor(bridgeDef(b.kind), S.len, S.arches || S.piers.length, S.depth) : [];
+  }
+  /** 부재와 단계별 조각 (짓는 동안만 쓰므로 물을 때 만든다) */
+  pieces(id: number): { parts: Part[]; list: Piece[][] } | null {
+    const was = this.piecesOf.get(id), S = this.shapes.get(id), b = this.get(id);
+    if (was || !S || !b) return was ?? null;
+    const parts = bridgeParts(S, id), list: Piece[][] = BRIDGE_STAGES[b.kind].map(() => []), cnt = new Map<Piece, number>();
+    for (const p of parts) {
+      const q = p.t === 'rock' ? p.p : p.q, c = [(p.p[0] + q[0]) / 2, (p.p[1] + q[1]) / 2, (p.p[2] + q[2]) / 2];
+      const e = (list[p.g][p.n] ??= { g: p.g, n: p.n, s: 0, y: 0, v: 0 }), n = cnt.get(e) ?? 0;
+      e.s = (e.s * n + c[0]) / (n + 1); e.y = (e.y * n + c[1]) / (n + 1); e.v = (e.v * n + c[2]) / (n + 1); cnt.set(e, n + 1);
+    }
+    // 틀 걷기: 틀을 짠 순서의 거꾸로
+    BRIDGE_STAGES[b.kind].forEach((q, i) => { if (q.strike) { const g = parts.find((p) => p.tmp)?.g; list[i] = g === undefined ? [] : [...list[g]].reverse(); } });
+    const out = { parts, list };
+    this.piecesOf.set(id, out);
+    return out;
+  }
+  /** 지금 단계에 들어온 조각 수 */
+  placed(b: BridgeState): number { return this.done(b) ? 0 : Math.floor((b.work ?? 0) * (this.pieces(b.id)?.list[b.stage!].length ?? 0) + 1e-6); }
+  /** 이 자리에 디딜 바닥이 깔렸는가 (s = 다리 좌표) */
+  floored(b: BridgeState, s: number): boolean {
+    if (this.done(b)) return true;
+    const L = BRIDGE_STAGES[b.kind], at = L.findIndex((q) => q.deck);
+    if (at < 0 || b.stage! < at) return false;
+    if (b.stage! > at) return true;
+    const list = this.pieces(b.id)!.list[at], k = this.placed(b);
+    return k > 0 && s < list[k - 1].s - 0.2;
+  }
+
+  /** 할 일이 없는 단계를 넘긴다 */
+  private skip(b: BridgeState) { const L = this.stages(b); while (b.stage! < L.length - 1 && L[b.stage!].skip) b.stage!++; }
+  /** 공사 형편 (표시·시험) */
+  status(b: BridgeState): { name: string; total: number; placed: number; of: number; stop: BridgeStop | null; lack: Materials | null } {
+    const L = this.stages(b), all = L.reduce((t, q) => t + q.labor, 0) || 1;
+    if (this.done(b)) return { name: '', total: 1, placed: 0, of: 0, stop: null, lack: null };
+    const q = L[b.stage!], total = (L.slice(0, b.stage).reduce((t, x) => t + x.labor, 0) + q.labor * (b.work ?? 0)) / all, lack = this.stalled.get(b.id)?.lack ?? null;
+    const stop = this.floodStop(b) ? 'flood' : lack ? 'mats' : !this.working() ? 'night' : this.sites.some((s) => s.id === b.id) ? null : 'wait';
+    return { name: q.st.name, total, placed: this.placed(b), of: this.pieces(b.id)?.list[b.stage!].length ?? 0, stop, lack };
+  }
+  /** 큰물로 물일이 멈췄는가 */
+  floodStop(b: BridgeState) { return !this.done(b) && BRIDGE_STAGES[b.kind][b.stage!].at === 'water' && this.flooded(); }
+
+  update(dt: number) {
+    this.clock += dt;
+    this.sites = [];
+    if (!this.working()) return;
+    const todo = this.list.filter((b) => !this.done(b) && !this.floodStop(b) && this.supply(b)).slice(0, K.sites);
+    if (!todo.length) return;
+    // 인부를 공사마다 똑같이 나눈다. 품은 인일이고 하루 일은 성벽 공사와 같은 시간 동안 한다
+    const day = DAY.length * (FORT_RULES.workTo - FORT_RULES.workFrom), power = (this.crewCount() * this.speed() * (this.winter() ? K.winter : 1) * dt) / day / todo.length;
+    for (const b of todo) {
+      const L = this.stages(b), q = L[b.stage!], S = this.shapes.get(b.id)!;
+      b.work = (b.work ?? 0) + power / Math.max(0.05, q.labor);
+      const list = this.pieces(b.id)!.list[b.stage!];
+      this.sites.push({ id: b.id, st: q.st, shape: S, piece: list[Math.min(list.length - 1, Math.floor(b.work * list.length))] ?? null, deep: S.depth > K.wade });
+      if (b.work < 1) continue;
+      b.stage!++; b.work = 0; delete b.paid;
+      if (b.stage! < L.length) { this.skip(b); this.bus.emit('bridge:stage', { id: b.id }); continue; }
+      this.finish(b.id);
+    }
+  }
+  /** 이 단계의 자재를 쓴다 */
+  private supply(b: BridgeState): boolean {
+    if (b.paid) return true;
+    const w = this.stalled.get(b.id);
+    if (w && this.clock < w.at) return false;
+    const mats = this.stages(b)[b.stage!].mats;
+    if (Object.keys(mats).length && !this.take(mats)) { this.stalled.set(b.id, { lack: mats, at: this.clock + K.retry }); return false; }
+    this.stalled.delete(b.id);
+    b.paid = true;
+    return true;
+  }
+  /** 다 지었다: 이제 건널 수 있다 (시험·디버그는 바로 부른다) */
+  finish(id: number) {
+    const b = this.get(id);
+    if (!b || this.done(b)) return;
+    delete b.stage; delete b.work; delete b.paid;
+    this.stalled.delete(id);
+    this.sync([b]);
+    this.piecesOf.delete(id);
+    this.onDone(b);
   }
 
   // ── 놓기·허물기 (FactionController가 부른다) ──────────
 
-  /** 다리를 놓는다. 만든 번호 — 못 놓으면 -1 */
+  /** 다리 공사를 시작한다. 만든 번호 — 못 놓으면 -1 */
   build(kind: BridgeId, a: P2, b: P2, join = true): number {
     const d = bridgeDef(kind), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (!this.unlocked(d.tech) || len < 1 || this.overlaps(a, b, d.width / 2)) return -1;
-    const id = this.state.nextBridgeId, probe = shapeOf(this.terrain, kind, a, b), mats = this.costOf(d, len, probe.arches || probe.piers.length);
-    if (!this.canPay(mats)) return -1;
-    this.pay(mats);
-    this.state.nextBridgeId++;
+    const id = this.state.nextBridgeId++;
     const e = this.roads.addBridge(id, a, b, d.grade, d.width);
-    const st: BridgeState = { id, kind, a: e.pts[0], b: e.pts[e.pts.length - 1] };
+    const st: BridgeState = { id, kind, a: e.pts[0], b: e.pts[e.pts.length - 1], stage: 0, work: 0 };
     this.list.push(st);
     this.sync([st]);
+    this.skip(st);
     if (join) this.join(id);
     return id;
   }
@@ -277,13 +407,15 @@ export class BridgeSystem {
   }
   /** 허문다 (자재 일부를 되찾는다) */
   remove(id: number): boolean {
-    const b = this.get(id), s = this.shapes.get(id);
+    const b = this.get(id);
     if (!b) return false;
-    const mats = this.costOf(bridgeDef(b.kind), s?.len ?? 0, s ? s.arches || s.piers.length : 0);
+    // 짓다 만 다리는 지금까지 쓴 자재에서
+    const mats: Materials = {};
+    this.stages(b).forEach((q, i) => { if (this.done(b) || i < b.stage! || (i === b.stage && b.paid)) for (const [r, v] of Object.entries(q.mats) as [ResourceId, number][]) mats[r] = (mats[r] ?? 0) + v; });
     for (const r of Object.keys(mats) as ResourceId[]) mats[r] = Math.floor(mats[r]! * R.refund);
     this.refund(mats, b.a[0], b.a[1]);
     this.state.bridges = this.list.filter((x) => x.id !== id);
-    this.shapes.delete(id);
+    this.shapes.delete(id); this.stalled.delete(id); this.piecesOf.delete(id);
     this.roads.removeBridge(id);
     this.sync([b]);
     return true;
@@ -291,15 +423,15 @@ export class BridgeSystem {
 
   /** 모양과 바닥을 다시 (changed = 바뀐 다리) */
   private sync(changed: BridgeState[]) {
-    for (const b of changed) if (this.get(b.id)) this.shapes.set(b.id, shapeOf(this.terrain, b.kind, b.a, b.b));
-    const decks = [...this.shapes.values()];
+    for (const b of changed) if (this.get(b.id)) { this.shapes.set(b.id, shapeOf(this.terrain, b.kind, b.a, b.b)); this.piecesOf.delete(b.id); }
+    const decks = this.decks();
     this.terrain.setDecks(decks);
     this.onDecks(decks, changed.map(({ a, b }) => ({ x0: Math.min(a[0], b[0]) - 4, z0: Math.min(a[1], b[1]) - 4, x1: Math.max(a[0], b[0]) + 4, z1: Math.max(a[1], b[1]) + 4 })));
     this.bus.emit('bridges:changed', { ids: changed.map((b) => b.id) });
   }
 
   /** 새 세상 (길은 부르는 쪽이 지운다) */
-  clear() { const was = this.list; this.state.bridges = []; this.shapes.clear(); if (was.length) this.sync(was); }
+  clear() { const was = this.list; this.state.bridges = []; this.shapes.clear(); this.stalled.clear(); this.piecesOf.clear(); this.sites = []; if (was.length) this.sync(was); }
   /** 불러온 뒤 (길을 먼저 불러온다): 길 그래프에 없는 다리, 다리가 없는 다리 간선은 버린다 */
   load(list: BridgeState[], nextId: number) {
     this.clear();

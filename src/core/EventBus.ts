@@ -59,6 +59,8 @@ export interface GameEvents {
   'roads:changed': { edges: number[] };
   /** 다리가 놓이거나 없어지거나 모양이 바뀜 */
   'bridges:changed': { ids: number[] };
+  /** 다리 공사가 다음 공정으로 */
+  'bridge:stage': { id: number };
   /** 부지가 생기거나 바뀌거나 없어짐 */
   'plots:changed': { id: number };
   /** 담장 구간 공정이 진행됨 (겉모습 갱신) */

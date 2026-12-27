@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { BRIDGES, BRIDGE_RULES } from '../src/data/bridges';
+import { EventBus } from '../src/core/EventBus';
+import type { GameState } from '../src/core/GameState';
+import { BRIDGES, BRIDGE_RULES, bridgeDef, type BridgeId } from '../src/data/bridges';
+import { BRIDGE_STAGES, BRIDGE_WORK } from '../src/data/bridgeStages';
 import TECHS from '../src/data/research/tech';
-import { bridgeParts, migrateBridges, pierSpots, shapeOf } from '../src/entities/BridgeGeom';
+import { bridgeParts, finished, migrateBridges, pierSpots, shapeOf } from '../src/entities/BridgeGeom';
+import { BridgeSystem } from '../src/systems/BridgeSystem';
+import type { Occupancy } from '../src/systems/Occupancy';
+import type { RoadNetwork } from '../src/systems/RoadNetwork';
 import type { Terrain } from '../src/world/Terrain';
 
 /** 폭 w인 물길이 x=0을 따라 흐르는 땅 */
@@ -57,5 +63,69 @@ describe('다리', () => {
     expect(migrateBridges(undefined)).toEqual([]);
     expect(migrateBridges([good, { ...good, kind: 'x' }, { ...good, a: [0, null] }, null])).toEqual([good]);
     expect(BRIDGE_RULES.refund).toBeLessThan(1);
+  });
+});
+
+// ── 공정 (data/bridgeStages) ──
+describe('다리 공정', () => {
+  const kinds: [BridgeId, number, number, number, number, number][] = [
+    ['jing', 6, 6, 0.35, 0.6, 4], ['seop', 9, 8, 0.8, 1, 1], ['namu', 12, 9, 1.4, 1, 2], ['dolssak', 10, 8, 0.8, 0.9, 1], ['dolneol', 14, 9, 1.4, 1.2, 2], ['hongye', 14, 11, 1.6, 1.4, 5], ['bae', 60, 40, 2.5, 1.2, 8],
+  ];
+  const make = (kind: BridgeId, half: number, wet: number, depth: number, bank: number) => {
+    const terrain = Object.assign(river(wet, bank, depth), { setDecks() {} }), roads = { bridgeEdge: () => true, removeBridge() {}, roads: { edges: [], nodes: [] } } as unknown as RoadNetwork;
+    const sys = new BridgeSystem({ bridges: [], nextBridgeId: 1 } as unknown as GameState, terrain, roads, {} as Occupancy, new EventBus());
+    sys.crewCount = () => 5; sys.load([{ id: 1, kind, a: [-half, 0], b: [half, 0], stage: 0, work: 0 }], 2);
+    return { sys, b: sys.list[0] };
+  };
+  it('몫의 합은 1이고 자재 몫도 1이다', () => {
+    for (const L of Object.values(BRIDGE_STAGES)) {
+      expect(L.reduce((n, q) => n + q.share, 0)).toBeCloseTo(1, 6);
+      const m: Record<string, number> = {};
+      for (const q of L) for (const [r, v] of Object.entries(q.mats ?? {})) m[r] = (m[r] ?? 0) + v;
+      for (const v of Object.values(m)) expect(v).toBeCloseTo(1, 6);
+    }
+  });
+  it('단계마다 부재가 있고, 단계별 자재를 더하면 다리 값과 같다', () => {
+    for (const [kind, half, wet, depth, bank] of kinds) {
+      const { sys, b } = make(kind, half, wet, depth, bank), P = sys.pieces(1)!, plan = sys.stages(b), S = sys.shape(1)!;
+      plan.forEach((q, i) => { if (!q.skip) expect(P.list[i].length, `${kind} ${q.st.name}`).toBeGreaterThan(0); });
+      for (const L of P.list) expect(Object.keys(L).length).toBe(L.length); // 빈 번호 없음
+      const sum: Record<string, number> = {};
+      for (const q of plan) for (const [r, v] of Object.entries(q.mats)) sum[r] = (sum[r] ?? 0) + v;
+      expect(sum).toEqual(sys.costOf(bridgeDef(kind), S.len, S.arches || S.piers.length));
+    }
+  });
+  it('홍예석은 양쪽 밑동에서 올라가고, 이맛돌이 마지막이며, 틀은 다 된 다리에 남지 않는다', () => {
+    const { sys } = make('hongye', 12, 7, 1.6, 1.4), P = sys.pieces(1)!, id = (x: string) => BRIDGE_STAGES.hongye.findIndex((q) => q.id === x);
+    const ring = P.list[id('ring')], key = P.list[id('key')], frame = P.list[id('frame')], strike = P.list[id('strike')];
+    expect(key.length).toBe(1);
+    for (let i = 1; i < ring.length; i++) expect(ring[i].y).toBeGreaterThanOrEqual(ring[i - 1].y - 0.05);
+    expect(Math.min(...ring.slice(0, 4).map((q) => q.s))).toBeLessThan(key[0].s);
+    expect(Math.max(...ring.slice(0, 4).map((q) => q.s))).toBeGreaterThan(key[0].s);
+    for (const r of ring) expect(key[0].y).toBeGreaterThan(r.y);
+    expect(strike.length).toBe(frame.length);
+    expect(finished(P.parts).some((p) => p.g === id('frame'))).toBe(false);
+  });
+  it('큰물에는 물일만 멈추고, 겨울에는 느리고, 자재가 없으면 기다린다', () => {
+    const { sys, b } = make('namu', 12, 9, 1.4, 1);
+    let flood = true, winter = false, rich = false; const spent: Record<string, number> = {};
+    sys.flooded = () => flood; sys.winter = () => winter;
+    sys.take = (m) => { if (rich) for (const [r, v] of Object.entries(m)) spent[r] = (spent[r] ?? 0) + v; return rich; };
+    sys.update(1); expect(sys.status(b).stop).toBe('mats'); expect(b.work).toBe(0);
+    rich = true; for (let i = 0; i < 5; i++) sys.update(1);
+    const w1 = b.work!; sys.update(1); const dry = b.work! - w1; expect(dry).toBeGreaterThan(0);
+    winter = true; const w2 = b.work!; sys.update(1); expect((b.work! - w2) / dry).toBeCloseTo(BRIDGE_WORK.winter, 5); winter = false;
+    for (let i = 0; i < 3000 && b.stage === 0; i++) sys.update(1);
+    expect(b.stage).toBe(1); sys.update(50); expect(b.work).toBe(0); expect(sys.status(b).stop).toBe('flood');
+    flood = false; let done = 0; sys.onDone = () => done++;
+    for (let i = 0; i < 20000 && b.stage !== undefined; i++) sys.update(1);
+    expect(done).toBe(1); expect(b).not.toHaveProperty('work');
+    const S = sys.shape(1)!; expect(spent).toEqual(sys.costOf(bridgeDef('namu'), S.len, S.piers.length));
+  });
+  it('저장: 이전 다리는 다 된 다리로, 공사는 이어서 열린다', () => {
+    const base = { id: 1, kind: 'namu', a: [0, 0], b: [10, 0] };
+    expect(migrateBridges([base])[0]).toEqual(base);
+    expect(migrateBridges([{ ...base, stage: 2, work: 0.4, paid: true }])[0]).toEqual({ ...base, stage: 2, work: 0.4, paid: true });
+    expect(migrateBridges([{ ...base, stage: 99, work: 7 }])[0]).toEqual({ ...base, stage: 5, work: 1 });
   });
 });

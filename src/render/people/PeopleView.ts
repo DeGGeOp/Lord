@@ -176,6 +176,8 @@ export class PeopleView {
   showYaw = 0;
   showSpin = false;
   /** 가상 인부 (성벽 공사 — systems/FortCrew): 상태에는 없고 그리기만 한다 */
+  /** 젖은 높이 (물일하는 인부) */
+  wetOf: (id: number) => number = () => 0;
   extra: () => UnitStateData[] = () => [];
   private *all(): Iterable<UnitStateData> { yield* this.state.units; yield* this.extra(); }
   private vis = new Map<number, Vis>();
@@ -402,6 +404,7 @@ export class PeopleView {
         const d = dutyVis(u, this.t + u.id * 0.37, v.seed, moving, v.phase);
         if (d) { if (d.custom) hunt = d.custom; if (d.tool !== undefined) v.tool = d.tool ?? undefined; v.weapon = d.weapon; }
       }
+      v.wet = this.wetOf(u.id);
       v.water = wat?.view;
       if (wat) { v.wAct = undefined; v.tool = undefined; }
       // 쓰러짐 (systems/CombatSystem): 뒤로 넘어지고, 부상자는 일어나고, 전사자는 가라앉는다

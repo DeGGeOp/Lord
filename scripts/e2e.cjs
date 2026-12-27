@@ -147,6 +147,8 @@ async function clickGwana(p, label) {
 
     const bt = await p.evaluate(() => bridgeTest());
     ok(Object.keys(bt.built).length >= 5 && !bt.bad.length, `다리 ${JSON.stringify(bt.built)}: 길과 이어지고 규칙대로 건너며, 허물면 처음으로 돌아감 ${bt.bad.join()}`);
+    const bw = await p.evaluate(() => bridgeWorkTest());
+    ok(bw.stages.length >= 4 && !bw.bad.length, `다리 공사: ${bw.stages.join(' → ')} (일꾼 ${bw.men}), 큰물에 멈추고 불러와도 이어짐 ${bw.bad.join()}`);
 
     console.log('4. HUD 단추');
     await p.locator('[data-water]').click();

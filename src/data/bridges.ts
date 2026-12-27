@@ -96,7 +96,7 @@ export const BRIDGE_RULES = {
 
 export const BRIDGE_LOOK = {
   log: 0x7a5f43, logDark: 0x5f4a35, plank: 0x9b7d58, plankDark: 0x866a49, pine: 0x55683f, earth: 0x9c8460,
-  stone: 0xa3a197, stoneDark: 0x86857c, rock: 0x8f8f86, hull: 0x6d5239, hullIn: 0x8a6c4b,
+  stone: 0xa3a197, stoneDark: 0x86857c, rock: 0x8f8f86, rope: 0xa8926a, hull: 0x6d5239, hullIn: 0x8a6c4b,
   /** 부재마다 밝기를 이만큼 흔든다 */
   vary: 0.12,
 };

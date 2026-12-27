@@ -78,6 +78,8 @@ export class FortCrew {
     }
   }
 
+  /** 이 자리를 맡은 사람 */
+  protected unitAt(slot: string) { return this.men.find((m) => m.slot === slot && !m.leave)?.u; }
   private spawn(x: number, z: number, slot: string): Man {
     const [ox, oz] = this.out(x, z), id = this.nextId--;
     const u = { id, x: ox + (simRandom() - 0.5) * 3, z: oz + (simRandom() - 0.5) * 3, role: 'idle', state: 'toNode', timer: 0, home: 0, sex: simRandom() < 0.8 ? 'm' : 'f', age: 20 + simRandom() * 30, seed: (simRandom() * 1e9) | 0 } as unknown as UnitStateData;

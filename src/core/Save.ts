@@ -89,7 +89,8 @@ import { WATER, WELL } from '../data/water';
  */
 /* v28: 한반도 한 장에서 벌이는 판 (open: 축소 분모). 좌표는 고을 좌표 — 원점은 지역과 크기로 늘 같게 정해진다. */
 /* v30: 다리 (bridges: 종류와 양쪽 다리머리, roads.edges[].bridge)와 fordsOnly(작은 강은 여울과 다리로만). 예전 저장은 다리 없이, 좁은 강을 어디서나 건너는 채로 열린다. */
-export const SAVE_VERSION = 30;
+/* v31: 짓는 중인 다리 (bridges[].stage 공정·work 진행·paid 자재를 썼는가). v30의 다리는 다 지은 것으로 연다. */
+export const SAVE_VERSION = 31;
 import { worldSize } from '../data/worldSizes';
 import { migrateBridges, type BridgeState } from '../entities/BridgeGeom';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
