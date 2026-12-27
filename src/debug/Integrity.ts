@@ -14,6 +14,9 @@ import { roadGrade } from '../data/roads';
 import type { AppearanceDef } from '../data/appearance/types';
 import type { GameState } from '../core/GameState';
 import type { BuildingState } from '../entities/Building';
+import type { BridgeId } from '../data/bridges';
+import { BRIDGE_STAGES } from '../data/bridgeStages';
+import { bridgeParts, finished, type BridgeShape, type Part } from '../entities/BridgeGeom';
 import type { FortSystem } from '../systems/FortSystem';
 import type { RoadNetwork } from '../systems/RoadNetwork';
 import type { Terrain } from '../world/Terrain';
@@ -250,4 +253,80 @@ export function land(h: LandHost): Table {
     }
   }
   return table('지형', rows, where, ['표본']);
+}
+
+// ── 다리 ─────────────────────────
+
+/** 다리 좌표 [s, 높이, 옆] 의 부재 상자 */
+interface PBox { p: Part; lo: [number, number, number]; hi: [number, number, number]; id: string }
+function partBox(p: Part, id: string): PBox {
+  if (p.t === 'rock') return { p, id, lo: [p.p[0] - p.w / 2, p.p[1] - p.h / 2, p.p[2] - p.d / 2], hi: [p.p[0] + p.w / 2, p.p[1] + p.h / 2, p.p[2] + p.d / 2] };
+  const [a, b] = [p.p, p.q], r = p.t === 'log' ? [p.r, p.r, p.r] : [0, 0, p.w / 2], dn = p.t === 'log' ? p.r : p.h;
+  // 비스듬한 각재는 두께가 축에 직각으로 내려간다
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, side = p.t === 'beam' ? (Math.abs(b[1] - a[1]) / L) * p.h : r[0], down = p.t === 'beam' ? (Math.abs(b[0] - a[0]) / L) * p.h : dn;
+  return { p, id, lo: [Math.min(a[0], b[0]) - side, Math.min(a[1], b[1]) - down, Math.min(a[2], b[2]) - r[2]], hi: [Math.max(a[0], b[0]) + side, Math.max(a[1], b[1]) + (p.t === 'log' ? p.r : 0), Math.max(a[2], b[2]) + r[2]] };
+}
+const FEET = ['lay', 'post', 'pile', 'pier'], DECK = ['slab', 'plank', 'earth'];
+export interface BridgeHost { terrain: Terrain; net: RoadNetwork; list: { id: number; kind: BridgeId; name: string; shape: BridgeShape }[] }
+/** 지금 서 있는 다리들: 길·강둑과의 틈, 뜬 교각과 부재, 서로 뚫린 부재, 홍예석 맞물림 */
+export function bridges(h: BridgeHost): Table {
+  const rows: Rows = [], where: string[] = [], B = I.bridge;
+  for (const { id, kind, name, shape: S } of h.list) {
+    const names = BRIDGE_STAGES[kind].map((q) => q.id), all = finished(bridgeParts(S, id)).map((p) => partBox(p, names[p.g])), r = { 길틈: 0, 둑틈: 0, 뜬교각: 0, 뜬부재: 0, 뚫림: 0, 홍예석: 0 };
+    const say = (k: keyof typeof r, t: string) => { if (r[k]++ < 3) where.push(`${name} #${id} ${k}: ${t}`); }, cm = (v: number) => `${(v * 100).toFixed(0)}cm`;
+    // 길: 다리머리에 닿은 길 끝까지의 거리와 높이
+    for (const [end, s] of [[S.a, 0], [S.b, S.len]] as const) {
+      let near = Infinity;
+      for (const e of h.net.roads.edges) if (e.bridge === undefined) for (const q of [e.pts[0], e.pts[e.pts.length - 1]]) near = Math.min(near, Math.hypot(q[0] - end[0], q[1] - end[1]));
+      if (near > B.road) say('길틈', `길 끝까지 ${cm(near)}`);
+      const step = Math.abs(S.top(s) - h.terrain.heightAt(end[0] - (s ? -1 : 1) * S.dir[0] * 0.2, end[1] - (s ? -1 : 1) * S.dir[1] * 0.2));
+      if (step > B.step) say('길틈', `길과 바닥 높이가 ${cm(step)} 어긋남`);
+      // 강둑: 물가까지는 바닥 밑이 땅에 닿게 메워져 있다
+      if (kind !== 'jing') for (let u = 0.25; u < (s ? S.len - S.s1 : S.s0) - 0.3; u += 0.25) {
+        const at = s ? S.len - u : u, low = Math.min(...all.filter((q) => q.lo[0] <= at && q.hi[0] >= at && q.lo[2] <= 0 && q.hi[2] >= 0).map((q) => q.lo[1]));
+        if (low - S.bed(at) > B.bank) say('둑틈', `${at.toFixed(1)}m에서 땅과 ${cm(low - S.bed(at))}`);
+      }
+    }
+    // 교각: 기둥마다 뿌리가 강바닥 아래에 있는가 (배다리는 배가 물에 잠겨 있는가)
+    const feet = new Map<string, PBox>();
+    for (const q of all) { const boat = q.id === 'boat', k = `${q.p.g}|${((q.lo[0] + q.hi[0]) / 2).toFixed(1)}|${boat ? '' : Math.round((q.lo[2] + q.hi[2]) / 0.8)}`; if (!FEET.includes(q.id) && !boat) continue; const o = feet.get(k); if (!o || q.lo[1] < o.lo[1]) feet.set(k, q); }
+    for (const s of S.piers) {
+      const l = [...feet.values()].filter((q) => Math.abs((q.lo[0] + q.hi[0]) / 2 - s) < 1.3); if (kind === 'hongye') continue;
+      if (!l.length) { say('뜬교각', `${s.toFixed(1)}m에 기둥이 없음`); continue; }
+      const gap = kind === 'bae' ? Math.min(...l.map((q) => q.lo[1])) - (S.water - B.draft) : Math.max(...l.map((q) => { const v = (q.lo[2] + q.hi[2]) / 2; return Math.min(...l.filter((o) => Math.abs((o.lo[2] + o.hi[2]) / 2 - v) < 0.3).map((o) => o.lo[1])) - S.ground((q.lo[0] + q.hi[0]) / 2, v); }));
+      if (gap > 0) say('뜬교각', `${s.toFixed(1)}m 기둥이 ${kind === 'bae' ? '물' : '바닥'}에서 ${cm(gap)} 뜸`);
+    }
+    // 이어지지 않고 떠 있는 부재
+    const ok = all.map((q) => q.lo[1] <= S.ground((q.lo[0] + q.hi[0]) / 2, (q.lo[2] + q.hi[2]) / 2) + I.ground || (q.id === 'boat' && q.lo[1] < S.water)), st = ok.flatMap((v, i) => (v ? [i] : []));
+    const touch = (a: PBox, b: PBox) => a.lo.every((v, k) => v <= b.hi[k] + I.float && b.lo[k] <= a.hi[k] + I.float);
+    while (st.length) { const i = st.pop()!; for (let j = 0; j < all.length; j++) if (!ok[j] && touch(all[i], all[j])) { ok[j] = true; st.push(j); } }
+    all.forEach((q, i) => { if (!ok[i]) say('뜬부재', `${q.id} ${q.lo.map((v) => v.toFixed(1))}`); });
+    // 바닥 위 걷는 자리로 솟은 부재 · 서로 겹친 바닥 부재
+    for (const q of all) {
+      if (kind === 'jing' || q.id === 'rail' || Math.max(Math.abs(q.lo[2]), Math.abs(q.hi[2])) < 0 || q.lo[2] > S.hw - B.edge || q.hi[2] < -S.hw + B.edge) continue;
+      if (q.p.t === 'log' && Math.min(Math.abs(q.p.p[2]), Math.abs(q.p.q[2])) > S.hw - B.edge) continue;
+      const pts = q.p.t === 'rock' ? [[q.p.p[0], q.hi[1]]] : [0.1, 0.5, 0.9].map((f) => { const p = q.p as { p: number[]; q: number[]; r?: number }; return [p.p[0] + (p.q[0] - p.p[0]) * f, p.p[1] + (p.q[1] - p.p[1]) * f + (p.r ?? 0)]; });
+      const up = Math.max(...pts.map(([s, y]) => y - S.top(s))); if (up > B.above) say('뚫림', `${q.id}이(가) 바닥 위로 ${cm(up)} 솟음 (${q.lo[0].toFixed(1)}m)`);
+    }
+    const deck = all.filter((q) => DECK.includes(q.id) || (kind === 'hongye' && q.id === 'fill')).sort((a, b) => a.lo[0] - b.lo[0]);
+    for (let i = 0; i < deck.length; i++) for (let j = i + 1; j < deck.length && deck[j].lo[0] < deck[i].hi[0]; j++) {
+      const a = deck[i], b = deck[j], p = a.p, q = b.p; if (p.t !== 'beam' || q.t !== 'beam') continue;
+      // 기운 부재라 겹친 자리의 높이끼리 견준다
+      const s0 = Math.max(p.p[0], q.p[0]), s1 = Math.min(p.q[0], q.q[0]), m = (s0 + s1) / 2, y = (o: typeof p) => o.p[1] + ((o.q[1] - o.p[1]) * (m - o.p[0])) / (o.q[0] - o.p[0] || 1);
+      const side = Math.min(a.hi[2], b.hi[2]) - Math.max(a.lo[2], b.lo[2]), deep = Math.min(y(p), y(q)) - Math.max(y(p) - p.h, y(q) - q.h);
+      if (s1 - s0 > B.overlap && side > B.overlap && deep > B.overlap) say('뚫림', `${a.id} 둘이 ${cm(Math.min(s1 - s0, side, deep))} 겹침 (${s0.toFixed(1)}m)`);
+    }
+    // 홍예석: 이웃한 돌끼리 바깥 줄이 맞닿고, 가운데 이맛돌이 한 칸에 하나, 양 끝은 다리머리에 앉는다
+    if (kind === 'hongye') {
+      const ring = all.filter((q) => (q.id === 'ring' || q.id === 'key') && q.p.t === 'beam').map((q) => q.p as Extract<Part, { t: 'beam' }>).sort((a, b) => a.p[0] - b.p[0]), wet = S.s1 - S.s0, sp = wet / S.arches;
+      if (all.filter((q) => q.id === 'key').length !== S.arches) say('홍예석', '이맛돌 수가 칸 수와 다름');
+      for (let a = 0; a < S.arches; a++) {
+        const l = ring.filter((q) => { const m = (q.p[0] + q.q[0]) / 2, side = Math.sign(q.p[1] - q.q[1]); return Math.abs(m - side * sp * 0.25 - (S.s0 + sp * (a + 0.5))) < sp * 0.5; });
+        for (let k = 1; k < l.length; k++) { const g = Math.hypot(l[k].p[0] - l[k - 1].q[0], l[k].p[1] - l[k - 1].q[1]); if (g > B.joint) say('홍예석', `${k}번째 돌 사이 ${cm(g)}`); }
+        for (const [q, y] of [[l[0], l[0]?.p[1]], [l[l.length - 1], l[l.length - 1]?.q[1]]] as const) if (!q || y - q.h > S.water + 0.35) say('홍예석', '맨 아랫돌이 다리머리에 앉지 않음');
+      }
+    }
+    rows.push({ 다리: name, 폭: +(S.s1 - S.s0).toFixed(1), 부재: all.length, ...r });
+  }
+  return table('다리', rows, where, ['폭', '부재']);
 }

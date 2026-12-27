@@ -1,11 +1,11 @@
-// 성능 재기. 사용: node scripts/perf.cjs [--url 주소] [--scene early|mid|late|far] [--profile] [--sec 8]
+// 성능 재기. 사용: node scripts/perf.cjs [--url 주소] [--scene early|mid|late|far|bridge] [--profile] [--sec 8]
 // 화면 카드가 없는 곳에서는 그리기 시간이 실제와 다르다. 셈·화면 준비·그리기 호출·삼각형을 본다. 진짜 FPS는 게임 주소에 ?perf=1을 붙여 잰다.
 const { serve, openGame, arg } = require('./lib/browser.cjs');
 (async () => {
   const S = await serve(4197);
   try {
     const only = arg('--scene', null), sec = +arg('--sec', '8');
-    await Promise.all((only ? [only] : ['early', 'mid', 'late', 'far']).map(async (id) => {
+    await Promise.all((only ? [only] : ['early', 'mid', 'late', 'far', 'bridge']).map(async (id) => {
       const g = await openGame(S.url, { den: +arg('--den', '50'), region: arg('--region', 'honam'), draw: true, q: '&perf=scene', view: [960, 540] });
       try {
         await g.p.waitForFunction(() => window.perf);

@@ -241,7 +241,7 @@ function drawParts(S: BridgeShape, id: number, out: { push(P: Raw): void }, pc: 
   };
 
   if (S.kind === 'jing') {
-    S.piers.forEach((s, k) => { const b = Math.min(S.bed(s), S.water) - 0.15, h = y(s) - b, v = (k % 2 ? 1 : -1) * 0.07 + j(0.04); pc('lay', s); rock([s, b + h / 2, v], 0.52 + j(0.05), h, 0.66 + j(0.09), L.rock); });
+    S.piers.forEach((s, k) => { const v = (k % 2 ? 1 : -1) * 0.07 + j(0.04), b = Math.min(S.bed(s), S.ground(s, v), S.water) - 0.15, h = y(s) - b; pc('lay', s); rock([s, b + h / 2, v], 0.52 + j(0.05), h, 0.66 + j(0.09), L.rock); });
     for (const [s, g] of [[S.s0, -1], [S.s1, 1]] as const) for (const v of [-0.55, 0.5]) { pc('lay', s + g * 0.3); rock([s + g * 0.3, S.bed(s + g * 0.3) + 0.03, v + j(0.1)], 0.4, 0.3, 0.42, L.rock); }
   } else if (S.kind === 'seop') {
     heads(false, 0.34);
@@ -285,7 +285,7 @@ function drawParts(S: BridgeShape, id: number, out: { push(P: Raw): void }, pc: 
       // 물고기 비늘처럼 안으로 물려 쌓은 막돌
       for (let k = 0; k < n; k++) {
         const u = k / n, half = 1.55 - 0.3 * u, h = (tp - b) / n;
-        for (let i = 0; i < 6; i++) { const v = -half + (i + 0.5) * ((half * 2) / 6), nose = Math.abs(i - 2.5) > 2 ? 0.55 : 0.95; pc('pier', s * 100 + k); rock([s + j(0.05), b + (k + 0.5) * h, v + (k % 2 ? 0.08 : -0.08)], nose, h * 1.25, (half * 2) / 6 * 1.2, i % 2 ? L.rock : L.stoneDark); }
+        for (let i = 0; i < 6; i++) { const v = -half + (i + 0.5) * ((half * 2) / 6), nose = Math.abs(i - 2.5) > 2 ? 0.55 : 0.95; pc('pier', s * 100 + k); const at = v + (k % 2 ? 0.08 : -0.08), low = k ? 0 : Math.max(0, b - S.ground(s, at) + 0.12); rock([s + j(0.05), b + (k + 0.5) * h - low / 2, at], nose, h * 1.25 + low, (half * 2) / 6 * 1.2, i % 2 ? L.rock : L.stoneDark); }
       }
     }
     for (let k = 0; k + 1 < supports.length; k++) { const [a, b] = [supports[k], supports[k + 1]], m = (a + b) / 2; for (const v of [-0.78, 0, 0.78]) for (const [p, q] of [[a, m], [m, b]]) { pc('slab', p); beam([p + 0.015, y(p) + j(0.012), v], [q - 0.015, y(q) + j(0.012), v], 0.75, 0.22, Math.abs(v) > 0.1 ? L.stone : L.stoneDark); } }

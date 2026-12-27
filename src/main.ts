@@ -107,6 +107,8 @@ import { CROSSINGS } from './data/crossings';
 import { RoadLink } from './systems/RoadLink';
 import { CartSystem } from './systems/CartSystem';
 import { SpeedTest } from './systems/SpeedTest';
+import { BridgeScene } from './systems/BridgeScene';
+import { BRIDGE_SCENE } from './data/bridgeScene';
 import { RoadJoinTest } from './systems/RoadJoinTest';
 import { shapeOf, PlotSystem } from './systems/PlotSystem';
 import { WallSystem } from './systems/WallSystem';
@@ -2423,6 +2425,7 @@ const removeAll = () => {
   occupancy.clearAll();
   speedTest.stop();
   joinTest.stop();
+  bridgeScene?.stop();
   roadNet.clear();
   bridges.clear(); bridgeWear.reset(); drift.clear(); selectBridge(null);
   bridgeCrew.reset(); ferries.reset(); bridgeWar.reset();
@@ -2566,6 +2569,25 @@ dev.onSpeedTest = () => {
   if (!c) { labels.flash('<b>평평한 자리를 못 찾음</b>', 'warn', cam.target.clone(), 2); return; }
   cam.lookAt(c[0], c[1]);
   cam.setView({ distance: 70, pitch: 0.75, yaw: 0 }, false);
+};
+/** 다리 테스트: 개울·작은 강·큰 강의 다리와 나루를 사람·소달구지·병사가 오간다 */
+const bridgeScene = world ? new BridgeScene(state, bridges, ferries, roadNet, traffic, terrain, WORLD.home / 2, {
+  ferry: (p) => { const id = buildFerry(p.boat, p.shape!.a, p.shape!.b); if (typeof id === 'string') return id; const b = state.building(id)!; construction.skipTo(b, 99); return b; },
+  crew: (b, n) => { const j = labor.jobForBuilding(b); if (j) labor.setWant(j, n); labor.reconcile(); for (const u of ferries.crewOf(b)) [u.x, u.z] = ferries.shape(b)!.ends[0].at; },
+  // 걸어서 돌아가면 훨씬 먼 자리만
+  spots: (boat, n) => ferrySpots(ferries, terrain, WORLD.home / 2, boat, n).filter((p) => { const [a, b] = p.shape!.ends, r = pathfinder.find(...a.at, ...b.at, 'foot', true); return !r || pathfinder.timeOf(r, 'foot', true, 1.7) > BRIDGE_SCENE.apart; }),
+}) : null;
+if (bridgeScene) {
+  game.addSystem(bridgeScene);
+  bridgeScene.onLabel = (i, html, x, z) => { if (!html) { labels.remove(`brs${i}`); return; } const p = new THREE.Vector3(x, terrain.heightAt(x, z) + 4, z); labels.set(`brs${i}`, html, 'ghost', () => p); };
+}
+let bridgeAt = -1;
+function openBridgeScene(): string[] { const lock = bridges.unlocked; bridges.unlocked = () => true; try { return bridgeScene?.start() ?? ['한반도 지도에서만 됩니다']; } finally { bridges.unlocked = lock; } }
+dev.onBridgeScene = (next) => {
+  if (!bridgeScene) return;
+  if (!next || !bridgeScene.sites.length) { const miss = openBridgeScene(); bridgeAt = -1; toast(`다리 테스트 — ${bridgeScene.sites.length}곳${miss.length ? ` (자리 없음: ${miss.join(', ')})` : ''}`, 4); }
+  const s = bridgeScene.sites[(bridgeAt = (bridgeAt + 1) % Math.max(1, bridgeScene.sites.length))];
+  if (s) { cam.lookAt(s.mid[0], s.mid[1]); cam.setView({ distance: 46, pitch: 0.6 }); }
 };
 /** 길 연결 테스트: 교차 모양마다 사람·소달구지가 오간다 */
 dev.onJoinTest = () => {
@@ -5697,6 +5719,8 @@ const integrity = {
     const m = await import('./debug/Integrity'); placer.cancel(); removeAll();
     return m.people({ state, people, camera: cam.camera, looks: galleryLooks(), gallery: weaponGallery, check: weaponCheck, at: { x: cam.target.x, z: cam.target.z }, look: (x, z, distance) => { cam.lookAt(x, z); cam.setView({ distance, pitch: 0.2, yaw: 0 }, false); cam.update(0); cam.camera.updateMatrixWorld(); } });
   },
+  /** 지금 서 있는 다리 */
+  async bridges() { const m = await import('./debug/Integrity'); return m.bridges({ terrain, net: roadNet, list: bridges.list.filter((b) => bridges.done(b)).map((b) => ({ id: b.id, kind: b.kind, name: bridgeDef(b.kind).name, shape: bridges.shape(b.id)! })) }); },
   /** 지금 서 있는 마을·길·성벽 */
   async land() { const m = await import('./debug/Integrity'); for (let i = 0; i < 60; i++) { roadView.frame(0.25); fortView.frame(0.25); } return m.land({ state, terrain, net: roadNet, forts, roads: roadView.group, walls: fortView.group, padDepth: (b) => buildings.padDepth(b) }); },
   async sheets() {
@@ -5705,9 +5729,9 @@ const integrity = {
   },
 };
 dev.onIntegrity = async () => {
-  const b = await integrity.buildings(), l = await integrity.land();
-  for (const t of [b, l]) { console.table(t.rows); if (t.where.length) console.warn(`[모양 무결성] ${t.name} ${t.total}건\n` + t.where.slice(0, 60).join('\n')); }
-  labels.flash(`<b>모양 무결성 검사</b><span>건물 ${b.total} · 지형 ${l.total}</span>`, b.total + l.total ? 'warn' : 'info', cam.target.clone(), 4);
+  const b = await integrity.buildings(), l = await integrity.land(), r = await integrity.bridges();
+  for (const t of [b, l, r]) { console.table(t.rows); if (t.where.length) console.warn(`[모양 무결성] ${t.name} ${t.total}건\n` + t.where.slice(0, 60).join('\n')); }
+  labels.flash(`<b>모양 무결성 검사</b><span>건물 ${b.total} · 지형 ${l.total} · 다리 ${r.total}</span>`, b.total + l.total + r.total ? 'warn' : 'info', cam.target.clone(), 4);
 };
 
 // 성능 재기 (?perf=1: 장면 네 개를 차례로 재서 표로 · ?perf=scene: 도구만, scripts/perf.cjs가 쓴다)
@@ -5731,6 +5755,7 @@ if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }
       for (let n = def - 12; n > 0; n -= 12) military.spawnBand(Math.min(12, n), t.x + ((n / 12) % 3) * 5 - 5, t.z, 'player', 'podol', () => ({ ...newPerson('migrant'), sex: 'm' as const }));
       return `성 ${Math.round(t.x)},${Math.round(t.z)}`;
     },
+    crossings: () => { const lock = bridges.unlocked; bridges.unlocked = () => true; try { return bridgeScene?.many(BRIDGE_SCENE.many.bridges, BRIDGE_SCENE.many.ferries) ?? ''; } finally { bridges.unlocked = lock; } },
     view: (x, z, distance) => { const t = siegeTowns[0]; cam.lookAt(t?.x ?? x, t?.z ?? z); cam.setView({ distance }); },
     clear: () => { siegeTowns.length = 0; removeAll(); state.threats = { bandits: false, waegu: false }; stock.ledger.checking = false; state.foodGrace = state.time + 9; },
   });
@@ -5797,6 +5822,15 @@ Object.assign(window as object, {
       }, games);
     } finally { bridges.unlocked = lock; crew.autoSupply = free; mover.timed = timed; }
   },
+  /** 장면 '다리 테스트'를 세워 초만큼 돌리고 살핀다 */
+  bridgeSceneTest: (sec: number = BRIDGE_SCENE.test) => {
+    const miss = openBridgeScene(), timed = mover.timed; mover.timed = false;
+    for (let t = 0; t < sec; t += 0.5) game.advance(0.5);
+    mover.timed = timed;
+    const s = bridgeScene?.sites ?? [];
+    return { miss, bad: bridgeScene?.verdict() ?? [], sites: s.map((q) => ({ 이름: q.name, 폭: q.bridge?.wet.toFixed(1) ?? '', 사람: q.people, 수레: q.carts, 병사: q.men, 줄: q.line })) };
+  },
+  bridgeScene,
   layBridge: (kind: Parameters<typeof layBridge>[4], o?: Parameters<typeof layBridge>[5]) => { const lock = bridges.unlocked; bridges.unlocked = () => true; try { return layBridge(bridges, roadNet, terrain, WORLD.home / 2, kind, o); } finally { bridges.unlocked = lock; } },
   liftBridge: (L: Parameters<typeof liftBridge>[2]) => liftBridge(bridges, roadNet, L),
   bridgeTest: () => {

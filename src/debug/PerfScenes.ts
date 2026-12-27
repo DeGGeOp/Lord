@@ -17,6 +17,8 @@ export interface PerfHost {
   staff(b: BuildingState): void;
   /** 석축 읍성을 세우고 att명이 치고 def명이 지킨다 */
   siege(att: number, def: number): string;
+  /** 고을 안에 다리와 나루를 여럿 놓고 사람과 수레가 오가게 한다 */
+  crossings(): string;
   view(x: number, z: number, distance: number): void;
   maxZoom: number;
   clear(): void;
@@ -32,6 +34,7 @@ export class PerfScenes {
     let made = 0, seed = 1, note = '';
     const pop = () => h.state.units.filter((u) => u.household != null).length;
     if (S.siege) note = h.siege(S.siege.att, S.siege.def);
+    if (S.cross) note = h.crossings();
     // 바둑판 길: 집 두 줄마다 하나
     const R = Math.ceil(Math.sqrt(S.buildings / 2) / 2) * PERF.road.step, L = PERF.road.piece;
     for (let z = -R; z <= R; z += PERF.road.step) for (let x = -R; x < R; x += L) h.road(x, z, x + L, z);

@@ -16,4 +16,6 @@ export const INTEGRITY = {
   roadStep: 0.5, roadSide: 0.36, roadUp: 0.3,
   /** 성벽 밑이 땅에서 뜬 정도 (m) */
   wallGap: 0.05,
+  /** 다리 (m): 길 끝까지 · 길과 바닥 높이 · 강둑과 바닥 밑 · 배가 잠긴 깊이 · 난간 안쪽 걷는 자리 · 바닥 위로 솟음 · 바닥 부재 겹침 · 홍예석 사이 */
+  bridge: { road: 0.3, step: 0.3, bank: 0.08, draft: 0.2, edge: 0.45, above: 0.07, overlap: 0.02, joint: 0.08 },
 };

@@ -1,5 +1,5 @@
-// 통합 시험 (화면 없이 게임 규칙만 돌린다): 한 마을 · 같은 시드 같은 결과 · 팔도 10년 · 공성 · 저장 왕복 · 저장 칸
-// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots]
+// 통합 시험 (화면 없이 게임 규칙만 돌린다): 한 마을 · 같은 시드 같은 결과 · 팔도 10년 · 공성 · 저장 왕복 · 저장 칸 · 다리 장면 · AI의 다리 전쟁 · 고을을 오가는 다리
+// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots|bridge|aiwar|travel]
 const { spawn } = require('child_process');
 const { serve, openGame, arg } = require('./lib/browser.cjs');
 const PARTS = {
@@ -113,6 +113,58 @@ const PARTS = {
     await p.waitForSelector('.lobby .lobby-item', { timeout: 120000 }); await p.waitForSelector('.dlg');
     const t = await text(); ok(t.includes('문제가 생겨 로비로'), `깨진 저장 → 로비에서 알림 (${t.slice(0, 90)})`);
     g.errors.length = 0; return g;
+  },
+  // 장면 '다리 테스트': 개울·작은 강·큰 강의 다리와 나루를 사람·수레·병사가 오간다. 그 뒤 모양 검사, 배가 떠 있는 채로 저장 왕복
+  async bridge(url, ok) {
+    const g = await openGame(url, { region: 'honam' });
+    const r = await g.p.evaluate(async () => {
+      const a = bridgeSceneTest(), t = await integrity.bridges(), copy = (v) => JSON.parse(JSON.stringify(v)), runs = (d) => d.buildings.filter((b) => b.ferry).map((b) => b.ferry.run);
+      // 사람을 태우고 건너는 순간에 저장
+      let A; for (let i = 0; i < 1200; i++) { game.advance(0.5); A = copy(serialize(state)); if (runs(A).some((q) => q.side === null && q.riders.length > 1) && runs(A).some((q) => q.queue[0].length + q.queue[1].length)) break; }
+      const why = loadGame(copy(A)), B = copy(serialize(state)), afloat = state.units.filter((u) => ferries.aboard(u.id)).length;
+      return { a, total: t.total, n: t.rows.length, where: t.where.slice(0, 8), why, same: JSON.stringify(runs(A)) === JSON.stringify(runs(B)), riders: runs(A).reduce((n, q) => n + q.riders.length, 0), afloat, br: JSON.stringify(A.bridges) === JSON.stringify(B.bridges) };
+    });
+    for (const s of r.a.sites) console.log(`    ${s.이름} ${s.폭} · 사람 ${s.사람} 수레 ${s.수레} 병사 ${s.병사} 줄 ${s.줄}`);
+    ok(r.a.miss.length === 0 && r.a.sites.length === 12, `다리 열 곳과 나루 두 곳을 놓음 ${r.a.miss.join(', ')}`);
+    ok(r.a.bad.length === 0, `수레는 못 건너는 다리를 피하고, 좁은 다리에서 기다리고, 나루에 줄을 선다 ${r.a.bad.join(' | ')}`);
+    ok(r.total === 0, `다리 ${r.n}곳 모양 어긋남 ${r.total} ${r.where.join(' / ')}`);
+    ok(!r.why && r.same && r.riders > 1 && r.afloat === r.riders && r.br, `강 가운데서 저장해도 배와 탄 사람 ${r.afloat}/${r.riders}, 줄, 다리가 그대로`);
+    return g;
+  },
+  // AI끼리 일곱 해: 방어하는 쪽은 길목의 다리를 끊고 막아서고, 치는 쪽은 임시 다리를 놓는다
+  async aiwar(url, ok) {
+    const g = await openGame(url, { den: 70 }), r = await g.p.evaluate(() => { const t = campaignTest(7, 11); return { news: t.bridges, temps: t.temps, ms: t.msPerDay, kinds: [...new Set(t.c.cross.map((q) => q.kind))] }; });
+    const has = (re) => r.news.filter((n) => re.test(n)).length, cut = has(/끊었습니다|태웠습니다/), guard = has(/지키러/), built = has(/놓았습니다/);
+    r.news.filter((n) => /끊었|태웠|지키러/.test(n)).forEach((n) => console.log(`    ${n}`));
+    ok(built >= 10, `AI가 놓은 다리와 나루 ${built} (${r.kinds.join(', ')})`); ok(cut > 0, `길목의 다리를 끊음 ${cut}`); ok(guard > 0, `건널목에 부대를 보냄 ${guard}`); ok(r.temps > 0, `임시 다리를 놓음 ${r.temps}`);
+    return g;
+  },
+  // 내 고을에 다리를 놓고 적 고을을 치러 갔다가 돌아온다: 양쪽 다리가 팔도 셈과 이어진다
+  async travel(url, ok) {
+    const g = await openGame(url), p = g.p, to = 'hoseo';
+    const go = async (id, army) => {
+      await Promise.all([p.waitForEvent('load'), p.evaluate(([id, army]) => { const cp = camp(), a = army ? cp.raiseArmy(cp.c.player, cp.c.active, { podol: 14 }, 200, 'attack', id) : undefined; void switchRegion(id, a); }, [id, army])]);
+      await p.waitForFunction(() => window.state && window.camp?.() && !document.querySelector('.loading:not(.gone)')); await p.evaluate(() => { game.speed = 0; game.running = false; renderer.render = () => {}; });
+    };
+    const live = () => p.evaluate(() => ({ at: state.region, bridges: bridges.list.map((b) => [b.kind, b.faction ?? '', b.down?.why ?? '', +bridges.ratio(b).toFixed(2)].join()), ferries: ferries.list().map((b) => [b.defId, b.faction ?? '', b.status].join()) }));
+    const mine = await p.evaluate((to) => {
+      const T = campaignTest(6, 4242).c, c = camp().c, keep = ['buildings', 'res', 'pop', 'garrison', 'wall', 'far'];
+      for (const id of Object.keys(c.regions)) if (id !== c.active) for (const k of keep) c.regions[id][k] = T.regions[id][k];
+      c.cross = T.cross.filter((q) => q.region !== c.active); c.nextCrossId = T.nextCrossId; for (const q of c.cross) q.owner = c.regions[q.region].owner;
+      const L = layBridge('namu', { wet: [5, 36] }); bridges.hurt(L.id, 0.4);
+      return { namu: bridges.get(L.id).kind, there: c.cross.filter((q) => q.region === to).map((q) => q.kind) };
+    }, to);
+    await go(to, true); const a = await live();
+    ok(a.at === to && a.bridges.length + a.ferries.length > 0 && a.bridges.every((b) => b.includes(`,${to},`)) && a.ferries.every((f) => f.includes(`,${to},complete`)), `적 고을의 다리가 실제 지도에 섬 (${[...a.bridges, ...a.ferries].join(' / ')} ← ${mine.there.join()})`);
+    await p.evaluate(() => { const c = camp().c, q = c.cross.find((q) => q.region === 'gyeonggi'); q.hp = 0.33; });
+    await go('gyeonggi'); const b = await live();
+    ok(b.at === 'gyeonggi' && b.bridges.join('/') === 'namu,,,0.33', `돌아오면 내 다리가 그동안 낡은 만큼 (${b.bridges.join('/')})`);
+    // 34판 앞의 저장은 고을 터가 강을 메운 예전 땅으로 다시 열린다
+    const dry = () => p.evaluate(() => { const t = world.t; let n = 0; for (const q of t.p.pads) for (let u = -120; u <= 120; u += 6) for (let v = -120; v <= 120; v += 6) { const r = t.river(q.x + u, q.z + v); if (r.edge < -2 && t.heightAt(q.x + u, q.z + v) > r.y) n++; } return { n, fill: state.padFill, houses: state.buildings.length }; }), now = await dry();
+    await Promise.all([p.waitForEvent('load'), p.evaluate(() => { const d = JSON.parse(JSON.stringify(serialize(state))); d.version = 33; loadGame(d); })]);
+    await p.waitForFunction(() => window.state && window.game && !document.querySelector('.loading:not(.gone)')); const old = await dry();
+    ok(now.n === 0 && !now.fill && old.n > 0 && old.fill && old.houses === now.houses, `터에 메워진 강: 새 판 ${now.n}곳, 33판 저장 ${old.n}곳 (예전 땅 그대로)`);
+    return g;
   },
 };
 (async () => {

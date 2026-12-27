@@ -115,6 +115,8 @@ export class ConstructionDebug {
   onMineScene: () => void = () => {};
   /** 신분·땅: 땅 나누기 장면 · 판정 지금 · 대기 건너뛰기 · 고른 가구 신분 바꾸기 */
   onLandScene: () => void = () => {};
+  /** 다리 테스트 장면 (next = 다음 다리로) */
+  onBridgeScene: (next: boolean) => void = () => {};
   onClassCheck: () => void = () => {};
   onClassSkip: () => void = () => {};
   /** 서당·잡과·관직: 학업 올리기 · 지금 수료 · 지금 잡과 · 모두 합격 · 향리 가문 지금 */
@@ -239,6 +241,7 @@ export class ConstructionDebug {
       <div class="dbg-grid"><button class="btn" data-act="emptyjars">모든 물통 비우기</button></div>
       <label class="dbg-row chk"><span>우물 반경 보기</span><input type="checkbox" data-wellr></label>
       <div class="dbg-sec">신분·땅 <span class="muted">(천민 → 상민 · 자작지)</span></div>
+      <div class="dbg-grid"><button class="btn" data-act="bridgescene">다리 테스트 (강마다 다리·나루)</button><button class="btn" data-act="bridgenext">다음 다리 보기</button></div>
       <div class="dbg-grid"><button class="btn" data-act="landscene">땅 나누기 장면 (3가구)</button><button class="btn" data-act="classcheck">신분 판정 지금</button></div>
       <div class="dbg-grid"><button class="btn" data-act="classskip">승급 대기·유예 건너뛰기</button></div>
       <div class="dbg-row"><span>고른 가구 신분</span><span class="seg"><button class="btn" data-cls="cheonmin">천민</button><button class="btn" data-cls="sangmin">상민</button><button class="btn" data-cls="jungin">중인</button><button class="btn" data-cls="gentry">양반</button></span></div>
@@ -367,6 +370,8 @@ export class ConstructionDebug {
       setTimeout(() => { box.innerHTML = this.onVeinCheck(); }, 30);
     });
     this.el.querySelector('[data-act="minescene"]')!.addEventListener('click', () => { this.onMineScene(); this.refreshVeins(); });
+    this.el.querySelector('[data-act="bridgescene"]')!.addEventListener('click', () => this.onBridgeScene(false));
+    this.el.querySelector('[data-act="bridgenext"]')!.addEventListener('click', () => this.onBridgeScene(true));
     this.el.querySelector('[data-act="landscene"]')!.addEventListener('click', () => this.onLandScene());
     this.el.querySelector('[data-act="classcheck"]')!.addEventListener('click', () => this.onClassCheck());
     this.el.querySelector('[data-act="classskip"]')!.addEventListener('click', () => this.onClassSkip());
