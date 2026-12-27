@@ -3,6 +3,13 @@ import { PERF, WORLD_SIZES, type WorldSize } from '../data/worldSizes';
 import { Noise2D } from './rng';
 import { setSetting, settings, type PerfResult } from './Settings';
 
+/** 그래픽 카드 없이 CPU로 그리는가 (게임 그림판을 만들 때 한 번 본다) */
+let software = false;
+export function noteGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  software = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+}
+
 /**
  * 첫 실행 성능 측정: 지형 조각 몇 장과 나무를 따로 만든 작은 그림판에 그려 보고 걸린 시간을 잰다 (1초 안팎).
  * 결과는 사용자 설정에 남겨 다음부터는 다시 재지 않는다. WebGL이 안 되면 가장 낮은 사양으로 본다.
@@ -15,6 +22,8 @@ export function measure(): PerfResult {
   const cpuMs = Math.round((performance.now() - c0) * 10) / 10;
   const memGB = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;   // 알려 주지 않는 브라우저는 막지 않는다
   let gpuMs = 999;
+  // CPU로 그리는 컴퓨터: 가장 낮은 사양이 뻔하고, 재려면 밀린 그림이 끝나기를 기다리느라 화면이 30초 넘게 굳는다
+  if (software) return { gpuMs, cpuMs: Number.isFinite(sink) ? cpuMs : 999, memGB };
   let r: THREE.WebGLRenderer | null = null;
   const junk: { dispose(): void }[] = [];
   try {

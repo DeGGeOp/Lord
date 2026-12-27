@@ -78,11 +78,13 @@ async function clickGwana(p, label) {
   }
   // --part가 없으면 세 부분을 저마다 다른 브라우저로 나란히 돌리고 결과를 차례로 찍는다
   if (arg('--part', 'all') === 'all') {
-    const runs = await Promise.all(['game', 'open', 'korea', 'sizes', 'tutorial'].map((part) => new Promise((done) => {
+    // 한꺼번에 둘까지만: 더 띄우면 CI에서 프레임 하나가 5초씩 걸려 누른 글쇠를 놓친다
+    const parts = ['game', 'open', 'korea', 'tutorial', 'sizes'], runs = [], one = (part) => new Promise((done) => {
       const c = spawn(process.execPath, [__filename, '--url', URL, '--part', part]); let out = '';
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => done({ out, code }));
-    })));
+    });
+    await Promise.all([0, 1].map(async () => { while (parts.length) runs.push(await one(parts.shift())); }));
     for (const q of runs) console.log(q.out);
     if (server) server.kill();
     process.exit(runs.every((q) => q.code === 0) ? 0 : 1);
