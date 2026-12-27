@@ -11,7 +11,7 @@ import { SwiddenSystem, frontOf, isSwidden } from './systems/SwiddenSystem';
 import { EarthBar, EarthTool } from './ui/EarthTool';
 import { GENTRY } from './data/gentry';
 import { MAP } from './data/map';
-import { bootParams, isLobby, reboot } from './core/Boot';
+import { bootParams, isLobby, lobbyKind, reboot } from './core/Boot';
 import { TOOL_RULE } from './data/fidget';
 import './ui/fonts.css';
 import './ui/hanji.css';
@@ -19,6 +19,7 @@ import './ui/lobby.css';
 import './korea/korea.css';
 import { LOBBY } from './data/lobby';
 import { Lobby } from './ui/Lobby';
+import { bootSlot, loadBroken, lobbyHooks, NEW_SETTINGS, regionName, showLoadError, slotTools, startNew } from './ui/SaveMenu';
 import { RegionSelect } from './ui/RegionSelect';
 import { DEFAULT_REGION, REGIONS, region } from './data/regions';
 import { UNITS } from './data/units';
@@ -29,10 +30,10 @@ import { officeDef } from './data/offices';
 import { isChild } from './systems/People';
 import { Loading } from './ui/Loading';
 import { PauseMenu } from './ui/PauseMenu';
-import { confirmDialog, dialog, dialogOpen, type SlotTools } from './ui/Dialog';
+import { confirmDialog, dialog, dialogOpen } from './ui/Dialog';
 import { SAVES } from './data/save';
 import { worldSize } from './data/worldSizes';
-import { clearLive, deleteSlot, exportSlot, importFile, LEGACY_SLOT, listSlots, nextAutoSlot, readSlot, setPending, slotName, snapsToLive, takePending, writeSlot } from './core/SaveSlots';
+import { clearLive, exportSlot, importFile, LEGACY_SLOT, listSlots, nextAutoSlot, readSlot, setPending, slotName, takePending, writeSlot } from './core/SaveSlots';
 import { Campaign } from './campaign/Campaign';
 import { CampaignMap } from './ui/CampaignMap';
 import { createCampaign, foodNeed, foodOf, housingOf, stepRegion } from './campaign/sim';
@@ -227,7 +228,7 @@ import { UpkeepSystem } from './systems/UpkeepSystem';
 import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
 import { SettingsPanel } from './ui/SettingsPanel';
-import { migrateSave, OLD_WORLD, saveProblem, serialize, type SaveData } from './core/Save';
+import { migrateSave, saveProblem, serialize, type SaveData } from './core/Save';
 import { migrateHouseholds, type Household } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
 import { area as polyAreaOf, bboxOf, centroid, distToEdges, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
@@ -267,7 +268,6 @@ if (world) state.open = OPEN;
 state.mapSize = terrain.size;
 await loading.step(0.3, '숲과 바위를 놓는 중');
 /** 새 게임 설정 (지역 선택 화면 → 다시 세운 뒤 팔도를 만들 때) */
-const NEW_SETTINGS = 'sangryang.newSettings';
 /**
  * 시작 자리: 물가 가까운 넓은 평지 후보를 차례로 — 둘레에 숲·바위가 넉넉하면 그 자리 (예전 지형은 맵 가운데).
  * 후보끼리는 떨어져 있게 고른다. 모두 모자라면 첫 후보.
@@ -3185,25 +3185,6 @@ function autoSaveTick() {
     if (!why) { autoSave.fails = 0; toast('자동 저장했습니다', 2); } else if (!autoSave.fails++) toast(`자동 저장 실패 — ${why}`, 8);
   });
 }
-/** 불러올 수 없음을 알린다 */
-function loadFail(why: string) {
-  dialog({ title: '불러올 수 없는 저장', body: `<p class="dlg-note">${why.replace(/\.$/, '')}.${why === OLD_WORLD ? ' 이제 아홉 지역이 한반도 지도 한 장에 이어져 있습니다. 새 게임으로 시작해 주세요.' : ''} 저장은 지우지 않고 그대로 두었습니다.</p>`,
-    buttons: [{ label: '닫기' }, { label: '새 게임', primary: true, onClick: () => (newGame ? newGame() : reboot({})) }] });
-}
-/** 불러오다 실패해 로비로 돌아왔을 때 알릴 글 */
-const LOAD_ERROR = 'sangryang.loadError';
-function loadBroken(e: unknown) {
-  console.error('[불러오기]', e);
-  try { sessionStorage.setItem(LOAD_ERROR, `저장을 불러오다 문제가 생겨 로비로 돌아왔습니다 (${e instanceof Error ? e.message : String(e)})`); } catch { /* 없음 */ }
-  reboot({});
-}
-/** 저장 칸을 불러온다: 시드·지역·크기를 미리 읽어 그 값으로 바로 다시 세운다 (한 번만 다시 읽기) */
-async function bootSlot(slot: string) {
-  const raw = (await readSlot(slot)) as SaveData | null, why = saveProblem(raw);
-  if (why || !raw) { loadFail(why ?? '저장 데이터가 없습니다'); return; }
-  if (!(await snapsToLive(slot))) { loadFail('다른 지역의 저장을 옮기지 못했습니다. 브라우저 저장 공간을 확인해 주세요'); return; }
-  reboot({ action: 'load', slot, seed: raw.seed, region: raw.region, open: raw.open });
-}
 // ── 오류 창: 보고서에 넣을 판 정보 · 마지막 저장 ──
 recordCalls(faction, ['apply', 'extra', 'setFaction'], () => state.time, () => game.stepping);
 let heldSpeed = 0, loadedGame: string | undefined;
@@ -3216,21 +3197,6 @@ setErrorHooks({
   hold: (on) => { if (on) { heldSpeed = game.speed; if (heldSpeed) setSpeed(0); } else if (heldSpeed) { setSpeed(heldSpeed); heldSpeed = 0; } },
   lastSave: () => { const m = listSlots().sort((a, b) => b.savedAt - a.savedAt)[0]; return m && { label: `${slotName(m.slot)}, ${m.date}`, load: () => void bootSlot(m.slot) }; },
 });
-/** 저장 칸 단추 (목록 화면): 내보내기 · 지우기 · 파일에서 가져오기 */
-const slotTools: SlotTools = {
-  async exportFile(slot) {
-    const f = await exportSlot(slot);
-    if (!f) return '저장 데이터가 없습니다';
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(f.blob); a.download = f.name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    return null;
-  },
-  importFile, remove: deleteSlot,
-};
-/** 로비의 [새 게임] (게임 안에서는 로비로 돌아간다) */
-let newGame: (() => void) | null = null;
-const regionName = (id?: string) => region(id).name;
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
@@ -4001,14 +3967,14 @@ function lobbyScene() {
   }
   cam.lookAt(cx, cz - LOBBY.camera.lookAhead);
   cam.setView({ distance: LOBBY.camera.distance, pitch: LOBBY.camera.pitch, yaw: 0 }, true);
-  newGame = () => {
+  const newGame = (lobbyHooks.newGame = () => {
     lobby.hide();
     if (!regionSel) regionSel = new RegionSelect({
       onBack: () => { regionSel?.hide(); lobby.show(); },
-      onStart: (id, seed, set) => { try { sessionStorage.setItem(NEW_SETTINGS, JSON.stringify(set)); } catch { /* 없음 */ } reboot({ action: 'new', region: id, seed, open: set.world ? worldSize(set.world).den : undefined }); },
+      onStart: startNew,
     });
     regionSel.show();
-  };
+  });
   const lobby = new Lobby({
     onNew: newGame,
     onLoad: (slot) => void bootSlot(slot),
@@ -4016,6 +3982,8 @@ function lobbyScene() {
     tools: slotTools,
   });
   let regionSel: RegionSelect | null = null;
+  // 설정에서 로비 배경을 바꾸면 그 배경으로 다시 연다
+  onSettings(() => { if (lobbyKind() === 'ink') reboot({}); });
 }
 let lobbyT = 0;
 /** 로비 카메라: 마을을 천천히 돌며 다가갔다 물러난다. 낮이 이어지게 시각을 되돌린다 */
@@ -5311,10 +5279,7 @@ if (bootParams().action === 'load') {
     toast('불러왔습니다', 2);
   } catch (e) { loadBroken(e); }
 }
-if (IN_LOBBY) {
-  const why = sessionStorage.getItem(LOAD_ERROR);
-  if (why) { sessionStorage.removeItem(LOAD_ERROR); loadFail(why); }
-}
+if (IN_LOBBY) showLoadError();
 // 시험용 주소 값 ?hold=1: 멈춘 채로 시작 (처음 몇 프레임이 컴퓨터마다 다르게 흐르지 않게)
 const HOLD = !!new URLSearchParams(location.search).get('hold');
 if (HOLD) setSpeed(0);

@@ -79,7 +79,7 @@ async function clickGwana(p, label) {
   // --part가 없으면 세 부분을 저마다 다른 브라우저로 나란히 돌리고 결과를 차례로 찍는다
   if (arg('--part', 'all') === 'all') {
     // 한꺼번에 둘까지만: 더 띄우면 CI에서 프레임 하나가 5초씩 걸려 누른 글쇠를 놓친다
-    const parts = ['game', 'open', 'korea', 'tutorial', 'sizes'], runs = [], one = (part) => new Promise((done) => {
+    const parts = ['lobby', 'game', 'open', 'korea', 'tutorial', 'sizes'], runs = [], one = (part) => new Promise((done) => {
       const c = spawn(process.execPath, [__filename, '--url', URL, '--part', part]); let out = '';
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => done({ out, code }));
@@ -302,6 +302,48 @@ async function clickGwana(p, label) {
     const old = await p.evaluate(() => { const d = JSON.parse(JSON.stringify(serialize(state))); delete d.open; d.version = 24; return loadGame(d); });
     ok(/지도 구조가 바뀌어/.test(old ?? ''), `예전 지도의 저장은 까닭을 알리고 불러오지 않음 (${old})`);
 
+    }
+    if (part === 'lobby') {
+      const bad = [], watch = (q) => { q.on('response', (r) => { if (/\/(korea-[^/]*\.bin|worker-)/.test(r.url())) bad.push(r.url().split('/').pop()); }); };
+      const lobbyUp = (q) => q.waitForSelector('.lobby:not(.gone) .lobby-item', { timeout: 180000 });
+      const settingsRow = async (q, click) => { await q.locator('.lobby-item', { hasText: '설정' }).click(); await click(); };
+      const p2 = await browser.newPage({ viewport: { width: 640, height: 400 } }); p2.setDefaultTimeout(90000); p2.on('pageerror', (e) => errors.push(e.message)); watch(p); watch(p2);
+      await Promise.all([(async () => {
+        console.log('1. 정지 그림 로비 (그래픽 카드가 없는 곳)');
+        await p.goto(URL, { waitUntil: 'commit' }); await lobbyUp(p); await p.waitForTimeout(1500);
+        const q = await p.evaluate(() => ({ img: document.querySelector('.ink-back img').naturalWidth, live: !!lobbyInk.ink, game: !!window.state, items: [...document.querySelectorAll('.lobby-item')].map((e) => e.textContent.trim()).join() }));
+        ok(q.img === 1920 && !q.live && !q.game, `화면을 CPU로 그리면 정지 그림, 게임 본편은 읽지 않음 (${JSON.stringify(q)})`);
+        ok(q.items === '새 게임,게임 불러오기,설정,게임 종료', '메뉴 구성 그대로');
+        await p.getByText('새 게임', { exact: true }).click(); await p.waitForSelector('.region-screen:not(.gone)');
+        await p.getByText('돌아가기').click(); await lobbyUp(p); ok(true, '정지 그림에서도 지역 선택으로 갔다가 돌아옴');
+        await settingsRow(p, async () => { await p.locator('.dlg').getByText('조선 마을', { exact: true }).click(); });
+        await p.waitForFunction(() => window.state && document.body.classList.contains('in-lobby') && !document.querySelector('.loading:not(.gone)'), null, { timeout: 180000 }); await lobbyUp(p);
+        ok(await p.evaluate(() => !document.querySelector('.ink-back') && state.buildings.length > 5), '설정에서 고르면 예전 조선 마을 로비가 열림');
+        await settingsRow(p, async () => { await p.locator('.dlg').getByText('한반도 수묵화', { exact: true }).click(); });
+        await p.waitForSelector('.ink-back'); await lobbyUp(p); ok(await p.evaluate(() => !window.state), '다시 한반도 수묵화로');
+      })(), (async () => {
+        await p2.goto(`${URL}?ink=dusk&tier=low`, { waitUntil: 'commit' }); await p2.waitForFunction(() => window.lobbyInk?.ink, null, { timeout: 120000 });
+        const seen = await p2.evaluate(async () => {
+          const at = () => lobbyInk.ink.cam.position.toArray(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), a = at(); await wait(3000); const b = at(), k = lobbyInk.ink, T = lobbyInk.INK.loop, d = (x, y) => Math.hypot(...x.map((v, i) => v - y[i]));
+          k.mouse.set(0, 0); k.render(0.001); const s = at(); k.render(T - 0.001); const e = at(), names = []; for (let i = 0; i < 9; i++) { k.render(i * 11.1 + 0.01); names.push(k.who); }
+          return { move: d(a, b), seam: d(s, e), names };
+        });
+        ok(seen.move > 0.5 && seen.seam < 0.2, `카메라가 흐르고 한 바퀴의 끝과 처음이 이어짐 (${seen.move.toFixed(1)}km · ${seen.seam.toFixed(3)}km)`);
+        ok(seen.names.every((n) => n >= 0) && new Set(seen.names).size >= 5, `이름이 차례마다 나옴 (${seen.names.join(' ')})`);
+        await p2.evaluate(() => { window.mark = document.querySelector('.ink-back canvas'); window.steps = []; const f = () => { steps.push([lobbyInk.morph, !!document.querySelector('.region-screen:not(.gone)')]); requestAnimationFrame(f); }; f(); });
+        await p2.getByText('새 게임', { exact: true }).click(); await p2.waitForFunction(() => lobbyInk.morph === 1, null, { timeout: 120000 }); await p2.waitForTimeout(1200);
+        const go = await p2.evaluate(() => {
+          const m = steps.map((s) => s[0]), c = lobbyInk.region.chart(), k = lobbyInk.ink, C = lobbyInk.INK.chart, v = k.cam.position.clone().set(0, 0, 0).project(k.cam);
+          return { mid: new Set(m.filter((x) => x > 0 && x < 1)).size, jump: Math.max(...m.map((x, i) => (i ? x - m[i - 1] : 0))), early: steps.some((s) => s[1] && s[0] < 0.75), same: mark === document.querySelector('.ink-back canvas'), dx: (v.x * 0.5 + 0.5) * innerWidth - (c.x + C.x * c.k), dy: (0.5 - v.y * 0.5) * innerHeight - (c.y + C.y * c.k) };
+        });
+        ok(go.mid > 8 && go.jump < 0.06 && go.same && !go.early, `새 게임: 같은 화면에서 끊기지 않고 옛 지도로 (중간 장면 ${go.mid} · 가장 큰 걸음 ${go.jump.toFixed(3)})`);
+        ok(Math.hypot(go.dx, go.dy) < 1.5, `바뀐 땅이 지역 선택 지도와 겹침 (어긋남 ${Math.hypot(go.dx, go.dy).toFixed(2)}px)`);
+        await p2.getByText('돌아가기').click(); await p2.waitForFunction(() => lobbyInk.morph === 0, null, { timeout: 120000 }); await lobbyUp(p2);
+        ok(await p2.evaluate(() => mark === document.querySelector('.ink-back canvas') && !document.querySelector('.region-screen:not(.gone)')), '돌아가기: 거꾸로 수묵화로 돌아옴');
+        await settingsRow(p2, async () => { await p2.locator('.dlg [data-k="lobbyStill"], .dlg label:has-text("로비 배경 움직임 끄기")').first().click(); });
+        await p2.waitForFunction(() => !lobbyInk.ink && !document.querySelector('.ink-back canvas')); ok(await p2.locator('.ink-back img').isVisible(), '움직임 끄기: 곧바로 정지 그림');
+      })()]);
+      ok(!bad.length, `게임 지도 자료·일꾼 프로그램을 받지 않음 ${bad.join()}`);
     }
     if (part === 'korea') {
     console.log('7. 한반도 지도 초안');

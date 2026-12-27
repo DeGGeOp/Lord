@@ -1,5 +1,6 @@
 import { DISPLAY, type QualityId } from '../data/display';
 import { SOUND } from '../data/sound';
+import { INK, type InkTier } from '../data/lobbyInk';
 import { ROTATION } from '../data/occupancy';
 
 /** 사용자 설정 (세이브 파일과 따로 — localStorage 별도 키) */
@@ -28,14 +29,20 @@ export interface UserSettings {
   keys: Record<string, string>;
   /** 첫 실행 성능 측정 (core/perfProbe) — 없으면 아직 안 쟀다 */
   perf?: PerfResult;
+  /** 로비 배경 (수묵화 한반도 · 예전 조선 마을) · 움직임을 끄고 정지 그림으로 */
+  lobbyBg: LobbyBg;
+  lobbyStill: boolean;
+  /** 수묵화 로비가 이 컴퓨터에서 찾은 단계 (느려서 낮춘 뒤 기억) */
+  lobbyTier?: InkTier | 'still';
   /** 숨은 값: 지도 크기에 맞춰 첫 공격 유예·AI 전쟁 판단을 보정 (개발자 도구에서 끈다) */
   worldTune: boolean;
 }
+export type LobbyBg = 'ink' | 'village';
 /** 한 장 그리는 시간·셈 시간 (ms), 메모리 (GB) */
 export interface PerfResult { gpuMs: number; cpuMs: number; memGB: number }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'high', uiScale: 1, camSpeed: 1, edgeScroll: true, showDebug: false, showDev: false, tutorial: true, keys: {}, worldTune: true };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'high', uiScale: 1, camSpeed: 1, edgeScroll: true, showDebug: false, showDev: false, tutorial: true, keys: {}, lobbyBg: 'ink', lobbyStill: false, worldTune: true };
 
 function load(): UserSettings {
   try {
@@ -55,6 +62,9 @@ function load(): UserSettings {
       tutorial: raw.tutorial !== false,
       keys: raw.keys && typeof raw.keys === 'object' ? Object.fromEntries(Object.entries(raw.keys).filter(([, v]) => typeof v === 'string')) : {},
       perf: raw.perf && [raw.perf.gpuMs, raw.perf.cpuMs, raw.perf.memGB].every((v) => typeof v === 'number') ? raw.perf : undefined,
+      lobbyBg: raw.lobbyBg === 'village' ? 'village' : 'ink',
+      lobbyStill: raw.lobbyStill === true,
+      lobbyTier: raw.lobbyTier && (raw.lobbyTier === 'still' || raw.lobbyTier in INK.tiers) ? raw.lobbyTier : undefined,
       worldTune: raw.worldTune !== false,
     };
   } catch { return { ...DEFAULTS }; }

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src tests scripts --deny-warnings",
     "test": "npm run lint && npm run build && npm run test:unit && npm run test:sim && node scripts/visual.cjs --part buildings,people",
+    "lobby:still": "npm run build && node scripts/lobby-still.cjs && npm run build",
     "test:unit": "vitest run tests",
     "test:sim": "node scripts/sim.cjs",
     "test:visual": "npm run build && node scripts/visual.cjs",

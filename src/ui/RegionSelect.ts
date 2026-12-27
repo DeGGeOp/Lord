@@ -29,7 +29,7 @@ export class RegionSelect {
   private sizeSel: HTMLSelectElement;
   private worldEl: HTMLElement;
 
-  constructor(private hooks: RegionSelectHooks) {
+  constructor(private hooks: RegionSelectHooks, hidden = false) {
     const el = document.createElement('div');
     el.className = 'region-screen';
     el.innerHTML = `
@@ -81,6 +81,7 @@ export class RegionSelect {
     this.showWorld();
     (el.querySelector('.region-map') as HTMLElement).appendChild(this.buildMap());
     this.showInfo(null);
+    if (hidden) el.classList.add('gone');
     document.body.appendChild(el);
     this.el = el;
   }
@@ -111,6 +112,7 @@ export class RegionSelect {
       tag.addEventListener('mouseenter', () => this.hover(r.id, true));
       tag.addEventListener('mouseleave', () => this.hover(r.id, false));
       tag.addEventListener('click', () => this.pick(r.id));
+      tag.style.setProperty('--n', String(labels.childElementCount));   // 하나씩 나타나는 차례
       labels.appendChild(tag);
     }
     svg.append(land, labels);
@@ -182,6 +184,11 @@ export class RegionSelect {
   }
 
   get selected() { return this.chosen; }
+  /** 화면 위 지도의 자리 (수묵화 로비가 땅을 여기에 겹친다): 원점 px · 한 칸 px */
+  chart(): { x: number; y: number; k: number } {
+    const m = (this.el.querySelector('.korea') as SVGSVGElement).getScreenCTM()!;
+    return { x: m.e, y: m.f, k: m.a };
+  }
   hide() { this.el.classList.add('gone'); }
   show() { this.el.classList.remove('gone'); }
 }

@@ -1,4 +1,5 @@
 import { idbFlush } from './idb';
+import { settings } from './Settings';
 /**
  * 세상을 세울 때 쓰는 값 (시드·지역·지도 크기). main이 시작할 때 한 번 읽는다.
  * 다른 값으로 세상을 다시 세워야 하면(다른 시드·지역의 세이브 불러오기, 새 게임) 값과 할 일을
@@ -63,3 +64,5 @@ export function isLobby(): boolean {
   const q = new URLSearchParams(location.search);
   return !q.has('play') && !q.has('seed') && !q.has('open') && !q.has('region');
 }
+/** 어느 로비를 띄우는가: 게임 본편 없이 도는 수묵화 로비, 또는 게임으로 세운 조선 마을. 움직임을 끄면 늘 수묵화의 정지 그림 */
+export const lobbyKind = (): 'ink' | 'village' => (settings.lobbyBg === 'village' && !settings.lobbyStill && !new URLSearchParams(location.search).has('ink') ? 'village' : 'ink');

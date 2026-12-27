@@ -41,6 +41,7 @@ npm run preview
 | 값 | 뜻 |
 |---|---|
 | `?open=50&region=gyeonggi&seed=42` | 로비를 건너뛰고 그 지도 크기·고을·시드로 새 게임 |
+| `?ink=dusk&tier=high&t=30` | 수묵화 로비를 노을(day는 낮)·단계(high·mid·low)·순간(초)을 정해 보기. `&fps=1`은 빠르기 표시 |
 | `?hold=1` | 멈춘 채로 시작 |
 | `?perf=1` | 초당 프레임과 셈 시간 표시 |
 

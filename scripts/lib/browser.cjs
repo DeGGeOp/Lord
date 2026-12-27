@@ -16,9 +16,10 @@ async function serve(port = 4198) {
 }
 const ready = (p) => p.waitForFunction(() => window.state && window.game && window.simStep && !document.querySelector('.loading:not(.gone)'), null, { timeout: 180000 });
 
+const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 /** 게임 열기. draw가 거짓이면 그리기를 멈춰 셈만 빠르게 한다 */
 async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw = false, q = '', view = [960, 600] } = {}) {
-  const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
+  const b = await launch();
   const p = await b.newPage({ viewport: { width: view[0], height: view[1] } });
   p.setDefaultTimeout(180000);
   const errors = [], warns = {};
@@ -33,4 +34,4 @@ async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw 
   await p.addScriptTag({ path: path.join(__dirname, 'village.js') });
   return { b, p, errors, warns, close: () => b.close() };
 }
-module.exports = { serve, openGame, ready, arg, ROOT };
+module.exports = { serve, launch, openGame, ready, arg, ROOT };

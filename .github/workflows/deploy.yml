@@ -43,6 +43,7 @@ jobs:
       matrix:
         run:
           - sim.cjs
+          - e2e.cjs --part lobby
           - e2e.cjs --part game
           - e2e.cjs --part open
           - e2e.cjs --part korea

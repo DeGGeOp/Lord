@@ -36,6 +36,8 @@ export function settingsView(): HTMLElement {
     let h = `<div class="dbg-title">화면</div>`
       + row('그래픽 품질', seg('quality', (Object.keys(DISPLAY.quality) as QualityId[]).map((q) => [q, DISPLAY.quality[q].name]), settings.quality), '느리면 낮춘다. 낮음은 그림자를 그리지 않는다')
       + row('창과 글자 크기', seg('uiScale', DISPLAY.uiScale.map((v) => [v, pct(v)]), settings.uiScale))
+      + row('로비 배경', seg('lobbyBg', [['ink', '한반도 수묵화'], ['village', '조선 마을']], settings.lobbyBg))
+      + chk('로비 배경 움직임 끄기', 'lobbyStill', settings.lobbyStill, '한반도 수묵화의 정지 그림을 대신 보여 준다')
       + `<div class="dbg-title">카메라</div>`
       + row('이동 빠르기', range('camSpeed', cmin, cmax, cstep, settings.camSpeed, pct(settings.camSpeed)))
       + chk('화면 가장자리로 이동', 'edgeScroll', settings.edgeScroll)
@@ -65,7 +67,8 @@ export function settingsView(): HTMLElement {
     if (!t) return;
     const v = t.dataset.v!;
     switch (t.dataset.set) {
-      case 'quality': setSetting('quality', v as QualityId); break;
+      case 'quality': settings.lobbyTier = undefined; setSetting('quality', v as QualityId); break;   // 로비 단계도 다시 찾는다
+      case 'lobbyBg': setSetting('lobbyBg', v === 'village' ? 'village' : 'ink'); break;
       case 'uiScale': setSetting('uiScale', Number(v)); break;
       case 'rotStep': setSetting('rotStep', Number(v)); break;
       case 'rule': orders?.setRule('buildLabor', buildRuleOf(v)); break;
@@ -77,6 +80,7 @@ export function settingsView(): HTMLElement {
     const t = e.target as HTMLInputElement;
     const k = t.dataset.chk;
     if (k === 'sound') setSetting('sfxMute', !t.checked);
+    else if (k === 'lobbyStill') { settings.lobbyTier = undefined; setSetting(k, t.checked); }   // 다시 켜면 단계도 새로 찾는다
     else if (k === 'edgeScroll' || k === 'roadSnap' || k === 'workerBadgesAlways' || k === 'tutorial') setSetting(k, t.checked);
   });
   el.addEventListener('input', (e) => {

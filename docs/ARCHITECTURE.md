@@ -12,6 +12,7 @@
 | `src/campaign/` | 팔도 전략: 다른 고을의 간추린 셈, 외교, 출정, 포위, 자동 전투 | 위와 같다. 화면 없이 10년을 돌릴 수 있다 |
 | `src/core/` | 게임 고리, 이벤트, 상태, 저장, 설정, 글쇠, 난수 | |
 | `src/world/` | 마을 지형·자연물 만들기 | |
+| `src/lobby/` | 수묵화 로비: 게임 본편 없이 따로 뜬다. 땅·구름 그리기, 단계 고르기, 지역 선택으로 이어지는 전환 | |
 | `src/korea/` | 한반도 한 장의 땅(읽기·그리기), 이웃 고을 모습, 지도 보기 | |
 | `src/render/` | Three.js 그리기. 상태를 읽기만 한다 | |
 | `src/ui/` | 한지 화면, 도구(길·부지·배치·성벽) | 상태는 `FactionController`로만 바꾼다 |
@@ -101,9 +102,9 @@ serialize(state) → SaveData(JSON) → writeSlot → IndexedDB
 | 명령 | 내용 | 걸리는 때 |
 |---|---|---|
 | `npm test` | 린트, 빌드, 단위, 통합, 건물·사람 모양 | 고칠 때마다 |
-| `npm run test:e2e` | 화면 조작, 한반도, 지도 크기, 길잡이 | 화면을 고쳤을 때 |
+| `npm run test:e2e` | 화면 조작, 로비, 한반도, 지도 크기, 길잡이 | 화면을 고쳤을 때 |
 | `npm run test:visual` | 모양 검사 전부와 기준 그림 비교 | 모양을 고쳤을 때 |
 | `npm run test:perf` | 성능 장면 | 그리기·길찾기를 고쳤을 때 |
 | `npm run test:soak` | 오래 돌리기 (장부, 멈춤, 메모리) | 규칙을 고쳤을 때 |
 
-모양을 일부러 바꿨다면 `node scripts/visual.cjs --part sheets --update`로 기준 그림을 새로 만든다.
+모양을 일부러 바꿨다면 `node scripts/visual.cjs --part sheets --update`로 기준 그림을 새로 만든다. 로비 배경을 바꿨다면 `npm run lobby:still` 뒤 `--part lobby --update`.

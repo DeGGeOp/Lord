@@ -1,23 +1,25 @@
 /** 수묵화풍 로비 셰이더 */
 export const COMMON = /* glsl */ `
 uniform sampler2D uLand, uReg, uLines, uNoise, tColor, tDepth;
-uniform vec2 uOrg, uSize, uPx; uniform float uLift, uTime, uMap, uHot, uHotK, uSunR, uGlow;
+uniform vec2 uOrg, uSize, uPx; uniform float uLift, uTime, uMap, uHot, uHotK, uSunR, uGlow, uCell; uniform int uSlices;
 uniform vec3 uCam, uLit, uSun, cPaper, cSky, cFar, cInk, cWash, cSea, cSeaInk, cCloud, cCloudLow, cSun, uTints[9];
-vec2 uvOf(vec2 p) { return (p - uOrg + 0.5) / uSize; }
+vec2 uvOf(vec2 p) { return (p - uOrg) / uSize; }
 /** 나라 밖 북쪽 땅은 그리다 만 빈 종이로 사라진다 (자료가 끊기는 모서리를 가린다) */
+/** 옛 지도로 바뀔 때 지역 선택 지도(등장방형, 위도 38도 기준)와 겹치게 동서를 펴는 배율 */
+float spread(float z) { return mix(1.0, 0.788011 / cos((38.05 - z / 111.195) * 0.01745329), smoothstep(0.0, 1.0, uMap)); }
 float blank(vec2 p) { return max(max(smoothstep(440.0, 540.0, -0.75 * p.x - p.y), smoothstep(-562.0, -608.0, p.y)), smoothstep(370.0, 425.0, p.x) * smoothstep(-420.0, -500.0, p.y)); }
 vec4 landAt(vec2 p) { return texture2D(uLand, uvOf(p)); }
 `;
 export const LAND_V = /* glsl */ `
 varying vec3 vP;
-void main() { vec4 q = landAt(position.xz); vP = vec3(position.x, q.x * uLift * (1.0 - 0.8 * uMap) * (1.0 - blank(position.xz)), position.z); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`;
+void main() { vec4 q = landAt(position.xz); vP = vec3(position.x, q.x * uLift * (1.0 - uMap) * (1.0 - blank(position.xz)) + 1.5 * uMap, position.z); gl_Position = projectionMatrix * viewMatrix * vec4(vP.x * spread(vP.z), vP.yz, 1.0); }`;
 export const LAND_F = /* glsl */ `
 varying vec3 vP;
 void main() {
   vec2 p = vP.xz; vec4 q = landAt(p), wob = texture2D(uNoise, p * 0.012);
   if (q.w + (wob.z - 0.5) * 1.2 < 0.0) discard;
   if (blank(p) > 0.97 || (p.x < -340.0 && p.y > -150.0)) discard;   // 자료 가장자리에 걸린 건너편 땅 조각은 뺀다
-  float e = 1.0; vec3 n = normalize(vec3(landAt(p - vec2(e, 0.)).x - landAt(p + vec2(e, 0.)).x, 2.0 * e / uLift, landAt(p - vec2(0., e)).x - landAt(p + vec2(0., e)).x));
+  float e = uCell; vec3 n = normalize(vec3(landAt(p - vec2(e, 0.)).x - landAt(p + vec2(e, 0.)).x, 2.0 * e / uLift, landAt(p - vec2(0., e)).x - landAt(p + vec2(0., e)).x));
   float h = q.x, rel = h - q.y, ridge = h - q.z, dist = distance(uCam, vP);
   // 준법: 비탈을 따라 내려오는 붓결
   vec2 k = abs(n.xz) / (abs(n.x) + abs(n.z) + 1e-4);
@@ -57,7 +59,7 @@ varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * v
 export const SEA_F = /* glsl */ `
 varying vec3 vP;
 void main() {
-  vec2 p = vP.xz, u = uvOf(p); vec2 inb = step(vec2(0.0), u) * step(u, vec2(1.0));
+  vec2 p = vP.xz; p.x /= spread(p.y); vec2 u = uvOf(p); vec2 inb = step(vec2(0.0), u) * step(u, vec2(1.0));
   float d = inb.x * inb.y > 0.5 ? -texture2D(uLand, u).w : 30.0, dist = distance(uCam, vP);
   vec4 a = texture2D(uNoise, p * 0.0035 + uTime * 0.0006), b = texture2D(uNoise, p * 0.02 - uTime * 0.002);
   vec3 col = mix(cSea, cPaper, 0.28 + 0.35 * smoothstep(0.35, 0.8, a.x));
@@ -108,11 +110,12 @@ void main() {
   col = mix(col, cInk, edge * (0.55 + 0.4 * g2.z));
   // 먼 산은 옅은 먹으로 물러난다
   float fog = 1.0 - exp(-pow(max(D - 170.0 - uCam.y * 1.5, 0.0) / (620.0 + uCam.y * 1.8), 1.35)); fog *= (1.0 - smoothstep(0.35, 0.8, -V.y)) * (1.0 - uMap);
-  col = D > 9e4 ? sky : mix(col, sky, max(clamp(fog, 0.0, 0.9), smoothstep(1500.0, 3200.0, D) * (1.0 - smoothstep(0.25, 0.6, -V.y))));
+  col = D > 9e4 ? sky : mix(col, sky, max(clamp(fog, 0.0, 0.9), max(smoothstep(850.0, 1500.0, D), blank(P.xz) * smoothstep(120.0, 420.0, D)) * (1.0 - smoothstep(0.25, 0.6, -V.y))));
   // 구름: 높이마다 한 겹씩, 산에 닿는 데서 부드럽게 가려진다
   vec3 cl = vec3(0.0); float T = 1.0;
-  for (int i = 0; i < SLICES; i++) {
-    float f = (float(i) + 0.5 + (g.w - 0.5) * 0.9) / float(SLICES); f = uCam.y > 14.0 ? 1.0 - f : f;
+  for (int i = 0; i < 8; i++) {
+    if (i >= uSlices) break;
+    float f = (float(i) + 0.5 + (g.w - 0.5) * 0.9) / float(uSlices); f = uCam.y > 14.0 ? 1.0 - f : f;
     float y = mix(4.0, 21.0, f), t = (y - uCam.y) / V.y; if (t < 0.0 || t > 2600.0) continue;
     vec2 c = uCam.xz + V.xz * t; vec2 uu = uvOf(c); vec4 L = texture2D(uLand, clamp(uu, 0.001, 0.999));
     vec2 rim = smoothstep(0.0, 0.1, uu) * smoothstep(0.0, 0.1, 1.0 - uu);   // 자료 밖으로 산 구름이 늘어지지 않게
@@ -123,7 +126,7 @@ void main() {
     float shape = 1.0 - abs(f - 0.42) * 1.15;
     float a = smoothstep(0.66 - cover, 0.86 - cover * 0.8, n * (0.72 + 0.36 * shape));
     a *= smoothstep(0.0, 14.0, D - t) * smoothstep(20.0, 90.0, t) * smoothstep(0.015, 0.11, abs(V.y)) * (1.0 - smoothstep(1100.0, 2400.0, t));
-    a *= 1.0 - pow(1.0 - min(1.0, 0.62), 8.0 / float(SLICES)) * 0.4; a *= 0.6 * (1.0 - uMap);
+    a *= 1.0 - pow(1.0 - min(1.0, 0.62), 8.0 / float(uSlices)) * 0.4; a *= 0.6 * (1.0 - uMap);
     vec3 cc = mix(cCloudLow, cCloud, clamp(0.35 + f * 0.8 + (n - 0.6), 0.0, 1.0)); cc = mix(cc, cFar, smoothstep(300.0, 1300.0, t) * 0.6);
     cl += T * a * cc; T *= 1.0 - a;
   }
@@ -135,10 +138,10 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 export const LABEL_V = /* glsl */ `
-uniform vec3 uAt; uniform float uAsp; varying vec2 vUv;
+uniform vec3 uAt; uniform float uAsp, uSide; varying vec2 vUv;
 void main() { vUv = uv; vec4 c = projectionMatrix * viewMatrix * vec4(uAt, 1.0);
   // 메뉴 뒤로 들어가지 않게 옆으로 비키고, 화면 위로 넘치지 않게
-  c.x = sign(c.x) * max(abs(c.x), 0.42 * c.w); c.y = min(c.y, 0.5 * c.w); c.xy += position.xy * vec2(1.0 / uAsp, 1.0) * 0.21 * c.w + vec2(0.0, 0.25) * c.w; gl_Position = c; }`;
+  c.x = uSide * clamp(uSide * c.x, 0.42 * c.w, 0.9 * c.w); c.y = clamp(c.y, -0.75 * c.w, 0.5 * c.w); c.xy += position.xy * vec2(1.0 / uAsp, 1.0) * 0.21 * c.w + vec2(0.0, 0.25) * c.w; gl_Position = c; }`;
 export const LABEL_F = /* glsl */ `
 uniform sampler2D tText; uniform float uK; varying vec2 vUv;
 void main() {

@@ -10,6 +10,14 @@ export function noteGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
   software = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
 }
 
+/** 게임 그림판을 만들기 전에: 웹 그래픽을 쓸 수 있는가, 그래픽 카드가 그리는가 */
+export function probeGpu(): 'none' | 'software' | 'ok' {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return 'none';
+  noteGpu(gl); gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return software ? 'software' : 'ok';
+}
+
 /**
  * 첫 실행 성능 측정: 지형 조각 몇 장과 나무를 따로 만든 작은 그림판에 그려 보고 걸린 시간을 잰다 (1초 안팎).
  * 결과는 사용자 설정에 남겨 다음부터는 다시 재지 않는다. WebGL이 안 되면 가장 낮은 사양으로 본다.

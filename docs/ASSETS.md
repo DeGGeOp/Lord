@@ -46,4 +46,6 @@
 - 타일 묶음에는 다른 나라 자료(라이선스가 다른 것)도 섞일 수 있어서, 타일마다 머리글의 출처를 읽어 SRTM·GMTED2010·ETOPO1이 아니면 내려받기를 멈춘다. 한반도 범위에서는 이 셋만 나왔다.
 - 표기(예의): SRTM and GMTED2010 data courtesy of the U.S. Geological Survey. ETOPO1: NOAA National Centers for Environmental Information. Made with Natural Earth.
 - 결과물 크기: `korea.bin` 767KB (1km 격자 860×1230: 높이·해안 거리·지역, 압축), `korea.json` 49KB (압축하면 18KB: 국경 14줄, 강 179줄기).
+- 로비 지형 `src/lobby/data/lobby.bin` 378KB: 위 결과물을 1.2km 칸으로 줄인 것 (`node tools/korea/lobby.mjs`). 새로 받은 자료는 없다.
+- 로비 정지 그림 `src/lobby/stills/*.webp`: 우리 로비 장면을 구운 것 (`npm run lobby:still`). 밖에서 가져온 그림이 아니다.
 - 고개·나루·산·산줄기의 자리는 글로 적은 대략의 동경·북위다 (`src/data/koreaWorld.ts`). 설한령·아호비령·자비령은 추정이다.

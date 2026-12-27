@@ -1,8 +1,8 @@
 // 모양 시험: 무결성 검사 표(건물·사람·지형) + 기준 그림과 비교
-// 사용: node scripts/visual.cjs [--url 주소] [--part buildings|people|land|sheets] [--update] [--out 폴더]
+// 사용: node scripts/visual.cjs [--url 주소] [--part buildings|people|land|sheets|lobby] [--update] [--out 폴더]
 //   --update: 지금 모습을 새 기준(tests/shots)으로 (의도한 변경일 때만) · 다른 곳은 --out(기본 임시 폴더)에 빨갛게 표시한 그림을 남긴다
 const fs = require('fs'), os = require('os'), path = require('path');
-const { serve, openGame, arg, ROOT } = require('./lib/browser.cjs');
+const { serve, openGame, launch, arg, ROOT } = require('./lib/browser.cjs');
 const BASE = path.join(ROOT, 'tests', 'shots'), OUT = arg('--out', path.join(os.tmpdir(), 'sangryang-shots')), UPDATE = process.argv.includes('--update'), FULL = process.argv.includes('--full');
 const show = (t) => {
   const keys = Object.keys(t.rows[0] ?? {}), num = keys.filter((k) => typeof t.rows[0][k] === 'number');
@@ -54,19 +54,48 @@ const PARTS = {
   },
   async sheets(url, ok) {
     const g = await openGame(url, { draw: true }), list = await g.p.evaluate(() => { game.running = false; return integrity.sheets(); });
-    fs.mkdirSync(OUT, { recursive: true }); fs.mkdirSync(BASE, { recursive: true });
-    const save = (f, u) => fs.writeFileSync(f, Buffer.from(u.split(',')[1], 'base64'));
-    for (const s of list) {
-      const f = path.join(BASE, `${s.name}.png`);
-      if (UPDATE) { save(f, s.url); console.log(`    기준 그림 새로 씀: tests/shots/${s.name}.png (${s.labels.length}칸)`); continue; }
-      if (!fs.existsSync(f)) { ok(false, `${s.name}: 기준 그림이 없음 (--update로 만든다)`); continue; }
-      const r = await compare(g.p, `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`, s.url, s);
-      if (r.size || r.bad.length) save(path.join(OUT, `${s.name}.png`), r.url);
-      ok(!r.size && !r.bad.length, `${s.name} ${s.labels.length}칸 비교: ${r.size ? '칸 수가 달라짐 (건물·외형을 더했으면 --update)' : r.bad.length ? `달라진 칸 ${r.bad.length} (${r.bad.slice(0, 6).join(', ')}) → ${OUT}/${s.name}.png` : '같음'}`);
-    }
+    for (const s of list) await against(g.p, s, ok);
     return g;
   },
+  // 수묵화 로비: 정해진 순간 넷(낮·노을)과 옛 지도로 바뀐 끝을 견주고, 정지 그림이 지금 첫 장면과 같은지 본다
+  async lobby(url, ok) {
+    const b = await launch(), errors = [], shots = [];
+    const [day, dusk] = await Promise.all(['day', 'dusk'].map(async (look) => {
+      const p = await b.newPage({ viewport: { width: 960, height: 540 } }); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
+      await p.goto(`${url}?ink=${look}&tier=high&t=0`, { waitUntil: 'commit' }); await p.waitForFunction(() => window.lobbyInk?.ink, null, { timeout: 120000 });
+      return p;
+    }));
+    const get = (p, t, map = 0) => p.evaluate(([t, map]) => { const k = lobbyInk.ink; k.mouse.set(0, 0); k.render(Math.floor(t / 11.1) * 11.1 + 0.01); return lobbyInk.snap(t, 'image/png', 1, map); }, [t, map]);
+    await Promise.all([(async () => { for (const [i, t, m] of [[0, 18], [1, 62], [2, 62, 1]]) shots[i] = await get(day, t, m); })(), (async () => { for (const [i, t] of [[3, 40], [4, 95]]) shots[i] = await get(dusk, t); })()]);
+    const labels = ['낮 동해 앞', '낮 남해와 제주', '낮 옛 지도', '노을 낙동강', '노을 백두'], s = { name: 'lobby', labels, cols: 2, w: 480, h: 270 };
+    const board = await day.evaluate(async ([shots, s]) => {
+      const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = s.cols * s.w; c.height = Math.ceil(shots.length / s.cols) * (s.h + 14); x.fillStyle = '#efe8d6'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
+      for (const [k, u] of shots.entries()) { const i = new Image(); i.src = u; await i.decode(); x.drawImage(i, (k % s.cols) * s.w, Math.floor(k / s.cols) * (s.h + 14), s.w, s.h); }
+      return c.toDataURL('image/png');
+    }, [shots, s]);
+    await against(day, { ...s, url: board }, ok);
+    // 정지 그림: 1920×1080으로 구운 것과 지금 장면을 같은 크기로 줄여 평균 차이를 본다
+    for (const p of [day, dusk]) {
+      const d = await p.evaluate(async () => {
+        const px = (i) => { const c = document.createElement('canvas'); c.width = 96; c.height = 54; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, 96, 54); return x.getImageData(0, 0, 96, 54).data; };
+        const a = document.querySelector('.ink-back img'), b = new Image(); await a.decode(); b.src = lobbyInk.snap(0); await b.decode();
+        const A = px(a), B = px(b); let n = 0; for (let i = 0; i < A.length; i++) n += Math.abs(A[i] - B[i]); return n / (A.length * 0.75);
+      });
+      ok(d < 5, `정지 그림이 지금 첫 장면과 같음 (평균 차이 ${d.toFixed(1)}/255)${d < 5 ? '' : ' → npm run lobby:still'}`);
+    }
+    return { errors, close: () => b.close() };
+  },
 };
+/** 기준 그림(tests/shots)과 견주거나, --update면 새 기준으로 쓴다 */
+async function against(page, s, ok) {
+  fs.mkdirSync(OUT, { recursive: true }); fs.mkdirSync(BASE, { recursive: true });
+  const save = (f, u) => fs.writeFileSync(f, Buffer.from(u.split(',')[1], 'base64')), f = path.join(BASE, `${s.name}.png`);
+  if (UPDATE) { save(f, s.url); console.log(`    기준 그림 새로 씀: tests/shots/${s.name}.png (${s.labels.length}칸)`); return; }
+  if (!fs.existsSync(f)) { ok(false, `${s.name}: 기준 그림이 없음 (--update로 만든다)`); return; }
+  const r = await compare(page, `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`, s.url, s);
+  if (r.size || r.bad.length) save(path.join(OUT, `${s.name}.png`), r.url);
+  ok(!r.size && !r.bad.length, `${s.name} ${s.labels.length}칸 비교: ${r.size ? '칸 수가 달라짐 (건물·외형을 더했으면 --update)' : r.bad.length ? `달라진 칸 ${r.bad.length} (${r.bad.slice(0, 6).join(', ')}) → ${OUT}/${s.name}.png` : '같음'}`);
+}
 (async () => {
   const srv = await serve(), part = arg('--part', null); let fail = 0;
   try {
