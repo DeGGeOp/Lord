@@ -1,6 +1,6 @@
 import { reboot } from '../core/Boot';
 import { deleteSlot, exportSlot, importFile, readSlot, snapsToLive } from '../core/SaveSlots';
-import { OLD_WORLD, saveProblem, type SaveData } from '../core/Save';
+import { migrateSave, OLD_WORLD, saveProblem, type SaveData } from '../core/Save';
 import type { CampaignSettings } from '../data/ai/difficulty';
 import { region } from '../data/regions';
 import { worldSize } from '../data/worldSizes';
@@ -34,7 +34,7 @@ export async function bootSlot(slot: string) {
   const raw = (await readSlot(slot)) as SaveData | null, why = saveProblem(raw);
   if (why || !raw) { loadFail(why ?? '저장 데이터가 없습니다'); return; }
   if (!(await snapsToLive(slot))) { loadFail('다른 지역의 저장을 옮기지 못했습니다. 브라우저 저장 공간을 확인해 주세요'); return; }
-  reboot({ action: 'load', slot, seed: raw.seed, region: raw.region, open: raw.open });
+  reboot({ action: 'load', slot, seed: raw.seed, region: raw.region, open: raw.open, padFill: migrateSave(raw)?.padFill });
 }
 /** 저장 칸 단추 (목록 화면): 내보내기 · 지우기 · 파일에서 가져오기 */
 export const slotTools: SlotTools = {

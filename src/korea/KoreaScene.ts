@@ -14,8 +14,9 @@ import { Workers } from './Workers';
 
 /** 준비된 땅: 큰 모양 + 지역마다 시작 자리 + 고개·나루 */
 export interface KoreaLand { prep: KoreaPrep; t: KoreaTerrain; places: Place[] }
-export function prepareLand(raw: KoreaRaw, scale: number, reshape = true): KoreaLand {
+export function prepareLand(raw: KoreaRaw, scale: number, reshape = true, fill = false): KoreaLand {
   const prep = prepare(raw, scale, reshape), t = new KoreaTerrain(prep);
+  prep.fill = fill;
   prep.pads = findSites(t, raw);
   const places = findPlaces(t);
   prep.clear = places.filter((p) => p.kind === 'pass' || p.kind === 'ferry').map((p) => ({ x: p.x, z: p.z, r: 10 }));

@@ -43,6 +43,8 @@ export const KOREA = {
   border: { width: 7, alpha: 0.42, tint: 0.34 },
   /** 지을 수 있는 땅 재기: 초가집 터(m)를 지역마다 이만큼 무작위로 놓아 본다 (경사·높이 차 기준은 게임 배치와 같은 OCCUPY_RULES) */
   /** 비교용 마을 터 반지름 (m) · 시작 자리 둘레 평지를 재는 반지름 */
+  /** 고을 터를 고를 때 강가에서 이만큼(m)은 제 높이로 둔다 */
+  padBank: 14,
   siteR: 62, growR: 200,
   buildTest: { w: 12, d: 9, tries: 1500 },
   fast: 4,

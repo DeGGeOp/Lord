@@ -95,6 +95,7 @@ export const MECHANICS: Record<string, { name: string; ready: boolean }> = {
   stoneBridge: { name: '돌 널다리 놓기', ready: true },
   archBridge: { name: '홍예교 놓기', ready: true },
   boatBridge: { name: '배다리 놓기', ready: true },
+  armyBridge: { name: '군대 임시 다리', ready: true },
   ongseong: { name: '옹성 · 치', ready: true },
   moat: { name: '해자 · 목익', ready: true },
   terraceField: { name: '계단식 논밭', ready: true },

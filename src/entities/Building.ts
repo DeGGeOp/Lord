@@ -6,6 +6,12 @@ import { LABOR } from '../data/labor';
 
 export type BuildingStatus = 'building' | 'stalled' | 'complete';
 
+/** 저장할 때만 적는 나룻배 형편: 배 자리 0~1 · 닿은 쪽(가는 중이면 null) · 가는 쪽 · 탄 사람 · 양쪽에 줄 선 사람 */
+export interface FerryRun {
+  s: number; side: 0 | 1 | null; to: 0 | 1; trips: number; carried: number;
+  riders: { id: number; phase: 'board' | 'seat' | 'land'; seat: [number, number]; d: number; crew: boolean }[];
+  queue: [{ id: number; tx: number; tz: number; cart: boolean }[], { id: number; tx: number; tz: number; cart: boolean }[]];
+}
 /** 건물 상태. 순수 데이터 — 그대로 JSON 저장된다. */
 export interface BuildingState {
   uid: number;
@@ -57,7 +63,7 @@ export interface BuildingState {
   /** (낚시터) 고른 낚시 구간 (물 서식 구역 id — 없으면 부두가 닿는 구간) */
   fishZone?: number;
   /** (나루) 양쪽 물가 (첫째가 움막 쪽) · 배가 있는 곳 0(움막 쪽)~1(건너편) · 배를 감춘 쪽 (아무도 못 탄다) · 배를 빼앗아 쓰는 세력 */
-  ferry?: { a: [number, number]; b: [number, number]; s: number; hide?: 0 | 1; by?: string };
+  ferry?: { a: [number, number]; b: [number, number]; s: number; hide?: 0 | 1; by?: string; run?: FerryRun };
   /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
   /** 높은 기단 (비탈에 지은 집) */
   podium?: Podium;

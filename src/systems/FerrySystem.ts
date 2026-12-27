@@ -2,7 +2,7 @@ import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { Registry } from '../core/Registry';
 import { BOATS, FERRY, ferryTime, type BoatDef, type BoatId } from '../data/ferries';
-import type { BuildingState } from '../entities/Building';
+import type { BuildingState, FerryRun } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import type { Terrain } from '../world/Terrain';
 import type { BridgeSystem, Crossing } from './BridgeSystem';
@@ -22,6 +22,23 @@ export interface Landing {
 /** 나루 모양 (건물 자리에서 다시 셈한다 — 저장하지 않는다). 좌표: a에서 b로 s, 옆으로 v */
 export interface FerryShape { a: Pt; b: Pt; dir: Pt; len: number; water: number; ends: [Landing, Landing]; boat: BoatDef }
 export interface FerryPlan { ok: boolean; why: string; cross: Crossing; shape: FerryShape | null; hut: { fp: Footprint; baseY: number } | null; boat: BoatId }
+
+/** 두 물가 사이의 나루 모양 (땅과 물에서 셈한다) */
+export function ferryShape(t: Terrain, boat: BoatDef, a: Pt, b: Pt): FerryShape {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dir: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], D = FERRY.dock;
+  const S = { a, b, dir, len, boat, water: t.waterY((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) } as FerryShape;
+  const land = (g: 1 | -1): Landing => {
+    const W = (o: number) => (g > 0 ? o : len - o);
+    let out = 1;
+    // 배가 뜰 만큼 깊어질 때까지 (물이 좁으면 셋에 하나까지만)
+    const most = Math.min(D.out, len * 0.34);
+    while (out < most) { const [x, z] = FerrySystem.world(S, W(out + 1), 0); if (t.isWater(x, z, true) && t.waterY(x, z) - t.groundAt(x, z) >= D.float) break; out += 0.25; }
+    const root = W(-D.land - FERRY.root), at = FerrySystem.world(S, root, 0), [hx, hz] = FerrySystem.world(S, W(-D.land), 0);
+    return { s0: W(-D.land), s1: W(out + 0.8), root, berth: W(out + 0.9 + boat.len / 2), at, y0: t.groundAt(hx, hz) + 0.08, y1: S.water + D.over };
+  };
+  S.ends = [land(1), land(-1)];
+  return S;
+}
 
 type Phase = 'board' | 'seat' | 'land';
 interface Rider { id: number; phase: Phase; seat: [number, number]; /** 오르내리는 길에서 온 거리 */ d: number; crew: boolean }
@@ -80,21 +97,7 @@ export class FerrySystem implements System {
   static world(S: FerryShape, s: number, v: number): Pt { return [S.a[0] + S.dir[0] * s - S.dir[1] * v, S.a[1] + S.dir[1] * s + S.dir[0] * v]; }
   static local(S: FerryShape, x: number, z: number): Pt { const dx = x - S.a[0], dz = z - S.a[1]; return [dx * S.dir[0] + dz * S.dir[1], -dx * S.dir[1] + dz * S.dir[0]]; }
 
-  private make(boat: BoatDef, a: Pt, b: Pt): FerryShape {
-    const t = this.terrain, len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dir: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], D = FERRY.dock;
-    const S = { a, b, dir, len, boat, water: t.waterY((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) } as FerryShape;
-    const land = (g: 1 | -1): Landing => {
-      const W = (o: number) => (g > 0 ? o : len - o);
-      let out = 1;
-      // 배가 뜰 만큼 깊어질 때까지 (물이 좁으면 셋에 하나까지만)
-      const most = Math.min(D.out, len * 0.34);
-      while (out < most) { const [x, z] = FerrySystem.world(S, W(out + 1), 0); if (t.isWater(x, z, true) && t.waterY(x, z) - t.groundAt(x, z) >= D.float) break; out += 0.25; }
-      const root = W(-D.land - FERRY.root), at = FerrySystem.world(S, root, 0), [hx, hz] = FerrySystem.world(S, W(-D.land), 0);
-      return { s0: W(-D.land), s1: W(out + 0.8), root, berth: W(out + 0.9 + boat.len / 2), at, y0: t.groundAt(hx, hz) + 0.08, y1: S.water + D.over };
-    };
-    S.ends = [land(1), land(-1)];
-    return S;
-  }
+  private make(boat: BoatDef, a: Pt, b: Pt): FerryShape { return ferryShape(this.terrain, boat, a, b); }
 
   /** 두 물가를 찍어 나루를 놓으면. 물이 없거나 둘이면 글 */
   between(boat: BoatId, p: Pt, q: Pt): FerryPlan | string { const c = this.bridges.between(p, q); return typeof c === 'string' ? c : this.plan(boat, c); }
@@ -382,12 +385,27 @@ export class FerrySystem implements System {
     return { crew, aboard: on, seats: S.boat.seats, queue: [R.queue[0].length, R.queue[1].length], state: men && this.flooded() ? `${state} · 큰물이라 느림` : state, trips: R.trips, carried: R.carried };
   }
 
-  /** 불러온 뒤: 물 위에 있던 사람은 가까운 물가로 (탄 사람은 저장하지 않는다) */
+  /** 저장할 형편 */
+  snapshot(b: BuildingState): FerryRun | undefined {
+    const R = this.runs.get(b.uid); if (!R) return undefined;
+    const line = (q: Waiter[]) => q.map(({ id, tx, tz, cart }) => ({ id, tx, tz, cart }));
+    return { s: R.s, side: R.side, to: R.to, trips: R.trips, carried: R.carried, riders: R.riders.map((r) => ({ ...r, seat: [...r.seat] })), queue: [line(R.queue[0]), line(R.queue[1])] };
+  }
+  private restore(b: BuildingState, r: FerryRun) {
+    const R = this.run(b), has = (q: { id: number }) => !!this.state.unit(q.id) && !this.who.has(q.id);
+    Object.assign(R, { s: Math.max(0, Math.min(1, r.s)), side: r.side, to: r.to, trips: r.trips ?? 0, carried: r.carried ?? 0 });
+    for (const q of r.riders ?? []) if (has(q)) { this.who.set(q.id, b.uid); R.riders.push({ ...q, seat: [...q.seat] }); }
+    r.queue?.forEach((l, i) => { for (const q of l) if (has(q)) { this.who.set(q.id, b.uid); R.queue[i as 0 | 1].push({ ...q, seen: this.now }); } });
+  }
+
+  /** 불러온 뒤: 저장된 배·탄 사람·줄을 되살린다. 적힌 것이 없는데 물 위에 있던 사람은 가까운 물가로 */
   load() {
     this.reset();
+    for (const b of this.list()) if (b.ferry!.run) { const r = b.ferry!.run; delete b.ferry!.run; if (b.status === 'complete') this.restore(b, r); }
     for (const b of this.list()) {
       const S = this.shape(b)!;
       for (const u of this.state.units) {
+        if (this.who.has(u.id)) continue;
         const [s, v] = FerrySystem.local(S, u.x, u.z);
         if (s < S.ends[0].s0 || s > S.ends[1].s0 || Math.abs(v) > S.boat.width) continue;
         [u.x, u.z] = S.ends[s < S.len / 2 ? 0 : 1].at; if (u.fortAct === 'row') u.fortAct = undefined;

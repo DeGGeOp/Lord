@@ -1,5 +1,6 @@
 import { setSimRng, simRandom, simRngState } from './core/simRng';
 import type { TownView } from './korea/TownView';
+import type { CrossView } from './korea/CrossView';
 import { EARTH_RULES, SWIDDEN } from './data/earthworks';
 import { emptyEarth } from './entities/Earthwork';
 import type { Podium } from './entities/PodiumGeom';
@@ -39,6 +40,7 @@ import { CampaignMap } from './ui/CampaignMap';
 import { createCampaign, foodNeed, foodOf, housingOf, stepRegion } from './campaign/sim';
 import { adjacent as adjacentRegion, armyAt, findPath, hallSite, setCoarseWorld } from './campaign/geo';
 import { crossList, tripDays, woodFor } from './campaign/cross';
+import { crossNotes } from './campaign/bridges';
 import type { ArmyView } from './korea/ArmyView';
 import { KOREA } from './data/koreaWorld';
 import type { KoreaScene } from './korea/KoreaScene';
@@ -256,7 +258,7 @@ import { UpkeepSystem } from './systems/UpkeepSystem';
 import { HouseholdSystem } from './systems/HouseholdSystem';
 import { PlotPanel } from './ui/PlotPanel';
 import { SettingsPanel } from './ui/SettingsPanel';
-import { migrateSave, saveProblem, serialize, type SaveData } from './core/Save';
+import { migrateSave, saveProblem, serialize as packState, type SaveData } from './core/Save';
 import { migrateHouseholds, type Household } from './entities/Household';
 import { PLOT_RULES, WALL_RULES, plotType, wallDef } from './data/plots';
 import { area as polyAreaOf, bboxOf, centroid, distToEdges, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, type P2 } from './core/geom';
@@ -289,10 +291,10 @@ const state = new GameState(SEED);
 setSimRng(SEED);
 // 새 게임: 처음 며칠은 배고픔 벌칙 없음 (첫 창고를 짓기 전)
 state.foodGrace = state.time + FOOD.graceDays;
-const world = OPEN ? await (await import('./korea/OpenWorld')).openWorld(OPEN, REGION.id, SEED) : null;
+const world = OPEN ? await (await import('./korea/OpenWorld')).openWorld(OPEN, REGION.id, SEED, bootParams().padFill) : null;
 if (world) setCoarseWorld(world);
 const terrain: Terrain = world?.terrain ?? new Terrain({ seed: SEED, size: LOBBY.map, cell: MAP.cell });
-if (world) state.open = OPEN;
+if (world) { state.open = OPEN; state.padFill = !!bootParams().padFill; }
 state.mapSize = terrain.size;
 await loading.step(0.3, '숲과 바위를 놓는 중');
 /** 새 게임 설정 (지역 선택 화면 → 다시 세운 뒤 팔도를 만들 때) */
@@ -449,6 +451,9 @@ let towns: TownView | null = null;
 let armyView: ArmyView | null = null;
 const AV = world ? (await import('./korea/ArmyView')).ArmyView : null!;
 const TV = world ? (await import('./korea/TownView')).TownView : null!;
+/** 남의 땅의 다리와 나루 */
+let crossView: CrossView | null = null;
+const CV = world ? (await import('./korea/CrossView')).CrossView : null!, CL = world ? (await import('./korea/CrossLink')).CrossLink : null!;
 const korea = world ? new (await import('./korea/KoreaScene')).KoreaScene(world.raw, world.land, { go: (x, z) => { const id = world.regionId(world.t.regionAt(x, z)) ?? 'jeju'; if (cp) campaignMap.open(id); else descend(x - world.home.ox, z - world.home.oz); }, look: (x, z) => { cam.ease = 5; cam.lookAt(x - world.home.ox, z - world.home.oz); } }, 150) : null;
 if (korea) rig.scene.add(korea.group);
 const natureMesh = new NatureMesh(terrain, nature);
@@ -616,6 +621,8 @@ function removeFerry(uid: number): boolean {
   construction.remove(uid);
   return true;
 }
+/** 팔도 셈의 다리·나루 ↔ 다스리는 고을의 실제 다리·나루 */
+const crossLink = world ? new CL(world, bridges, ferries, (boat, a, b) => { const id = buildFerry(boat, a, b); if (typeof id === 'string') return id; const f = state.building(id)!; construction.skipTo(f, 99); return f; }) : null;
 const ferryView = new FerryRenderer(ferries, terrain);
 rig.scene.add(ferryView.group);
 ferryView.fraction = (b) => construction.stageFraction(b);
@@ -3534,15 +3541,21 @@ setErrorHooks({
   hold: (on) => { if (on) { heldSpeed = game.speed; if (heldSpeed) setSpeed(0); } else if (heldSpeed) { setSpeed(heldSpeed); heldSpeed = 0; } },
   lastSave: () => { const m = listSlots().sort((a, b) => b.savedAt - a.savedAt)[0]; return m && { label: `${slotName(m.slot)}, ${m.date}`, load: () => void bootSlot(m.slot) }; },
 });
+/** 저장할 데이터 한 벌 (움직이는 나룻배의 형편까지) */
+function serialize(st: typeof state): SaveData {
+  const all = ferries.list();
+  for (const b of all) b.ferry!.run = ferries.snapshot(b);
+  try { return packState(st); } finally { for (const b of all) delete b.ferry!.run; }
+}
 /** 저장 데이터로 세상을 다시 세운다 (예전 형식: 부지 없는 집 → 자동 민가 부지, 주민 → 가구) */
 function loadGame(raw: unknown): string | null {
   const d = migrateSave(raw);
   const bad = saveProblem(raw);
   if (bad || !d) return bad ?? '저장 데이터가 없습니다';
   // 다른 시드·지역·지도 크기: 그 값으로 세상을 다시 세운 뒤 불러온다 (페이지 다시 읽기)
-  if ((d.seed && d.seed !== state.seed) || IN_LOBBY || d.open !== OPEN || (d.region ?? DEFAULT_REGION) !== REGION.id) {
+  if ((d.seed && d.seed !== state.seed) || IN_LOBBY || d.open !== OPEN || !!d.padFill !== state.padFill || (d.region ?? DEFAULT_REGION) !== REGION.id) {
     void setPending(raw);
-    reboot({ seed: d.seed || state.seed, action: 'load', region: d.region, open: d.open });
+    reboot({ seed: d.seed || state.seed, action: 'load', region: d.region, open: d.open, padFill: d.padFill });
     return '세상을 다시 세우는 중…';
   }
   placer.cancel(); roadTool.cancel(); bridgeTool.cancel(); ferryTool.cancel(); fortTool.cancel(); earthTool.cancel(); plotTool.cancel();
@@ -3601,7 +3614,8 @@ function loadGame(raw: unknown): string | null {
   state.rules = { ...d.rules };
   loadedGame = d.game ?? '0.5.0 전';
   state.time = d.time ?? state.time;
-  ferries.load(); // 물 위에 있던 사람은 가까운 물가로
+  state.flood = d.flood ?? null;
+  ferries.load(); // 나룻배와 탄 사람·줄
   savedAt = state.time;
   state.waterGrace = d.waterGrace ?? 0;
   // 발전표·부대: 수정자는 마친 항목에서 다시 만든다. 서당·연무장의 걷던 길은 저장하지 않으므로 비운다
@@ -4700,12 +4714,14 @@ function setupOpenView(k: KoreaScene, w: OpenWorld) {
   // 다른 고을: 간추린 셈의 건물·사람을 제자리에
   const tv = new TV(w, () => cp?.c ?? null, (id) => campaignMap.open(id), (rs) => campaignMap.note(rs));
   tv.onRaise = (x, z, r) => k.nature.rehide(x + ox - r, z + oz - r, x + ox + r, z + oz + r);
-  k.nature.hidden = (x, z) => home(x, z) || occupancy.blockedNear(x - ox, z - oz, 1.2, ['core', 'eave', 'clear', 'road', 'wall']) || tv.blocks(x - ox, z - oz);
-  rig.scene.add(tv.group, tv.people.group);
+  const xv = new CV(w, () => cp?.c ?? null);
+  xv.onRaise = tv.onRaise;
+  k.nature.hidden = (x, z) => home(x, z) || occupancy.blockedNear(x - ox, z - oz, 1.2, ['core', 'eave', 'clear', 'road', 'wall']) || tv.blocks(x - ox, z - oz) || xv.blocks(x - ox, z - oz);
+  rig.scene.add(tv.group, tv.people.group, xv.group);
   const av = new AV(w, (id) => campaignMap.openArmy(id));
   rig.scene.add(av.group, av.people.group);
   ui.prepend(tv.labels, av.labels);
-  towns = tv; armyView = av;
+  towns = tv; armyView = av; crossView = xv;
   // 남의 땅에는 짓지 못한다 (다스리는 지역 · 우리 지역만)
   occupancy.landRule = (x, z) => {
     const n = w.regionAt(x, z), id = w.regionId(n);
@@ -4725,6 +4741,7 @@ function koreaFrame(dt: number) {
   rig.sun.castShadow = cam.distance < 700 && DISPLAY.quality[userSettings.quality].shadow > 0;
   document.body.classList.toggle('map-view', mapView());
   towns?.update(dt, dt * game.speed, cam.camera, cam.target, cam.distance, mapView());
+  crossView?.update(dt * game.speed, cam.target, cam.distance, mapView());
   if (armyView) { armyView.selected = campaignMap.army; armyView.update(dt, cp, state.time, cam.camera, cam.target, cam.distance, mapView()); }
 }
 // ── 프레임 ───────────────────────────
@@ -4739,7 +4756,7 @@ game.addFrameUpdater({
     updateClock();
     rig.follow(cam.target, cam.distance);
     if (korea) koreaFrame(dt);
-    if (world) world.marches.step(3);
+    if (world) world.step(3);
     buildings.frame(dt, state.buildings);
     damageView.update(state.buildings);
     updateAlarmBar();
@@ -4875,10 +4892,12 @@ function liveSummary(rs: RegionSim) {
     const g = hallB(rs.owner ?? 'neutral');
     rs.hallHp = g ? combat.hpRatio(g) : 0;
     rs.wall = wallToAbstract(rs.owner ?? 'neutral');
+    crossLink?.read(c, rs.id, rs.owner ?? 'neutral');
     return;
   }
   if (rs.owner !== c.player) return;
   rs.wall = wallToAbstract();
+  crossLink?.read(c, rs.id, c.player);
   rs.pop = state.units.filter((u) => u.household != null).length;
   const res: Res = {};
   for (const r of RESOURCES) { const v = stock.total(r.id); if (v > 0.01) res[r.id] = v; }
@@ -5184,6 +5203,7 @@ function siegeWon() {
   cp!.occupy(rs, army);
   // 지도: 건물을 우리 것으로 · 관아(무너졌으면 다시) · 남은 자원 · 백성
   for (const b of state.buildings) if (b.faction === fac) b.faction = undefined;
+  for (const b of state.bridges) if (b.faction === fac) delete b.faction;
   for (const l of state.forts.lines) if (l.faction === fac) { l.faction = undefined; forts.touch(l); fortView.changed(l.id); }
   let g = hallB();
   if (!g) { g = placeDone('gwana', rs.hall[0], rs.hall[1], 0, 11) ?? undefined; if (g) combat.setHp(g, OCCUPY.hallHpAfter); }
@@ -5220,7 +5240,7 @@ function settleFromAbstract(rs: RegionSim, g: BuildingState | undefined) {
   state.startGiven = true;
 }
 /** 간추린 목록으로 지역 지도를 세운다 (enemy: 적 건물 · 사람 없음) */
-function buildFromAbstract(rs: RegionSim, enemy: boolean) {
+function buildFromAbstract(c: CampaignState, rs: RegionSim, enemy: boolean) {
   const fac = enemy ? rs.owner ?? 'neutral' : undefined;
   let g = placeDone('gwana', rs.hall[0], rs.hall[1], 0, 11) ?? undefined;
   if (!g) {
@@ -5232,6 +5252,8 @@ function buildFromAbstract(rs: RegionSim, enemy: boolean) {
   }
   if (g) { g.faction = fac; if (rs.hallHp < 1) combat.setHp(g, Math.max(0.2, rs.hallHp)); }
   wallFromAbstract(rs, fac);
+  // 다리와 나루는 건물보다 먼저 (물가는 옮길 수 없지만 집은 비켜 앉을 수 있다)
+  crossLink?.build(c, rs.id, fac);
   let i = 0;
   for (const b of rs.buildings) {
     i++;
@@ -5299,7 +5321,7 @@ async function switchRegion(target: string, siegeArmy?: Army) {
   for (const a of pending) { c.armies.push(a); cp.siege(a, old); }
   c.last = Math.max(c.last, state.time);
   await idbSet('pending:campaign', JSON.parse(JSON.stringify(c)));
-  reboot({ action: 'switch', region: target, seed: rs.seed, open: OPEN });
+  reboot({ action: 'switch', region: target, seed: rs.seed, open: OPEN, padFill: state.padFill });
 }
 
 /** 'switch'로 다시 세운 뒤: 그 지역을 지도에 올린다 */
@@ -5322,9 +5344,10 @@ async function enterRegion(c: CampaignState) {
       const live = soldiersOf(PCOL), dg = Math.round(rs.garrison - live);
       if (dg >= 1 && hb) military.spawnBand(dg, hb.x + 8, hb.z + 8, PCOL, BATTLE.garrisonUnit, military.bandPerson);
       else if (dg <= -1) removeUnits(new Set(state.units.filter((u) => u.soldier && (u.faction ?? PCOL) === PCOL).slice(0, -dg).map((u) => u.id)));
+      crossLink?.apply(c, rs.id);
     }
   }
-  if (!loaded) { removeAll(); buildFromAbstract(rs, rs.owner !== c.player); }
+  if (!loaded) { removeAll(); buildFromAbstract(c, rs, rs.owner !== c.player); }
   state.campaign = c;
   state.time = Math.max(state.time, c.last);
   state.region = rs.id;
@@ -5519,8 +5542,8 @@ function campaignTest(years = 10, seed = 4242, size = world?.size.id) {
   const sim = new Campaign(c);
   sim.noOver = true;
   sim.maxHours = 1e9;
-  const walls: string[] = [];
-  sim.hooks.notify = (t, r) => { if (r && t.includes('다 지었')) walls.push(`${r} ${(c.last / CAMPAIGN.year).toFixed(1)}년 ${t.replace(/<[^>]+>|.*에 /g, '').replace(' 다 지었습니다', '')}`); };
+  const walls: string[] = [], bridges: string[] = [];
+  sim.hooks.notify = (t, r) => { if (/놓았습니다|끊었습니다|태웠습니다|지키러/.test(t)) bridges.push(`${(c.last / CAMPAIGN.year).toFixed(2)}년 ${t.replace(/<[^>]+>/g, '')}`); if (r && t.includes('다 지었')) walls.push(`${r} ${(c.last / CAMPAIGN.year).toFixed(1)}년 ${t.replace(/<[^>]+>|.*에 /g, '').replace(' 다 지었습니다', '')}`); };
   let warNow = new Set<string>(), warCount = 0, first: number | undefined; const turns: string[] = [], owners: Record<string, string | null> = {};
   const rows: { year: number; ms: number; factions: { res: Record<string, number>; id: string; regions: number; pop: number; garrison: number; tech: number; weary: number; food: number }[]; wars: number; armies: number; battles: number }[] = [];
   for (let y = 1; y <= years; y++) {
@@ -5539,7 +5562,7 @@ function campaignTest(years = 10, seed = 4242, size = world?.size.id) {
       wars: c.relations.filter((r) => r.state === 'war').length, armies: c.armies.length, battles: c.reports[0]?.id ?? 0,
     });
   }
-  return { c, first, warCount, turns, crossed: sim.crossed, ms: Math.round(performance.now() - t0), msPerDay: (performance.now() - t0) / (years * CAMPAIGN.year), rows, walls, fallen: Object.values(c.factions).filter((f) => !f.alive).map((f) => f.name), log: c.log.slice(0, 30).map((l) => `${dateText(l.day)} ${l.text.replace(/<[^>]+>/g, '')}`) };
+  return { c, first, warCount, turns, temps: sim.temps, bridges, notes: crossNotes(sim), crossed: sim.crossed, ms: Math.round(performance.now() - t0), msPerDay: (performance.now() - t0) / (years * CAMPAIGN.year), rows, walls, fallen: Object.values(c.factions).filter((f) => !f.alive).map((f) => f.name), log: c.log.slice(0, 30).map((l) => `${dateText(l.day)} ${l.text.replace(/<[^>]+>/g, '')}`) };
 }
 /** 보정: 지금 지역의 실제 하루 생산(장부) 대 같은 건물·사람으로 간추린 셈 하루 */
 function campaignCalibrate() {
@@ -5567,8 +5590,15 @@ dev.campInfo = () => {
   }).join('');
   return `<div class="dbg-hint">${dateText(c.last)} · 부대 ${c.armies.length} · 침입 ${c.live?.length ?? 0}${c.siege ? ' · 공성 중' : ''} · 셈 ${cp.lastMs.toFixed(2)}ms/프레임</div>
     <table class="dbg-table"><tr><th>세력</th><th>땅</th><th>사람</th><th>병사</th><th>목표</th><th>기술</th><th>피로</th><th>전쟁</th></tr>${rows}</table>
-    ${siegeInfo(c)}`;
+    ${crossInfo()}${siegeInfo(c)}`;
 };
+/** 관찰 도구: AI가 놓는·지으려는·끊으려는 다리와 지키는 부대 (누르면 그 자리를 본다) */
+function crossInfo(): string {
+  const w = world!, name = { plan: '지으려 함', build: '짓는 중', cut: '끊으려 함', guard: '지킴', stand: '서 있음', down: '못 건넘' }, order = Object.keys(name);
+  const rows = crossNotes(cp!).sort((a, b) => order.indexOf(a.what) - order.indexOf(b.what)).map((n) => `<tr class="dbg-go" data-look="${Math.round(n.x - w.home.ox)},${Math.round(n.z - w.home.oz)}" title="누르면 그 자리로"><td>${region(n.region).name}</td><td>${name[n.what]}</td><td>${n.text}</td></tr>`);
+  return rows.length ? `<table class="dbg-table"><tr><th>다리</th><th></th><th>형편</th></tr>${rows.join('')}</table>` : '';
+}
+dev.onLook = (x, z) => descend(x, z);
 /** 관찰 도구: 고을 성벽과 공성 계획 (목표 구간 · 무기 · 진척) */
 function siegeInfo(c: CampaignState): string {
   const out: string[] = [];
@@ -5717,7 +5747,7 @@ Object.assign(window as object, {
     for (let t = 0; t < sec - 1e-6; t += chunk) { game.advance(chunk); campaignTick(chunk); }
   },
   simRngState,
-  korea, world, descend, towns, armyView, cpLive: cp, armyAt,
+  korea, world, descend, towns, armyView, crossView, crossLink, crossNotes: () => (cp ? crossNotes(cp) : []), cpLive: cp, armyAt,
   /** 나루 자리 (사진용) · 나루 시험 */
   ferrySpots: (boat: BoatId = 'small', n = 3) => ferrySpots(ferries, terrain, WORLD.home / 2, boat, n),
   ferryTest: () => ferryTest(ferries, state, mover, pathfinder, terrain, WORLD.home / 2, {

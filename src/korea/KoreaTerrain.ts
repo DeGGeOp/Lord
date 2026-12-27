@@ -35,6 +35,8 @@ export interface KoreaPrep {
   settle: Float32Array; zone: Uint8Array;
   rivers: RiverLine[];
   pads: Pad[];
+  /** v33까지의 저장: 고을 터 둘레가 강바닥까지 메운 예전 땅 그대로 */
+  fill?: boolean;
   /** 여울 (korea/fords — 땅과 마을 자리가 정해진 뒤 고른다) */
   fords: Ford[];
   /** 가장 높은 땅 (뭉갠 높이, m) — 꼭대기 색·숲 한계선의 기준 */
@@ -392,7 +394,8 @@ export class KoreaTerrain {
     }
     if (pads) for (const q of this.p.pads) {
       const e = Math.hypot(x - q.x, z - q.z);
-      if (e < q.r * 2) y = lerp(q.y, y, smoothstep(q.r, q.r * 2, e));
+      // 강과 물가는 터에 메워지지 않는다
+      if (e < q.r * 2) y = lerp(q.y, y, Math.max(smoothstep(q.r, q.r * 2, e), this.p.fill ? 0 : 1 - smoothstep(0, KOREA.padBank, r.edge)));
     }
     return y;
   }

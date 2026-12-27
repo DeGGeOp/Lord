@@ -63,6 +63,10 @@ export function tripDays(c: CampaignState, a: Pick<Army, 'owner' | 'goal' | 'woo
   return d;
 }
 
+/** 지금 떠나면 큰물에 막힌 여울 앞에서 기다리게 되는가 */
+export const stuck = (c: CampaignState, a: Pick<Army, 'owner' | 'goal' | 'wood'>, p: March, flood: number) =>
+  p.cross.some((q) => flood > c.last + p.day[q.i] && wayOver(c, a, q, flood).how === 'wait');
+
 export interface WalkEvents {
   /** 강가에서 건너는 법을 정했다 · 다 건넜다 */
   start(q: MarchCross, o: Over): void;
@@ -125,10 +129,10 @@ export function holdAt(c: CampaignState, a: Army, b: Army): { side: 'a' | 'b'; m
   return null;
 }
 
-/** 하루: 임시 다리가 삭고, 큰물이 들면 떠내려간다 */
-export function crossDay(c: CampaignState, flood: boolean) {
+/** 하루: 군대가 놓은 임시 다리가 삭고, 큰물이 들면 떠내려간다 (실제 지도에 서 있는 것은 그쪽이 셈한다) */
+export function tempDay(c: CampaignState, flood: boolean) {
   if (!c.cross?.length) return;
-  c.cross = c.cross.filter((q) => !q.temp || (!flood && c.last - q.made < W.last));
+  c.cross = c.cross.filter((q) => !q.temp || (q.sid != null && q.region === c.active) || (!flood && c.last - q.made < W.last));
 }
 
 /** 건너는 모습 글 (부대 패널 · 알림) */

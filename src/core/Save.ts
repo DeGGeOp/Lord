@@ -17,7 +17,7 @@ import type { TreeState } from '../entities/ResourceNode';
 import type { PitState } from '../entities/Pit';
 import type { HabitatZone } from '../entities/Habitat';
 import type { VeinState } from '../entities/Vein';
-import type { ExamState, GameRules, GameState, ImmigrationState } from './GameState';
+import type { ExamState, FloodSave, GameRules, GameState, ImmigrationState } from './GameState';
 import { buildRuleOf } from '../data/labor';
 import { DAY } from '../data/daynight';
 import { WATER, WELL } from '../data/water';
@@ -94,8 +94,10 @@ import { WATER, WELL } from '../data/water';
 /*
  * v33: 다리의 내구도와 철 (bridges[].hp·fix·take·down·kept·flood). v32까지의 다리는 온전한 채로 연다.
  *      전쟁: 불·놓은 세력·임시 다리·맡은 부대 (bridges[].burn·faction·temp·by), 부대가 하던 다리 일 (squads[].bridge·swim), 감추거나 빼앗긴 나룻배 (buildings[].ferry.hide·by).
+ * v34: 고을 터 둘레의 강이 메워지지 않는 땅 (v33까지의 저장은 padFill = 예전 땅 그대로 연다), 팔도 셈의 다리와 나루 (campaign.cross·regions[].far·armies[].post),
+ *      나룻배가 떠 있던 자리와 탄 사람·기다리는 사람 (buildings[].ferry.run), 큰물이 진 기간 (flood). 없으면 달력과 시드로 다시 셈한다.
  */
-export const SAVE_VERSION = 33;
+export const SAVE_VERSION = 34;
 import { worldSize } from '../data/worldSizes';
 import { migrateBridges, type BridgeState } from '../entities/BridgeGeom';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
@@ -136,6 +138,8 @@ export interface SaveData {
   bridges: BridgeState[];
   nextBridgeId?: number;
   fordsOnly: boolean;
+  padFill?: boolean;
+  flood?: FloodSave;
   plots: PlotState[];
   nextPlotId: number;
   households: Household[];
@@ -214,6 +218,8 @@ export function serialize(state: GameState): SaveData {
     bridges: copy(state.bridges),
     nextBridgeId: state.nextBridgeId,
     fordsOnly: state.fordsOnly,
+    padFill: state.padFill || undefined,
+    flood: state.flood ?? undefined,
     plots: copy(state.plots),
     nextPlotId: state.nextPlotId,
     households: copy(state.households),
@@ -321,6 +327,8 @@ export function migrateSave(raw: unknown): SaveData | null {
     nextBridgeId: typeof r.nextBridgeId === 'number' ? r.nextBridgeId : 1,
     // 예전 저장: 밭과 일터가 좁은 강 건너에 있을 수 있어 어디서나 건너던 대로 둔다
     fordsOnly: (r.version ?? 1) >= 30 && r.fordsOnly !== false,
+    padFill: ((r.version ?? 1) < 34 ? !!r.open : !!r.padFill) || undefined,
+    flood: r.flood && Number.isFinite(r.flood.from) && Number.isFinite(r.flood.until) ? r.flood : undefined,
     plots: (r.version ?? 1) >= 2 && Array.isArray(r.plots) ? r.plots : [],
     nextPlotId: r.nextPlotId ?? 1,
     // v29 전: 출산 기다림이 '햇수(실제 분)' → 날

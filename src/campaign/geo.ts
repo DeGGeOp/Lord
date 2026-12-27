@@ -38,7 +38,14 @@ export interface CoarseWorld {
   /** 다스리는 고을의 실제 지도 안인가 (여기 들면 부대가 실제 병사가 된다) */
   inside(region: string, x: number, z: number): boolean;
   regionId(n: number): string | null;
+  /** 고을 둘레를 강으로 가른 땅과 다리 놓을 만한 자리 (없으면 강을 따지지 않는다) */
+  shore?(region: string): Shore;
 }
+/** 강 한쪽 땅: 쓸 만한 평지 · 숲 · 산 (칸) · 관아에서 가장 가까운 평지 (m). 0 = 관아 쪽, 1~ = 건너편 */
+export interface Bank { id: number; flat: number; wood: number; hill: number; near: number }
+/** 다리나 나루를 놓을 만한 자리 (지도 좌표): (dx, dz)는 a쪽에서 b쪽으로 건너가는 쪽 · far = 관아까지 (m) */
+export interface BankSpot { x: number; z: number; dx: number; dz: number; w: number; depth: number; river: string; a: number; b: number; ford: boolean; far: number }
+export interface Shore { /** 이 자리(고을 좌표)가 강 어느 쪽인가 (-1 물) */ at(x: number, z: number): number; list: Bank[]; spots: BankSpot[] }
 /**
  * 행군 길이 강을 건너는 곳. 점 i-1이 이쪽 물가, 점 i가 건너편 물가다. base = 길을 잡을 때 본 날 (다리·큰물에 따라 달라진다 — campaign/cross)
  * (dx, dz) = 건너가는 쪽 · name = 여울·나루가 있는 강 이름 또는 나루 이름
@@ -71,6 +78,7 @@ export function legOf(a: Army): RouteDef | undefined {
 }
 /** 부대의 지도 위 자리 (more = 마지막 셈 뒤로 흐른 날 — 화면을 부드럽게) */
 export function armyAt(a: Army, more = 0, speed = 1, day = 0): { x: number; z: number; m: number; i: number } {
+  if (a.post) { const q = a.post, k = Math.min(1, q.t + more / q.days); return { x: q.from[0] + (q.x - q.from[0]) * k, z: q.from[1] + (q.z - q.from[1]) * k, m: 0, i: 0 }; }
   const p = marchOf(a);
   if (p) {
     // 강을 건너는 동안에는 그 강의 날로 간다 (기다리면 제자리)

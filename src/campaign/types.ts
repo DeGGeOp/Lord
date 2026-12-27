@@ -97,6 +97,8 @@ export interface RegionSim {
   /** 고을 성벽 · 지금 포위당함 */
   wall?: WallSim;
   siege?: SiegeSim;
+  /** AI: 강 건너편마다 아쉬운 정도와 까닭 (data/ai/bridges want) */
+  far?: Record<number, { n: number; why: string }>;
 }
 
 /** 팔도의 다리나 나루 하나 (비활성 지역 · 군대가 놓은 임시 다리). 자리는 지도 좌표 */
@@ -114,14 +116,19 @@ export interface CrossSim {
   made: number;
   p?: number;
   hp: number;
-  /** 건널 수 없게 된 까닭과 날 */
+  /** 건널 수 없게 된 까닭과 날 · 곁에 쌓아 둔 자재 (다시 놓을 때 먼저 쓴다) */
   down?: { why: BridgeDown; at: number };
-  /** 군대가 놓은 임시 다리 · 지키는 병사 · 실제 지도의 다리 번호 · 왜 놓나, 왜 끊나 (관찰 도구) */
+  kept?: Res;
+  /** 군대가 놓은 임시 다리 · 실제 지도의 번호 (다리 또는 나루 건물) · 왜 놓나 (관찰 도구) */
   temp?: boolean;
-  guard?: number;
   sid?: number;
   why?: string;
-  cut?: string;
+  /** 고을 둘레에서 잇는 양쪽 땅 (campaign/geo Shore의 번호, 0 = 관아 쪽) */
+  sides?: [number, number];
+  /** 이미 겪은 큰물 (그 큰물이 끝나는 날) · 고치는 중 · 자재가 모자라 멈춤 */
+  flood?: number;
+  fix?: boolean;
+  wait?: boolean;
 }
 /** 부대가 강을 건너는 법: 다리 · 여울 · 나룻배 · 임시 다리를 놓아 · 떼를 엮어 · 큰물이 빠지기를 기다림 */
 export type Way = 'bridge' | 'ford' | 'ferry' | 'temp' | 'raft' | 'wait';
@@ -192,6 +199,8 @@ export interface Army {
   warned?: string;
   /** 강을 건너는 중 (강가에 닿으면 정한다) */
   over?: Over;
+  /** 건널목을 지키러 나온 AI 부대: 진 칠 자리(지도) · 떠난 자리 · 걸어온 몫 0~1과 드는 날 · 막는 적 부대 · 건널목 이름 */
+  post?: { x: number; z: number; from: [number, number]; t: number; days: number; vs: number; name: string };
   /** 목적: 공격할 지역 · 돌아가기 · 지키기 */
   goal: 'attack' | 'return' | 'hold' | 'supply' | 'siege';
   target?: string;

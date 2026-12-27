@@ -350,10 +350,12 @@ export function pickBuild(f: FactionSim, rs: RegionSim, goal: string, rnd: () =>
 type AbsField = keyof typeof ABSTRACT.fields;
 /** 고른 자리 · 비탈이라 더 드는 자재 (축대·높은 기단 / 계단식 논밭) */
 export interface AbsSpot { x: number; z: number; extra?: Res }
+/** 강 양쪽을 보는 눈 (campaign/bridges): 어느 쪽인가 · 갈 수 있는가 · 갈 수 없는 건너편이 더 나았다 (none = 이쪽에는 자리가 아예 없다) · 이 건물은 이쪽 땅에만 */
+export interface Sides { at(x: number, z: number): number; open(side: number): boolean; miss(side: number, defId: string, none: boolean): void; only(defId: string): number | undefined }
 
 /** 배치 관리자: 거친 지형(시드로 다시 만든 높이맵)에서 관아 둘레를 돌며 빈 평지 */
-export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }, rnd: () => number, tech: readonly string[] = []): AbsSpot | null {
-  const t = coarseTerrain(rs.id), land = openLand();
+export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }, rnd: () => number, tech: readonly string[] = [], sides?: Sides): AbsSpot | null {
+  const t = coarseTerrain(rs.id), land = openLand(), only = sides?.only(b.defId); let over = 0;
   const slope = (x: number, z: number) => land.slope(rs.id, x, z);
   const r = radiusOf(b);
   const nearWater = b.defId === 'fishing_hut';
@@ -382,11 +384,11 @@ export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }
   const cost = costOf(b.defId), extra = (field ? AI_SLOPE.terraceCost : AI_SLOPE.podiumCost) as Res;
   const canSteep = steep > 0 && Object.entries(extra).every(([k, v]) => (rs.res[k as ResourceId] ?? 0) >= (cost[k as ResourceId] ?? 0) + (v ?? 0));
   const sk = `${field || nearWater ? b.defId : 'house'}:${Math.round(r)}`, N = rs.buildings.length;
-  let seen = rs.spots?.[sk];
+  let seen = only === undefined ? rs.spots?.[sk] : undefined;
   if (seen && seen[0] > N) seen = undefined;   // 헐린 것이 있으면 처음부터
   if (seen && seen[1] < 0 && N < seen[0] + 1 && !canSteep) return null;
   const start = seen && seen[1] > 0 ? seen[1] - 14 : 0;
-  const note = (ring: number) => { (rs.spots ??= {})[sk] = [N, ring]; };
+  const note = (ring: number) => { if (only === undefined) (rs.spots ??= {})[sk] = [N, ring]; };
   for (const [from, to, max] of [[16, 160, flat], [16, 160, canSteep ? steep : 0], [160, 300, flat], [160, 300, canSteep ? steep : 0]] as const) if (max) for (let ring = from; ring < to; ring += 7) {
     if (ring < start) continue;
     const n = Math.max(8, Math.floor((ring * 2 * Math.PI) / 10));
@@ -399,11 +401,17 @@ export function placeBuilding(rs: RegionSim, b: { defId: string; area?: number }
       if (slope(x, z) > max) continue;
       if (land && !land.owns(rs.id, x, z)) continue;
       if (nearWater && ![[8, 0], [-8, 0], [0, 8], [0, -8], [14, 0], [-14, 0], [0, 14], [0, -14]].some(([dx, dz]) => slope(x + dx, z + dz) === Infinity)) continue;
+      // 강 건너는 다리나 나루가 있어야 짓는다
+      const s = sides?.at(x, z) ?? 0;
+      if (s > 0 && !sides!.open(s)) { over ||= s; continue; }
+      if (only !== undefined && s !== only) continue;
+      if (over) sides!.miss(over, b.defId, false);
       note(max === flat ? ring : seen?.[1] ?? 0);
       return { x, z, extra: slope(x, z) > flat ? extra : undefined };
     }
   }
   note(-1);
+  if (over) sides!.miss(over, b.defId, true);
   return null;
 }
 
@@ -435,7 +443,7 @@ export function trainGarrison(f: FactionSim, rs: RegionSim, atWar: boolean, days
 }
 
 /** AI 지역 하루: 목표 → 짓기 → 배치 → 기르기 */
-export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boolean, day: number) {
+export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boolean, day: number, sides?: Sides) {
   const rnd = mulberry32(hash(c.seed, Math.floor(day * 24) + rs.id.length * 131));
   f.goal = pickGoal(f, rs, atWar);
   if (rs.siege) return null;
@@ -451,7 +459,7 @@ export function aiDay(c: CampaignState, f: FactionSim, rs: RegionSim, atWar: boo
     }
   }
   if (pick) {
-    const at = placeBuilding(rs, pick, rnd, f.tech);
+    const at = placeBuilding(rs, pick, rnd, f.tech, sides);
     if (at) {
       pay(rs.res, costOf(pick.defId));
       if (at.extra) pay(rs.res, at.extra);

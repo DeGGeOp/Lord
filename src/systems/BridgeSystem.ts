@@ -454,7 +454,7 @@ export class BridgeSystem implements System {
     if (!todo.length) return;
     // 인부를 공사마다 똑같이 나눈다. 품은 인일이고 하루 일은 성벽 공사와 같은 시간 동안 한다
     const power = (this.crewCount() * this.speed() * (this.winter() ? K.winter : 1) * dt) / BridgeSystem.day / todo.length;
-    for (const b of todo) this.advance(b, power);
+    for (const b of todo) this.advance(b, power * this.apply(`bridge.speed.${bridgeDef(b.kind).fire ? 'wood' : 'stone'}`, 1));
   }
   /** 하루에 일하는 시간 (게임 초) — 1인일 */
   static readonly day = DAY.length * (FORT_RULES.workTo - FORT_RULES.workFrom);
@@ -636,6 +636,29 @@ export class BridgeSystem implements System {
     this.skip(st);
     if (join) this.join(id);
     return id;
+  }
+  /** 간추린 셈에서 옮겨 온 다리를 그 형편 그대로 (자재·품 없이, 알림 없이). st = 덮어쓸 상태 · p = 짓던 만큼. 못 놓으면 -1 */
+  adopt(kind: BridgeId, a: P2, b: P2, st: Pick<BridgeState, 'down' | 'kept' | 'flood' | 'faction' | 'temp'>, hp: number, p?: number): number {
+    const d = bridgeDef(kind);
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1 || this.overlaps(a, b, d.width / 2)) return -1;
+    const id = this.state.nextBridgeId++, e = this.roads.addBridge(id, a, b, d.grade, d.width), q: BridgeState = { id, kind, a: e.pts[0], b: e.pts[e.pts.length - 1], ...st };
+    this.list.push(q);
+    this.restate(id, st, hp, p);
+    this.join(id);
+    return id;
+  }
+  /** 떠나 있던 동안 바뀐 형편을 그대로 적는다 */
+  restate(id: number, st: Pick<BridgeState, 'down' | 'kept' | 'flood' | 'faction' | 'temp'>, hp: number, p?: number) {
+    const b = this.get(id);
+    if (!b) return;
+    for (const k of ['stage', 'work', 'paid', 'hp', 'fix', 'fixPaid', 'take', 'down', 'kept', 'burn', 'by', 'faction', 'temp'] as const) delete b[k];
+    for (const [k, v] of Object.entries(st)) if (v !== undefined) (b as unknown as Record<string, unknown>)[k] = v;
+    if (p !== undefined) { b.stage = Math.min(BRIDGE_STAGES[b.kind].length - 1, Math.floor(p * BRIDGE_STAGES[b.kind].length)); b.work = 0; }
+    else if (!b.down && hp < 0.9995) b.hp = this.maxHp(b) * Math.max(W.collapse, hp);
+    if (b.temp) b.noFix = true;
+    this.piecesOf.delete(id); this.stalled.delete(id);
+    this.sync([b]);
+    if (p !== undefined) this.skip(b);
   }
   /** 길이 닿지 않은 다리머리를 가까운 길과 짧은 길로 잇는다 */
   join(id: number) {

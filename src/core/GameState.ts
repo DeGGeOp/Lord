@@ -31,6 +31,9 @@ export interface ExamState { next?: number; noticed?: boolean; last?: { day: num
 /** 정해진 이주 (data/offices IMMIGRATION): 오는 날 · 왔는가 */
 export interface ImmigrationState { id: string; at: number; done?: boolean }
 
+/** 큰물 기간: seed = 날을 정한 시드 */
+export interface FloodSave { from: number; until: number; seed: number }
+
 /** 게임 전체 상태. Three.js 객체는 절대 넣지 않는다 (저장/불러오기 대상). */
 export class GameState {
   seed: number;
@@ -59,6 +62,10 @@ export class GameState {
   nextBridgeId = 1;
   /** 작은 강을 여울과 다리로만 건너는 판 (v30부터의 새 게임) */
   fordsOnly = true;
+  /** 지금 진 큰물 (든 때와 빠질 때, 날) */
+  flood: FloodSave | null = null;
+  /** 고을 터 둘레가 강을 메운 예전 땅에서 벌이는 판 (v33까지의 저장) */
+  padFill = false;
   /** 건축 부지 */
   plots: PlotState[] = [];
   nextPlotId = 1;

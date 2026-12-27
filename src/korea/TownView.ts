@@ -18,6 +18,7 @@ import { generateHanok } from '../render/hanok/HanokGenerator';
 import { idlePose, walkPose } from '../render/people/anim';
 import { PeopleRenderer, pickColors, type PersonView } from '../render/people/PeopleRenderer';
 import { createPose } from '../render/people/Pose';
+import type { Terrain } from '../world/Terrain';
 import type { OpenWorld } from './OpenWorld';
 
 interface House { key: string; g: THREE.Object3D; v?: BuildingVisual; x: number; z: number }
@@ -30,6 +31,18 @@ const fieldMat: Record<string, THREE.Material> = {
   hwajeon: new THREE.MeshLambertMaterial({ color: 0x6f5a40, side: THREE.DoubleSide }),
 };
 const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+
+/** 다 지은 건물 하나를 땅 높이에 맞춰 세운다 (n = 꼴과 결의 번호) */
+export function raiseHouse(g: Terrain, defId: string, x: number, z: number, rot: number, n: number): BuildingVisual {
+  const def = Registry.building(defId), vid = def.variants?.length ? def.variants[n % def.variants.length].id : undefined, seed = 100 + n * 7;
+  let lo = Infinity, hi = -Infinity;
+  for (const lp of getLayout(def, vid, seed).core) { const p = polyToWorld(lp, x, z, rot); for (const [px, pz] of [...samplesIn(p, 2), ...p]) { const y = g.heightAt(px, pz); lo = Math.min(lo, y); hi = Math.max(hi, y); } }
+  if (!Number.isFinite(lo)) lo = hi = g.heightAt(x, z);
+  const v = new BuildingVisual(def, generateHanok(def, { seed, padDepth: hi - lo + 0.5, variantId: vid }));
+  v.group.position.set(x, hi + 0.02, z); v.group.rotation.y = rot;
+  v.sync(999, 1, {});
+  return v;
+}
 
 /**
  * 내 고을이 아닌 고을들 (다른 세력 · 내가 다스리지 않는 내 땅): 간추린 셈의 건물·밭·성벽을 지도 위 제자리에 세운다.
@@ -156,13 +169,8 @@ export class TownView {
   /** 건물이 서면 그 자리 숲을 치운다 (main이 잇는다 — 내 고을 좌표) */
   onRaise: (x: number, z: number, r: number) => void = () => {};
   private house(t: Town, defId: string, x: number, z: number, rot: number, n: number): House {
-    const def = Registry.building(defId), vid = def.variants?.length ? def.variants[n % def.variants.length].id : undefined, seed = 100 + n * 7;
-    const g = this.w.terrain; let lo = Infinity, hi = -Infinity;
-    for (const lp of getLayout(def, vid, seed).core) { const p = polyToWorld(lp, x, z, rot); for (const [px, pz] of [...samplesIn(p, 2), ...p]) { const y = g.heightAt(px, pz); lo = Math.min(lo, y); hi = Math.max(hi, y); } }
-    if (!Number.isFinite(lo)) lo = hi = g.heightAt(x, z);
-    const v = new BuildingVisual(def, generateHanok(def, { seed, padDepth: hi - lo + 0.5, variantId: vid }));
-    v.group.position.set(x, hi + 0.02, z); v.group.rotation.y = rot;
-    v.sync(999, 1, {}); t.group.add(v.group);
+    const v = raiseHouse(this.w.terrain, defId, x, z, rot, n);
+    t.group.add(v.group);
     return { key: defId, g: v.group, v, x, z };
   }
   /** 짓는 중이면 남은 날만큼 공정을 되돌린다 */

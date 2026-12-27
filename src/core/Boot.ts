@@ -11,6 +11,8 @@ export interface BootParams {
   region?: string;
   /** 한반도 한 장에서 벌이는 판: 축소 분모 (50 = 1/50) */
   open?: number;
+  /** 고을 터가 강을 메운 예전 땅 (v33까지의 저장) */
+  padFill?: boolean;
   /** 다시 읽은 뒤 할 일: 'load' = 저장 슬롯 불러오기, 'new' = 새 게임 */
   action?: 'load' | 'new' | 'switch';
   slot?: string;

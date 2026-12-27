@@ -88,6 +88,12 @@ export function pierSpots(kind: BridgeId, wet: number): number[] {
   return Array.from({ length: n - 1 }, (_, k) => ((k + 1) * wet) / n);
 }
 
+/** 물 가운데 mid에서 dir 쪽 양옆으로 마른 땅이 나올 때까지 가서, 다시 head만큼 물러난 두 자리 */
+export function bankEnds(t: Terrain, [mx, mz]: P2, [dx, dz]: P2, w: number, head: number): [P2, P2] {
+  const end = (g: number): P2 => { let s = 0; for (let k = 0; k <= w / 2 + 12; k += 0.5) if (t.isWater(mx + g * dx * k, mz + g * dz * k, true)) s = k + 0.5; return [mx + g * dx * (s + head), mz + g * dz * (s + head)]; };
+  return [end(-1), end(1)];
+}
+
 /** swell = 지금 물이 불어 오른 높이 (배다리는 그만큼 떠오른다) */
 export function shapeOf(t: Terrain, kind: BridgeId, a: P2, b: P2, swell: () => number = () => 0): BridgeShape {
   const d = bridgeDef(kind), len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dir: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];

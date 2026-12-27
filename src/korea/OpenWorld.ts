@@ -11,6 +11,7 @@ import { worldNodes } from '../world/NatureGen';
 import { WorldTerrain } from '../world/WorldTerrain';
 import { prepareLand, type KoreaLand } from './KoreaScene';
 import { loadKorea, type KoreaRaw, type KoreaTerrain } from './KoreaTerrain';
+import { Banks } from './Banks';
 
 /** 고을 원점: 지도 좌표에서 시작 자리에 가장 가까운 자연물 타일 모서리 · 그 원점에서 본 관아 자리 */
 export interface Town { ox: number; oz: number; hall: [number, number] }
@@ -66,6 +67,14 @@ export class OpenWorld implements CoarseWorld {
   owns(region: string, x: number, z: number) { const w = this.towns[region]; return this.regionId(this.t.regionAt(x + w.ox, z + w.oz)) === region; }
   inside(region: string, x: number, z: number) { const w = this.towns[region], H = WORLD.home / 2 - CAMPAIGN.homeInset; return Math.abs(x - w.ox) < H && Math.abs(z - w.oz) < H; }
   regionId(n: number) { return REGIONS[n - 1]?.id ?? null; }
+  private shores = new Map<string, Banks>();
+  shore(region: string): Banks {
+    let b = this.shores.get(region);
+    if (!b) { const w = this.towns[region]; this.shores.set(region, (b = new Banks(this.t, w.ox, w.oz, w.hall, (x, z) => this.owns(region, x, z)))); }
+    return b;
+  }
+  /** 틈날 때 조금씩: 행군 길을 다 만들면 강 양쪽 땅을 한 번에 한 고을씩 */
+  step(ms: number) { if (this.marches.step(ms)) { const r = REGIONS.find((q) => !this.shores.has(q.id)); if (r) this.shore(r.id); } }
   /** 국경을 맞댄 지역: 지역 격자에서 이웃한 칸이 충분히 많은 짝 (섬은 뱃길로 이어진 곳) */
   private borders() {
     const { reg, w, h } = this.t.p, n = new Map<number, number>();
@@ -97,7 +106,7 @@ export class OpenWorld implements CoarseWorld {
   }
 }
 
-export async function openWorld(den: number, region: string, seed: number): Promise<OpenWorld> {
+export async function openWorld(den: number, region: string, seed: number, fill = false): Promise<OpenWorld> {
   const raw = await loadKorea();
-  return new OpenWorld(raw, prepareLand(raw, 1 / den), den, region, seed);
+  return new OpenWorld(raw, prepareLand(raw, 1 / den, true, fill), den, region, seed);
 }

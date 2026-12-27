@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createCampaign } from '../src/campaign/sim';
 import { declareWar } from '../src/campaign/diplomacy';
 import { armyAt, setCoarseWorld, MARCH_ID, type March, type MarchCross } from '../src/campaign/geo';
-import { addCross, crossDay, holdAt, leaveTemp, tempWood, tripDays, walk, wayOver, woodFor, type WalkEvents } from '../src/campaign/cross';
+import { addCross, tempDay, holdAt, leaveTemp, tempWood, tripDays, walk, wayOver, woodFor, type WalkEvents } from '../src/campaign/cross';
 import type { Army, CampaignState } from '../src/campaign/types';
 import { BRIDGE_WAR } from '../src/data/bridgeWar';
 import { MARCH } from '../src/data/campaign';
@@ -59,7 +59,7 @@ describe('팔도 행군의 강 건너기', () => {
     expect(t).toBeCloseTo(there.days - D.wide + BRIDGE_WAR.march.days.temp, 1);
     expect(a.wood).toBeCloseTo(3); expect(c.cross).toHaveLength(1); expect(c.cross![0].kind).toBe('bae');
     const b = army('gyeonggi', 'yeongnam'); expect(wayOver(c, b, q, 0)).toMatchObject({ how: 'bridge', days: BRIDGE_WAR.march.days.bridge });
-    crossDay(c, false); expect(c.cross).toHaveLength(1); crossDay(c, true); expect(c.cross).toHaveLength(0);
+    tempDay(c, false); expect(c.cross).toHaveLength(1); tempDay(c, true); expect(c.cross).toHaveLength(0);
   });
   it('전쟁 중인 땅의 나루에서는 배를 쓸 수 없고, 끊긴 다리는 건널 수 없다', () => {
     const q = there.cross[2], a = army('gyeonggi', 'yeongnam');

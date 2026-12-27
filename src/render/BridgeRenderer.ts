@@ -75,10 +75,21 @@ interface Mover { mesh: THREE.Mesh; i: number; t: number; dur: number; out: bool
 interface Rows { mesh: THREE.Mesh; rows: { g: number; n: number; from: number; to: number; at: THREE.Vector3; s: number }[]; shown: number; movers: Mover[]; pool: THREE.Mesh[] }
 interface Job { kind: BridgeId; S: BridgeShape; main: Rows; tmp: Rows | null; /** 걷거나 헐어 내리는 중 */ down: boolean }
 
+/** 다리 재질: 배다리의 물 위 부재(aLift)는 물이 불어 오른 만큼 떠오른다 */
+export function bridgeMaterial(rise: { value: number }): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uRise = rise;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLift; uniform float uRise;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y += aLift * uRise;');
+  };
+  return m;
+}
 /** 다리 그리기: 다 놓인 다리는 메시 하나, 놓기 미리보기는 비치는 모습 */
 export class BridgeRenderer {
   readonly group = new THREE.Group();
-  private mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  /** 배다리가 떠오른 높이 */
+  private rise = { value: 0 };
+  private mat = bridgeMaterial(this.rise);
   private meshes = new Map<number, THREE.Mesh>();
   private ghosts: { mesh: THREE.Mesh; sig: string }[] = [];
   private okMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: true });
@@ -87,8 +98,6 @@ export class BridgeRenderer {
   private pickMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.28, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   private marked: THREE.Mesh | null = null;
   private markOf: { id: number; pick: boolean } | null = null;
-  /** 배다리가 떠오른 높이 */
-  private rise = { value: 0 };
 
   /** 짓는 중인 다리 */
   private jobs = new Map<number, Job>();
@@ -103,12 +112,7 @@ export class BridgeRenderer {
   makeLift: (lv: number) => THREE.Group = () => new THREE.Group();
   onLand: (x: number, y: number, z: number, wet: boolean, what: 'wood' | 'stone' | 'earth') => void = () => {};
 
-  constructor(private sys: BridgeSystem, private terrain: Terrain) {
-    this.mat.onBeforeCompile = (s) => {
-      s.uniforms.uRise = this.rise;
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLift; uniform float uRise;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y += aLift * uRise;');
-    };
-  }
+  constructor(private sys: BridgeSystem, private terrain: Terrain) {}
 
   changed(ids: number[]) {
     for (const id of ids) {

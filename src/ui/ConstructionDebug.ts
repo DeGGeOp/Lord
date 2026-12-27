@@ -124,6 +124,8 @@ export class ConstructionDebug {
   aiInfo: () => string = () => '';
   /** 팔도 AI 세력 상태 (main) */
   campInfo: () => string = () => '';
+  /** 관찰 표에서 고른 자리로 (고을 좌표) */
+  onLook: (x: number, z: number) => void = () => {};
   threats: () => { bandits: boolean; waegu: boolean } = () => ({ bandits: true, waegu: true });
   onThreat: (k: 'bandits' | 'waegu', on: boolean) => void = () => {};
   onEdu: (act: 'study' | 'graduate' | 'exam' | 'pass' | 'hyangri', on?: boolean) => void = () => {};
@@ -371,6 +373,7 @@ export class ConstructionDebug {
     this.el.querySelectorAll<HTMLElement>('[data-war]').forEach((b) => b.addEventListener('click', () => this.onWar(b.dataset.war!)));
     this.el.querySelectorAll<HTMLInputElement>('[data-threat]').forEach((c) => c.addEventListener('change', () => this.onThreat(c.dataset.threat as 'bandits' | 'waegu', c.checked)));
     const campBox = this.el.querySelector<HTMLElement>('[data-campinfo]');
+    campBox?.addEventListener('click', (e) => { const at = (e.target as HTMLElement).closest<HTMLElement>('[data-look]')?.dataset.look?.split(',').map(Number); if (at) this.onLook(at[0], at[1]); });
     const aiBox = this.el.querySelector<HTMLElement>('[data-aiinfo]');
     setInterval(() => {
       if (!aiBox || !aiBox.offsetParent) return;
