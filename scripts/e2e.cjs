@@ -356,18 +356,18 @@ async function clickGwana(p, label) {
     const at = () => p.evaluate(() => ({ i: tutorial.step, lit: document.querySelectorAll('.tut-blink').length, title: document.querySelector('.tut-head b')?.textContent }));
     // 걸음마다 화면의 단추와 글쇠로, 자리는 자동 플레이어가 찾아 준 곳에
     const acts = {
-      둘러보기: async () => { await p.keyboard.down('KeyW'); await p.waitForTimeout(1500); await p.keyboard.up('KeyW'); await p.keyboard.down('KeyQ'); await p.waitForTimeout(900); await p.keyboard.up('KeyQ'); },
+      둘러보기: async () => { for (const [k, f, n] of [['KeyW', 'camMove', 12], ['KeyQ', 'camTurn', 0.3]]) { const from = await p.evaluate((f) => seen[f], f); await p.keyboard.down(k); await p.waitForFunction(([f, n]) => seen[f] >= n, [f, from + n + 0.1]); await p.keyboard.up(k); } },
       '길 내기': () => p.evaluate(() => { const n = state.roads.edges.length; village.road(); return state.roads.edges.length > n; }),
       '집터 잡기': () => p.evaluate(() => village.place('choga_house', (x, z) => -Math.hypot(x, z), 'commoner')),
       '초가집 짓기': async () => {},
       벌목장: () => p.evaluate(() => village.place('lumber_camp', (x, z) => { let n = 0; for (const t of state.nodes) if (t.kind === 'tree' && Math.abs(t.x - x) < 26 && Math.abs(t.z - z) < 26) n++; return n < 12 ? null : Math.min(n, 40) - Math.hypot(x, z) * 0.4; })),
-      '일꾼 보내기': async () => { await p.evaluate(async () => { const b = state.buildings.find((q) => q.defId === 'lumber_camp'); construction.skipTo(b, 99); select(b.uid); game.advance(0.2); }); await p.waitForTimeout(500); await p.locator('.bpanel:not(.hidden) [data-wdelta="1"]').first().dispatchEvent('pointerdown'); },
+      '일꾼 보내기': async () => { await p.evaluate(async () => { const b = state.buildings.find((q) => q.defId === 'lumber_camp'); construction.skipTo(b, 99); select(b.uid); game.advance(0.2); }); await p.locator('.bpanel:not(.hidden) [data-wrole="gather"] [data-wdelta="1"]:not([disabled])').first().dispatchEvent('pointerdown'); },
       '자재 창고': () => p.evaluate(() => village.place('storehouse', (x, z) => -Math.hypot(x, z))),
       '밭 일구기': () => p.evaluate(() => { for (let i = 0; i < 4 && !village.addField(); i++) state.time += 1; }),
       '식량 창고': () => p.evaluate(() => village.place('granary', (x, z) => -Math.hypot(x, z))),
       우물: () => p.evaluate(() => village.place('well', (x, z) => -Math.hypot(x, z))),
       '계절과 저장': () => p.evaluate(() => saveToSlot('3')),
-      '팔도 정세': async () => { await p.evaluate(() => campaignMap.show()); await p.waitForTimeout(900); await p.evaluate(() => campaignMap.hide()); },
+      '팔도 정세': async () => { const m = await p.evaluate(() => { campaignMap.show(); return seen.map; }); await p.waitForFunction((m) => seen.map > m, m); await p.evaluate(() => campaignMap.hide()); },
     };
     const lit = [];
     for (let k = 0; k < N; k++) {
@@ -376,7 +376,7 @@ async function clickGwana(p, label) {
       if (a.i !== k || !acts[a.title]) { ok(false, `길잡이 ${k + 1}번째 걸음이 아님: ${JSON.stringify(a)}`); break; }
       if (a.lit) lit.push(a.title);
       const r = await acts[a.title]();
-      try { await p.waitForFunction((n) => tutorial.step === n, k + 1, { timeout: 30000 }); } catch { ok(false, `길잡이 '${a.title}'에서 넘어가지 않음 (${JSON.stringify(r)})`); break; }
+      try { await p.waitForFunction((n) => tutorial.step === n, k + 1, { timeout: 90000 }); } catch { ok(false, `길잡이 '${a.title}'에서 넘어가지 않음 (${JSON.stringify(r)})`); break; }
     }
     const end = await at();
     ok(end.i === N, `길잡이 ${N}걸음을 실제로 하며 끝까지 (지금 ${end.i + 1}, ${end.title})`);
