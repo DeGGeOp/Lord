@@ -6,7 +6,7 @@ import { CART_RULES, vehicle } from '../data/vehicles';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { startAct, stepAct } from './Carry';
-import { walk } from './Movement';
+import { reachable, stranded, walk } from './Movement';
 import { newPerson } from './People';
 import { doorPoint, storePoint, type Stockpile } from './Stockpile';
 
@@ -77,7 +77,7 @@ export class CartSystem implements System {
         const r = R.of(u);
         if (!src || !buf || !r?.take) { R.release(u); u.state = 'idle'; u.target = undefined; return; }
         const [tx, tz] = doorPoint(src, CART_RULES.stopOut);
-        if (!walk(u, tx, tz, dt)) return;
+        if (!walk(u, tx, tz, dt)) { if (stranded(u)) { R.release(u); u.state = 'idle'; u.target = undefined; } return; }
         const amt = this.stock.takeBuffer(src, buf.resource, r.take.amt, u);
         u.target = undefined;
         if (amt < 1e-6) { R.release(u); u.state = 'idle'; return; }
@@ -131,6 +131,7 @@ export class CartSystem implements System {
       const left = this.stock.bufferAvailable(b, buf.resource);
       const amt = Math.min(left, cap, this.stock.space(home, buf.resource));
       if (left < cap * CART_RULES.minLoadFraction || amt < cap * CART_RULES.minLoadFraction) continue;
+      if (!reachable(u, ...doorPoint(b, CART_RULES.stopOut))) continue;
       const score = left - Math.hypot(b.x - u.x, b.z - u.z) * 0.02;
       if (score > bs) { bs = score; best = { b, res: buf.resource, amt }; }
     }

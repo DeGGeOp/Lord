@@ -16,7 +16,7 @@ import { wellSpots } from '../entities/WellGeom';
 import type { ColliderSystem } from './ColliderSystem';
 import type { FactionController } from './FactionController';
 import type { LaborSystem } from './Labor';
-import { walk } from './Movement';
+import { parted, stranded, walk } from './Movement';
 import { isChild } from './People';
 
 /** 물통 자리 (월드): 물통 가운데, 다가가 서는 점, 높이 */
@@ -84,7 +84,7 @@ export class WaterSystem implements System {
     for (const b of ws) {
       if (b.plot != null) continue;
       const d = Math.hypot(b.x - j.x, b.z - j.z);
-      if (d <= this.radius(b.defId) && d < bd) { bd = d; best = b; }
+      if (d <= this.radius(b.defId) && d < bd && !parted(j.x, j.z, b.x, b.z)) { bd = d; best = b; }
     }
     return best;
   }
@@ -358,6 +358,8 @@ export class WaterSystem implements System {
           return;
         }
         walk(u, q0[0], q0[1], dt);
+        // 우물이 강 건너라 못 간다
+        if (stranded(u)) { this.retryAt.set(h.id, this.state.time + WELL.queue.retry); this.begin(u, w, 'toHome'); }
         return;
       }
       case 'queue': {

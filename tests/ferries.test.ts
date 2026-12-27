@@ -1,3 +1,4 @@
+import { CROSSINGS } from '../src/data/crossings';
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../src/core/GameState';
 import { Registry } from '../src/core/Registry';
@@ -34,7 +35,7 @@ describe('나루', () => {
     expect(LABOR.kinds.row.who).toEqual([{ age: 'adult', sex: 'm' }]);
     expect(BOATS.small.cart).toBe(false); expect(BOATS.large.cart).toBe(true);
     expect(BOATS.large.seats).toBeGreaterThan(BOATS.small.seats);
-    expect(ferryTime('small', 40)).toBeGreaterThan(FERRY.wait);
+    expect(ferryTime('small', 40)).toBeGreaterThan(CROSSINGS.ferry.wait);
   });
   it('선착장은 뭍에서 시작해 물 위에서 끝나고 말뚝은 땅에 박힌다', () => {
     const { S } = world(), parts = dockParts(S, (s) => ground(S.a[0] + s));

@@ -101,7 +101,7 @@ export class PlacementTool {
     this.link.computeLineDistances();
     (this.link.material as THREE.LineDashedMaterial).color.set(info.connected ? 0x9be08a : 0xe8a060);
     this.link.visible = true;
-    return info.connected ? ' · 길과 연결됨' : ` · <i class="nolink">길과 연결되지 않음 (${info.dist.toFixed(0)}m)</i>`;
+    return info.connected ? ' · 길과 연결됨' : info.cut ? ' · <i class="nolink">길이 물에 끊김 (다리나 나루 필요)</i>' : ` · <i class="nolink">길과 연결되지 않음 (${info.dist.toFixed(0)}m)</i>`;
   }
 
   start(defId: string) {
@@ -300,7 +300,7 @@ export class PlacementTool {
         localToWorld(e.p[0] + e.n[0], e.p[1] + e.n[1], fp.x, fp.z, fp.rot),
         localToWorld(e.p[0] + e.n[0] * 2, e.p[1] + e.n[1] * 2, fp.x, fp.z, fp.rot),
         (x, z) => fp.core.some((p) => pointInPoly(x, z, p)));
-      if (!this.linkProbe(dx, dz).connected) ev = { ...ev, ok: false, reason: '길과 연결해야 지을 수 있음' };
+      { const l = this.linkProbe(dx, dz); if (!l.connected && !l.cut) ev = { ...ev, ok: false, reason: '길과 연결해야 지을 수 있음' }; }
     }
     if (this.def.riverside && this.riverCheck) {
       const why = this.riverCheck(fp, ev.ok);

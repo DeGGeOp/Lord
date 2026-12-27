@@ -6,7 +6,7 @@ import type { BuildingState } from '../entities/Building';
 import { localToWorld } from '../entities/BuildingLayout';
 import { bboxOf, centroid, closestOnSeg, narrowestAt, offsetPoly, pointInPoly, polyInside, polysOverlap, samplesIn, segPoint, segsCross, selfCrossAt, type Box } from '../core/geom';
 import { buildPoly, emptyWall, isLegacyShape, migratePlots, polyArea, quadConcave, type P2, type PlotEdge, type PlotState } from '../entities/Plot';
-import { nearestOnPoly, pointAt } from '../entities/Road';
+import { nearestOnPoly, pointAt, type RoadEdge } from '../entities/Road';
 import type { Footprint, Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
 import type { Terrain } from '../world/Terrain';
@@ -245,25 +245,30 @@ export class PlotSystem {
   }
 
   /** 길에 닿았는가: 경계(1m 간격) 어디든 길 가장자리에서 frontGap + touchRoad 안 */
+  /** 닿은 길이 마을까지 이어졌는가 · 그 판 번호 (systems/RoadLink — main이 잇는다) */
+  joined: (edge: number) => boolean = () => true;
+  linkVer: () => number = () => this.net.version;
+  /** 길에 닿기는 하는가 (이어졌는지는 보지 않는다) */
+  touches(p: PlotState) { return !!this.touchesRoad(p.poly); }
   connected(p: PlotState): boolean {
     const c = this.linkCache.get(p.id);
-    if (c && c.ver === this.net.version && c.poly === p.poly) return c.on;
-    const on = this.touchesRoad(p.poly);
-    this.linkCache.set(p.id, { ver: this.net.version, poly: p.poly, on });
+    if (c && c.ver === this.linkVer() && c.poly === p.poly) return c.on;
+    const e = this.touchesRoad(p.poly), on = !!e && this.joined(e.id);
+    this.linkCache.set(p.id, { ver: this.linkVer(), poly: p.poly, on });
     return on;
   }
 
   /** 꺾은선(닫힘)의 어느 점이 길 가장자리에 닿는가 */
-  private touchesRoad(poly: P2[], from = 0, to = poly.length): boolean {
+  private touchesRoad(poly: P2[], from = 0, to = poly.length): RoadEdge | null {
     const reach = PLOT_RULES.frontGap + PLOT_RULES.touchRoad;
     for (let i = from; i < to; i++) {
       const a = poly[i], b = poly[(i + 1) % poly.length];
       const k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])));
       for (let j = 0; j <= k; j++) {
-        if (this.net.nearest(a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k, reach)) return true;
+        const r = this.net.nearest(a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k, reach); if (r) return r.edge;
       }
     }
-    return false;
+    return null;
   }
 
   /** 길 쪽(정면) 방향 — 건물 입구 기본 방향 */

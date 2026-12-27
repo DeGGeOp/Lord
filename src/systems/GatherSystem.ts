@@ -34,7 +34,7 @@ import type { PitSpot, PitSystem } from './PitSystem';
 export type GatherStatus = 'none' | 'working' | 'hauling' | 'full' | 'storeFull' | 'noNode' | 'noPit' | 'pitBuild' | 'pitWood' | 'depleted' | 'noSoil' | 'noGame' | 'noFish' | 'veinOut' | 'noVein';
 
 export { walk } from './Movement';
-import { walk } from './Movement';
+import { reachable, stranded, walk } from './Movement';
 
 /** 사람 하나의 작업 조각 (u.action) */
 type Act =
@@ -247,7 +247,7 @@ export class GatherSystem implements System {
         if (!n || !this.stillValid(n, u.action as Act)) { this.drop(u); return; }
         const s = u.action === 'fell' ? fellSpot(n) : u.action === 'cut' ? cutSpot(n, n.cuts ?? 0) : logSpot(n);
         u.fx = s.fx; u.fz = s.fz;
-        if (!walk(u, s.x, s.z, dt)) return;
+        if (!walk(u, s.x, s.z, dt)) { if (stranded(u)) this.drop(u); return; }
         // 닿음: 자르기 → 도끼를 손에, 싣기 → 도끼를 등에
         if (u.action === 'logs') {
           if (u.hold) { this.toolAct(u, 'holster', 'logs'); return; }
@@ -357,7 +357,7 @@ export class GatherSystem implements System {
 
   /** 다음에 할 나무: 내가 맡은 것 → 남은 원목 → 자를 나무 → 벨 나무 */
   private pickTree(u: UnitStateData, b: BuildingState, g: GatherRole, claims: Map<number, number>): { n: ResourceNode; what: Act } | null {
-    const free = (n: ResourceNode) => { const c = claims.get(n.id); return c === undefined || c === u.id; };
+    const free = (n: ResourceNode) => { const c = claims.get(n.id); return (c === undefined || c === u.id) && reachable(u, n.x, n.z); };
     const near = (list: ResourceNode[]) => list.reduce<ResourceNode | null>((a, n) => (!a || Math.hypot(n.x - u.x, n.z - u.z) < Math.hypot(a.x - u.x, a.z - u.z) ? n : a), null);
     const felled = this.felledIn(b, g).filter(free);
     const room = this.room(b, g);
@@ -462,7 +462,7 @@ export class GatherSystem implements System {
         const s = this.spotAt(p, u);
         if (!s) { this.drop(u); u.spot = undefined; return; }
         u.fx = s.fx; u.fz = s.fz;
-        if (!walk(u, s.x, s.z, dt)) return;
+        if (!walk(u, s.x, s.z, dt)) { if (stranded(u)) this.drop(u); return; }
         if (!u.hold) { this.toolAct(u, 'draw', u.action as Act); return; }
         this.beginWork(u, u.action as Act);
         return;
@@ -604,6 +604,7 @@ export class GatherSystem implements System {
       const left = this.soilLeft(b, k);
       if (left <= 1e-6 || this.soilClaim(b, k, u)) continue;
       const [x, z] = t.vertexPos(k);
+      if (!reachable(u, x, z)) continue;
       const s = Math.hypot(x - b.x, z - b.z) * 0.6 + Math.hypot(x - u.x, z - u.z) * 0.4 - (left < CLAY.perCell ? 6 : 0);
       if (s < bs) { bs = s; best = k; }
     }
@@ -698,7 +699,7 @@ export class GatherSystem implements System {
         if (k === undefined || this.soilLeft(b, k) <= 1e-6) { this.drop(u); return; }
         const s = this.cellSpot(b, k, u);
         u.fx = s.fx; u.fz = s.fz;
-        if (!walk(u, s.x, s.z, dt)) return;
+        if (!walk(u, s.x, s.z, dt)) { if (stranded(u)) this.drop(u); return; }
         if (!u.hold) { this.toolAct(u, 'draw', 'shovel'); return; }
         this.beginWork(u, 'shovel');
         return;
@@ -782,6 +783,7 @@ export class GatherSystem implements System {
     const zs = this.huntZones(b, g);
     let best: HabitatZone | undefined, bs = Infinity;
     for (const z of zs) {
+      if (!reachable(u, z.cx, z.cz)) continue;
       const crowd = this.state.units.filter((o) => o !== u && o.role === 'gather' && o.home === b.uid && o.target === z.id).length;
       const s = Math.hypot(z.cx - b.x, z.cz - b.z) + crowd * 40 + simRandom() * 10;
       if (s < bs) { bs = s; best = z; }
@@ -844,7 +846,7 @@ export class GatherSystem implements System {
         if (!z) { this.drop(u); return; }
         if (u.tx === undefined || u.tz === undefined) { const e = this.zoneEntry(z, u.x, u.z); if (!e) { this.drop(u); return; } u.tx = e[0]; u.tz = e[1]; }
         u.fx = z.cx; u.fz = z.cz;
-        if (!walk(u, u.tx, u.tz, dt)) return;
+        if (!walk(u, u.tx, u.tz, dt)) { if (stranded(u)) this.drop(u); return; }
         u.tx = u.tz = undefined;
         // 멈춰 둘러본다
         u.state = 'work'; u.action = 'search'; u.timer = 0;

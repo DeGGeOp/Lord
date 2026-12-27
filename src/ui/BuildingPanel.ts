@@ -215,7 +215,7 @@ export class BuildingPanel {
   }
 
   /** 길 연결 (main이 RoadLink로 채운다): 연결 여부·효율 배율 */
-  roadInfo: (b: BuildingState) => { connected: boolean; efficiency: number; required: boolean } = () => ({ connected: true, efficiency: 1, required: false });
+  roadInfo: (b: BuildingState) => { connected: boolean; cut?: boolean; efficiency: number; required: boolean } = () => ({ connected: true, efficiency: 1, required: false });
 
   /** 운반 우선순위 (높음/보통/낮음) — 건설 현장·생산 건물 */
   private prioRow(b: BuildingState) {
@@ -243,7 +243,7 @@ export class BuildingPanel {
     if (!r.required) return '';
     return r.connected
       ? `<div class="bp-row"><span>길</span><span>연결됨</span></div>`
-      : `<div class="bp-row"><span>길</span><span class="bp-full">연결되지 않음 · 일꾼 맨땅 속도 · 효율 ${Math.round(r.efficiency * 100)}%</span></div>`;
+      : `<div class="bp-row"><span>길</span><span class="bp-full">${r.cut ? '물에 끊김 (다리나 나루 필요)' : '연결되지 않음'} · 일꾼 맨땅 속도 · 효율 ${Math.round(r.efficiency * 100)}%</span></div>`;
   }
 
   update(dt: number, b: BuildingState | undefined) {

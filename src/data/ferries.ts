@@ -1,3 +1,4 @@
+import { CROSSINGS } from './crossings';
 /**
  * 나루 (docs/reference/bridges.md 8절): 양쪽 선착장, 사공 움막, 나룻배.
  * 배는 건물 정의(data/buildings/ferry)의 role.boat로 정한다. 배 크기와 정원은 기록에서 줄인 값이고, 달구지를 싣는 것은 추정이다.
@@ -45,14 +46,8 @@ export const FERRY = {
   queue: 0.85, queueCart: 5, forget: 3,
   /** 목적지가 이만큼 바뀌면 줄에서 나와 다시 길을 찾는다 (m) */
   retarget: 3,
-  /**
-   * 길찾기에서 보는 나루의 품: 기다림(초) + 물 폭 / 배 속도. 다리나 여울로 가는 길보다 이만큼 빨라야 배를 탄다 (배수)
-   */
-  wait: 25, prefer: 1.2,
-  /** 배를 갈아타는 길은 나루가 이만큼까지일 때만 셈한다 (짝 수가 늘어난다) */
-  chain: 6,
   look: { hull: 0x70523a, plank: 0x9a7a55, rib: 0x5d4532, pile: 0x5d4a37, beam: 0x7b6045, oar: 0x8d6c4a, rope: 0xa8926a },
 };
 export const boatOf = (id: BoatId) => BOATS[id];
 /** 길찾기가 보는 건너는 시간 (초) */
-export const ferryTime = (id: BoatId, wet: number) => FERRY.wait + wet / BOATS[id].speed;
+export const ferryTime = (id: BoatId, wet: number) => CROSSINGS.ferry.wait + wet / BOATS[id].speed;

@@ -1,5 +1,6 @@
+import { CROSSINGS } from '../data/crossings';
 import type { GameState } from '../core/GameState';
-import { FERRY, type BoatId } from '../data/ferries';
+import { type BoatId } from '../data/ferries';
 import type { P2 } from '../entities/BridgeGeom';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
@@ -88,7 +89,7 @@ export function ferryTest(sys: FerrySystem, state: GameState, mover: Mover, pf: 
     state.units = state.units.filter((u) => u.role !== 'test');
     h.remove(b.uid); sys.update(0.1);
     if (via()) say('허물었는데 뱃길이 있음');
-    info[boat] = { 물폭: +S.len.toFixed(0), 첫손님: +first.toFixed(0), 끝손님: +last.toFixed(0), 번: trips, 줄: maxQ, 탄사람: most, 저장: saved, at: S.a.map(Math.round), 어림: +(FERRY.wait + S.len / S.boat.speed).toFixed(0) };
+    info[boat] = { 물폭: +S.len.toFixed(0), 첫손님: +first.toFixed(0), 끝손님: +last.toFixed(0), 번: trips, 줄: maxQ, 탄사람: most, 저장: saved, at: S.a.map(Math.round), 어림: +(CROSSINGS.ferry.wait + S.len / S.boat.speed).toFixed(0) };
   };
   test('small', false, 11);
   test('large', true, 2);

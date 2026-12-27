@@ -98,6 +98,9 @@ import { RoadNetwork } from './systems/RoadNetwork';
 import { Pathfinder } from './systems/Pathfinder';
 import { ColliderSystem } from './systems/ColliderSystem';
 import { Mover } from './systems/Movement';
+import { trafficTest } from './systems/BridgeTrafficTest';
+import { BridgeTraffic } from './systems/BridgeTraffic';
+import { CROSSINGS } from './data/crossings';
 import { RoadLink } from './systems/RoadLink';
 import { CartSystem } from './systems/CartSystem';
 import { SpeedTest } from './systems/SpeedTest';
@@ -175,7 +178,7 @@ import { fordPaths, fordShapes } from './systems/WaterTest';
 import { DoorAnimator } from './render/DoorAnimator';
 import { ColliderDebugView } from './render/ColliderDebugView';
 import type { UnitStateData } from './entities/Unit';
-import { LaborSystem } from './systems/Labor';
+import { isWorker, LaborSystem } from './systems/Labor';
 import { BuildCrewSystem } from './systems/BuildCrewSystem';
 import { FarmSystem } from './systems/FarmSystem';
 import { jobOf } from './data/buildings/types';
@@ -346,7 +349,28 @@ function setFordsOnly(on: boolean) {
   world.terrain.fordsOnly = waterways!.fordsOnly = on;
   pathfinder.refreshTerrain();
 }
-if (world) mover.wade = (x, z) => (terrain.isWater(x, z) ? terrain.wadeKind(x, z) : 0);
+mover.wade = (x, z) => { if (!terrain.isWater(x, z)) return 0; const k = terrain.wadeKind(x, z); return !k || (k === 2 && waterways?.flood) ? (deckAt(x, z) !== null ? 4 : 3) : k; };
+/** 못 건너는 물을 헤엄치는 사람: 다른 세력의 군사(다리와 배를 놓는 것은 뒤의 일), 그리고 집과 끊긴 채 오래 기다린 사람 */
+mover.swims = (u, waited) => {
+  if (u.vehicle) return false;
+  if (u.faction) return true;
+  if (waited < CROSSINGS.deep.patience || waterways?.flood) return false;
+  const h = state.households.find((q) => q.id === u.household), g = state.buildings.find((b) => b.defId === 'gwana'), home = (h && land.homeOf(h)) ?? (g && [g.x, g.z] as [number, number]);
+  return !!home && !pathfinder.byLand([u.x, u.z], home, 'foot');
+};
+let bankSaid = -Infinity;
+mover.onBank = (u) => {
+  if (u.faction || u.debug || state.time - bankSaid < DAY.length / 2) return;
+  bankSaid = state.time;
+  toast(`강에 막혀 건너지 못하는 ${u.vehicle ? '수레가' : '사람이'} 있음 — 여울이나 <b>다리, 나루</b>가 있어야 건넘`);
+};
+/** 일터가 물 건너라 못 가는 일꾼은 놓아주고 갈 수 있는 사람을 쓴다 */
+let strandT = 0;
+function strandTick(dt: number) {
+  if ((strandT += dt) < 2) return;
+  strandT = 0;
+  for (const u of state.units) if (mover.strandedFor(u.id) > CROSSINGS.deep.giveUp * 2 && isWorker(u) && !labor.onCall(u)) labor.release(u);
+}
 /** 고을 둘레 밖의 화면용 나무: 건물·길이 놓이면 치운다 */
 let clearTrees: ((b: { x0: number; z0: number; x1: number; z1: number }) => void) | null = null;
 occupancy.onDirty = (b) => { pathfinder.invalidateRect(b); clearTrees?.(b); };
@@ -526,11 +550,21 @@ const bridgeView = new BridgeRenderer(bridges, terrain);
 rig.scene.add(bridgeView.group);
 game.bus.on('bridges:changed', ({ ids }) => {
   bridgeView.changed(ids);
+  traffic.sync(); link.crossingChanged();
   for (const id of ids) { const s = bridges.shape(id); if (s) roadView.terrainChanged(Math.min(s.a[0], s.b[0]) - 3, Math.min(s.a[1], s.b[1]) - 3, Math.max(s.a[0], s.b[0]) + 3, Math.max(s.a[1], s.b[1]) + 3); }
 });
+// 한 줄 다리에서 수레가 비켜 주기
+const traffic = new BridgeTraffic(state, bridges);
+traffic.free = (x, z) => !terrain.isWater(x, z) && terrain.slopeAt(x, z) < 0.6 && !colliders.blockedAt(x, z, 0.5);
+mover.traffic = traffic;
+game.addSystem(traffic);
+game.addSystem({ name: 'strand', update: strandTick });
 // ── 나루 (data/ferries) ─────────────────────────────
 const ferries = new FerrySystem(state, terrain, bridges);
-ferries.onOpen = () => pathfinder.invalidate();
+ferries.onOpen = () => { pathfinder.invalidate(); link.crossingChanged(); };
+link.boats = () => ferries.links();
+link.byLand = (a, b) => pathfinder.nearLand(a, b, 'cart');
+link.bridgeOpen = (id) => { const b = bridges.get(id); return !!b && bridges.done(b); };
 ferries.forget = (id) => mover.forget(id);
 ferries.blocked = (x, z) => colliders.blockedAt(x, z, 0.3);
 ferries.site = (id, x, z, [fx, fz]) => {
@@ -589,6 +623,8 @@ farms.plots = () => plots.plots;
 plots.allowedOf = (id) => Registry.building(id).allowedPlots;
 bridges.blockWater = (x, z) => (state.buildings.some((b) => { const d = dockOf(b); return !!d && onDeck(d, x, z, 3); }) ? '부두와 겹침' : ferries.near(x, z) ? '나루와 겹침' : null);
 roadNet.blockAt = (x, z) => (plots.plotAt(x, z) ? '부지와 겹침' : null);
+plots.joined = (e) => link.joined(e);
+plots.linkVer = () => link.ver;
 link.plotLinked = (b) => { const p = plots.plot(b.plot); return !!p && plots.connected(p); };
 const plotView = new PlotRenderer(terrain, plots);
 rig.scene.add(plotView.group);
@@ -1018,7 +1054,7 @@ const settingsPanel = new SettingsPanel(ui, hud.settingsButton, state, faction);
 const help = createHelp(ui);
 const debug = new DebugOverlay(ui);
 const panel = new BuildingPanel(ui, construction, gather, stock, labor, faction);
-panel.roadInfo = (b) => ({ connected: link.info(b).connected, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
+panel.roadInfo = (b) => ({ connected: link.info(b).connected, cut: link.info(b).cut, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
 debug.el.classList.toggle('hidden', !userSettings.showDebug);
 dev.el.classList.toggle('hidden', !userSettings.showDev);
@@ -1381,6 +1417,14 @@ function bridgeTagFrame(dt: number) {
     labels.set(key, `<b>${bridgeDef(b.kind).name} ${Math.floor(q.total * 100)}%</b><span>${why || `${q.name}${q.of > 1 ? ` ${q.placed}/${q.of}` : ''}`}</span>`, bad ? 'ghost bad' : 'ghost', () => pos);
     now.add(key);
   }
+  // 한 줄 다리 앞에 비켜 선 수레
+  if (!IN_LOBBY) for (const b of bridges.list) {
+    const S = bridges.shape(b.id), w = traffic.waiting(b.id), key = `bridgewait${b.id}`;
+    if (!S || !(w[0] + w[1]) || cam.distance > 170 || Math.hypot((S.a[0] + S.b[0]) / 2 - cam.target.x, (S.a[1] + S.b[1]) / 2 - cam.target.z) > 120) continue;
+    const e = w[0] >= w[1] ? S.a : S.b, pos = new THREE.Vector3(e[0], terrain.heightAt(e[0], e[1]) + 3.4, e[1]);
+    labels.set(key, `<b>한 줄 다리</b><span>수레 ${w[0] + w[1]}대가 비켜 기다림</span>`, 'ghost', () => pos);
+    now.add(key);
+  }
   for (const k of bridgeTags) if (!now.has(k)) labels.remove(k);
   bridgeTags.clear(); for (const k of now) bridgeTags.add(k);
 }
@@ -1488,7 +1532,7 @@ faction.world = {
 const bandits = new BanditSystem(state, game.bus, faction);
 bandits.enabled = !IN_LOBBY;
 bandits.mapHalf = terrain.homeHalf;
-bandits.terrainOk = (x, z) => !terrain.isWater(x, z);
+bandits.terrainOk = (x, z) => [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]].every(([a, b]) => !terrain.isWater(x + a, z + b));
 bandits.soldierCount = (x, z, r) => {
   let n = 0;
   for (const u of state.units) {
@@ -3163,7 +3207,7 @@ function updateLinkIcons(dt: number) {
     const key = `noroad${b.uid}`;
     if (gallery.includes(b.uid) || Registry.building(b.defId).requiresRoad === false || link.info(b).connected) { labels.remove(key); continue; }
     const pos = new THREE.Vector3(b.x, b.baseY + 7.5, b.z);
-    labels.set(key, '길과 연결되지 않음', 'noroad', () => pos);
+    labels.set(key, link.info(b).cut ? '길이 물에 끊김' : '길과 연결되지 않음', 'noroad', () => pos);
   }
 }
 
@@ -5569,6 +5613,13 @@ Object.assign(window as object, {
     bridges.unlocked = () => true; crew.autoSupply = true;
     try { return bridgeTest(bridges, roadNet, pathfinder, terrain, WORLD.home / 2); } finally { bridges.unlocked = lock; crew.autoSupply = free; }
   },
+  /** 한 줄 다리에서 비켜 주기 · 물 건너 길 연결 · 물가에서 서기 */
+  trafficTest: () => {
+    const lock = bridges.unlocked, free = crew.autoSupply;
+    bridges.unlocked = () => true; crew.autoSupply = true;
+    try { return trafficTest(bridges, roadNet, pathfinder, terrain, mover, traffic, link, state, WORLD.home / 2, (() => { const g = state.buildings.find((b) => b.defId === 'gwana'); return (g ? doorPoint(g, 2) : [0, 0]) as [number, number]; })()); } finally { bridges.unlocked = lock; crew.autoSupply = free; }
+  },
+  traffic,
   waterTest: () => { if (!world) return null; const r = { shape: fordShapes(world.t), path: fordPaths(world.terrain, pathfinder, WORLD.home / 2) }; pathfinder.setFlood(!!waterways!.flood); return r; },
   pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,

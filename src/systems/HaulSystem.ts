@@ -7,6 +7,7 @@ import type { ResourceId } from '../data/resources';
 import type { BuildingState } from '../entities/Building';
 import type { UnitStateData } from '../entities/Unit';
 import { walk } from './GatherSystem';
+import { reachable, stranded } from './Movement';
 import { doorPoint, storePoint, type Stockpile } from './Stockpile';
 import { startAct, stepAct } from './Carry';
 import type { ConstructionSystem } from './ConstructionSystem';
@@ -71,7 +72,7 @@ export class HaulSystem implements System {
   private pickTask(u: UnitStateData, home: BuildingState, carry: number): HaulTask | null {
     const P = ECONOMY.haulPriority, D = ECONOMY.haulDistCost;
     let best: HaulTask | null = null;
-    const consider = (t: HaulTask) => { if (!best || t.score > best.score) best = t; };
+    const consider = (t: HaulTask) => { if ((!best || t.score > best.score) && reachable(u, ...doorPoint(t.from, 2.3)) && reachable(u, ...doorPoint(t.to, 2.3))) best = t; };
     // 1) 건설 현장
     if (!this.autoSupply()) {
       for (const b of this.state.buildings) {
@@ -145,7 +146,7 @@ export class HaulSystem implements System {
         if (!src || !r?.take) { this.drop(u); return; }
         const { res, amt } = r.take;
         const [tx, tz] = u.haulKind === 'buffer' ? doorPoint(src, 2.3) : storePoint(src, res, 2.3);
-        if (!walk(u, tx + ((u.id % 3) - 1) * 0.5, tz, dt)) return;
+        if (!walk(u, tx + ((u.id % 3) - 1) * 0.5, tz, dt)) { if (stranded(u)) this.drop(u); return; }
         const got = u.haulKind === 'buffer' ? this.stock.takeBuffer(src, res, amt, u) : this.stock.takeFrom(src, res, amt, u);
         u.target = undefined;
         if (got <= 1e-6) { this.drop(u); return; }

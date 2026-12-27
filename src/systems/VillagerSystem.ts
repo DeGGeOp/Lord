@@ -7,7 +7,7 @@ import { ENTRY } from '../data/rooms';
 import { DAY, isNight } from '../data/daynight';
 import { COLLIDE } from '../data/colliders';
 import type { UnitStateData } from '../entities/Unit';
-import { walk } from './Movement';
+import { reachable, stranded, walk } from './Movement';
 import { isChild, personDefaults } from './People';
 import { hash01, pickWeighted } from '../data/fidget';
 import { Registry } from '../core/Registry';
@@ -154,12 +154,12 @@ export class VillagerSystem implements System {
     }
     const plan = this.plans.get(u.id);
     if (u.state === 'wander' && plan) {
-      if (this.follow(u, plan, dt)) this.finish(u, plan);
+      if (this.follow(u, plan, dt) || stranded(u)) this.finish(u, plan);
       return;
     }
     if (u.state === 'wander' && u.tx !== undefined && u.tz !== undefined) {
       const speed = u.run ? POPULATION.runSpeed / 2.4 : u.role === 'villager' && u.action === 'stroll' ? I.strollSpeed : 1;
-      if (walk(u, u.tx, u.tz, dt * speed)) {
+      if (walk(u, u.tx, u.tz, dt * speed) || stranded(u)) {
         u.state = 'idle';
         u.action = undefined;
         u.timer = u.role === 'child' ? 1 + simRandom() * 2.5 : I.loiterPause[0] + simRandom() * (I.loiterPause[1] - I.loiterPause[0]);
@@ -423,8 +423,12 @@ export class VillagerSystem implements System {
   private loiter(u: UnitStateData) {
     if (u.inside !== undefined) { if (this.goOut(u)) return; }
     const R = REST.yardR;
-    const a = simRandom() * Math.PI * 2, d = Math.sqrt(simRandom()) * Math.min(R, POPULATION.idle.loiterRadius);
-    this.target(u, (u.cx ?? u.x) + Math.cos(a) * d, (u.cz ?? u.z) + Math.sin(a) * d);
+    // 물에 막혀 못 간 곳은 피한다
+    for (let k = 0; k < 4; k++) {
+      const a = simRandom() * Math.PI * 2, d = Math.sqrt(simRandom()) * Math.min(R, POPULATION.idle.loiterRadius);
+      this.target(u, (u.cx ?? u.x) + Math.cos(a) * d, (u.cz ?? u.z) + Math.sin(a) * d);
+      if (reachable(u, u.tx!, u.tz!)) break;
+    }
     u.run = false;
     u.action = undefined;
     u.state = 'wander';
@@ -442,7 +446,7 @@ export class VillagerSystem implements System {
     const I = POPULATION.idle;
     const cx = u.cx ?? u.x, cz = u.cz ?? u.z;
     const near = this.state.units.filter((o) => o.household !== undefined && o.household !== u.household && o.cx !== undefined
-      && Math.hypot((o.cx ?? 0) - cx, (o.cz ?? 0) - cz) < I.strollRadius);
+      && Math.hypot((o.cx ?? 0) - cx, (o.cz ?? 0) - cz) < I.strollRadius && reachable(u, o.cx!, o.cz!));
     if (!near.length) return false;
     const o = near[Math.floor(simRandom() * near.length)];
     const a = simRandom() * Math.PI * 2, d = simRandom() * I.strollNear;

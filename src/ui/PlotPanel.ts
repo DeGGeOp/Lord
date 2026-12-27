@@ -205,7 +205,7 @@ export class PlotPanel {
     return `
       <div class="bp-head">
         <span class="bp-name">${t.name}</span><span class="bp-var">#${p.id}${p.auto ? ' · 자동' : ''}${!p.auto && isLegacyShape(p) ? ' · 구형 부지 (모양 고치기 불가)' : ''}</span>
-        <span class="bp-status ${this.plots.connected(p) ? 's-complete' : 's-stalled'}">${this.plots.connected(p) ? '길에 닿음' : '길 없음'}</span>
+        <span class="bp-status ${this.plots.connected(p) ? 's-complete' : 's-stalled'}">${this.plots.connected(p) ? '길 연결됨' : this.plots.touches(p) ? '길이 물에 끊김' : '길 없음'}</span>
       </div>
       ${tabs}
       <div class="bp-row"><span>넓이</span><span>${Math.round(p.area)}㎡${t.minArea ? ` (최소 ${this.plots.minArea(t.id)}㎡)` : ''}</span></div>

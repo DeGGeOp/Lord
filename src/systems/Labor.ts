@@ -1,3 +1,4 @@
+import { reachable } from './Movement';
 import { simRandom } from '../core/simRng';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
@@ -410,7 +411,7 @@ export class LaborSystem implements System {
         let best = -1, bs = Infinity;
         for (let q = 0; q < pool.length; q++) {
           const u = pool[q];
-          if (!this.canAny(u, job.kinds) || !this.underCap(u, load)) continue;
+          if (!this.canAny(u, job.kinds) || !this.underCap(u, load) || !reachable(u, job.x, job.z)) continue;
           const l = load.get(u.household!)!;
           const s = (l.n / l.cap) * 1000 + (stage && !this.can(u, stage) ? 500 : 0) + Math.hypot(u.x - job.x, u.z - job.z);
           if (s < bs) { bs = s; best = q; }

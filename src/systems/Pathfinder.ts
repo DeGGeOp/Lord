@@ -1,10 +1,9 @@
+import { CROSSINGS } from '../data/crossings';
 import { PagedGrid } from '../core/PagedGrid';
 import { WORLD } from '../data/world';
-import { WATERWAYS } from '../data/waterways';
 import { MOVEMENT } from '../data/movement';
 import { COLLIDE } from '../data/colliders';
 import { ECONOMY } from '../data/economy';
-import { FERRY } from '../data/ferries';
 import { ROAD_RULES, roadGrade, type Surface, type TravelMode } from '../data/roads';
 import { edgeWidth } from '../entities/Road';
 import type { Deck, Terrain } from '../world/Terrain';
@@ -17,7 +16,7 @@ export interface BoatLink { uid: number; a: Pt; b: Pt; time: number; cart: boole
 /** 지면 배율 (0 = 못 지나감) */
 /** 굵은 칸(16점)에 얕은 물 점이 이만큼이면 물을 건너는 칸으로 본다 */
 const COARSE_WADE = 4;
-const wadeCost = (k: 1 | 2) => WATERWAYS.wade[k === 1 ? 'stream' : 'ford'].cost;
+const wadeCost = (k: 1 | 2) => CROSSINGS.wade[k === 1 ? 'stream' : 'ford'].cost;
 export const speedMult = (mode: TravelMode, s: Surface) => MOVEMENT.speed[mode][s];
 
 /** 길 그래프의 꼭짓점 (노드·구간 경계) */
@@ -332,13 +331,13 @@ export class Pathfinder {
     const H = Math.hypot, vmax = speed * this.maxMult(mode, useRoads), from = land ? this.timeOf(land, mode, useRoads, speed) : Infinity;
     const R = L.flatMap((b) => [{ b, p: b.a, q: b.b }, { b, p: b.b, q: b.a }]), first = (r: typeof R[0]) => H(r.p[0] - sx, r.p[1] - sz) / vmax + r.b.time, last = (r: typeof R[0]) => H(tx - r.q[0], tz - r.q[1]) / vmax;
     const list = R.map((r) => ({ legs: [r], low: first(r) + last(r) }));
-    if (!land && L.length > 1 && L.length <= FERRY.chain) for (const r of R) for (const q of R) if (r.b !== q.b) list.push({ legs: [r, q], low: first(r) + H(q.p[0] - r.q[0], q.p[1] - r.q[1]) / vmax + q.b.time + last(q) });
+    if (!land && L.length > 1 && L.length <= CROSSINGS.ferry.chain) for (const r of R) for (const q of R) if (r.b !== q.b) list.push({ legs: [r, q], low: first(r) + H(q.p[0] - r.q[0], q.p[1] - r.q[1]) / vmax + q.b.time + last(q) });
     list.sort((a, b) => a.low - b.low);
-    if (list[0].low * FERRY.prefer >= from) return land;
+    if (list[0].low * CROSSINGS.ferry.prefer >= from) return land;
     if (this.viaVer !== this.ver) { this.viaVer = this.ver; this.viaBoat.clear(); }
     const key = `${this.cellOf(sx, sz)}|${this.cellOf(tx, tz)}|${mode}|${useRoads ? 1 : 0}|${owner}`, hit = this.viaBoat.get(key);
     if (hit !== undefined) return hit ? fixEnds(hit, sx, sz, tx, tz) : land;
-    let best: Pt[] | null = null, bt = from / FERRY.prefer;
+    let best: Pt[] | null = null, bt = from / CROSSINGS.ferry.prefer;
     for (const c of list) {
       if (c.low >= bt) break;
       const pts: Pt[] = []; let t = 0, x = sx, z = sz, ok = true;
@@ -418,6 +417,27 @@ export class Pathfinder {
     }
     return false;
   }
+  /** 두 곳이 물·벼랑으로 갈라져 있다고 이미 아는가 (한 번 못 찾은 곳만 안다). 탈 배가 있으면 모른다고 한다 */
+  parted(x0: number, z0: number, x1: number, z1: number, mode: TravelMode, owner = ''): boolean {
+    if (!this.islands.length || this.boats().some((b) => b.owner === owner && (mode !== 'cart' || b.cart))) return false;
+    const K = MOVEMENT.path.coarse * this.cell, q = (v: number) => Math.floor((v + this.half) / K);
+    return this.apart(q(x0), q(z0), q(x1), q(z1), mode);
+  }
+  /** 배 없이 가는 길 (길 연결 판정용) */
+  byLand(a: Pt, b: Pt, mode: TravelMode) { return !!this.findLand(a[0], a[1], b[0], b[1], mode, true); }
+  /** 멀리 돌지 않고 배 없이 닿는가 (길 연결 판정용 — 몇 리를 돌아가야 닿으면 끊긴 것으로 치고, 그래서 셈도 가볍다) */
+  nearLand(a: Pt, b: Pt, mode: TravelMode): boolean {
+    this.sync();
+    const P = MOVEMENT.path, cost = this.costView(mode, true), ca = this.exitCell(this.cellOf(...a), cost), cb = this.exitCell(this.cellOf(...b), cost);
+    if (ca < 0 || cb < 0) return false;
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= P.leg && this.grid(ca, cb, mode, true, ...a, ...b, P.legExpand)) return true;
+    this.tight = true;
+    let p = this.viaCoarse(...a, ...b, mode, true);
+    for (let k = 0; !p && !this.coarseMiss && this.learnt && k < 12; k++) p = this.viaCoarse(...a, ...b, mode, true);
+    this.tight = false;
+    return !!p;
+  }
+  private tight = false;
   private coarseKey(sx: number, sz: number, tx: number, tz: number, mode: TravelMode) {
     if (this.sealVer !== this.ver) { this.sealVer = this.ver; this.seals.clear(); this.noWay.clear(); }
     const K = MOVEMENT.path.coarse * this.cell, q = (v: number) => Math.floor(v / K);
@@ -634,6 +654,7 @@ export class Pathfinder {
       }
     }
     // 상자 안에 길이 없으면(멀리 돌아가는 산골) 한 번 넓혀 본다
+    if (!found && this.tight) { this.coarseMiss = true; return null; }
     if (!found && (!this.big || wide >= W.widen)) { this.coarseMiss = true; this.islands.push({ mode, oi, oj, n, hit: closed }); if (this.islands.length > 12) this.islands.shift(); }
     if (!found) return this.big && wide < W.widen ? this.viaCoarse(sx, sz, tx, tz, mode, useRoads, wide ? W.widen : 1) : null;
     const chain: Pt[] = [];
@@ -669,7 +690,9 @@ export class Pathfinder {
       const ca = this.cellOf(ax, az), cb = this.cellOf(bx, bz);
       if (ca < 0 || cb < 0) return null;
       const cost = this.costView(mode, useRoads);
-      const ea = i === 0 ? this.exitCell(ca, cost) : ca, eb = i + 2 === marks.length ? this.exitCell(cb, cost) : cb;
+      // 끊은 점이 건물 안에 떨어지면 건물 밖으로 (가운데 점은 땅만 보고 잡았다)
+      const built = (c: number) => this.occ.ownerOf(c) > 0 || !!this.colliders?.block.get(c);
+      const ea = i === 0 || built(ca) ? this.exitCell(ca, cost) : ca, eb = i + 2 === marks.length || built(cb) ? this.exitCell(cb, cost) : cb;
       const leg = this.grid(ea, eb, mode, useRoads, ea === ca ? ax : this.center(ea)[0], ea === ca ? az : this.center(ea)[1], eb === cb ? bx : this.center(eb)[0], eb === cb ? bz : this.center(eb)[1], P.legExpand);
       if (!leg) {
         const C = this.coarseGrid(), steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
