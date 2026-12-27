@@ -61,7 +61,6 @@ export class BridgeSystem implements System {
   techName: (id: string) => string = (id) => id;
   canPay: (m: Materials) => boolean = () => true;
   refund: (m: Materials, x: number, z: number) => void = () => {};
-  /** 여울까지의 거리 (m) · 물 위에 다른 것이 있는가 (부두) */
   /** 자재를 쓴다 (모자라면 거짓) · 인부 수 · 일 빠르기 · 일하는 때 · 큰물 · 겨울 */
   take: (m: Materials, b: BridgeState) => boolean = () => true;
   crewCount: () => number = () => R.crew;
@@ -73,6 +72,7 @@ export class BridgeSystem implements System {
   /** 수정자 (발전표·지역) · 이 다리에 사람이 있는가 (걷거나 헐기 전에 다 내려올 때까지 기다린다) */
   apply: (key: string, base: number) => number = (_k, v) => v;
   busy: (S: BridgeShape) => boolean = () => false;
+  /** 여울까지의 거리 (m) · 물 위에 다른 것이 있는가 (부두) */
   fordDist: (x: number, z: number) => number = () => Infinity;
   blockWater: (x: number, z: number) => string | null = () => null;
   /** 바닥이 바뀜 → 길찾기 (rects = 바뀐 범위) */

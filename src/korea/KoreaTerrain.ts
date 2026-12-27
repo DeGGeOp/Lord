@@ -20,6 +20,8 @@ export interface RiverLine { name: string; main: boolean; pts: Float32Array }
 export interface Pad { x: number; z: number; r: number; y: number }
 
 /** 크기 하나로 준비한 자료 — 작업자에게 그대로 넘긴다 */
+/** 줄이 강을 가로지르는 곳: 자리 · 폭 · 강 · 흐르는 쪽 · 줄 위의 자리(0~1) */
+export interface RiverCross { x: number; z: number; w: number; ri: number; river: string; dx: number; dz: number; u: number }
 /** 여울: 강을 가로질러 걸어서 건너는 얕은 자리. (dx, dz) = 강이 뻗은 방향, half = 강을 따라 얕은 길이의 절반 */
 export interface Ford { x: number; z: number; dx: number; dz: number; w: number; y: number; half: number; river: string }
 
@@ -328,10 +330,23 @@ export class KoreaTerrain {
   roughAt(x: number, z: number): number { return this.grid(this.p.rough, x, z); }
   beyondAt(x: number, z: number): number { return this.grid(this.p.beyond, x, z) * this.km; }
 
+  /** 두 점을 이은 줄이 강 가운데를 가로지르는 곳들 (강 번호 · 그곳의 폭 · 흐르는 쪽) */
+  crossings(ax: number, az: number, bx: number, bz: number): RiverCross[] {
+    const out: RiverCross[] = [], s = this.segs, X = bx - ax, Z = bz - az, seen = new Set<number>();
+    for (let j = Math.floor(Math.min(az, bz) / CELL); j <= Math.floor(Math.max(az, bz) / CELL); j++) for (let i = Math.floor(Math.min(ax, bx) / CELL); i <= Math.floor(Math.max(ax, bx) / CELL); i++) for (const k of this.hash.get((j + 2048) * 4096 + i + 2048) ?? []) {
+      if (seen.has(k)) continue; seen.add(k);
+      const ex = s[k + 4] - s[k], ez = s[k + 5] - s[k + 1], D = X * ez - Z * ex; if (!D) continue;
+      const u = ((s[k] - ax) * ez - (s[k + 1] - az) * ex) / D, v = ((s[k] - ax) * Z - (s[k + 1] - az) * X) / D; if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+      const L = Math.hypot(ex, ez), ri = this.segRiver[k / 8];
+      out.push({ x: ax + X * u, z: az + Z * u, w: lerp(s[k + 2], s[k + 6], v), ri, river: this.p.rivers[ri].name, dx: -ex / L, dz: -ez / L, u });
+    }
+    return out.sort((a, b) => a.u - b.u);
+  }
+
   /** 가장 가까운 물줄기: [물가까지 거리(음수 = 물 안), 폭, 물 높이] */
-  readonly rv = { edge: Infinity, w: 0, y: 0, t: 1, grad: 0, name: '', /** 흘러 내려가는 쪽 */ dx: 0, dz: 0 };
+  readonly rv = { edge: Infinity, w: 0, y: 0, t: 1, grad: 0, name: '', /** 강 번호 */ ri: -1, /** 흘러 내려가는 쪽 */ dx: 0, dz: 0 };
   river(x: number, z: number) {
-    const o = this.rv; o.edge = Infinity; o.t = 1;
+    const o = this.rv; o.edge = Infinity; o.t = 1; o.ri = -1;
     const l = this.hash.get((Math.floor(z / CELL) + 2048) * 4096 + Math.floor(x / CELL) + 2048);
     if (!l) return o;
     let id = -1;
@@ -345,7 +360,7 @@ export class KoreaTerrain {
       if (e < o.edge) { id = k; o.edge = e; o.w = w; o.y = lerp(s[k + 3], s[k + 7], t); o.t = clamp(e / (R.bank + w * R.bankK), 0, 1); }
     }
     // 강 점은 어귀에서 위로 세므로 흐르는 쪽은 거꾸로다
-    if (id >= 0) { o.grad = this.segGrad[id / 8]; o.name = this.p.rivers[this.segRiver[id / 8]].name; const dx = s[id] - s[id + 4], dz = s[id + 1] - s[id + 5], l = Math.sqrt(dx * dx + dz * dz) || 1; o.dx = dx / l; o.dz = dz / l; }
+    if (id >= 0) { o.grad = this.segGrad[id / 8]; o.ri = this.segRiver[id / 8]; o.name = this.p.rivers[o.ri].name; const dx = s[id] - s[id + 4], dz = s[id + 1] - s[id + 5], l = Math.sqrt(dx * dx + dz * dz) || 1; o.dx = dx / l; o.dz = dz / l; }
     return o;
   }
 

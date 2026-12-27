@@ -8,7 +8,8 @@ import { UNITS } from '../data/units';
 import { dateText } from '../core/SaveSlots';
 import type { Campaign } from '../campaign/Campaign';
 import type { Army, RegionSim } from '../campaign/types';
-import { adjacent, legOf } from '../campaign/geo';
+import { adjacent, legOf, marchOf } from '../campaign/geo';
+import { crossList, overText } from '../campaign/cross';
 import { rel, regionsOf, relationFactors, alive } from '../campaign/diplomacy';
 import { headcount } from '../campaign/battle';
 import { housing, foodOf } from '../campaign/sim';
@@ -266,12 +267,17 @@ export class CampaignMap {
     const units = Object.entries(a.units).map(([u, k]) => `${UNITS[u]?.name ?? u} ${Math.round(k)}`).join(' · ');
     const where = a.route ? `${rname(a.from!)} → ${rname(a.to!)} (${legOf(a)?.name ?? '길 위'}, ${Math.round(a.t! * 100)}%${` · 지금 ${rname(a.at)} 땅`})` : rname(a.at);
     const goal = { attack: '공격', return: '돌아가기', hold: '머물기', supply: '보급', siege: '포위' }[a.goal];
+    // 지금 건너는 강 · 앞으로 건널 곳
+    const way = marchOf(a), now = a.over && way?.cross.find((q) => q.i === a.over!.i), left = way && { ...way, cross: way.cross.filter((q) => way.day[q.i] > a.t! * way.days + 1e-4 && q !== now) };
+    const river = `${now ? overText(a.over!, now, c.cross?.find((b) => b.id === a.over!.id)?.kind) : ''}${left?.cross.length ? `${now ? '<br>앞으로 ' : ''}${crossList(left)}` : ''}`;
     const others = c.armies.filter((b) => b !== a && b.owner === a.owner && !b.route && !a.route && b.at === a.at);
     return `<h2 class="cm-h">부대 <small style="color:${c.factions[a.owner]?.color}">${c.factions[a.owner]?.name}</small></h2>
       <div class="cm-row"><span>병사</span><b>${Math.round(n)}명</b></div><div class="cm-row"><span>병종</span><span>${units}</span></div>
       ${mine ? `<div class="cm-row"><span>군량</span><span>${Math.round(a.food)} (약 ${Math.floor(a.food / Math.max(0.1, n * ARMY.ration))}일)</span></div>
-      <div class="cm-row"><span>사기</span><span>${Math.round(a.morale * 100)}%</span></div><div class="cm-row"><span>지휘관</span><span>${a.commander ?? '없음'}</span></div>` : ''}
+      <div class="cm-row"><span>사기</span><span>${Math.round(a.morale * 100)}%</span></div><div class="cm-row"><span>지휘관</span><span>${a.commander ?? '없음'}</span></div>
+      ${a.wood ? `<div class="cm-row"><span>통나무</span><span>${Math.round(a.wood)} (임시 다리)</span></div>` : ''}` : ''}
       <div class="cm-row"><span>있는 곳</span><span>${where}</span></div>
+      ${river ? `<div class="cm-row"><span>강</span><span>${river}</span></div>` : ''}
       <div class="cm-row"><span>목적</span><span>${goal}${a.target ? ` · ${rname(a.target)}` : ''}</span></div>
       ${mine ? `<div class="cm-acts"><button class="dlg-btn${this.picking ? ' primary' : ''}" data-act="pick">${this.picking ? '지도에서 목표를 누르세요' : '목표 바꾸기'}</button>
         <button class="dlg-btn" data-act="home">돌아가기</button>
@@ -317,15 +323,15 @@ export class CampaignMap {
     if (a && act === 'split') {
       const half: Record<string, number> = {};
       for (const [k, v] of Object.entries(a.units)) { half[k] = Math.floor(v / 2); a.units[k] = v - half[k]; }
-      const food = a.food / 2; a.food -= food;
-      const nb = cp.raiseArmy(a.owner, a.at, half, food, 'hold', undefined, undefined, a.pos);
+      const food = a.food / 2, wood = (a.wood ?? 0) / 2; a.food -= food; if (a.wood) a.wood -= wood;
+      const nb = cp.raiseArmy(a.owner, a.at, half, food, 'hold', undefined, undefined, a.pos, wood);
       nb.morale = a.morale;
       this.selArmy = nb.id;
     }
     if (a && act === 'merge') {
       for (const b2 of c.armies.filter((x) => x !== a && x.owner === a.owner && !x.route && x.at === a.at)) {
         for (const [k, v] of Object.entries(b2.units)) a.units[k] = (a.units[k] ?? 0) + v;
-        a.food += b2.food; a.morale = (a.morale + b2.morale) / 2; a.commander ??= b2.commander;
+        a.food += b2.food; if (b2.wood) a.wood = (a.wood ?? 0) + b2.wood; a.morale = (a.morale + b2.morale) / 2; a.commander ??= b2.commander;
         c.armies = c.armies.filter((x) => x !== b2);
       }
     }

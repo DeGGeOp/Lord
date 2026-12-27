@@ -8,8 +8,11 @@ import { aiDay, research, stepRegion, garrisonWant, add, foodOf, foodNeed } from
 import { diplomacyDay, declareWar, makePeace, rel, atWar, enemiesOf, regionsOf, acceptsPeace, alive, warReason, type DipEvents } from './diplomacy';
 import { tune, worldSize } from '../data/worldSizes';
 import { findPath, routeDays, isWinter, adjacent, armyAt, legOf, MARCH_ID, marchAt, marchOf, openLand } from './geo';
+import { crossDay, holdAt, leaveTemp, walk, woodFor } from './cross';
+import { floodAt } from '../world/Waterways';
 import { autoResolve, headcount, type Side } from './battle';
 import { SIEGE_WAR } from '../data/siegeWar';
+import { BRIDGE_WAR } from '../data/bridgeWar';
 import { ENGINES, type EngineId } from '../data/siege';
 import { fortDef } from '../data/walls';
 import { ABSTRACT } from '../data/ai/abstract';
@@ -46,6 +49,9 @@ export class Campaign {
   hooks: LiveHooks = { armyArrives: () => false, notify: () => {}, letter: () => {}, report: () => {}, liveSummary: () => {}, over: () => {}, choose: () => {} };
   /** 한 번에 셈할 최대 시간 (밀린 것은 다음에) */
   maxHours = 48;
+  /** 플레이어가 실제 고을에서 배운 것 (있으면 셈으로 배우지 않고 이것을 따른다) */
+  learned: (() => string[]) | null = null;
+  syncTech() { const f = this.c.factions[this.c.player]; if (f && this.learned) f.tech = [...this.learned()]; }
   /** 땅 위로 국경을 넘어 쳐들어간 횟수 (시험 관찰용) */
   crossed = 0;
   /** 지난 프레임 셈 시간 (ms) */
@@ -57,6 +63,8 @@ export class Campaign {
   constructor(public c: CampaignState) {}
 
   get active() { return this.c.active; }
+  /** 지금 큰물이면 끝나는 날, 아니면 0 (실제 지도와 같은 시드 — systems/FloodSystem) */
+  get flood() { return floodAt(this.c.last, this.c.seed); }
   isPlayer(f: string | null) { return !!f && this.c.factions[f]?.player; }
 
   private ev: DipEvents = {
@@ -139,12 +147,14 @@ export class Campaign {
         for (const rs of mine) if (rs.id !== c.active) this.aiQueue.push(rs.id);
         this.aiMilitary(f.id);
       }
+      if (f.player && this.learned) { this.syncTech(); continue; }
       const learned = research(f, mine, 1);
       if (learned && !f.player) this.log(`${f.name}: <b>${jo(learned, '을')}</b> 익혔습니다`, mine[0].id);
     }
     // 주인 없는 고을: 지킴이만 조금씩 (자라지 않는 작은 고을)
     diplomacyDay(c, this.ev);
     siegeDay(this);
+    crossDay(c, this.flood > 0);
     // 할 일이 없어진 AI 부대(길이 막히거나 싸움이 끝남)와 포위가 풀린 부대는 돌아간다
     for (const a of c.armies) {
       if (a.goal === 'siege' && c.regions[a.at]?.siege?.army !== a.id) a.goal = 'hold';
@@ -158,8 +168,9 @@ export class Campaign {
 
   // ── 부대 ──
   /** 부대 세우기 (병사·군량은 부른 쪽이 이미 빼 두었다) */
-  raiseArmy(owner: string, at: string, units: Record<string, number>, food: number, goal: Army['goal'], target?: string, commander?: string, pos?: [number, number]): Army {
+  raiseArmy(owner: string, at: string, units: Record<string, number>, food: number, goal: Army['goal'], target?: string, commander?: string, pos?: [number, number], wood = 0): Army {
     const a: Army = { id: this.c.nextArmyId++, owner, units, hp: 1, morale: 1, food, at, goal, target, commander };
+    if (wood > 0) a.wood = wood;
     a.pos = pos ?? openLand().hallAt(at);
     this.c.armies.push(a);
     if (target) this.order(a, target, goal);
@@ -170,7 +181,7 @@ export class Campaign {
     a.goal = goal; a.target = target;
     const here = armyAt(a);
     a.pos = [here.x, here.z];
-    a.warned = undefined;
+    a.warned = undefined; a.over = undefined;
     if (a.route) { a.route = undefined; a.from = undefined; a.to = undefined; a.t = undefined; }
     this.nextLeg(a);
   }
@@ -203,7 +214,7 @@ export class Campaign {
       const days = routeDays(r, c.last);
       if (!Number.isFinite(days)) continue; // 겨울 뱃길: 기다린다
       if (isWinter(c.last) && r.winter > 1) this.shrink(a, ARMY.winterLoss * dt * (r.winter - 1) * 2 * (a.owner === ARMY.coldFaction ? ARMY.coldResist : 1));
-      a.t! += (dt / days) * this.armySpeed(a) * (a.goal === 'supply' ? ARMY.cartSpeed : 1);
+      this.march(a, (dt * r.days / days) * this.armySpeed(a) * (a.goal === 'supply' ? ARMY.cartSpeed : 1));
       // 마주친 적 부대 (같은 길, 엇갈림)
       for (const b of c.armies) {
         if (b === a || !b.route || !atWar(c, a.owner, b.owner)) continue;
@@ -216,6 +227,29 @@ export class Campaign {
       a.came = a.route; a.at = a.to!; a.route = undefined; a.from = undefined; a.to = undefined; a.t = undefined;
       this.arrive(a);
     }
+  }
+  /** 길을 간다 (left = 걸을 몫의 날). 강가에서 하는 일은 우리 부대이거나 우리 땅의 적이면 알린다 */
+  private march(a: Army, left: number) {
+    const c = this.c, mine = this.isPlayer(a.owner), n = Math.round(headcount(a.units));
+    walk(c, a, marchOf(a)!, left, this.flood, {
+      start: (q, o) => {
+        const id = openLand().regionId(q.reg) ?? a.at, here = this.isPlayer(c.regions[id]?.owner ?? null) && atWar(c, a.owner, c.player);
+        const who = mine ? '우리 부대' : `<b>${name(c, a.owner)}</b> 군사 ${n}명`;
+        if (!mine && !here) return;
+        if (o.how === 'wait') this.log(`${q.river || '냇물'} 여울이 큰물에 막혀 ${jo(who, '이')} 기다립니다`, id);
+        if (o.how === 'temp') this.log(`${jo(who, '이')} ${q.river || '강'}에 임시 다리를 놓고 있습니다`, id);
+      },
+      done: (q, o) => { if (o.how === 'temp') leaveTemp(c, a, q); },
+    });
+  }
+  /** 임시 다리에 쓸 통나무를 싣는다 (나루와 배다리를 익힌 세력, 길에 큰 강이 있을 때) */
+  loadWood(rs: RegionSim, men: number, to: string): number {
+    const f = rs.owner ? this.c.factions[rs.owner] : undefined, p = openLand().march(...openLand().hallAt(rs.id), to), T = BRIDGE_WAR.temp;
+    if (!f?.tech.includes(T.tech) || !p) return 0;
+    const n = Math.min(woodFor(this.c, f.id, p), men * T.carry, rs.res.wood ?? 0);
+    if (n < 1) return 0;
+    rs.res.wood = (rs.res.wood ?? 0) - n;
+    return n;
   }
   /** 땅 위를 걷는 부대: 국경을 넘었나 · 적이 다가오나 · 다스리는 고을의 지도에 들어섰나 */
   private onLand(a: Army) {
@@ -281,7 +315,7 @@ export class Campaign {
       }
       if (a.target && a.target !== a.at) { this.nextLeg(a); return; }
       if (a.at === c.active && this.hooks.armyArrives(a)) { this.disband(a); return; }
-      if (a.goal === 'return' || a.target === a.at) { rs.garrison += headcount(a.units); add(rs.res, 'rice', a.food); this.disband(a); }
+      if (a.goal === 'return' || a.target === a.at) { rs.garrison += headcount(a.units); add(rs.res, 'rice', a.food); add(rs.res, 'wood', a.wood ?? 0); this.disband(a); }
       return;
     }
     if (a.target && a.target !== a.at && !atWar(c, a.owner, rs.owner) && rs.owner) { this.nextLeg(a); return; }
@@ -297,7 +331,7 @@ export class Campaign {
     const b = this.c.armies.find((x) => x.id === rs.siege!.army);
     if (!b || b.owner !== a.owner || b === a) { this.hooks.choose(a, rs); return; }
     for (const [k, v] of Object.entries(a.units)) b.units[k] = (b.units[k] ?? 0) + v;
-    b.food += a.food; rs.siege!.men0 += headcount(a.units); this.disband(a);
+    b.food += a.food; b.wood = (b.wood ?? 0) + (a.wood ?? 0); rs.siege!.men0 += headcount(a.units); this.disband(a);
     this.log(`원군이 ${rname(rs.id)} 포위에 합쳤습니다`, rs.id);
   }
   /** AI 부대가 적 고을에 닿음: 성벽이 없으면 바로 싸우고, 있으면 셈해서 총공격 · 포위(무기를 만들어 치기) · 굶기기 · 물러남을 고른다 */
@@ -323,8 +357,9 @@ export class Campaign {
 
   fieldBattle(a: Army, b: Army, where: string, how = '들판에서 맞붙었다') {
     const c = this.c;
+    const A = this.sideOf(a), B = this.sideOf(b), hold = holdAt(c, a, b);
+    if (hold) { (hold.side === 'a' ? A : B).mul *= hold.mul; how = hold.how; }
     // 포위당한 고을의 원군: 성안 군사도 나와 앞뒤로 친다
-    const A = this.sideOf(a), B = this.sideOf(b);
     for (const [s, me, foe] of [[A, a, b], [B, b, a]] as [Side, Army, Army][]) {
       const rs = foe.goal === 'siege' ? c.regions[foe.at] : undefined;
       if (me.id > 0 && rs?.siege?.army === foe.id && rs.owner === me.owner) { s.mul *= 1 + Math.min(0.5, (rs.garrison / Math.max(1, headcount(me.units))) * 0.5); how = '포위한 진을 앞뒤에서 쳤다'; }
@@ -440,9 +475,9 @@ export class Campaign {
       if (t.v < (walled(t.q) ? SIEGE_WAR.assaultReady : 1) && !starve) continue;
       const food = spare * ARMY.ration * this.rationDays(rs.id, t.q.id) * (walled(t.q) ? ARMY.siegeRations : 1);
       if (this.pack(rs, food, 0.5) <= 0) continue;
-      const take = this.pack(rs, food);
+      const take = this.pack(rs, food), wood = this.loadWood(rs, spare, t.q.id);
       rs.garrison -= spare;
-      this.raiseArmy(f, rs.id, { [BATTLE.garrisonUnit]: spare }, take, 'attack', t.q.id);
+      this.raiseArmy(f, rs.id, { [BATTLE.garrisonUnit]: spare }, take, 'attack', t.q.id, undefined, undefined, wood);
       this.log(`<b>${name(c, f)}</b> 군사 ${spare}명이 ${jo(rname(rs.id), '을')} 떠나 ${jo(rname(t.q.id), '로')} 향합니다`, rs.id);
       return;
     }
@@ -474,9 +509,9 @@ export class Campaign {
         if (rs === t || rs.siege || !findPath(rs.id, t.id, c.last)) continue;
         const n = this.spare(f, rs);
         if (n < Math.max(ARMY.minSize, headcount(foe.units) * ARMY.reliefMin - t.garrison * 0.5)) continue;
-        const take = this.pack(rs, n * ARMY.ration * this.rationDays(rs.id, t.id));
+        const take = this.pack(rs, n * ARMY.ration * this.rationDays(rs.id, t.id)), wood = this.loadWood(rs, n, t.id);
         rs.garrison -= n;
-        this.raiseArmy(f, rs.id, { [BATTLE.garrisonUnit]: n }, take, 'return', t.id);
+        this.raiseArmy(f, rs.id, { [BATTLE.garrisonUnit]: n }, take, 'return', t.id, undefined, undefined, wood);
         this.log(`<b>${name(c, f)}</b> 원군 ${n}명이 포위당한 ${jo(rname(t.id), '로')} 떠났습니다`, rs.id);
         return true;
       }

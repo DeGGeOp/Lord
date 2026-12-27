@@ -39,8 +39,13 @@ export interface CoarseWorld {
   inside(region: string, x: number, z: number): boolean;
   regionId(n: number): string | null;
 }
-/** 땅 위 행군 길: 점마다 지도 자리 · 거기까지 거리(m)·날·겨울 날 · 지역 번호 */
-export interface March { x: Float32Array; z: Float32Array; m: Float32Array; day: Float32Array; win: Float32Array; reg: Uint8Array; sea: boolean; via: string[]; days: number; length: number }
+/**
+ * 행군 길이 강을 건너는 곳. 점 i-1이 이쪽 물가, 점 i가 건너편 물가다. base = 길을 잡을 때 본 날 (다리·큰물에 따라 달라진다 — campaign/cross)
+ * (dx, dz) = 건너가는 쪽 · name = 여울·나루가 있는 강 이름 또는 나루 이름
+ */
+export interface MarchCross { i: number; base: number; kind: 'ford' | 'ferry' | 'wide'; river: string; name: string; x: number; z: number; w: number; dx: number; dz: number; reg: number }
+/** 땅 위 행군 길: 점마다 지도 자리 · 거기까지 거리(m)·날·겨울 날 · 지역 번호 · 강을 건너는 곳들 */
+export interface March { x: Float32Array; z: Float32Array; m: Float32Array; day: Float32Array; win: Float32Array; reg: Uint8Array; sea: boolean; via: string[]; days: number; length: number; cross: MarchCross[] }
 /** 길 위 자리: 걸린 날(보통 철) → [x, z, 거리, 점 번호] */
 export function marchAt(p: March, day: number, key: 'day' | 'm' = 'day'): { x: number; z: number; m: number; i: number } {
   const a = p[key]; let lo = 0, hi = a.length - 1;
@@ -67,7 +72,12 @@ export function legOf(a: Army): RouteDef | undefined {
 /** 부대의 지도 위 자리 (more = 마지막 셈 뒤로 흐른 날 — 화면을 부드럽게) */
 export function armyAt(a: Army, more = 0, speed = 1, day = 0): { x: number; z: number; m: number; i: number } {
   const p = marchOf(a);
-  if (p) return marchAt(p, Math.min(1, a.t! + (more * speed) / Math.max(0.01, routeDays(marchRoute(p, '', ''), day))) * p.days);
+  if (p) {
+    // 강을 건너는 동안에는 그 강의 날로 간다 (기다리면 제자리)
+    const q = a.over && p.cross.find((c) => c.i === a.over!.i);
+    const rate = q ? (a.over!.days ? q.base / a.over!.days : 0) / p.days : speed / Math.max(0.01, routeDays(marchRoute(p, '', ''), day));
+    return marchAt(p, Math.min(1, a.t! + more * rate) * p.days);
+  }
   const [x, z] = a.pos ?? world.hallAt(a.at);
   return { x, z, m: 0, i: 0 };
 }

@@ -298,16 +298,18 @@ async function clickGwana(p, label) {
     const mc = await p.evaluate(() => {
       const C = camp(), c = C.c, sp = game.speed; game.speed = 0; while (!world.marches.step(1e9));
       const ids = Object.keys(c.regions); let ways = 0;
-      for (const a of ids) for (const b of ids) if (a !== b && world.march(...world.hallAt(a), b)) ways++;
+      const rivers = { n: 0, dry: 0, kinds: {} };
+      for (const a of ids) for (const b of ids) { const w = a !== b && world.march(...world.hallAt(a), b); if (!w) continue; ways++; for (const q of w.cross) { rivers.n++; rivers.kinds[q.kind] = (rivers.kinds[q.kind] ?? 0) + 1; if (world.t.river(q.x, q.z).edge >= 0) rivers.dry++; } }
       const foe = world.neighbors(c.active).find((r) => c.regions[r].owner && r !== 'jeju'), o = c.regions[foe].owner;
       const over = C.crossed; C.aiDeclare(o, c.player);
       const a = C.raiseArmy(o, foe, { podol: 12 }, 200, 'attack', c.active), from = armyAt(a); let far = 0, h = 0;
       C.hooks.armyArrives = () => true;   // 실제 병사로 바뀌는 것은 여기서 보지 않는다
       for (; h < 24 * 25 && c.armies.includes(a); h++) { C.advance(c.last + 1 / 24 + 1e-6); while (C.pending) C.advance(c.last); if (a.route) { const q = armyAt(a); far = Math.max(far, Math.hypot(q.x - from.x, q.z - from.z)); } }
-      const r = { ways, foe, days: +(h / 24).toFixed(1), far: Math.round(far), crossed: C.crossed - over, here: a.at === c.active, warn: c.log.some((l) => l.text.includes('국경')) };
+      const r = { ways, rivers, foe, days: +(h / 24).toFixed(1), far: Math.round(far), crossed: C.crossed - over, here: a.at === c.active, warn: c.log.some((l) => l.text.includes('국경')) };
       c.armies = c.armies.filter((x) => x !== a); game.speed = sp; return r;
     });
     ok(mc.ways === 72, `아홉 고을 사이에 모두 걸어갈 길이 있음 (${mc.ways}/72)`);
+    ok(mc.rivers.n > 40 && !mc.rivers.dry && mc.rivers.kinds.ford > mc.rivers.n / 2, `행군 길이 강을 건너는 곳은 모두 물 위이고 대개 여울 (${JSON.stringify(mc.rivers)})`);
     ok(mc.crossed >= 1 && mc.here && mc.warn && mc.days > 0.1 && mc.days < 25, `적 부대가 땅 위를 걸어 국경을 넘고 고을에 닿음 (${JSON.stringify(mc)})`);
 
     console.log('6. 저장 → 로비 → 불러오기');

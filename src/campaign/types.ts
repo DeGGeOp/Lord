@@ -3,6 +3,8 @@ import type { CampaignSettings } from '../data/ai/difficulty';
 import type { DipState } from '../data/diplomacy';
 import type { FortId } from '../data/walls';
 import type { EngineId } from '../data/siege';
+import type { BridgeId } from '../data/bridges';
+import type { BridgeDown } from '../data/bridgeWear';
 
 export type Res = Partial<Record<ResourceId, number>>;
 
@@ -97,6 +99,35 @@ export interface RegionSim {
   siege?: SiegeSim;
 }
 
+/** 팔도의 다리나 나루 하나 (비활성 지역 · 군대가 놓은 임시 다리). 자리는 지도 좌표 */
+export interface CrossSim {
+  id: number;
+  kind: BridgeId | 'ferry' | 'ferry_large';
+  /** 있는 지역 · 놓은 세력 */
+  region: string;
+  owner: string;
+  /** 강 가운데 자리 · 건너가는 쪽(단위) · 물 폭 · 깊이 (m) · 강 이름 */
+  x: number; z: number; dx: number; dz: number;
+  w: number; depth: number;
+  river: string;
+  /** 놓기 시작한 날 · 공사 진척 0~1 (다 놓았으면 없음) · 내구도 비율 */
+  made: number;
+  p?: number;
+  hp: number;
+  /** 건널 수 없게 된 까닭과 날 */
+  down?: { why: BridgeDown; at: number };
+  /** 군대가 놓은 임시 다리 · 지키는 병사 · 실제 지도의 다리 번호 · 왜 놓나, 왜 끊나 (관찰 도구) */
+  temp?: boolean;
+  guard?: number;
+  sid?: number;
+  why?: string;
+  cut?: string;
+}
+/** 부대가 강을 건너는 법: 다리 · 여울 · 나룻배 · 임시 다리를 놓아 · 떼를 엮어 · 큰물이 빠지기를 기다림 */
+export type Way = 'bridge' | 'ford' | 'ferry' | 'temp' | 'raft' | 'wait';
+/** 지금 건너는 건널목 (i = 길의 점 번호) · 드는 날 · 쓰는 다리 */
+export interface Over { i: number; how: Way; days: number; id?: number }
+
 export interface FactionSim {
   id: string;
   name: string;
@@ -159,6 +190,8 @@ export interface Army {
   /** 땅 위 행군 (한반도 한 장): 서 있는 자리 또는 지금 길을 떠난 자리 (지도 좌표) · 국경 경보를 울린 목표 */
   pos?: [number, number];
   warned?: string;
+  /** 강을 건너는 중 (강가에 닿으면 정한다) */
+  over?: Over;
   /** 목적: 공격할 지역 · 돌아가기 · 지키기 */
   goal: 'attack' | 'return' | 'hold' | 'supply' | 'siege';
   target?: string;
@@ -242,4 +275,7 @@ export interface CampaignState {
   live?: LiveForce[];
   /** 공성 중 (활성 지역이 적 땅 · 플레이어 부대가 들어와 있다) — 지면 돌아갈 지역 */
   siege?: { force: LiveForce; home: string; defenders?: number[]; dStart?: number };
+  /** 팔도의 다리와 나루 · 다음 번호 */
+  cross?: CrossSim[];
+  nextCrossId?: number;
 }
