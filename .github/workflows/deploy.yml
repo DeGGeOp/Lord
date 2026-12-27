@@ -1,18 +1,20 @@
 name: Deploy to GitHub Pages
 
+# main: 시험이 모두 통과하면 배포한다. stabilization: 같은 시험만 하고 배포하지 않는다
 on:
   push:
-    branches: [main]
+    branches: [main, stabilization]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  VITE_BASE: /${{ github.event.repository.name }}/
 
 jobs:
   build:
@@ -26,29 +28,53 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-        env:
-          VITE_BASE: /${{ github.event.repository.name }}/
-      # 단위·통합·화면 시험: 하나라도 실패하면 배포하지 않는다
       - run: npm run test:unit
-      - run: npx playwright install --with-deps chromium
-      - run: node scripts/sim.cjs
-        env:
-          VITE_BASE: /${{ github.event.repository.name }}/
-      - run: node scripts/e2e.cjs
-        env:
-          VITE_BASE: /${{ github.event.repository.name }}/
-      - run: node scripts/visual.cjs --part buildings,people,land
-        env:
-          VITE_BASE: /${{ github.event.repository.name }}/
       # 지붕 조사·전후 비교 쪽 (docs/reference/compare.html)을 사이트의 /reference/에 함께 올린다
       - run: cp -r docs/reference dist/reference
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
-  deploy:
-    needs: build
+  # 통합·화면·모양 시험: 하나라도 실패하면 배포하지 않는다. 화면을 CPU로 그려 느리므로 부분마다 컴퓨터를 따로 쓴다
+  test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - sim.cjs
+          - e2e.cjs --part game
+          - e2e.cjs --part open
+          - e2e.cjs --part korea
+          - e2e.cjs --part sizes
+          - e2e.cjs --part tutorial
+          - visual.cjs --part buildings,people,land
+    env:
+      E2E_SHOTS: ${{ github.workspace }}/shots-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: mkdir -p shots-out
+      - run: node scripts/${{ matrix.run }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ strategy.job-index }}
+          path: shots-out
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

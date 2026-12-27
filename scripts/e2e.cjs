@@ -91,6 +91,7 @@ async function clickGwana(p, label) {
   }
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const p = await browser.newPage({ viewport: { width: 1200, height: 760 } });
+  p.setDefaultTimeout(90000);   // 화면을 CPU로 그리는 CI에서는 한 번 누르는 데 30초를 넘기기도 한다
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
   const logs = [], T0 = Date.now(); p.on('console', (m) => { if (logs.length < 40) logs.push(`${((Date.now() - T0) / 1000).toFixed(0)}초 ${m.type()} ${m.text().slice(0, 200)}`); });
@@ -112,7 +113,7 @@ async function clickGwana(p, label) {
     if (part === 'game' || part === 'open') {
     const open = part === 'open';
     console.log(open ? '1. 로비 → 새 게임 (작게)' : '1. 로비 → 새 게임');
-    await p.goto(URL);
+    await p.goto(URL, { waitUntil: 'commit' });
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);
     await p.getByText('새 게임', { exact: true }).click();
@@ -287,7 +288,7 @@ async function clickGwana(p, label) {
     console.log('6. 저장 → 로비 → 불러오기');
     ok((await p.evaluate(() => saveToSlot('1'))) === null, '저장 칸 1에 저장');
     await p.waitForTimeout(1500); // 저장 칸은 IndexedDB에 뒤에서 써진다 (v23)
-    await p.goto(URL);
+    await p.goto(URL, { waitUntil: 'commit' });
     await p.waitForSelector('.lobby-item', { timeout: 180000 });
     await p.waitForTimeout(1500);
     await p.getByText('게임 불러오기', { exact: true }).click();
@@ -388,11 +389,11 @@ async function clickGwana(p, label) {
     ok(!(await p.evaluate(() => tutorial.on)), '그만 보기로 끔');
     console.log('10. 오류 창');
     const e0 = await p.evaluate(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), txt = (q) => document.querySelector(q)?.textContent ?? '';
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), until = async (f) => { for (let i = 0; i < 600 && !f(); i++) await wait(100); }, txt = (q) => document.querySelector(q)?.textContent ?? '';
       const out = {}; document.querySelector('.hud-speed [data-s="2"]').click(); faction.setPriority(1, 'high');
       const bad = { name: '시험 시스템', n: 0, update() { this.n++; throw new Error('일부러 낸 오류'); } }; game.addSystem(bad);
-      await wait(600); out.title = txt('.err-win h2'); out.held = game.speed; out.kind = txt('.err-what'); out.btn = [...document.querySelectorAll('.err-foot button')].map((b) => b.textContent); out.report = errorReport();
-      document.querySelector('.err-foot button').click(); await wait(700); out.after = { speed: game.speed, win: !!document.querySelector('.err-win'), banner: txt('.err-banner'), n: bad.n };
+      await until(() => document.querySelector('.err-win')); out.title = txt('.err-win h2'); out.held = game.speed; out.kind = txt('.err-what'); out.btn = [...document.querySelectorAll('.err-foot button')].map((b) => b.textContent); out.report = errorReport();
+      document.querySelector('.err-foot button').click(); await until(() => bad.n > 3 && document.querySelector('.err-banner')); out.after = { speed: game.speed, win: !!document.querySelector('.err-win'), banner: txt('.err-banner'), n: bad.n };
       game.speed = 0; bad.update = () => {}; await wait(200); document.querySelector('.err-banner').click(); await wait(100); out.again = !!document.querySelector('.err-win'); document.querySelector('.err-foot button').click(); return out;
     });
     ok(e0.title === '문제가 생겼습니다' && e0.kind === '시험 시스템' && e0.held === 0, `시스템 오류에 창이 뜨고 시간이 멈춤 (${e0.kind})`);
