@@ -396,8 +396,9 @@ export class ColliderSystem {
   // ── 매 틱: 밀어내기 · 사람끼리 · 좁은 문 ─────────
 
   /** 충돌 판정을 건너뛰는 사람: 앉은 사람, 자리 맞추는 마지막 걸음, 수레 */
+  onBoat: (id: number) => boolean = () => false;
   private skip(u: UnitStateData) {
-    return u.state === 'sit' || !!u.align || !!u.vehicle || u.role === 'cart' || u.role === 'test' || !!u.direct || u.tunnel !== undefined;
+    return this.onBoat(u.id) || u.state === 'sit' || !!u.align || !!u.vehicle || u.role === 'cart' || u.role === 'test' || !!u.direct || u.tunnel !== undefined;
   }
 
   private resolveAll(dt: number) {

@@ -63,6 +63,8 @@ export function fortVis(u: UnitStateData, t: number, seed: number, moving: boole
   });
   if (a === 'log') { const k = Math.max(0, Math.min(1, u.actT ?? 0)); return V('log', (p) => { idlePose(p, t); const s = Math.sin(k * Math.PI * 2 - Math.PI / 2); both(p, 0.95 + s * 0.35, 0.55 - s * 0.35, 0.05); p.torsoPitch = 0.14 + s * 0.14; p.hipL = 0.35; p.kneeL = 0.3 + s * 0.15; p.hipR = -0.3; p.kneeR = 0.2; p.torsoYaw = 0; }); }
   if (a === 'pull') { const k = Math.max(0, Math.min(1, u.actT ?? 0)); return V('pull', (p) => { idlePose(p, t); const e = k < 0.12 ? sm(k / 0.12) : 1 - sm((k - 0.35) / 0.5); both(p, 2.75 - e * 1.9, 0.25 + e * 0.75, 0.02); p.torsoPitch = -0.08 + e * 0.5; p.kneeL = p.kneeR = 0.08 + e * 0.5; p.hipL = p.hipR = 0.05 + e * 0.45; p.pelvisY = -0.09 * e; p.headPitch = -0.35 + e * 0.3; }); }
+  // 사공이 노를 젓는다: 비스듬히 서서 노 손잡이를 밀고 당긴다 (render/FerryRenderer의 노와 같은 박자)
+  if (u.fortAct === 'row') return V('row', (p) => { idlePose(p, t); const s = Math.sin(t * 3.2); both(p, 1.15 + s * 0.28, 0.75 - s * 0.35, 0.05); p.torsoPitch = 0.14 + s * 0.1; p.torsoYaw = s * 0.22; p.hipL = 0.3; p.kneeL = 0.2; p.hipR = -0.25; p.kneeR = 0.1; });
   if (moving) return { tool: TOOL[a] ?? null };
   switch (a) {
     case 'ram': return { ...V('ram', (p) => ramPose(p, u.actT ?? t, (seed % 2) * 0.5)), weapon: 'dalgu' };

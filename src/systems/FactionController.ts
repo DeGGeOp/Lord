@@ -75,6 +75,9 @@ export class FactionController {
   /** 다리머리를 가까운 길과 잇기 */
   joinBridge(id: number) { this.v.joinBridge(id); }
   removeBridge(id: number) { return this.v.removeBridge(id); }
+  /** 나루 짓기 (만든 건물 uid, 못 지으면 까닭) — 허물기는 건물 허물기와 같다 */
+  buildFerry(boat: import('../data/ferries').BoatId, a: P2, b: P2) { return this.v.ferry(boat, a, b); }
+  removeFerry(uid: number) { return this.v.removeFerry(uid); }
   createPlot(type: PlotTypeId, shape: PlotShape) { return this.v.plot(type, shape); }
   setPlotType(id: number, type: PlotTypeId) { return this.v.plotType(id, type); }
   setPlotShape(id: number, shape: PlotShape) { this.v.plotShape(id, shape); }
@@ -184,6 +187,8 @@ export interface VillageCommands {
   bridge(kind: BridgeId, a: P2, b: P2, join: boolean): number;
   joinBridge(id: number): void;
   removeBridge(id: number): boolean;
+  ferry(boat: import('../data/ferries').BoatId, a: P2, b: P2): number | string;
+  removeFerry(uid: number): boolean;
   plot(type: PlotTypeId, shape: PlotShape): PlotState;
   plotType(id: number, type: PlotTypeId): string | null;
   plotShape(id: number, shape: PlotShape): void;

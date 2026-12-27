@@ -59,6 +59,9 @@ export class LaborSystem implements System {
   /** 쉬는 때인가 (밤 — data/daynight workersRest): 가구 일꾼을 모두 풀고 채우지 않는다. 아침에 다시 채운다 */
   rest: () => boolean = () => false;
 
+  /** 밤에도 일터를 지키는 사람 (사공) */
+  onCall: (u: UnitStateData) => boolean = () => false;
+
   constructor(private state: GameState, private faction: FactionController, private construction: ConstructionSystem) {}
 
   /** 패널(머리 아이콘)이 가구 이름을 찾을 때 */
@@ -338,7 +341,7 @@ export class LaborSystem implements System {
     if (this.rest()) {
       // 밤: 일꾼은 일을 놓고 집으로 (원하는 인원은 그대로 — 아침에 다시 채운다)
       let n = 0;
-      for (const u of this.state.units) if (isWorker(u) && !u.debug && u.household != null) { this.release(u); n++; }
+      for (const u of this.state.units) if (isWorker(u) && !u.debug && u.household != null && !this.onCall(u)) { this.release(u); n++; }
       return { released: n, filled: 0 };
     }
     const jobs = this.jobs();

@@ -17,7 +17,7 @@ export const BUILDING_TAGS: TagDef[] = [
 
 /** 역할로 정하는 기본 분류 (tags가 없을 때) */
 const ROLE_TAG: Record<string, string> = {
-  housing: 'housing', hq: 'public', production: 'production', gather: 'production', storage: 'storage', well: 'public', military: 'military',
+  housing: 'housing', hq: 'public', production: 'production', gather: 'production', storage: 'storage', well: 'public', ferry: 'public', military: 'military',
 };
 
 export function menuTag(def: BuildingDef): TagDef {

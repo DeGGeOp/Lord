@@ -83,6 +83,11 @@ export class Mover implements System {
     return true;
   }
 
+  /**
+   * 나루 (systems/FerrySystem): hold = 줄 섰거나 배에 탄 사람 (걷지 않는다) · board = 이 두 점이 뱃길이면 줄을 세운다
+   */
+  ferry: { hold(u: UnitStateData, tx: number, tz: number): boolean; board(u: UnitStateData, p: Pt, q: Pt, tx: number, tz: number): boolean } | null = null;
+
   constructor(private state: GameState, private roads: RoadNetwork, private pf: Pathfinder) {
     // eslint-disable-next-line typescript/no-this-alias -- 다른 시스템이 쓰는 이동 창구를 한 번 잇는다
     mover = this;
@@ -137,6 +142,7 @@ export class Mover implements System {
   }
 
   walk(u: UnitStateData, tx0: number, tz0: number, dt: number): boolean {
+    if (this.ferry?.hold(u, tx0, tz0)) return false;
     let step = this.baseSpeed(u) * this.multAt(u) * dt;
     let [tx, tz] = u.direct || u.vehicle ? [tx0, tz0] : this.freeTarget(u, tx0, tz0);
     // 성문이 닫힌 성: 자기 쪽 성문 앞에서 기다린다
@@ -157,7 +163,7 @@ export class Mover implements System {
       }
       if (this.budget > 0 && (!this.timed || performance.now() < this.until)) {
         this.budget--;
-        const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u));
+        const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u), u.faction ?? '', this.baseSpeed(u));
         // 같은 사람이 같은 곳을 짧은 동안 거듭 찾으면 (못 가는 자리) 잠시 쉰다
         const r = this.tries.get(u.id);
         if (r && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) r.n++;
@@ -186,6 +192,7 @@ export class Mover implements System {
       const [wx, wz] = pts[p.i];
       const dx = wx - u.x, dz = wz - u.z;
       const dd = Math.hypot(dx, dz);
+      if (dd > 3 && p.i > 0 && this.ferry?.board(u, pts[p.i - 1], pts[p.i], tx0, tz0)) return false;
       if (dd <= step) {
         u.x = wx; u.z = wz;
         step -= dd;

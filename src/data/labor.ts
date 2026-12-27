@@ -10,7 +10,7 @@ import type { Sex } from './appearance/types';
  *      아이 노동 금지         → { key: 'labor.*.child.*', op: 'mul', value: 0 }
  *      여자도 벌목·채석        → { key: 'labor.heavy.adult.f', op: 'add', value: 1 }
  */
-export type LaborKind = 'heavy' | 'farming' | 'light_craft' | 'build_heavy' | 'build_light' | 'haul' | 'fetch_water' | 'dig' | 'hunt' | 'fish' | 'mining';
+export type LaborKind = 'heavy' | 'farming' | 'light_craft' | 'build_heavy' | 'build_light' | 'haul' | 'fetch_water' | 'dig' | 'hunt' | 'fish' | 'mining' | 'row';
 export type AgeGroup = 'child' | 'adult';
 
 /** 자격 조건 한 줄: 빈 칸은 '아무나' */
@@ -42,6 +42,8 @@ export const LABOR = {
     fish:        { name: '낚시',        icon: '낚', who: [{ age: 'adult', sex: 'm' }, { age: 'adult', sex: 'f' }], short: '낚시할 성인이 없습니다' },
     // 채광: 성인 남자 (곡괭이로 갱도 벽을 깨고 바지게로 광석을 져 나온다)
     mining:      { name: '채광',        icon: '광', who: [{ age: 'adult', sex: 'm' }], short: '광석을 캘 성인 남자가 없습니다' },
+    // 노 젓기: 성인 남자 (나루의 사공 — 밤에도 손님이 부르면 건넨다)
+    row:         { name: '노 젓기',     icon: '노', who: [{ age: 'adult', sex: 'm' }], short: '사공을 할 성인 남자가 없습니다' },
     haul:        { name: '나르기',      icon: '운', who: [{ age: 'adult' }], short: '일할 수 있는 성인이 부족합니다' },
     // 물 긷기: who 순서가 곧 우선순위 (성인 여자 → 아이 → 성인 남자). 일하러 배정된 사람은 쉬는 동안만 (systems/WaterSystem)
     fetch_water: { name: '물 긷기',     icon: '물', who: [{ age: 'adult', sex: 'f' }, { age: 'child' }, { age: 'adult', sex: 'm' }], short: '물 길을 사람이 없습니다' },

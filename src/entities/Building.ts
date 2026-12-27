@@ -56,6 +56,8 @@ export interface BuildingState {
   dig?: Record<number, [number, number, number?]>;
   /** (낚시터) 고른 낚시 구간 (물 서식 구역 id — 없으면 부두가 닿는 구간) */
   fishZone?: number;
+  /** (나루) 양쪽 물가 (첫째가 움막 쪽) · 배가 있는 곳 0(움막 쪽)~1(건너편) */
+  ferry?: { a: [number, number]; b: [number, number]; s: number };
   /** (광산) 캐는 광맥 id · 깎인 벽 높이 (배치 때 잰 값, m) · 최근 하루 채광 기록 [날, 양] */
   /** 높은 기단 (비탈에 지은 집) */
   podium?: Podium;

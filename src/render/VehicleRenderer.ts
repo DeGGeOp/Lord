@@ -76,7 +76,8 @@ export class VehicleRenderer {
       const far = Math.hypot(b.x - cam.x, b.z - cam.z) > 70;
       const sn = Math.sin(b.heading), cs = Math.cos(b.heading);
       // 수레: 앞뒤 높이로 기울기
-      const fy = this.terrain.heightAt(b.x + sn * 0.9, b.z + cs * 0.9), by = this.terrain.heightAt(b.x - sn * 0.9, b.z - cs * 0.9);
+      const Y = (x: number, z: number) => this.people.cartY(u.id, x, z, this.terrain.heightAt(x, z));
+      const fy = Y(b.x + sn * 0.9, b.z + cs * 0.9), by = Y(b.x - sn * 0.9, b.z - cs * 0.9);
       const pitch = -Math.atan2(fy - by, 1.8);
       const cy = (fy + by) / 2;
       this.fr.compose(this.p.set(b.x, cy, b.z), this.q.setFromEuler(this.e.set(pitch, b.heading, 0, 'YXZ')), this.s.set(1, 1, 1));
@@ -102,7 +103,7 @@ export class VehicleRenderer {
 
       // 소
       const ox = b.x + sn * OX.ahead, oz = b.z + cs * OX.ahead;
-      const oy = this.terrain.heightAt(ox, oz);
+      const oy = Y(ox, oz);
       this.fr.compose(this.p.set(ox, oy, oz), this.q.setFromAxisAngle(this.p2.set(0, 1, 0), b.heading), this.s.set(1, 1, 1));
       const phase = (b.dist / OX.stride) * Math.PI * 2;
       this.ox(phase, u.id, put);

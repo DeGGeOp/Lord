@@ -178,6 +178,9 @@ export class PeopleView {
   /** 가상 인부 (성벽 공사 — systems/FortCrew): 상태에는 없고 그리기만 한다 */
   /** 젖은 높이 (물일하는 인부) */
   wetOf: (id: number) => number = () => 0;
+  /** 배에 가만히 실려 가는 사람이 보는 쪽 (걷는 시늉을 하지 않는다). 아니면 null · 수레의 발밑 높이 */
+  ridingOf: (id: number) => number | null = () => null;
+  cartY: (id: number, x: number, z: number, ground: number) => number = (_i, _x, _z, g) => g;
   extra: () => UnitStateData[] = () => [];
   private *all(): Iterable<UnitStateData> { yield* this.state.units; yield* this.extra(); }
   private vis = new Map<number, Vis>();
@@ -251,14 +254,14 @@ export class PeopleView {
       const ox = v.x, oz = v.z, oh = v.heading;
       v.x += (u.x - v.x) * k;
       v.z += (u.z - v.z) * k;
-      const moved = Math.hypot(v.x - ox, v.z - oz);
-      const moving = dt > 0 && moved / dt > 0.25;
+      const ride = this.ridingOf(u.id), moved = Math.hypot(v.x - ox, v.z - oz);
+      const moving = ride === null && dt > 0 && moved / dt > 0.25;
       const scale = look.scale ?? 1;
 
       // 방향: 걸으면 걷는 쪽, 일하면 노드 쪽 (싣고 내리는 동안은 그대로), 건설·농사·집안일은 바라볼 점 쪽
       let face: number | null = null;
-      if (moving) face = Math.atan2(v.x - ox, v.z - oz);
-      if (u.role === 'gather' && u.action === 'back' && u.fx !== undefined && u.fz !== undefined) face = Math.atan2(u.fx - v.x, u.fz - v.z);
+      if (ride !== null) face = ride; else if (moving) face = Math.atan2(v.x - ox, v.z - oz);
+      if (ride !== null) { /* 배가 가는 쪽 */ } else if (u.role === 'gather' && u.action === 'back' && u.fx !== undefined && u.fz !== undefined) face = Math.atan2(u.fx - v.x, u.fz - v.z);
       else if (moving) { /* 걷는 쪽 */ } else if ((u.state === 'work' || u.state === 'sit' || (u.role === 'water' && u.state === 'wait')) && u.fx !== undefined && u.fz !== undefined) {
         face = Math.atan2(u.fx - v.x, u.fz - v.z);
       }
@@ -419,7 +422,7 @@ export class PeopleView {
       } else { v.lie = 0; v.sink = 0; }
       this.update(v, {
         custom: wat?.custom ?? hunt,
-        male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f',
+        male: u.sex !== 'f', jigeOwner: worker && u.sex !== 'f' && !hb?.ferry,
         res: u.carry?.res, amt: u.carry?.amt ?? 0, act: u.act,
         work, workT: u.state === 'work' ? u.timer : 0, clipT, bend, fid, sitY, rest: restK, push: this.pushOf?.(u.id) ?? 0, camDist: dist,
         moving, running, time: this.t + u.id * 0.37,
@@ -562,7 +565,7 @@ export class PeopleView {
   }
 
   /** 발 높이: 땅을 매 프레임 부드럽게 따라간다 (멀리 순간이동했거나 처음이면 바로) */
-  private followY(v: Vis, dt: number, moved: number, u?: UnitStateData) {
+  private followY(v: Vis, dt: number, moved: number, u?: UnitStateData, cart?: number) {
     // 바닥 높이: 2cm 넘게 움직였을 때만 다시 (서 있는 사람은 그대로)
     let g: number;
     // 성벽 위·사다리: 정해진 높이를 그대로 따르고, 거기서 떨어지면 떨어지는 빠르기로
@@ -577,7 +580,7 @@ export class PeopleView {
     if (v.gy !== undefined && Math.abs(v.x - v.gx!) < 0.02 && Math.abs(v.z - v.gz!) < 0.02) g = v.gy;
     else {
       g = this.terrain.heightAt(v.x, v.z);
-      if (u) g = this.standY(u, v.x, v.z, g);
+      if (u) g = this.standY(u, v.x, v.z, g); else if (cart !== undefined) g = this.cartY(cart, v.x, v.z, g);
       v.gx = v.x; v.gz = v.z; v.gy = g;
     }
     if (v.high && v.y > g + 0.25) {
@@ -619,11 +622,11 @@ export class PeopleView {
     const ox = b.x, oz = b.z, oh = v.heading;
     b.x += (ux - b.x) * k;
     b.z += (uz - b.z) * k;
-    const moved = Math.hypot(b.x - ox, b.z - oz);
+    const ride = this.ridingOf(id), moved = ride !== null ? 0 : Math.hypot(b.x - ox, b.z - oz);
     b.dist += moved;
     const moving = dt > 0 && moved / dt > 0.15;
-    if (moving) {
-      let d = Math.atan2(b.x - ox, b.z - oz) - v.heading;
+    if (moving || ride !== null) {
+      let d = (ride ?? Math.atan2(b.x - ox, b.z - oz)) - v.heading;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       v.heading += d * Math.min(1, dt * 4);
     }
@@ -631,7 +634,7 @@ export class PeopleView {
     const O = DRIVER_OFFSET;
     v.x = b.x + s * O.fwd + c * O.left;
     v.z = b.z + c * O.fwd - s * O.left;
-    this.followY(v, dt, moved);
+    this.followY(v, dt, moved, undefined, id);
     if (moving) v.phase += (moved / (CYCLE_WALK * (v.look.scale ?? 1))) * Math.PI * 2;
     const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
     const stride = dist > 110 ? 4 : dist > 60 ? 2 : 1;

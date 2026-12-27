@@ -3,6 +3,8 @@ import { WORLD } from '../data/world';
 import { WATERWAYS } from '../data/waterways';
 import { MOVEMENT } from '../data/movement';
 import { COLLIDE } from '../data/colliders';
+import { ECONOMY } from '../data/economy';
+import { FERRY } from '../data/ferries';
 import { ROAD_RULES, roadGrade, type Surface, type TravelMode } from '../data/roads';
 import { edgeWidth } from '../entities/Road';
 import type { Deck, Terrain } from '../world/Terrain';
@@ -10,6 +12,7 @@ import type { Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
 
 export type Pt = [number, number];
+export interface BoatLink { uid: number; a: Pt; b: Pt; time: number; cart: boolean; owner: string }
 
 /** 지면 배율 (0 = 못 지나감) */
 /** 굵은 칸(16점)에 얕은 물 점이 이만큼이면 물을 건너는 칸으로 본다 */
@@ -89,6 +92,12 @@ export class Pathfinder {
   private big: boolean;
   private live: Page[] = [];
   private heapF = new Float32Array(1 << 16);
+
+  /** 나루 (systems/FerrySystem): 양쪽에서 배를 부르는 자리 · 건너는 데 드는 시간(초) · 달구지를 싣는가 · 어느 세력 것인가 */
+  boats: () => readonly BoatLink[] = () => [];
+  /** 배로 건너는 경로 (캐시와 함께 비운다) */
+  private viaBoat = new Map<string, Pt[] | null>();
+  private viaVer = 0;
 
   /** 통계 (디버그) */
   stats = { computed: 0, cached: 0, failed: 0, expanded: 0 };
@@ -300,8 +309,53 @@ export class Pathfinder {
     return useRoads ? Math.max(s.ground, s.small, s.medium, s.large) : s.ground;
   }
 
-  /** 경로 (첫 점 = 출발, 끝 점 = 도착). 실패하면 null → 부르는 쪽이 직선 */
-  find(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Pt[] | null {
+  /** 경로를 걷는 데 드는 시간 (초, speed = 맨땅 속도 m/초) */
+  timeOf(pts: Pt[], mode: TravelMode, useRoads: boolean, speed: number): number {
+    const cost = this.costView(mode, useRoads);
+    let t = 0;
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, az] = pts[k - 1], [bx, bz] = pts[k], d = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(d / 3));
+      for (let i = 0; i < n; i++) { const c = this.cellOf(ax + ((bx - ax) * (i + 0.5)) / n, az + ((bz - az) * (i + 0.5)) / n), v = c < 0 ? Infinity : cost.at(c); t += (d / n) * (Number.isFinite(v) ? v : 2); }
+    }
+    return t / speed;
+  }
+
+  /**
+   * 경로. 걸어가는 길이 없거나 멀리 돌아가면 나루를 본다 — 배에 오르는 자리와 내리는 자리가 이어진 두 점으로 들어 있고,
+   * 그 사이는 systems/FerrySystem이 태워 나른다. owner = 걷는 사람의 세력
+   */
+  find(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean, owner = '', speed = ECONOMY.walkSpeed): Pt[] | null {
+    const land = this.findLand(sx, sz, tx, tz, mode, useRoads), all = this.boats();
+    if (!all.length) return land;
+    const L = all.filter((b) => b.owner === owner && (mode !== 'cart' || b.cart));
+    if (!L.length) return land;
+    const H = Math.hypot, vmax = speed * this.maxMult(mode, useRoads), from = land ? this.timeOf(land, mode, useRoads, speed) : Infinity;
+    const R = L.flatMap((b) => [{ b, p: b.a, q: b.b }, { b, p: b.b, q: b.a }]), first = (r: typeof R[0]) => H(r.p[0] - sx, r.p[1] - sz) / vmax + r.b.time, last = (r: typeof R[0]) => H(tx - r.q[0], tz - r.q[1]) / vmax;
+    const list = R.map((r) => ({ legs: [r], low: first(r) + last(r) }));
+    if (!land && L.length > 1 && L.length <= FERRY.chain) for (const r of R) for (const q of R) if (r.b !== q.b) list.push({ legs: [r, q], low: first(r) + H(q.p[0] - r.q[0], q.p[1] - r.q[1]) / vmax + q.b.time + last(q) });
+    list.sort((a, b) => a.low - b.low);
+    if (list[0].low * FERRY.prefer >= from) return land;
+    if (this.viaVer !== this.ver) { this.viaVer = this.ver; this.viaBoat.clear(); }
+    const key = `${this.cellOf(sx, sz)}|${this.cellOf(tx, tz)}|${mode}|${useRoads ? 1 : 0}|${owner}`, hit = this.viaBoat.get(key);
+    if (hit !== undefined) return hit ? fixEnds(hit, sx, sz, tx, tz) : land;
+    let best: Pt[] | null = null, bt = from / FERRY.prefer;
+    for (const c of list) {
+      if (c.low >= bt) break;
+      const pts: Pt[] = []; let t = 0, x = sx, z = sz, ok = true;
+      for (const r of [...c.legs, null]) {
+        const [gx, gz] = r ? r.p : [tx, tz], leg = this.findLand(x, z, gx, gz, mode, useRoads);
+        if (!leg || (t += this.timeOf(leg, mode, useRoads, speed) + (r?.b.time ?? 0)) >= bt) { ok = false; break; }
+        pts.push(...leg);
+        if (r) [x, z] = r.q;
+      }
+      if (ok) { best = pts; bt = t; }
+    }
+    this.viaBoat.set(key, best);
+    return best ?? land;
+  }
+
+  /** 걸어서 가는 경로 (첫 점 = 출발, 끝 점 = 도착). 실패하면 null → 부르는 쪽이 직선 */
+  private findLand(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Pt[] | null {
     const cs = this.cellOf(sx, sz), ct = this.cellOf(tx, tz);
     if (cs < 0 || ct < 0) return null;
     this.sync();

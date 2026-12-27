@@ -31,6 +31,8 @@ export type BuildingRole =
   | { type: 'school' }
   /** 부속 건물 (연무장 지휘청·무기고·대기소) — 쓰임은 거느린 건물(annexOf)이 정한다 */
   | { type: 'annex' }
+  /** 나루: 사공이 배로 건네준다 (systems/FerrySystem, data/ferries) */
+  | { type: 'ferry'; boat: import('../ferries').BoatId; maxWorkers: number }
   /** 도적 산채 (systems/BanditSystem) — 일꾼·운반 없음 */
   | { type: 'den' };
 
@@ -638,6 +640,7 @@ export function gatherOf(def: BuildingDef): GatherRole | undefined {
 export function jobOf(def: BuildingDef): { kind: LaborKind; max: number; initial: number; role: 'gather' | 'haul' } | undefined {
   const r = storageOf(def) ?? def.role;
   if (r.type === 'gather') return { kind: def.labor ?? 'heavy', max: r.maxWorkers, initial: 0, role: 'gather' };
+  if (r.type === 'ferry') return { kind: def.labor ?? 'row', max: r.maxWorkers, initial: 1, role: 'gather' };
   if (r.type === 'storage' && r.haulers) return { kind: def.labor ?? 'haul', max: r.haulers, initial: r.haulers, role: 'haul' };
   return undefined;
 }
