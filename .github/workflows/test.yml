@@ -1,0 +1,39 @@
+name: Test (no deploy)
+
+# 배포하지 않는 시험. stabilization 브랜치에서 화면 시험이 CI에서도 되는지 본다
+on:
+  push:
+    branches: [stabilization]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [all, game, open, sizes, tutorial]
+    env:
+      VITE_BASE: /${{ github.event.repository.name }}/
+      E2E_SHOTS: ${{ github.workspace }}/shots-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: mkdir -p shots-out && nproc && free -m && node scripts/e2e.cjs --part ${{ matrix.part }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ matrix.part }}
+          path: shots-out

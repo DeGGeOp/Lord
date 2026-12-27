@@ -91,6 +91,18 @@ async function clickGwana(p, label) {
   const p = await browser.newPage({ viewport: { width: 1200, height: 760 } });
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
+  const logs = [], T0 = Date.now(); p.on('console', (m) => { if (logs.length < 40) logs.push(`${((Date.now() - T0) / 1000).toFixed(0)}초 ${m.type()} ${m.text().slice(0, 200)}`); });
+  /** 실패했을 때 까닭을 찾을 단서: 프레임 빠르기 · 화면 상태 · 콘솔 · 사진 */
+  const clues = async () => {
+    try {
+      console.log('  단서 ' + JSON.stringify(await Promise.race([p.evaluate(() => new Promise((done) => {
+        let n = 0; const t = performance.now(), end = () => done({ frames5s: n, ms: Math.round(performance.now() - t), at: Math.round(t), vis: document.visibilityState, cores: navigator.hardwareConcurrency, perf: JSON.parse(localStorage.getItem('sangryang.settings') || '{}').perf, body: document.body.className, err: document.querySelector('.err-win')?.innerText, top: document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.className });
+        const f = () => { n++; if (performance.now() - t < 5000) requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(end, 5000);
+      })), new Promise((r) => setTimeout(() => r('쪽이 40초 동안 답하지 않음'), 40000))])));
+    } catch (e) { console.log(`  단서 없음 ${e.message}`); }
+    console.log(`  콘솔\n    ${logs.join('\n    ')}`);
+    if (process.env.E2E_SHOTS) await p.screenshot({ path: path.join(process.env.E2E_SHOTS, `${arg('--part', 'all')}.png`), timeout: 60000 }).catch(() => {});
+  };
   try {
     // --part game | korea | sizes: 서로 기대지 않는 세 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
     const part = arg('--part', 'all');
@@ -421,6 +433,7 @@ async function clickGwana(p, label) {
   } catch (e) {
     ok(false, `예외: ${e.message}`);
   }
+  if (fails.length) await clues();
   ok(errors.length === 0, `페이지 오류 없음${errors.length ? ': ' + errors.slice(0, 3).join(' / ') : ''}`);
   await browser.close();
   if (server) server.kill();
