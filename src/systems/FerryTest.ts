@@ -32,7 +32,10 @@ interface Hooks {
 export function ferryTest(sys: FerrySystem, state: GameState, mover: Mover, pf: Pathfinder, t: Terrain, half: number, h: Hooks) {
   const bad: string[] = [], info: Record<string, unknown> = {};
   const test = (boat: BoatId, cart: boolean, men: number) => {
-    const p = ferrySpots(sys, t, half, boat, 12).find((q) => { const [e, f] = q.shape!.ends, r = pf.find(...e.at, ...f.at, cart ? 'cart' : 'foot', true); return !r || pf.timeOf(r, 'foot', true, 1.7) > 300; });
+    // 움막은 사공이 멀리 돌지 않고 닿는 물가에 (건너편만 닿으면 뒤집어 놓는다)
+    const home = state.units.find((u) => u.role === 'villager' && !t.isWater(u.x, u.z)), dry = (q: FerryPlan) => { const r = home && pf.find(home.x, home.z, ...q.shape!.ends[0].at, 'foot', true); return !home || (!!r && pf.timeOf(r, 'foot', true, 1.7) < 900); };
+    const spots = ferrySpots(sys, t, half, boat, 24).flatMap((q) => { if (dry(q)) return [q]; const f = sys.between(boat, q.shape!.b, q.shape!.a); return typeof f !== 'string' && f.ok && dry(f) ? [f] : []; });
+    const p = spots.find((q) => { const [e, f] = q.shape!.ends, r = pf.find(...e.at, ...f.at, cart ? 'cart' : 'foot', true); return !r || pf.timeOf(r, 'foot', true, 1.7) > 300; });
     if (!p) { info[boat] = '자리 없음'; return; }
     const say = (s: string) => bad.push(`${p.shape!.boat.name}: ${s}`), S = p.shape!, mode = cart ? 'cart' : 'foot';
     // 물 양쪽에서 조금 떨어진 자리
@@ -72,13 +75,14 @@ export function ferryTest(sys: FerrySystem, state: GameState, mover: Mover, pf: 
     run(A, T, () => sys.moving(b) !== 0 && sys.status(b).aboard > 0 && Math.abs(sys.boatS(b) - S.len / 2) < S.len * 0.2);
     if (sys.moving(b) && sys.status(b).aboard) {
       saved = true;
-      const why = h.reload();
+      const on = sys.status(b).aboard, why = h.reload();
       if (why) say(`불러오기 ${why}`);
       const n = state.building(b.uid);
       if (!n?.ferry) say('불러오니 나루가 없음');
       us.splice(0, us.length, ...state.units.filter((u) => u.role === 'test'));
-      const wet = state.units.filter((u) => t.isWater(u.x, u.z) && t.waterY(u.x, u.z) - t.groundAt(u.x, u.z) > 0.7).length;
+      const wet = state.units.filter((u) => !sys.aboard(u.id) && t.isWater(u.x, u.z) && t.waterY(u.x, u.z) - t.groundAt(u.x, u.z) > 0.7).length;
       if (wet) say(`불러오니 물에 ${wet}명`);
+      if (n?.ferry && sys.status(n).aboard !== on) say(`불러오니 탄 사람 ${on} → ${sys.status(n).aboard}`);
       at.clear();
     } else say('배가 가는 가운데를 잡지 못함');
     if (us.length && !run(A, T)) say('불러온 뒤 돌아오지 못함');
