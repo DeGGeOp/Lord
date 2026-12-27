@@ -13,6 +13,8 @@ export interface GameEvents {
   'construction:stalled': { uid: number; missing: Partial<Record<string, number>> };
   'construction:completed': { uid: number; defId: string };
   'school:graduated': { uid: number; unit: number };
+  /** 큰물이 들고 남 (until = 끝나는 날, 0 = 물이 빠짐) */
+  'water:flood': { until: number };
   /** 막힘 조언 (systems/AdviceSystem) */
   'advice': { id: string; title: string; text: string; urgent: boolean };
   'research:completed': { tree: 'tech' | 'civic'; id: string; name: string };

@@ -541,3 +541,8 @@ html, body {
 .perf-box table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .perf-box th, .perf-box td { padding: 5px 7px; text-align: right; border-bottom: 1px solid rgba(90, 70, 40, 0.22); white-space: nowrap; }
 .perf-box th:first-child, .perf-box td:first-child { text-align: left; }
+/* 물길 보기 색 풀이 */
+.water-legend { position: absolute; left: 50%; bottom: 108px; transform: translateX(-50%); padding: 6px 12px; font-size: 12px; pointer-events: none; white-space: nowrap; }
+.water-legend span { margin-left: 12px; }
+.water-legend i { display: inline-block; width: 18px; height: 8px; margin-right: 5px; border-radius: 3px; vertical-align: middle; }
+.water-legend em { margin-left: 12px; font-style: normal; font-weight: bold; color: var(--accent); }

@@ -19,6 +19,9 @@ export class HUD {
   onEco: (kind: 'land' | 'water', on: boolean) => void = () => {};
   /** 생태 단추 켜짐 표시 */
   setEco(kind: 'land' | 'water', on: boolean) { this.el.querySelector(`[data-eco="${kind}"]`)?.classList.toggle('on', on); }
+  /** 물길 보기 단추 (한반도 지도에서만) */
+  hideWater() { this.el.querySelector<HTMLElement>('[data-water]')!.style.display = 'none'; }
+  onWater: (on: boolean) => void = () => {};
   /** 광맥 오버레이 단추 */
   onVein: (on: boolean) => void = () => {};
   setVein(on: boolean) { this.el.querySelector('[data-vein]')?.classList.toggle('on', on); }
@@ -48,6 +51,7 @@ export class HUD {
       <span class="hud-sep"></span>
       <button class="btn" data-eco="land" title="동물 서식 구역 · 개체 수 (오버레이)">동물</button>
       <button class="btn" data-eco="water" title="물고기 서식 구역 · 개체 수 (오버레이)">물고기</button>
+      <button class="btn" data-water title="물길 (강 종류 · 깊이 · 물살 · 여울)">물길</button>
       <button class="btn" data-vein title="광맥 영역 · 매장량 (오버레이)">광맥</button>
       <button class="btn" data-landview title="땅 소유 (나라 땅 연회색 · 자작지 가구 색)">땅 소유</button>
       <button class="btn" data-research title="발전표 (T)">발전표</button>
@@ -75,6 +79,8 @@ export class HUD {
       b.classList.toggle('on');
       this.onEco(b.dataset.eco as 'land' | 'water', b.classList.contains('on'));
     }));
+    const wb = this.el.querySelector<HTMLButtonElement>('[data-water]')!;
+    wb.addEventListener('click', () => { wb.classList.toggle('on'); this.onWater(wb.classList.contains('on')); });
     this.bindVein();
     this.el.querySelector('[data-research]')!.addEventListener('click', () => this.onResearch());
     this.el.querySelector('[data-news]')!.addEventListener('click', () => this.onNews());

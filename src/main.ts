@@ -87,6 +87,9 @@ import { dockFor, onDeck, type Dock } from './entities/DockGeom';
 import { FishRipples } from './render/FishRipples';
 import { FishingView } from './render/FishingView';
 import { EcoOverlay } from './ui/EcoOverlay';
+import { WaterOverlay } from './ui/WaterOverlay';
+import { FloodSystem } from './systems/FloodSystem';
+import { Waterways } from './world/Waterways';
 import { createRenderer } from './render/Renderer';
 import { setupScene } from './render/SceneSetup';
 import { TerrainChunks, buildWater } from './render/TerrainMesh';
@@ -154,7 +157,9 @@ import { DebugCrewSystem } from './systems/DebugCrewSystem';
 import { LABOR } from './data/labor';
 import { DAY, clockText, isNight } from './data/daynight';
 import { COLLIDE } from './data/colliders';
+import { WORLD } from './data/world';
 import { pagedTest } from './systems/PagedTest';
+import { fordPaths, fordShapes } from './systems/WaterTest';
 import { DoorAnimator } from './render/DoorAnimator';
 import { ColliderDebugView } from './render/ColliderDebugView';
 import type { UnitStateData } from './entities/Unit';
@@ -315,7 +320,13 @@ const occupancy = new Occupancy(terrain, nature);
 // 길·이동: 경로 예산을 먼저 채우고(이동), 나머지 시스템이 walk()로 움직인다
 const roadNet = new RoadNetwork(state, terrain, occupancy, game.bus);
 const pathfinder = new Pathfinder(terrain, occupancy, roadNet);
+/** 물 정보 (한반도 지도에서만) · 여름 큰물 */
+const waterways = world ? new Waterways(world.t) : null;
+const flood = waterways ? new FloodSystem(state, game.bus, waterways, pathfinder) : null;
+/** 우리 고을 안에 여울이 있는가 (큰물 알림을 띄울지) */
+const nearFords = !!world?.t.p.fords.some((f) => world.inside(world.region, f.x, f.z));
 const mover = new Mover(state, roadNet, pathfinder);
+if (world) mover.wade = (x, z) => (terrain.isWater(x, z) ? terrain.wadeKind(x, z) : 0);
 /** 고을 둘레 밖의 화면용 나무: 건물·길이 놓이면 치운다 */
 let clearTrees: ((b: { x0: number; z0: number; x1: number; z1: number }) => void) | null = null;
 occupancy.onDirty = (b) => { pathfinder.invalidateRect(b); clearTrees?.(b); };
@@ -853,6 +864,15 @@ const isFisher = (u: UnitStateData) => { if (u.role !== 'gather') return false; 
 const ecoView = new EcoOverlay(terrain, eco, labels, ui);
 rig.scene.add(ecoView.group);
 let ecoAuto = false;
+// 물길: 강 종류·깊이·물살·여울 보기, 여름 큰물 (한반도 지도)
+const waterView = korea && waterways ? new WaterOverlay(waterways, korea.u, labels, ui, koreaAt) : null;
+if (korea && waterView) korea.group.add(waterView.group);
+else hud.hideWater();
+hud.onWater = (on) => waterView?.set(on);
+game.bus.on('water:flood', ({ until }) => {
+  if (IN_LOBBY || !nearFords) return;
+  toast(until ? `<b>큰물</b>이 졌습니다 — 여울을 건널 수 없습니다 (약 ${Math.max(1, Math.round(until - state.time))}일)` : '물이 빠져 <b>여울</b>을 다시 건널 수 있습니다', 6);
+});
 const setEcoOverlay = (k: 'land' | 'water', on: boolean) => { hud.setEco(k, on); ecoView.set(k, on); };
 // 광맥: 오버레이 (단추 · 광산 고스트가 뜨면 저절로) + 산 표면 단서 바위
 const veinView = new VeinOverlay(terrain, () => state.veins, labels, ui);
@@ -1447,6 +1467,7 @@ homes.birthMul = (h) => classes.birthMul(h);
 homes.extraCapacity = (p) => addons.totalsOf(p.id).capacity;
 foodSys.riceSaving = (h) => addons.totals(h).riceSaving;
 foodSys.varietyBonus = (h) => addons.totals(h).variety;
+if (flood) game.addSystem(flood);
 game.addSystem(addons);
 game.addSystem(classes);
 land.season = () => eco.season();
@@ -2776,6 +2797,7 @@ function mineScene() {
   return made;
 }
 dev.onMineScene = () => { mineScene(); };
+dev.onFlood = (v) => { if (flood) { flood.force = v === 'date' ? null : v === 'on'; flood.sync(true); } };
 dev.onEcoSpeed = (x) => { eco.speed = x; };
 dev.onEcoExtinct = (id) => eco.extinctZone(id);
 dev.onEcoRespawn = () => eco.skipRespawn();
@@ -3285,6 +3307,7 @@ function loadGame(raw: unknown): string | null {
   for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
   // 새 시스템 보정은 하나가 실패해도 나머지 불러오기와 입력은 계속된다 (화면에 실패한 시스템 이름)
+  safe('큰물', () => flood?.sync(false));
   safe('발전표', () => research.rebuild());
   safe('서당', () => school.cleanLoaded());
   safe('잡과', () => exams.cleanLoaded());
@@ -4213,6 +4236,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
   ecoView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   veinView.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
+  waterView?.pointer(p?.x ?? null, p?.z ?? null, e.clientX, e.clientY);
   if (gateDrag && e.buttons & 1) dragGate(e.clientX, e.clientY, false);
   if (e.buttons & 1) squadUi.boxMove(e.clientX, e.clientY);
   if (plotEdit.dragging && p) plotEdit.move(p.x, p.z, e.altKey);
@@ -4418,6 +4442,7 @@ game.addFrameUpdater({
     fishing.update(dt * game.speed, state.units, isFisher, cam.target);
     ecoView.update(dt);
     veinView.update(dt);
+    waterView?.update(dt, cam.target, cam.distance);
     mineView.update(state.buildings, isNight(state.clock) ? 1 : 0, performance.now() / 1000);
     veinCues.frame(dt);
     if (cueDirty) { cueDirty = false; veinCues.build(state.veins); }
@@ -5346,6 +5371,7 @@ Object.assign(window as object, {
   },
   simRngState,
   korea, world, descend, towns, armyView, cpLive: cp, armyAt,
+  waterTest: () => { if (!world) return null; const r = { shape: fordShapes(world.t), path: fordPaths(world.terrain, pathfinder, WORLD.home / 2) }; pathfinder.setFlood(!!waterways!.flood); return r; },
   pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
@@ -5353,7 +5379,7 @@ Object.assign(window as object, {
   advice, errorReport, reportFailure, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  waterways, flood, waterView, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

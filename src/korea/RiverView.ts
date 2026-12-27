@@ -3,6 +3,19 @@ import { PALETTE } from '../render/palette';
 import type { KoreaPrep } from './KoreaTerrain';
 import type { KoreaUniforms } from './look';
 
+/** 띠의 정점 셈: 화면에서 minPx보다 가늘어지지 않게 (grow배까지만), 먼 지형에 묻히지 않게 카메라 쪽으로 당긴다. 속성 aSide = (옆 방향 x·z, 반폭) */
+export function ribbonVertex(src: string, minPx: number, grow: number, lift = 0): string {
+  return src.replace('#include <common>', '#include <common>\nattribute vec3 aSide; uniform float uPx, uMap;')
+    .replace('#include <begin_vertex>', `vec3 transformed = position;
+            float dd = -(modelViewMatrix * vec4(position, 1.0)).z;
+            float hw = max(aSide.z, dd * uPx * mix(${(minPx * 0.7).toFixed(2)}, ${minPx.toFixed(2)}, uMap));
+            hw = min(hw, aSide.z * ${grow.toFixed(1)} + 1.0);
+            transformed.xz += aSide.xy * hw; transformed.y += 3.0 * step(0.5, uMap) + ${lift.toFixed(2)};`)
+    .replace('#include <project_vertex>', `#include <project_vertex>
+            float pull = clamp((dd - 100.0) / 2600.0, 0.0, 0.06);
+            gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - pull), 1.0);`);
+}
+
 /**
  * 강과 개울 수면: 줄기를 따라가는 띠. 멀리서는 화면에서 너무 가늘어지지 않게 폭을 지키고(큰 강이 더 굵게),
  * 성긴 먼 지형에 묻히지 않게 깊이만 카메라 쪽으로 당긴다 (화면 자리는 그대로).
@@ -31,15 +44,7 @@ export class RiverView {
       const minPx = main ? 1.5 : 0.45;
       m.onBeforeCompile = (s) => {
         Object.assign(s.uniforms, u);
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aSide; uniform float uPx, uMap;')
-          .replace('#include <begin_vertex>', `vec3 transformed = position;
-            float dd = -(modelViewMatrix * vec4(position, 1.0)).z;
-            float hw = max(aSide.z, dd * uPx * mix(${(minPx * 0.7).toFixed(2)}, ${minPx.toFixed(2)}, uMap));
-            hw = min(hw, aSide.z * ${main ? '8.0' : '6.0'} + 1.0);
-            transformed.xz += aSide.xy * hw; transformed.y += 3.0 * step(0.5, uMap);`)
-          .replace('#include <project_vertex>', `#include <project_vertex>
-            float pull = clamp((dd - 100.0) / 2600.0, 0.0, 0.06);
-            gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - pull), 1.0);`);
+        s.vertexShader = ribbonVertex(s.vertexShader, minPx, main ? 8 : 6);
         s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uMap;')
           .replace('#include <opaque_fragment>', `outgoingLight = mix(outgoingLight, vec3(0.20, 0.31, 0.34), uMap); diffuseColor.a = mix(diffuseColor.a, ${main ? '0.95' : '0.45'}, uMap);\n#include <opaque_fragment>`);
       };

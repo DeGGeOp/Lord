@@ -272,8 +272,8 @@ export class Terrain {
     return Math.sqrt(dx * dx + dz * dz) / (2 * e);
   }
 
-  /** 걸어서 건널 수 있는 얕고 좁은 물인가 (강이 있는 지도만) */
-  fordable(_x: number, _z: number): boolean { return false; }
+  /** 물이 걸어서 건널 만한가 (강이 있는 지도만): 0 못 건넘 · 1 얕은 개울 · 2 여울 (큰물에는 못 건넘). 수레는 어느 쪽도 못 건넌다 */
+  wadeKind(_x: number, _z: number): 0 | 1 | 2 { return 0; }
   isWater(x: number, z: number): boolean {
     return this.heightAt(x, z) < WATER_LEVEL + 0.3;
   }

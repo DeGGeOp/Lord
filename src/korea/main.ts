@@ -1,3 +1,4 @@
+import { fordShapes } from '../systems/WaterTest';
 import * as THREE from 'three';
 import '../ui/hanji.css';
 import '../ui/fonts.css';
@@ -281,4 +282,4 @@ const home = REGIONS.findIndex((r) => r.id === q.get('region')); if (home >= 0) 
 requestAnimationFrame(loop);
 for (let k = 0; k < 200 && !W.tiles.ready; k++) await new Promise((r) => setTimeout(r, 30));
 loading.done();
-Object.assign(window, { korea: { worldNodes, WORLD_SIZES, REAL, worldInfo, get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, tryVillages, tryVillage, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });
+Object.assign(window, { korea: { fordShapes, worldNodes, WORLD_SIZES, REAL, worldInfo, get W() { return W; }, cam, stats, setSize: (id: string) => setSize(sizeOf(id)), buildableShare, landReport, findSites, siteInZone, tryVillages, tryVillage, flatAround, settleStats, zoneRegion, prepare, KoreaTerrain, LAND_RULES, LAND_CURVE, SETTLE_ZONES, gotoRegion, descend, wholeMap, opts, applyOpts, origin, KOREA, tableOf, KOREA_SIZES, raw, REGIONS, THREE, renderer, bench } });

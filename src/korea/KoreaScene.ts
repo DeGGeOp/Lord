@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { KOREA } from '../data/koreaWorld';
 import type { CameraController } from '../render/CameraController';
 import { KoreaTerrain, prepare, type KoreaPrep, type KoreaRaw } from './KoreaTerrain';
+import { findFords } from './fords';
+import { FordView } from './FordView';
 import { makeUniforms, seaMaterial, terrainMaterial } from './look';
 import { NatureView } from './NatureView';
 import { Labels, markerMesh, Minimap, rangeMesh } from './Overlay';
@@ -17,6 +19,7 @@ export function prepareLand(raw: KoreaRaw, scale: number, reshape = true): Korea
   prep.pads = findSites(t, raw);
   const places = findPlaces(t);
   prep.clear = places.filter((p) => p.kind === 'pass' || p.kind === 'ferry').map((p) => ({ x: p.x, z: p.z, r: 10 }));
+  t.useFords(findFords(t));
   return { prep, t, places };
 }
 
@@ -34,6 +37,7 @@ export class KoreaScene {
   readonly tiles: TileTree;
   readonly nature: NatureView;
   readonly rivers: RiverView;
+  readonly fords: FordView;
   readonly range: THREE.Mesh;
   readonly marks: THREE.Mesh;
   readonly sea: THREE.Mesh;
@@ -50,10 +54,10 @@ export class KoreaScene {
     this.prep = prep; this.t = t; this.places = places; this.length = KOREA.realLength * t.km;
     this.w = new Workers(prep, KOREA.tile.inflight); this.u = makeUniforms(prep, raw.v, raw.sdf);
     this.mat = terrainMaterial(this.u); this.tiles = new TileTree(t, this.w, this.mat); this.nature = new NatureView(t, this.w);
-    this.rivers = new RiverView(prep, this.u); this.range = rangeMesh(t); this.marks = markerMesh(places);
+    this.rivers = new RiverView(prep, this.u); this.fords = new FordView(t); this.range = rangeMesh(t); this.marks = markerMesh(places);
     this.sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(this.u));
     this.sea.renderOrder = 1; this.sea.frustumCulled = false; this.sea.receiveShadow = true;
-    this.group.add(this.tiles.group, this.nature.group, this.rivers.group, this.range, this.marks, this.sea);
+    this.group.add(this.tiles.group, this.nature.group, this.rivers.group, this.fords.group, this.range, this.marks, this.sea);
     this.labels = new Labels(t, raw.v, places, (x, z) => this.pick.go(x, z)); this.mini = new Minimap(t, (x, z) => this.pick.look(x, z), miniH);
   }
   /** 지도 보기 정도 0~1 */
@@ -70,6 +74,7 @@ export class KoreaScene {
     const sw = c.far * 2.2; this.sea.scale.set(sw, 1, sw); this.sea.position.set(abs.x, 0, abs.z);
     (this.range.material as THREE.MeshBasicMaterial).opacity = mapT; this.range.visible = mapT > 0.01;
     this.tiles.splitK = KOREA.tile.splitK + (KOREA.tile.splitMapK - KOREA.tile.splitK) * mapT;
+    this.fords.group.visible = d < KOREA.fordView;
     this.tiles.update(abs); this.nature.update(abs); this.w.pump();
     this.hud += dt;
     if (this.hud > 0.4) {
@@ -83,7 +88,7 @@ export class KoreaScene {
     this.labels.update(c, origin, d, fog.far * (mapT > 0.5 ? 1e6 : 0.6));
   }
   dispose() {
-    this.w.dispose(); this.tiles.dispose(); this.nature.dispose(); this.rivers.dispose(); this.group.clear(); this.labels.el.remove(); this.mini.el.remove();
+    this.w.dispose(); this.tiles.dispose(); this.nature.dispose(); this.rivers.dispose(); this.fords.dispose(); this.group.clear(); this.labels.el.remove(); this.mini.el.remove();
     this.range.geometry.dispose(); this.marks.geometry.dispose(); this.sea.geometry.dispose(); this.mat.dispose(); (this.sea.material as THREE.Material).dispose();
     for (const t of [this.u.uRegion, this.u.uLines, this.u.uSettle]) t.value.dispose();
   }

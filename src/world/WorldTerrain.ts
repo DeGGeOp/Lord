@@ -1,8 +1,9 @@
-import { MOVEMENT } from '../data/movement';
+import { WATERWAYS } from '../data/waterways';
 import type { KoreaTerrain } from '../korea/KoreaTerrain';
 import { WORLD } from '../data/world';
 import { clamp } from '../core/rng';
 import { Terrain, WATER_LEVEL } from './Terrain';
+import { waterClass } from './Waterways';
 
 const PB = 6, PS = 1 << PB, PM = PS - 1;
 /** 고친 땅 한 조각: 처음 땅에서 달라진 높이 · 판 깊이 · 드러난 흙 */
@@ -119,9 +120,12 @@ export class WorldTerrain extends Terrain {
     const r = this.korea.river(x + this.ox, z + this.oz);
     return r.edge < 0.3 && y < r.y + 0.1;
   }
-  override fordable(x: number, z: number): boolean {
-    const r = this.korea.river(x + this.ox, z + this.oz);
-    return r.edge < 0.3 && r.w <= MOVEMENT.ford.maxWidth && r.y > WATER_LEVEL && this.seaDepth(x, z) < 0;
+  override wadeKind(x: number, z: number): 0 | 1 | 2 {
+    const r = this.korea.river(x + this.ox, z + this.oz), W = WATERWAYS;
+    // 어귀 가까운 낮은 물가는 뭍 끝 1m 남짓도 물로 친다
+    if (r.edge >= 1.5 || r.y <= WATER_LEVEL || this.seaDepth(x, z) >= 0) return 0;
+    if (r.w <= (W.fordsOnly ? waterClass(0).maxW : W.legacyW)) return 1;
+    return this.korea.fordAt(x + this.ox, z + this.oz) ? 2 : 0;
   }
   override inBounds(x: number, z: number, margin = 0): boolean { return Math.abs(x + this.ox) < this.korea.halfX - margin && Math.abs(z + this.oz) < this.korea.halfZ - margin; }
   override seaDepth(x: number, z: number): number { return -this.korea.coast(x + this.ox, z + this.oz); }

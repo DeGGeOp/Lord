@@ -141,7 +141,15 @@ async function clickGwana(p, label) {
     const pg = await p.evaluate(() => pagedTest());
     ok(pg.cells > 0 && !pg.cellDiff && pg.found > 40 && !pg.pathDiff, `땅 격자를 조각으로 나눠도 막힌 칸과 길찾기가 같음 (${JSON.stringify(pg)})`);
 
+    const wt = await p.evaluate(() => waterTest());
+    ok(wt.shape.fords > 100 && !wt.shape.bad.length, `여울 ${wt.shape.fords}곳이 모두 얕고 양쪽 물가로 이어짐 (가장 깊은 곳 ${wt.shape.deepest}m) ${wt.shape.bad.join()}`);
+    ok(wt.path.tried > 0 && !wt.path.bad.length, `고을 안 여울 ${wt.path.tried}곳: 사람은 건너고, 수레와 큰물 때는 못 건넘 ${wt.path.bad.join()}`);
+
     console.log('4. HUD 단추');
+    await p.locator('[data-water]').click();
+    ok(await p.evaluate(() => waterView.on && waterView.group.visible && waterView.group.children.length === 2), '물길 단추로 물길 보기가 켜짐');
+    await p.locator('[data-water]').click();
+    ok(!(await p.evaluate(() => waterView.group.visible)), '물길 보기가 꺼짐');
     await p.locator('[data-s="2"]').click();
     ok((await p.evaluate(() => game.speed)) === 2, 'HUD 2× 단추로 속도 2');
     await p.locator('[data-s="1"]').click({ force: true });

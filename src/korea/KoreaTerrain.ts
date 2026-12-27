@@ -1,4 +1,6 @@
 import { Noise2D, clamp, lerp, smoothstep } from '../core/rng';
+import { WATERWAYS } from '../data/waterways';
+import { depthOf } from '../world/Waterways';
 import { KOREA } from '../data/koreaWorld';
 import { settleGrow } from '../data/worldSizes';
 import { LAND_CURVE, LAND_RULES, SETTLE_ZONES } from '../data/settlements';
@@ -18,6 +20,9 @@ export interface RiverLine { name: string; main: boolean; pts: Float32Array }
 export interface Pad { x: number; z: number; r: number; y: number }
 
 /** 크기 하나로 준비한 자료 — 작업자에게 그대로 넘긴다 */
+/** 여울: 강을 가로질러 걸어서 건너는 얕은 자리. (dx, dz) = 강이 뻗은 방향, half = 강을 따라 얕은 길이의 절반 */
+export interface Ford { x: number; z: number; dx: number; dz: number; w: number; y: number; half: number; river: string }
+
 export interface KoreaPrep {
   scale: number;
   /** 실제 1km = 게임 m */
@@ -28,6 +33,8 @@ export interface KoreaPrep {
   settle: Float32Array; zone: Uint8Array;
   rivers: RiverLine[];
   pads: Pad[];
+  /** 여울 (korea/fords — 땅과 마을 자리가 정해진 뒤 고른다) */
+  fords: Ford[];
   /** 가장 높은 땅 (뭉갠 높이, m) — 꼭대기 색·숲 한계선의 기준 */
   top: number;
   /** 나무를 비우는 자리 (장승·표지 둘레) */
@@ -224,7 +231,7 @@ export function prepare(raw: KoreaRaw, scale: number, reshape = true): KoreaPrep
     for (let k = 0; k < p.length; k++) levels.push({ x: pts[k * 4], z: pts[k * 4 + 1], y: pts[k * 4 + 3] });
     rivers.push({ name: r.n, main: r.a >= RV.mainKm2, pts });
   }
-  return { scale, km, w, h, x0, z0, macro, rough, sdf: raw.sdf, reg: raw.reg, beyond, settle, zone, rivers, pads: [], top: macro.reduce((m, y, k) => (raw.reg[k] > 0 && raw.reg[k] < 10 && y > m ? y : m), 1), clear: [] };
+  return { scale, km, w, h, x0, z0, macro, rough, sdf: raw.sdf, reg: raw.reg, beyond, settle, zone, rivers, pads: [], fords: [], top: macro.reduce((m, y, k) => (raw.reg[k] > 0 && raw.reg[k] < 10 && y > m ? y : m), 1), clear: [] };
 }
 
 const LON0 = 127.5, LAT0 = 38.05, KM = 111.195;   // tools/korea/build.py 와 같은 투영
@@ -232,6 +239,7 @@ const LON0 = 127.5, LAT0 = 38.05, KM = 111.195;   // tools/korea/build.py 와 �
 export const lonLat = (lon: number, lat: number): [number, number] => [(lon - LON0) * Math.cos((lat * Math.PI) / 180) * KM, (LAT0 - lat) * KM];
 
 const CELL = 64;
+
 
 /**
  * 한반도 지형 함수 (순수 계산 — 화면·작업자 양쪽에서 쓴다).
@@ -247,6 +255,10 @@ export class KoreaTerrain {
   /** 강 토막 격자 (칸 → [x1,z1,w1,y1,x2,z2,w2,y2] 자리) */
   private hash = new Map<number, number[]>();
   private segs: number[] = [];
+  /** 토막마다 강 번호 · 물 기울기 */
+  private segRiver: number[] = [];
+  private segGrad: number[] = [];
+  private fordHash = new Map<number, Ford[]>();
   readonly islets: { x: number; z: number; r: number; h: number }[];
   constructor(readonly p: KoreaPrep) {
     this.km = p.km;
@@ -255,9 +267,11 @@ export class KoreaTerrain {
     this.halfX = (p.w * p.km) / 2;
     this.halfZ = (p.h * p.km) / 2;
     const R = KOREA.river;
-    for (const r of p.rivers) for (let k = 0; k + 7 < r.pts.length; k += 4) {
+    this.useFords(p.fords);
+    p.rivers.forEach((r, ri) => { for (let k = 0; k + 7 < r.pts.length; k += 4) {
       const id = this.segs.length, s = r.pts.subarray(k, k + 8);
       this.segs.push(...s);
+      this.segRiver.push(ri); this.segGrad.push(Math.abs(s[7] - s[3]) / Math.max(1, Math.hypot(s[4] - s[0], s[5] - s[1])));
       const reach = Math.max(s[2], s[6]) * (0.5 + R.bankK) + R.bank;
       const x0 = Math.floor((Math.min(s[0], s[4]) - reach) / CELL), x1 = Math.floor((Math.max(s[0], s[4]) + reach) / CELL);
       const z0 = Math.floor((Math.min(s[1], s[5]) - reach) / CELL), z1 = Math.floor((Math.max(s[1], s[5]) + reach) / CELL);
@@ -265,7 +279,35 @@ export class KoreaTerrain {
         const key = (j + 2048) * 4096 + i + 2048;
         const l = this.hash.get(key); if (l) l.push(id); else this.hash.set(key, [id]);
       }
+    } });
+  }
+
+  /** 여울 자리를 넣는다: 그 자리 강바닥이 얕아진다 */
+  useFords(fords: Ford[]) {
+    this.p.fords = fords; this.fordHash.clear();
+    for (const f of fords) {
+      const R = f.w / 2 + f.half + WATERWAYS.ford.blend + 4;
+      for (let j = Math.floor((f.z - R) / CELL); j <= Math.floor((f.z + R) / CELL); j++) for (let i = Math.floor((f.x - R) / CELL); i <= Math.floor((f.x + R) / CELL); i++) {
+        const key = (j + 2048) * 4096 + i + 2048, l = this.fordHash.get(key);
+        if (l) l.push(f); else this.fordHash.set(key, [f]);
+      }
     }
+  }
+  /** 여울 얕기 0~1 (1 = 걸어서 건너는 자리). 물 안에서만 뜻이 있다 */
+  private shoal(f: Ford, x: number, z: number): number {
+    const a = x - f.x, b = z - f.z;
+    if (Math.abs(a * f.dz - b * f.dx) > f.w / 2 + 6) return 0;
+    return 1 - smoothstep(f.half, f.half + WATERWAYS.ford.blend, Math.abs(a * f.dx + b * f.dz));
+  }
+  private shoalAt(x: number, z: number): number {
+    const l = this.fordHash.get((Math.floor(z / CELL) + 2048) * 4096 + Math.floor(x / CELL) + 2048);
+    let m = 0; if (l) for (const f of l) m = Math.max(m, this.shoal(f, x, z));
+    return m;
+  }
+  /** 이 자리의 여울 (걸어서 건너는 폭 안) */
+  fordAt(x: number, z: number): Ford | null {
+    const l = this.fordHash.get((Math.floor(z / CELL) + 2048) * 4096 + Math.floor(x / CELL) + 2048);
+    return l?.find((f) => this.shoal(f, x, z) >= 1) ?? null;
   }
 
   private grid(a: Float32Array, x: number, z: number) { return sample(a, this.p.w, this.p.h, x / this.km - this.p.x0, z / this.km - this.p.z0); }
@@ -287,11 +329,12 @@ export class KoreaTerrain {
   beyondAt(x: number, z: number): number { return this.grid(this.p.beyond, x, z) * this.km; }
 
   /** 가장 가까운 물줄기: [물가까지 거리(음수 = 물 안), 폭, 물 높이] */
-  readonly rv = { edge: Infinity, w: 0, y: 0, t: 1 };
+  readonly rv = { edge: Infinity, w: 0, y: 0, t: 1, grad: 0, name: '' };
   river(x: number, z: number) {
     const o = this.rv; o.edge = Infinity; o.t = 1;
     const l = this.hash.get((Math.floor(z / CELL) + 2048) * 4096 + Math.floor(x / CELL) + 2048);
     if (!l) return o;
+    let id = -1;
     const s = this.segs, R = KOREA.river;
     for (const k of l) {
       const dx = s[k + 4] - s[k], dz = s[k + 5] - s[k + 1], L = dx * dx + dz * dz;
@@ -299,8 +342,9 @@ export class KoreaTerrain {
       const w = lerp(s[k + 2], s[k + 6], t);
       const e = Math.hypot(x - s[k] - dx * t, z - s[k + 1] - dz * t) - w / 2;
       // 물 안이면 더 깊은 쪽, 밖이면 물가 폭에 견준 가까움으로 고른다
-      if (e < o.edge) { o.edge = e; o.w = w; o.y = lerp(s[k + 3], s[k + 7], t); o.t = clamp(e / (R.bank + w * R.bankK), 0, 1); }
+      if (e < o.edge) { id = k; o.edge = e; o.w = w; o.y = lerp(s[k + 3], s[k + 7], t); o.t = clamp(e / (R.bank + w * R.bankK), 0, 1); }
     }
+    if (id >= 0) { o.grad = this.segGrad[id / 8]; o.name = this.p.rivers[this.segRiver[id / 8]].name; }
     return o;
   }
 
@@ -324,7 +368,10 @@ export class KoreaTerrain {
     if (d > 0 && y < 0.5) y = Math.min(0.5, 0.35 + d * 0.05);
     const r = this.river(x, z);
     if (r.t < 1) {
-      if (r.edge < 0) y = Math.min(y, r.y - 0.25 - KOREA.river.depth * (1 - (1 + (2 * r.edge) / r.w) ** 2) * Math.min(1, r.w / 8));
+      if (r.edge < 0) {
+        const W = WATERWAYS, mid = lerp(depthOf(r.w), Math.min(W.ford.depth, depthOf(r.w)), this.shoalAt(x, z));
+        y = Math.min(y, r.y - W.edgeDepth - (mid - W.edgeDepth) * (1 - (1 + (2 * r.edge) / r.w) ** 2));
+      }
       else { const t = smoothstep(0, 1, r.t), bank = lerp(r.y + 0.15 + Math.min(0.9, r.edge * 0.14), y, t); y = d > 0 ? bank : Math.min(y, bank); }
     }
     if (pads) for (const q of this.p.pads) {

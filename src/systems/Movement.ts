@@ -1,6 +1,7 @@
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { ECONOMY } from '../data/economy';
+import { WATERWAYS } from '../data/waterways';
 import { MOVEMENT } from '../data/movement';
 import type { TravelMode } from '../data/roads';
 import { vehicle } from '../data/vehicles';
@@ -97,8 +98,13 @@ export class Mover implements System {
   /** 기본 속도 (도보 / 탈것) */
   baseSpeed(u: UnitStateData) { return u.vehicle ? vehicle(u.vehicle).speed : ECONOMY.walkSpeed; }
 
+  /** 발밑이 얕은 물인가 (0 아님 · 1 개울 · 2 여울) */
+  wade: (x: number, z: number) => 0 | 1 | 2 = () => 0;
+
   /** 지금 발밑 속도 배율 */
   multAt(u: UnitStateData, x = u.x, z = u.z) {
+    const wade = u.vehicle ? 0 : this.wade(x, z);
+    if (wade) return WATERWAYS.wade[wade === 1 ? 'stream' : 'ford'].speed;
     const mode = this.mode(u);
     const ground = speedMult(mode, 'ground');
     if (u.surface) return speedMult(mode, u.surface) || ground;

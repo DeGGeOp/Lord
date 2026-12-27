@@ -102,6 +102,8 @@ export class ConstructionDebug {
   onEcoExtinct: (zone: number) => void = () => {};
   onEcoRespawn: () => void = () => {};
   onEcoHunt: (zone: number) => void = () => {};
+  /** 큰물 억지로 켜고 끄기 */
+  onFlood: (v: 'date' | 'on' | 'off') => void = () => {};
   onEcoPop: (zone: number, sp: string, n: number) => void = () => {};
   /** 구역 목록 (main이 채운다) */
   ecoZones: () => { id: number; name: string; pop: { sp: string; name: string; n: number; cap: number }[] }[] = () => [];
@@ -277,6 +279,7 @@ export class ConstructionDebug {
       <div class="dbg-sec">생태 <span class="muted">(서식 구역·개체 수)</span></div>
       <div class="dbg-grid"><button class="btn" data-act="ecoscene">사냥 장면</button><button class="btn" data-act="fishscene">낚시 장면</button></div>
       <div class="dbg-grid"><button class="btn" data-act="ecorespawn">재등장 시계 건너뛰기</button></div>
+      <div class="dbg-row"><span>큰물</span><span class="seg" data-g="flood"><button class="btn on" data-v="date">날짜대로</button><button class="btn" data-v="on">켬</button><button class="btn" data-v="off">끔</button></span></div>
       <div class="dbg-row"><span>생태 배속</span><span class="seg" data-g="eco"><button class="btn on" data-v="1">×1</button><button class="btn" data-v="10">×10</button><button class="btn" data-v="100">×100</button></span></div>
       <div class="dbg-row"><span>구역</span><select data-ecoz></select></div>
       <div data-ecopop></div>
@@ -392,6 +395,10 @@ export class ConstructionDebug {
     const ecoSel = this.el.querySelector<HTMLSelectElement>('[data-ecoz]')!;
     ecoSel.addEventListener('change', () => this.refreshEco());
     ecoSel.addEventListener('pointerdown', () => { if (!ecoSel.options.length) this.refreshEco(); });
+    this.el.querySelectorAll<HTMLButtonElement>('[data-g="flood"] button').forEach((b) => b.addEventListener('click', () => {
+      this.el.querySelectorAll('[data-g="flood"] button').forEach((x) => x.classList.toggle('on', x === b));
+      this.onFlood(b.dataset.v as 'date' | 'on' | 'off');
+    }));
     this.el.querySelectorAll<HTMLButtonElement>('[data-g="eco"] button').forEach((b) => b.addEventListener('click', () => {
       this.el.querySelectorAll('[data-g="eco"] button').forEach((x) => x.classList.toggle('on', x === b));
       this.onEcoSpeed(Number(b.dataset.v));

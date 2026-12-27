@@ -21,8 +21,10 @@ export const KOREA = {
   rough: { lo: 45, hi: 260 },
   /** 바닷가: 뭍 높이가 살아나는 폭, 해안선 흔들림(m), 바다 깊이 */
   coast: { ramp: 60, wobble: 7, depthK: 0.07, maxDepth: 9 },
-  /** 강: 폭 = 실제 폭 × scale × widthK (실제 폭 어림 km = widthA × 물 모이는 넓이의 제곱근), 가장 좁은 폭, 물가 평지 폭 */
-  river: { widthA: 0.0063, widthK: 2.6, minW: 3, bank: 26, bankK: 1.1, depth: 1.8, mainKm2: 3500 },
+  /** 강 (깊이·여울은 data/waterways): 폭 = 실제 폭 × scale × widthK (실제 폭 어림 km = widthA × 물 모이는 넓이의 제곱근), 가장 좁은 폭, 물가 평지 폭 */
+  river: { widthA: 0.0063, widthK: 2.6, minW: 3, bank: 26, bankK: 1.1, mainKm2: 3500 },
+  /** 여울 물보라와 돌은 카메라가 이보다 가까울 때만 (m) */
+  fordView: 600,
   /** 북쪽 너머: 국경에서 이만큼(m) 떨어지며 산벽이 솟고 안개에 잠긴다 */
   beyond: { rise: [26, 170], height: 70, mist: [70, 620] },
   /** 숲: 1만㎡당 나무(빽빽한 숲), 바위 */
