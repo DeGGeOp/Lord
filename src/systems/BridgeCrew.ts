@@ -64,7 +64,8 @@ export class BridgeCrew extends FortCrew {
   protected collect(want: CrewWant) {
     for (const q of this.boats) if (!this.sys.sites.some((s) => s.id === q.id && s.deep && s.st.at === 'water')) q.on = false;
     this.boats = this.boats.filter((q) => q.on);
-    this.sys.sites.forEach((s, i) => this.spot(s, i, want));
+    // 부대가 헐 때는 병사들이 직접 한다 (임시 다리는 따라온 일꾼이 놓는다)
+    this.sys.sites.forEach((s, i) => { if (s.by === undefined || s.job === 'build') this.spot(s, i, want); });
   }
 
   protected out(x: number, z: number): [number, number] {

@@ -92,6 +92,8 @@ export class BridgeRenderer {
 
   /** 짓는 중인 다리 */
   private jobs = new Map<number, Job>();
+  /** 불타는 다리: 타들어 갈수록 검게 그을린다 */
+  private scorch = new Map<number, THREE.MeshLambertMaterial>();
   private lift: THREE.Group | null = null;
   private liftT = 0;
   private boats: THREE.Mesh[] = [];
@@ -212,6 +214,14 @@ export class BridgeRenderer {
   /** 매 프레임 (dt = 게임 초) */
   frame(dt: number, boats: WorkBoat[]) {
     this.rise.value = this.terrain.swell * WATERWAYS.swell.up.big;
+    for (const b of this.sys.list) {
+      const m = b.burn && this.meshes.get(b.id);
+      if (!m) continue;
+      let q = this.scorch.get(b.id);
+      if (!q) { q = this.mat.clone(); q.onBeforeCompile = this.mat.onBeforeCompile; this.scorch.set(b.id, q); }
+      m.material = q; q.color.setRGB(1 - 0.74 * b.burn!.p, 1 - 0.79 * b.burn!.p, 1 - 0.82 * b.burn!.p);
+    }
+    for (const [id, q] of this.scorch) if (!this.sys.get(id)?.burn) { const m = this.meshes.get(id); if (m) m.material = this.mat; q.dispose(); this.scorch.delete(id); }
     for (const [id, j] of this.jobs) {
       const b = this.sys.get(id);
       if (!b) continue;

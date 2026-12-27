@@ -146,8 +146,9 @@ export interface Army {
   units: Record<string, number>;
   hp: number;
   morale: number;
-  /** 군량 (쌀) · 지휘관 이름 (없으면 없음) */
+  /** 군량 (쌀) · 지고 가는 통나무 (임시 다리 — data/bridgeWar) · 지휘관 이름 (없으면 없음) */
   food: number;
+  wood?: number;
   commander?: string;
   /** 있는 곳: 지역 id (머묾) 또는 길 위 (route, from, 진척 0~1) */
   at: string;
@@ -178,9 +179,10 @@ export interface LiveForce {
   squads: number[];
   /** 병종별 수 (공성 부대를 지도에 다시 세울 때) */
   units?: Record<string, number>;
-  /** 들어온 수 · 군량 · 지휘관 · 들어온 길 */
+  /** 들어온 수 · 군량 · 임시 다리에 쓸 통나무 · 지휘관 · 들어온 길 */
   men: number;
   food: number;
+  wood?: number;
   commander?: string;
   came?: string;
   /** 시작한 날 · 그때 지키던 병사 · 돌아간 수 */

@@ -2,6 +2,7 @@ import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { BRIDGE_STAGES, BRIDGE_TASKS, BRIDGE_WORK as K, type BridgeStage } from '../data/bridgeStages';
+import { BRIDGE_WAR } from '../data/bridgeWar';
 import { BRIDGE_WEAR as W } from '../data/bridgeWear';
 import { DAY } from '../data/daynight';
 import { BRIDGES, BRIDGE_RULES as R, bridgeDef, type BridgeDef, type BridgeId } from '../data/bridges';
@@ -27,7 +28,7 @@ export interface Piece { g: number; n: number; s: number; y: number; v: number }
 /** 다리에 걸린 일: 짓기(다시 놓기) · 걷어 두기 · 헐기 · 고치기 */
 export type BridgeJob = 'build' | 'stow' | 'cut' | 'fix';
 /** 지금 일하는 공사 (인부·장치 그림이 본다) */
-export interface BridgeSite { id: number; job: BridgeJob; st: BridgeStage; shape: BridgeShape; piece: Piece | null; deep: boolean }
+export interface BridgeSite { id: number; job: BridgeJob; st: BridgeStage; shape: BridgeShape; piece: Piece | null; deep: boolean; /** 부대가 맡은 일 */ by?: number }
 export type BridgeStop = 'flood' | 'mats' | 'night' | 'wait';
 export interface RoadCross { cross: Crossing; options: BridgeOption[]; pick: BridgeOption | null }
 export interface CrossPlan {
@@ -95,14 +96,16 @@ export class BridgeSystem implements System {
   /** 다 지어 서 있는가 (무너지거나 걷은 다리는 아니다) */
   done(b: BridgeState) { return b.stage === undefined && !b.down; }
   /** 지금 건널 수 있는가 (걷거나 헐기 시작하면 새로 오르지 못한다) */
-  open(b: BridgeState) { return this.done(b) && !b.take; }
+  open(b: BridgeState) { return this.done(b) && !b.take && !this.blazing(b); }
+  /** 불이 번져 오를 수 없는가 */
+  blazing(b: BridgeState) { return !!b.burn && b.burn.p >= BRIDGE_WAR.burn.shut; }
   private reshape(b: BridgeState): BridgeShape {
     const mx = (b.a[0] + b.b[0]) / 2, mz = (b.a[1] + b.b[1]) / 2, S = shapeOf(this.terrain, b.kind, b.a, b.b, () => (this.terrain.swell ? this.terrain.waterRise(mx, mz) : 0));
     this.flags(b, S);
     return S;
   }
   /** 낡은 다리는 수레가 못 건너고, 걷거나 헐면 닫힌다 */
-  private flags(b: BridgeState, S: BridgeShape) { S.cart = bridgeDef(b.kind).cart && this.ratio(b) >= W.cart; S.shut = !!b.take; }
+  private flags(b: BridgeState, S: BridgeShape) { S.cart = bridgeDef(b.kind).cart && this.ratio(b) >= W.cart; S.shut = !!b.take || this.blazing(b); }
   /** 디딜 바닥 (짓는 중이거나 무너진 다리는 빠진다) */
   private decks(): BridgeShape[] { return this.list.filter((b) => this.done(b)).map((b) => this.shapes.get(b.id)!).filter(Boolean); }
   /** 이 자리의 다리 */
@@ -182,7 +185,8 @@ export class BridgeSystem implements System {
 
   /** 이 자리에 종류마다 놓을 수 있는가. grade = 이을 길 (다리만 놓으면 없음) */
   options(c: Crossing, grade?: RoadGradeId): BridgeOption[] { return BRIDGES.map((d) => this.option(c, d, grade)); }
-  option(c: Crossing, d: BridgeDef, grade?: RoadGradeId): BridgeOption {
+  /** any = 연구를 보지 않는다 (군대의 임시 다리는 부르는 쪽이 본다) */
+  option(c: Crossing, d: BridgeDef, grade?: RoadGradeId, any = false): BridgeOption {
     const [dx, dz] = c.dir, t = this.terrain, half = d.width / 2;
     // 다리머리: 물가에서 물러난 자리. 가까운 길(끝이나 옆)이 있으면 그 길에 맞춘다
     const head = (e: P2, g: number): P2 => {
@@ -198,7 +202,7 @@ export class BridgeSystem implements System {
     const ya = t.groundAt(...a), yb = t.groundAt(...b), water = t.waterY(...c.mid);
     const f = (v: number) => v.toFixed(v < 10 ? 1 : 0);
     const why = c.why
-      || (!this.unlocked(d.tech) ? `해금 안 됨 — '${this.techName(d.tech!)}' 연구` : '')
+      || (!any && !this.unlocked(d.tech) ? `해금 안 됨 — '${this.techName(d.tech!)}' 연구` : '')
       || (c.wet > d.maxLen ? `너무 넓음 (${f(c.wet)}m, ${d.maxLen}m까지)` : '')
       || (c.depth > d.maxDepth ? `너무 깊음 (${f(c.depth)}m, ${d.maxDepth}m까지)` : '')
       || (d.minDepth && c.depth < d.minDepth ? `너무 얕음 (배 바닥이 닿음, ${d.minDepth}m부터)` : '')
@@ -316,7 +320,11 @@ export class BridgeSystem implements System {
   }
   stages(b: BridgeState): StagePlan[] {
     const S = this.shapes.get(b.id);
-    return S ? this.stagesFor(bridgeDef(b.kind), S.len, S.arches || S.piers.length, S.depth) : [];
+    if (!S) return [];
+    const L = this.stagesFor(bridgeDef(b.kind), S.len, S.arches || S.piers.length, S.depth);
+    // 군대의 임시 다리: 자재는 시작할 때 부대가 다 내고, 묶어 놓기만 하므로 품이 적다
+    if (b.temp) for (const q of L) { q.labor *= BRIDGE_WAR.temp.labor; q.mats = {}; }
+    return L;
   }
   /** 짓는 데 드는 품 모두 (인일) */
   private laborOf(b: BridgeState) { return this.stages(b).reduce((t, q) => t + q.labor, 0); }
@@ -396,7 +404,8 @@ export class BridgeSystem implements System {
     // 되찾는 자재는 다리 곁에 쌓여 다시 놓을 때 먼저 쓴다
     const kept = sum(all, (W.keep[why] ?? 0) * r0);
     for (const r of Object.keys(kept) as ResourceId[]) if (!(W.keepOnly[why] ?? [r]).includes(r)) delete kept[r];
-    delete b.hp; delete b.fix; delete b.fixPaid; delete b.take;
+    delete b.hp; delete b.fix; delete b.fixPaid; delete b.take; delete b.burn; delete b.by;
+    if (b.temp) { this.bus.emit('bridge:down', { id, why, gone: n }); this.remove(id); return; }
     b.down = { why, at: this.state.time };
     if (Object.keys(kept).length) b.kept = kept; else delete b.kept;
     this.stalled.delete(id);
@@ -426,7 +435,7 @@ export class BridgeSystem implements System {
     if (!j) return { job: null, name: '', total: 1, placed: 0, of: 0, stop: null, lack: null };
     const L = this.stages(b), all = L.reduce((t, q) => t + q.labor, 0) || 1, lack = this.stalled.get(b.id)?.lack ?? null;
     const total = j.job === 'build' ? (L.slice(0, b.stage).reduce((t, x) => t + x.labor, 0) + j.labor * (b.work ?? 0)) / all : j.job === 'fix' ? this.ratio(b) : b.take!.work;
-    const stop = this.floodStop(b) ? 'flood' : lack ? 'mats' : !this.working() ? 'night' : this.sites.some((s) => s.id === b.id) ? null : 'wait';
+    const stop = this.floodStop(b) ? 'flood' : lack ? 'mats' : b.by === undefined && !this.working() ? 'night' : this.sites.some((s) => s.id === b.id) ? null : 'wait';
     return { job: j.job, name: j.st.name, total, placed: this.placed(b), of: j.job === 'build' ? this.pieces(b.id)?.list[b.stage!].length ?? 0 : j.job === 'fix' ? 0 : this.takeOrder(b).length, stop, lack };
   }
   /** 큰물로 물일이 멈췄는가 */
@@ -435,19 +444,50 @@ export class BridgeSystem implements System {
   update(dt: number) {
     this.clock += dt;
     this.sites = [];
-    const on = this.list.filter((b) => b.stage !== undefined || b.take || b.fix);
+    this.blaze(dt);
+    // 부대가 맡은 일과 다른 세력의 다리에는 인부가 손대지 않는다
+    const on = this.list.filter((b) => (b.stage !== undefined || b.take || b.fix) && b.by === undefined && !b.faction && !b.burn);
     if (!on.length || !this.working()) return;
     // 걷고 헐기가 먼저, 고치기가 나중
     const rank = (b: BridgeState) => (b.take ? 0 : b.stage !== undefined ? 1 : 2), todo: BridgeState[] = [];
     for (const b of on.sort((p, q) => rank(p) - rank(q))) { if (todo.length >= K.sites) break; if (!this.floodStop(b) && this.supply(b)) todo.push(b); }
     if (!todo.length) return;
     // 인부를 공사마다 똑같이 나눈다. 품은 인일이고 하루 일은 성벽 공사와 같은 시간 동안 한다
-    const day = DAY.length * (FORT_RULES.workTo - FORT_RULES.workFrom), power = (this.crewCount() * this.speed() * (this.winter() ? K.winter : 1) * dt) / day / todo.length;
+    const power = (this.crewCount() * this.speed() * (this.winter() ? K.winter : 1) * dt) / BridgeSystem.day / todo.length;
     for (const b of todo) this.advance(b, power);
+  }
+  /** 하루에 일하는 시간 (게임 초) — 1인일 */
+  static readonly day = DAY.length * (FORT_RULES.workTo - FORT_RULES.workFrom);
+  /** 부대가 다리 일을 한다 (men = 그동안 일한 사람 × 품 배수): 밤에도 하지만 큰물에는 멈춘다 */
+  work(id: number, men: number, dt: number) {
+    const b = this.get(id);
+    if (b && (b.stage !== undefined || b.take) && !this.floodStop(b)) this.advance(b, (men * (this.winter() ? K.winter : 1) * dt) / BridgeSystem.day);
+  }
+  /** 이 일을 부대에 맡긴다 (undefined = 인부에게) */
+  assign(id: number, squad: number | undefined) { const b = this.get(id); if (b) { if (squad === undefined) delete b.by; else b.by = squad; } }
+
+  /** 불을 붙인다 (s = a에서 잰 거리). 타지 않는 다리면 거짓 */
+  ignite(id: number, s: number): boolean {
+    const b = this.get(id);
+    if (!b || !this.done(b) || !bridgeDef(b.kind).fire) return false;
+    if (b.burn) return true;
+    b.burn = { p: 0, s };
+    delete b.fix;
+    this.bus.emit('bridge:fire', { id });
+    return true;
+  }
+  /** 다 타는 데 걸리는 시간 (초) */
+  burnTime(b: BridgeState) { const F = BRIDGE_WAR.burn; return (F.sec + F.perM * (this.shapes.get(b.id)?.len ?? 0)) / Math.max(0.05, bridgeDef(b.kind).fire); }
+  private blaze(dt: number) {
+    for (const b of [...this.list]) if (b.burn) {
+      const was = this.blazing(b);
+      b.burn.p += dt / this.burnTime(b);
+      if (b.burn.p >= 1) this.fell(b.id, 'burn'); else if (!was && this.blazing(b)) this.sync([b]);
+    }
   }
   private advance(b: BridgeState, power: number) {
     const j = this.job(b)!, S = this.shapes.get(b.id)!, add = power / Math.max(0.05, j.labor);
-    const site = (list: Piece[], f: number) => { this.sites.push({ id: b.id, job: j.job, st: j.st, shape: S, piece: list[Math.max(0, Math.min(list.length - 1, Math.floor(f * list.length)))] ?? null, deep: S.depth > K.wade }); };
+    const site = (list: Piece[], f: number) => { this.sites.push({ id: b.id, job: j.job, st: j.st, shape: S, piece: list[Math.max(0, Math.min(list.length - 1, Math.floor(f * list.length)))] ?? null, deep: S.depth > K.wade, by: b.by }); };
     if (j.job === 'fix') {
       const r = this.ratio(b), up = Math.min(add, 1 - r), deck = BRIDGE_STAGES[b.kind].findIndex((q) => q.deck);
       // 바닥을 오가며 고친다
@@ -495,7 +535,7 @@ export class BridgeSystem implements System {
   finish(id: number) {
     const b = this.get(id);
     if (!b || b.stage === undefined) return;
-    delete b.stage; delete b.work; delete b.paid; delete b.hp;
+    delete b.stage; delete b.work; delete b.paid; delete b.hp; delete b.by;
     if (b.kept) { this.refund(b.kept, b.a[0], b.a[1]); delete b.kept; }
     this.stalled.delete(id);
     this.sync([b]);
@@ -506,9 +546,11 @@ export class BridgeSystem implements System {
   // ── 고치기·걷기·끊기·다시 놓기 (돌려주는 글 = 안 되는 까닭, 되면 null) ──────────
 
   /** 다리에 내리는 명령 (FactionController가 부른다) */
-  order(id: number, o: BridgeOrder): string | null {
+  order(id: number, o: Exclude<BridgeOrder, 'burn'>): string | null {
     const b = this.get(id);
     if (!b) return '다리 없음';
+    if (b.faction) return '적이 놓은 다리 — 병사를 보내야 함';
+    if (b.burn) return '불타는 중';
     switch (o) {
       case 'repair': return this.repair(id);
       case 'auto': case 'manual': this.setAuto(id, o === 'auto'); return null;
@@ -569,7 +611,7 @@ export class BridgeSystem implements System {
   refuge(x: number, z: number, cart: boolean): P2 | null {
     for (const b of this.closed) {
       const S = this.shapes.get(b.id);
-      if (!S || (!b.down && !b.take && !(cart && !S.cart))) continue;
+      if (!S || (!b.down && !S.shut && !(cart && !S.cart))) continue;
       const u = x - S.a[0], w = z - S.a[1], s = u * S.dir[0] + w * S.dir[1], v = -u * S.dir[1] + w * S.dir[0];
       if (s <= 0 || s >= S.len || Math.abs(v) > S.hw + (b.down ? 3 : 0.3) || (b.down && !this.wet(x, z))) continue;
       const g = s < S.len / 2 ? -1 : 1, e = g < 0 ? S.a : S.b;
@@ -582,12 +624,13 @@ export class BridgeSystem implements System {
   // ── 놓기·허물기 (FactionController가 부른다) ──────────
 
   /** 다리 공사를 시작한다. 만든 번호 — 못 놓으면 -1 */
-  build(kind: BridgeId, a: P2, b: P2, join = true): number {
+  build(kind: BridgeId, a: P2, b: P2, join = true, army?: { squad: number; faction?: string }): number {
     const d = bridgeDef(kind), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (!this.unlocked(d.tech) || len < 1 || this.overlaps(a, b, d.width / 2)) return -1;
+    // 군대의 임시 다리는 연구를 부르는 쪽(systems/BridgeWar)이 본다
+    if ((!army && !this.unlocked(d.tech)) || len < 1 || this.overlaps(a, b, d.width / 2)) return -1;
     const id = this.state.nextBridgeId++;
     const e = this.roads.addBridge(id, a, b, d.grade, d.width);
-    const st: BridgeState = { id, kind, a: e.pts[0], b: e.pts[e.pts.length - 1], stage: 0, work: 0 };
+    const st: BridgeState = { id, kind, a: e.pts[0], b: e.pts[e.pts.length - 1], stage: 0, work: 0, ...(army ? { temp: true, by: army.squad, noFix: true, ...(army.faction ? { faction: army.faction } : {}) } : {}) };
     this.list.push(st);
     this.sync([st]);
     this.skip(st);
@@ -629,7 +672,7 @@ export class BridgeSystem implements System {
       const S = this.shapes.get(b.id);
       if (S) this.flags(b, S); else { this.shapes.set(b.id, this.reshape(b)); this.piecesOf.delete(b.id); }
     }
-    this.closed = this.list.filter((b) => b.down || b.take || (this.done(b) && bridgeDef(b.kind).cart && this.ratio(b) < W.cart));
+    this.closed = this.list.filter((b) => b.down || b.take || this.blazing(b) || (this.done(b) && bridgeDef(b.kind).cart && this.ratio(b) < W.cart));
     const decks = this.decks();
     this.terrain.setDecks(decks);
     this.onDecks(decks, changed.map(({ a, b }) => ({ x0: Math.min(a[0], b[0]) - 4, z0: Math.min(a[1], b[1]) - 4, x1: Math.max(a[0], b[0]) + 4, z1: Math.max(a[1], b[1]) + 4 })));

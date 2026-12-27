@@ -190,7 +190,7 @@ export class BanditSystem implements System {
       }
       // 한 번 무너졌다 추스른 무리는 다시 덤비지 않고 물러난다
       if (!s.rout && s.rallies && s.target) s.target = undefined;
-      if (!s.rout && !s.target && !s.withdraw) s.withdraw = true;
+      if (!s.rout && !s.target && !s.withdraw && !s.bridge) s.withdraw = true;
       return true;
     });
     // 지키는 무리에서 쓰러진 사람만큼 산채 도적이 준다

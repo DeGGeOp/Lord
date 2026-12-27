@@ -46,7 +46,7 @@ export const FERRY = {
   queue: 0.85, queueCart: 5, forget: 3,
   /** 목적지가 이만큼 바뀌면 줄에서 나와 다시 길을 찾는다 (m) */
   retarget: 3,
-  look: { hull: 0x70523a, plank: 0x9a7a55, rib: 0x5d4532, pile: 0x5d4a37, beam: 0x7b6045, oar: 0x8d6c4a, rope: 0xa8926a },
+  look: { hull: 0x70523a, plank: 0x9a7a55, rib: 0x5d4532, pile: 0x5d4a37, beam: 0x7b6045, oar: 0x8d6c4a, rope: 0xa8926a, /** 감춘 배를 덮는 솔가지 */ pine: [0x3f5636, 0x4a633d, 0x566b41] },
 };
 export const boatOf = (id: BoatId) => BOATS[id];
 /** 길찾기가 보는 건너는 시간 (초). k = 배 빠르기 배수 */

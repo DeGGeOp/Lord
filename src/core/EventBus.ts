@@ -65,6 +65,12 @@ export interface GameEvents {
   'bridge:down': { id: number; why: import('../data/bridgeWear').BridgeDown; gone: number };
   /** 낡아서 수레가 못 건너게 됨 */
   'bridge:worn': { id: number };
+  /** 다리에 불이 붙음 */
+  'bridge:fire': { id: number };
+  /** 나룻배를 빼앗김 · 되찾음 (faction 없으면 이 고을) */
+  'ferry:taken': { uid: number; faction?: string };
+  /** 다른 세력의 군사가 임시 다리를 놓기 시작함 */
+  'war:temp': { faction: string };
   /** 다리 철 알림: 곧 큰물 (걷어 둘 섶다리) · 가을 (다시 놓을 섶다리) */
   'bridge:season': { what: 'stow' | 'relay'; ids: number[] };
   /** 부지가 생기거나 바뀌거나 없어짐 */

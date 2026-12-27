@@ -7,6 +7,9 @@ import { unitDef } from '../data/units';
 import type { SquadState } from '../entities/Squad';
 import { passthrough, setShown } from './visibility';
 
+/** 부대가 다리와 나루에서 하는 일 */
+export type WarJob = 'cut' | 'burn' | 'lay' | 'seize';
+
 /**
  * 부대 조작 (이전 프로젝트 DeGGeOp 방식을 옮김 — docs/PORTING_NOTES):
  * - 부대 위 깃발: 병종 아이콘 · 인원 · 사기 막대 · 체력 막대. 깃발 클릭 = 고르기 (Shift = 더하기)
@@ -38,6 +41,12 @@ export class SquadInput {
   mine = 'player';
   /** [출정] (팔도 — main이 잇는다) */
   onMarch?: (squads: number[]) => void;
+  /** 다리와 나루 일 (systems/BridgeWar — main이 잇는다): 고른 부대가 지금 할 수 있는 일 · 땅을 가리키면 시키기 · 부대가 하는 일 글 */
+  jobs: (squads: number[]) => { id: WarJob; text: string; tip: string }[] = () => [];
+  onJob: (squads: number[], job: WarJob, gx: number, gz: number) => void = () => {};
+  jobText: (s: SquadState) => string = () => '';
+  /** 가리키기를 기다리는 일 */
+  private armed: WarJob | null = null;
 
   constructor(root: HTMLElement, private state: GameState, private mil: MilitarySystem, private faction: FactionController,
     private cam: CameraController, private heightAt: (x: number, z: number) => number, scene: THREE.Scene) {
@@ -65,6 +74,7 @@ export class SquadInput {
         if (a === 'keep' && s) this.faction.setHold(id, !this.allOn('hold'));
         if (a === 'nopursue' && s) this.faction.setNoPursuit(id, !this.allOn('noPursuit'));
       }
+      if (a.startsWith('job:')) this.armed = this.armed === a.slice(4) ? null : (a.slice(4) as WarJob); else this.armed = null;
       if (a === 'clear') this.selected.clear();
       if (a === 'march') this.onMarch?.([...this.selected]);
     });
@@ -107,7 +117,7 @@ export class SquadInput {
 
   /** 입력 모드 초기화: 고르기·끌기를 모두 푼다 */
   cancel() {
-    this.selected.clear();
+    this.selected.clear(); this.armed = null;
     this.boxFrom = null; this.rFrom = null;
     this.box.style.display = 'none';
   }
@@ -168,6 +178,7 @@ export class SquadInput {
     const g = this.cam.pickGround(x, y);
     const ids = [...this.selected].filter((id) => this.state.squads.some((s) => s.id === id));
     if (!ids.length) return true;
+    if (this.armed) { const p = g ?? { x: r.gx, z: r.gz }; this.onJob(ids, this.armed, p.x, p.z); this.armed = null; return true; }
     // 성벽 위·뒤에 세우기 (우리 성벽을 오른쪽 클릭 — 끌면 그 길이만큼은 아니고 끈 가운데)
     const w = Math.hypot(x - r.x, y - r.y) <= 12 && g ? this.pickWall(g.x, g.z, x, y) : null;
     const en = Math.hypot(x - r.x, y - r.y) <= 12 && g ? this.pickEngine(g.x, g.z) : null;
@@ -229,15 +240,17 @@ export class SquadInput {
       for (const id of s.members) { const u = this.state.units.find((q) => q.id === id); mor += (u?.soldier?.morale ?? 0) / max; hp += Math.max(0, u?.soldier?.hp ?? 0) / hmax; }
       const n = Math.max(1, s.members.length);
       const mr = this.moraleOf ? this.moraleOf(s) : mor / n;
-      const tag = s.rout ? '<span class="sf-tag">패주</span>' : s.hold ? '<span class="sf-tag">유지</span>' : '';
+      const job = this.jobText(s), tag = s.rout ? '<span class="sf-tag">패주</span>' : job ? `<span class="sf-tag">${job}</span>` : s.hold ? '<span class="sf-tag">유지</span>' : '';
       const html = `<span class="sf-ic">${unitDef(s.unit).icon}</span><b>${s.members.length}</b>${tag}<span class="sf-bars"><i class="m" style="width:${Math.min(1, mr) * 100}%"></i><i class="h" style="width:${(hp / n) * 100}%"></i></span>`;
       if (f.innerHTML !== html) f.innerHTML = html;
     }
     for (const [id, f] of this.flags) if (!seen.has(id)) { f.remove(); this.flags.delete(id); this.selected.delete(id); }
     // 고른 부대 명령 줄
     setShown(this.bar, this.selected.size > 0);
+    if (!this.selected.size) this.armed = null;
     if (this.selected.size) {
       const ss = this.state.squads.filter((s) => this.selected.has(s.id));
+      const jobs = this.jobs([...this.selected]), on = jobs.find((j) => j.id === this.armed);
       const html = `<b>부대 ${ss.length}개 · ${ss.reduce((a, s) => a + s.members.length, 0)}명</b>
         <button class="btn${ss.every((s) => s.formation === 'line') ? ' on' : ''}" data-sq="line">가로 대열</button>
         <button class="btn${ss.every((s) => s.formation === 'square') ? ' on' : ''}" data-sq="square">사각 대열</button>
@@ -245,8 +258,9 @@ export class SquadInput {
         <button class="btn${ss.every((s) => s.hold) ? ' on' : ''}" data-sq="keep" title="자리 곁의 적만 치고 진형을 지킨다">진형 유지</button>
         <button class="btn${ss.every((s) => s.noPursuit) ? ' on' : ''}" data-sq="nopursue" title="달아나는 적을 쫓지 않는다">추격 금지</button>
         ${this.onMarch ? '<button class="btn" data-sq="march" title="길목으로 나가 땅 위 길로 다른 지역에 (군량을 챙긴다)">출정</button>' : ''}
+        ${jobs.map((j) => `<button class="btn${j === on ? ' on' : ''}" data-sq="job:${j.id}" title="${j.tip}">${j.text}</button>`).join('')}
         <button class="btn" data-sq="clear">고르기 풀기</button>
-        <span class="muted">오른쪽 클릭: 이동 · 적 부대 위 오른쪽 클릭: 공격 · Ctrl+오른쪽 클릭: 건물 공격 · 오른쪽 끌기: 앞줄 폭·방향 · Ctrl+A: 모두</span>`;
+        <span class="muted">${on ? `<b>${on.text}</b> — ${on.tip}` : `오른쪽 클릭: 이동 · 적 부대 위 오른쪽 클릭: 공격 · Ctrl+오른쪽 클릭: 건물 공격 · 오른쪽 끌기: 앞줄 폭·방향 · Ctrl+A: 모두`}</span>`;
       if (this.bar.innerHTML !== html) this.bar.innerHTML = html;
     }
     // 디버그: 이동 경로 (부대원 → 진형 자리)

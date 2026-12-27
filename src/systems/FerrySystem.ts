@@ -152,10 +152,26 @@ export class FerrySystem implements System {
 
   crewOf(b: BuildingState): UnitStateData[] { return this.state.units.filter((u) => u.role === 'gather' && u.home === b.uid && !u.fallen); }
   /** 배가 뜨는 나루인가 */
-  running(b: BuildingState) { return b.status === 'complete' && !b.repair && this.state.units.some((u) => u.role === 'gather' && u.home === b.uid && !u.fallen); }
+  running(b: BuildingState) { return b.status === 'complete' && !b.repair && b.ferry!.hide === undefined && (this.taken(b) || this.state.units.some((u) => u.role === 'gather' && u.home === b.uid && !u.fallen)); }
+  /** 다른 세력이 빼앗아 쓰는가 (사공 없이 병사가 저어 건넌다) · 지금 배를 쓰는 세력 (이 고을이면 빈 글) */
+  taken(b: BuildingState) { return !!b.ferry && b.ferry.by !== undefined && b.ferry.by !== (b.faction ?? 'player'); }
+  holder(b: BuildingState): string { const f = b.ferry?.by ?? b.faction ?? ''; return f === 'player' ? '' : f; }
+  /** 배를 이쪽 물가에 묶어 감춘다 (전쟁: 아무도 못 탄다). undefined = 다시 띄운다 */
+  hide(b: BuildingState, side: 0 | 1 | undefined) { if (!b.ferry) return; if (side === undefined) delete b.ferry.hide; else b.ferry.hide = side; }
+  /** 지금 배가 닿아 있는 쪽 (건너는 중이면 null) */
+  sideOf(b: BuildingState): 0 | 1 | null { return this.run(b).side; }
+  /** 배를 빼앗거나 되찾는다 (faction 없으면 이 고을의 것으로) */
+  capture(b: BuildingState, faction: string | undefined) {
+    if (!b.ferry) return;
+    if (faction === undefined || faction === (b.faction ?? 'player')) delete b.ferry.by; else b.ferry.by = faction;
+    delete b.ferry.hide;
+    const R = this.run(b);
+    for (const q of R.queue) for (const w of q.splice(0)) { this.who.delete(w.id); this.forget(w.id); }
+    this.onOpen();
+  }
   links(): BoatLink[] {
     const out: BoatLink[] = [];
-    for (const b of this.usable) { const S = this.shape(b); if (S) out.push({ uid: b.uid, a: S.ends[0].at, b: S.ends[1].at, time: ferryTime(S.boat.id, S.len, this.slow()), cart: S.boat.cart, owner: b.faction ?? '' }); }
+    for (const b of this.usable) { const S = this.shape(b); if (S) out.push({ uid: b.uid, a: S.ends[0].at, b: S.ends[1].at, time: ferryTime(S.boat.id, S.len, this.slow()), cart: S.boat.cart, owner: this.holder(b) }); }
     return out;
   }
   private usable: BuildingState[] = [];
@@ -214,7 +230,7 @@ export class FerrySystem implements System {
   }
 
   private step(b: BuildingState, dt: number) {
-    const S = this.shape(b)!, R = this.run(b), crew = this.crewOf(b), unit = (id: number) => this.state.unit(id), open = this.usable.includes(b);
+    const S = this.shape(b)!, R = this.run(b), taken = this.taken(b), hide = b.ferry!.hide, crew = taken ? [] : this.crewOf(b), unit = (id: number) => this.state.unit(id), open = this.usable.includes(b);
     // 사라졌거나 쓰러진 사람은 뺀다. 오래 걷지 않은 사람(다른 일이 생김)은 줄에서 뺀다
     R.riders = R.riders.filter((r) => { const u = unit(r.id); if (u && !u.fallen) return true; this.who.delete(r.id); return false; });
     R.queue.forEach((q, i) => { R.queue[i as 0 | 1] = q.filter((w) => { const u = unit(w.id); if (open && u && !u.fallen && this.now - w.seen < FERRY.forget) return true; this.who.delete(w.id); this.forget(w.id); return false; }); });
@@ -238,17 +254,21 @@ export class FerrySystem implements System {
         else { u.state = 'idle'; R.call = 0; }
       }
     }
-    const men = R.riders.filter((r) => r.crew && r.phase === 'seat').length;
+    // 빼앗은 배는 병사들이 스스로 젓는다. 빼앗긴 사공은 뭍에 내린다
+    const men = taken ? 1 : R.riders.filter((r) => r.crew && r.phase === 'seat').length;
+    if (taken && R.side !== null) for (const r of R.riders) if (r.crew && r.phase === 'seat') { r.phase = 'land'; r.d = 0; }
+    // 감추는 배: 다 내리면 정한 쪽 물가로 가서 묶는다
+    if (hide !== undefined && R.side !== null && R.riders.every((r) => r.crew && r.phase === 'seat')) { if (R.side !== hide) { R.side = null; R.to = hide; } b.ferry!.s = R.side ?? R.to; this.place(S, R); return; }
     if (R.side === null) {
       const v = S.boat.speed * this.slow() * (men > 1 ? FERRY.second : 1) * Math.min(1, 0.25 + 3 * Math.min(R.s, 1 - R.s) * 2), L = Math.abs(S.ends[1].berth - S.ends[0].berth);
       R.s = Math.max(0, Math.min(1, R.s + ((R.to ? 1 : -1) * v * dt) / L));
       if (R.s === R.to) { R.side = R.to; R.t = R.quiet = 0; R.trips++; for (const r of R.riders) if (!r.crew) { r.phase = 'land'; r.d = 0; } }
-    } else this.docked(S, R, R.side, men, working, dt);
+    } else this.docked(S, R, R.side, men, working, dt, taken);
     b.ferry!.s = R.side ?? R.to;
     this.place(S, R);
   }
 
-  private docked(S: FerryShape, R: Run, side: 0 | 1, men: number, working: (id: number) => boolean, dt: number) {
+  private docked(S: FerryShape, R: Run, side: 0 | 1, men: number, working: (id: number) => boolean, dt: number, taken: boolean) {
     R.t += dt; R.quiet += dt;
     const e = S.ends[side], crew = R.riders.filter((r) => r.crew);
     if (side === 0) for (const r of crew) if (!working(r.id) && r.phase === 'seat') { r.phase = 'land'; r.d = 0; }
@@ -275,10 +295,10 @@ export class FerrySystem implements System {
     }
     if (on.length || R.t < FERRY.dwell) return;
     const full = !!next && load + this.weight(S, next.id) > cap, there = R.queue[side ? 0 : 1].length > 0;
-    // 사공 없이 건너편에 남은 배는 줄로 당겨 온다
-    const alone = !crew.length && (R.call !== null ? R.call !== side : side === 1);
+    // 사공 없이 건너편에 남은 배는 줄로 당겨 온다 (빼앗은 배는 내린 자리에 둔다)
+    const alone = !taken && !crew.length && (R.call !== null ? R.call !== side : side === 1);
     const leave = side === 1 && crew.length > 0 && crew.every((r) => !working(r.id));
-    if (alone || (men && (full || (load > 0 && R.quiet > FERRY.hold) || (!load && !next && there) || (leave && !next) || (side === 1 && !load && !next && R.quiet > FERRY.home)))) { R.side = null; R.to = side ? 0 : 1; }
+    if (alone || (men && (full || (load > 0 && R.quiet > FERRY.hold) || (!load && !next && there) || (leave && !next) || (!taken && side === 1 && !load && !next && R.quiet > FERRY.home)))) { R.side = null; R.to = side ? 0 : 1; }
   }
   /** 자리 하나 1, 달구지는 배 한 척 */
   private weight(S: FerryShape, id: number) { return this.state.unit(id)?.vehicle ? S.boat.seats : 1; }
@@ -357,6 +377,7 @@ export class FerrySystem implements System {
   }
   status(b: BuildingState): FerryStatus {
     const S = this.shape(b)!, R = this.run(b), crew = this.crewOf(b).length, men = R.riders.filter((r) => r.crew).length, on = R.riders.length - men;
+    if (b.ferry!.hide !== undefined || this.taken(b)) return { crew, aboard: on, seats: S.boat.seats, queue: [R.queue[0].length, R.queue[1].length], state: this.taken(b) ? '적이 배를 차지함' : R.side === null ? '배를 감추러 가는 중' : `배를 ${b.ferry!.hide ? '건너편' : '움막 쪽'}에 묶어 감춤`, trips: R.trips, carried: R.carried };
     const state = !crew ? '사공이 없어 배가 뜨지 않음' : !men ? '사공이 오는 중' : R.side === null ? (R.to ? '건너가는 중' : '돌아오는 중') : on ? '손님을 태우는 중' : R.side ? '건너편에서 기다림' : '움막 쪽에서 기다림';
     return { crew, aboard: on, seats: S.boat.seats, queue: [R.queue[0].length, R.queue[1].length], state: men && this.flooded() ? `${state} · 큰물이라 느림` : state, trips: R.trips, carried: R.carried };
   }

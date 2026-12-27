@@ -159,6 +159,9 @@ async function clickGwana(p, label) {
     const tr = await p.evaluate(() => trafficTest());
     ok(!tr.bad.length && tr.info.가장긴줄 > 2, `한 줄 다리에서 비켜 주기 · 물 건너 길 연결 · 물가에서 서기: ${JSON.stringify(tr.info)} ${tr.bad.join()}`);
 
+    const wr = await p.evaluate(() => warTest(3));
+    ok(!wr.bad.length && Object.keys(wr.헐기).length >= 4, `다리 전쟁: ${JSON.stringify(wr)}`);
+
     console.log('4. HUD 단추');
     await p.locator('[data-water]').click();
     ok(await p.evaluate(() => waterView.on && waterView.group.visible && waterView.group.children.length === 2), '물길 단추로 물길 보기가 켜짐');

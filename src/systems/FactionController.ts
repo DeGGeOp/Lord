@@ -74,7 +74,7 @@ export class FactionController {
   buildBridge(kind: BridgeId, a: P2, b: P2, join = true) { return this.v.bridge(kind, a, b, join); }
   /** 다리머리를 가까운 길과 잇기 */
   joinBridge(id: number) { this.v.joinBridge(id); }
-  /** 다리에 내리는 명령: 고치기 · 저절로 고침 켜고 끄기 · 걷어 두기 · 헐어 끊기 · 헐고 자리까지 치우기 · 그만두기 · 다시 놓기. 돌려주는 글 = 안 되는 까닭 */
+  /** 다리에 내리는 명령: 고치기 · 저절로 고침 켜고 끄기 · 걷어 두기 · 헐어 끊기 · 태우기 · 헐고 자리까지 치우기 · 그만두기 · 다시 놓기. 돌려주는 글 = 안 되는 까닭 */
   bridgeOrder(id: number, order: BridgeOrder) { return this.v.bridgeOrder(id, order); }
   /** 나루 짓기 (만든 건물 uid, 못 지으면 까닭) — 허물기는 건물 허물기와 같다 */
   buildFerry(boat: import('../data/ferries').BoatId, a: P2, b: P2) { return this.v.ferry(boat, a, b); }
@@ -131,6 +131,16 @@ export class FactionController {
   burnEngine(squad: number, engine: number) { return this.siege ? this.siege.burn(squad, engine) : '무기 없음'; }
   siegeOrder(camp: number, order: 'assault' | 'fire' | 'lift') { return this.siege ? this.siege.order(camp, order) : '진 없음'; }
 
+  /** 전쟁 때의 다리와 나루 (systems/BridgeWar — main이 잇는다). 돌려주는 글 = 안 되는 까닭 */
+  war: WarCommands | null = null;
+  /** 부대가 다리를 헐거나 태운다 (내 다리도 적 다리도) */
+  warBridge(squads: number[], act: 'cut' | 'burn', bridge: number) { return this.war ? this.war.bridge(squads, act, bridge) : '부대 없음'; }
+  /** 부대가 (x, z)로 건너갈 임시 다리를 놓는다 */
+  layBridge(squads: number[], x: number, z: number) { return this.war ? this.war.lay(squads, x, z) : '부대 없음'; }
+  /** 부대가 나룻배를 빼앗거나 되찾는다 · 나룻배를 이쪽 물가에 감춘다 (undefined = 다시 띄운다) */
+  seizeFerry(squads: number[], uid: number) { return this.war ? this.war.seize(squads, uid) : '부대 없음'; }
+  hideFerry(uid: number, side: 0 | 1 | undefined) { return this.war ? this.war.hide(uid, side) : '나루 없음'; }
+
   get faction(): FactionDef | undefined {
     return FACTIONS.find((f) => f.id === this.state.faction);
   }
@@ -177,7 +187,7 @@ export interface EarthCommands {
   demolish(id: number): string | null;
 }
 
-export type BridgeOrder = 'repair' | 'auto' | 'manual' | 'stow' | 'cut' | 'clear' | 'stop' | 'relay';
+export type BridgeOrder = 'burn' | 'repair' | 'auto' | 'manual' | 'stow' | 'cut' | 'clear' | 'stop' | 'relay';
 export interface PitPlan { x: number; z: number; rot: number; w: number; d: number; stair: number; rimY: number }
 export interface VillageCommands {
   place(p: Placement): BuildingState;
@@ -233,6 +243,12 @@ export interface FortCommands {
   demolish(line: number): void;
   stones(line: number): string | null;
   post(squad: number, line: number, s: number): string | null;
+}
+export interface WarCommands {
+  bridge(squads: number[], act: 'cut' | 'burn', bridge: number): string | null;
+  lay(squads: number[], x: number, z: number): string | null;
+  seize(squads: number[], uid: number): string | null;
+  hide(uid: number, side: 0 | 1 | undefined): string | null;
 }
 export interface SiegeCommands {
   camp(squads: number[], line: number, s: number): number | null;

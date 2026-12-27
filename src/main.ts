@@ -122,6 +122,8 @@ import { BridgePanel, DOWN_TEXT, matList, stopText } from './ui/BridgePanel';
 import { bridgeParts, finished } from './entities/BridgeGeom';
 import { BridgeSystem } from './systems/BridgeSystem';
 import { BridgeWear } from './systems/BridgeWear';
+import { BridgeWar } from './systems/BridgeWar';
+import { warTest } from './systems/BridgeWarTest';
 import { BridgeCrew } from './systems/BridgeCrew';
 import { BRIDGE_RULES, bridgeDef } from './data/bridges';
 import { bridgeTest, bridgeWorkTest, layBridge, liftBridge, seasonTest } from './systems/BridgeTest';
@@ -221,6 +223,7 @@ import { WaeguSystem } from './systems/WaeguSystem';
 import { WAEGU, THREATS_DEFAULT } from './data/ai/waegu';
 import { WaeguShipFx } from './render/WaeguShipFx';
 import { COMBAT, hostile } from './data/combat';
+import { BRIDGE_WAR } from './data/bridgeWar';
 import { CombatSystem } from './systems/CombatSystem';
 import { ClassSystem } from './systems/ClassSystem';
 import { LandSystem } from './systems/LandSystem';
@@ -354,10 +357,10 @@ function setFordsOnly(on: boolean) {
   pathfinder.refreshTerrain();
 }
 mover.wade = (x, z) => { if (!terrain.isWater(x, z)) return 0; const k = terrain.wadeKind(x, z); return !k || (k === 2 && waterways?.flood) ? (deckAt(x, z) !== null ? 4 : 3) : k; };
-/** 못 건너는 물을 헤엄치는 사람: 다른 세력의 군사(다리와 배를 놓는 것은 뒤의 일), 그리고 집과 끊긴 채 오래 기다린 사람 */
+/** 못 건너는 물을 헤엄치는 사람: 건널 길이 전혀 없는 적의 군사(systems/BridgeWar가 정한다), 그리고 집과 끊긴 채 오래 기다린 사람 */
 mover.swims = (u, waited) => {
   if (u.vehicle) return false;
-  if (u.faction) return true;
+  if (u.faction && u.faction !== 'player') { const s = u.soldier && state.squads.find((q) => q.id === u.soldier!.squad); return !s || !!s.swim; }
   if (waited < CROSSINGS.deep.patience || waterways?.flood) return false;
   const h = state.households.find((q) => q.id === u.household), g = state.buildings.find((b) => b.defId === 'gwana'), home = (h && land.homeOf(h)) ?? (g && [g.x, g.z] as [number, number]);
   return !!home && !pathfinder.byLand([u.x, u.z], home, 'foot');
@@ -1236,14 +1239,18 @@ faction.fort = {
 // ── 성벽 위 (systems/WallTopSystem) ─────────────
 const wallTop = new WallTopSystem(state, game.bus, forts, combat, military);
 wallTop.groundAt = (x, z) => terrain.heightAt(x, z);
-military.combatControls = (u) => wallTop.controls(u) || siege.controls(u) || combat.controls(u);
+military.combatControls = (u) => wallTop.controls(u) || siege.controls(u) || bridgeWar.controls(u) || combat.controls(u);
 combat.yOf = (u) => (u.wall || u.climb ? wallTop.yOf(u) : terrain.heightAt(u.x, u.z));
-combat.layer = (a, b, reach) => (forts.lines.length ? wallTop.layer(a, b, reach) : 'ground');
+combat.layer = (a, b, reach) => {
+  const k = forts.lines.length ? wallTop.layer(a, b, reach) : 'ground';
+  // 깊은 물 건너편의 적은 창이 닿지 않으면 상대가 아니다 (다리로 돌아간다)
+  return k === 'ground' && Math.hypot(a.x - b.x, a.z - b.z) > reach + COMBAT.reachSlack && bridgeWar.gap(a.x, a.z, b.x, b.z) ? 'no' : k;
+};
 combat.topStep = (u, e, keep, dist) => { const l = forts.line(u.wall?.f); if (!l || !e.wall) return; const d = forts.along(l, u.wall!.s, e.wall.s); if (d == null) return; wallTop.stepTop(u, forts.wrap(l, e.wall.s - Math.sign(d) * keep), u.wall!.u, dist, 0.05); };
 combat.topPush = (e, by, p) => { const l = forts.line(e.wall?.f); if (!l || !e.wall || e.wall.c != null) return; const d = forts.nearest(l, by.x, by.z).s, a = forts.delta(l, d, e.wall.s); const s = forts.wrap(l, e.wall.s + (Math.sign(a) || 1) * p); if (forts.along(l, e.wall.s, s) != null) { e.wall.s = s; wallTop.place(e); } };
-combat.barrier = (x0, z0, x1, z1) => forts.lines.length > 0 && !!forts.crosses(x0, z0, x1, z1);
+combat.barrier = (x0, z0, x1, z1) => (forts.lines.length > 0 && !!forts.crosses(x0, z0, x1, z1)) || bridgeWar.gap(x0, z0, x1, z1);
 combat.hurtMul = (e) => (forts.lines.length ? wallTop.hurtMul(e) : 1);
-combat.shelter = (u) => passShelter(u) * fortShelter(u);
+combat.shelter = (u) => passShelter(u) * fortShelter(u) * bridgeWar.defense(u);
 /** 고갯길 방어 (data/regionTraits): 지역 주인 쪽 병사가 고개 가까이에서 싸울 때 */
 const passShelter = (u: UnitStateData) => {
   const T = traitsOf(cp?.c.active);
@@ -1272,7 +1279,7 @@ siege.onEnter = (c) => toast(c.faction && c.faction !== 'player' ? '<b>성이 �
 wallTop.ladders = (f) => siege.ladders(f);
 wallTop.onPush = (id) => siege.pushed(id);
 wallTop.engines = (f) => { const c = siege.camps.filter((q) => q.fort === f).map((q) => q.id); return siege.engines.filter((e) => c.includes(e.camp) && e.state !== 'wreck').map((e) => ({ id: e.id, x: e.x, z: e.z, ram: e.kind === 'dangcha' && e.state === 'act', wheels: e.kind !== 'bije', hit: (d: number, fire: number) => siege.hit(e, d, fire) })); };
-combat.busy = (u) => siege.busy(u);
+combat.busy = (u) => siege.busy(u) || bridgeWar.benched(u) || ferries.aboard(u.id);
 combat.cover = (u) => siege.cover(u);
 faction.siege = {
   camp: (ids, line, s) => {
@@ -1306,6 +1313,11 @@ siegeView.fires = () => {
     for (const g of l.gates) if (g.burn) { const p = forts.at(l, g.s), D = fortDef(forts.typeAt(l, g.s)), u = D.topW > 0 ? fortProfile(D).outTop - 1.1 : 0.1; for (const v of [-0.9, 0.1, 1]) out.push({ x: p.x + p.nx * u + p.tx * v, y: p.gy + 0.4 + Math.abs(v), z: p.z + p.nz * u + p.tz * v, s: 1 }); }
     for (const q of l.segs) if (q.burn) for (const k of [0.2, 0.5, 0.8]) { const p = forts.at(l, q.s0 + (q.s1 - q.s0) * k); out.push({ x: p.x, y: p.gy + 0.7 + k, z: p.z, s: 1.1 }); }
   }
+  for (const b of bridges.list) if (b.burn) {
+    const S = bridges.shape(b.id)!, r = Math.max(0.8, b.burn.p * S.len * 1.15), lo = Math.max(0, b.burn.s - r), hi = Math.min(S.len, b.burn.s + r), n = Math.max(2, Math.min(24, Math.round((hi - lo) / 1.3)));
+    for (let k = 0; k <= n; k++) { const s = lo + ((hi - lo) * k) / n, v = (((k * 37) % 7) / 6 - 0.5) * S.hw * 1.6; out.push({ x: S.a[0] + S.dir[0] * s - S.dir[1] * v, y: S.top(s), z: S.a[1] + S.dir[1] * s + S.dir[0] * v, s: 0.65 + 0.5 * Math.min(1, b.burn.p * 2) }); }
+  }
+  for (const [x, z] of bridgeWar.torches) out.push({ x, y: terrain.heightAt(x, z) + 1.35, z, s: 0.26 });
   for (const uid of siege.roofs.keys()) { const b = state.building(uid); if (b) for (const [dx, dz] of [[-1, 0.4], [0.8, -0.5], [0, 0.9]]) out.push({ x: b.x + dx, y: terrain.heightAt(b.x, b.z) + 2.5, z: b.z + dz, s: 1.2 }); }
   return out;
 };
@@ -1413,6 +1425,27 @@ bridges.onDone = (b) => { if (!IN_LOBBY) toast(`<b>${bridgeDef(b.kind).name}</b>
 // ── 다리의 세월과 철 (data/bridgeWear) ──
 const bridgeWear = new BridgeWear(state, bridges, waterways, game.bus);
 game.addSystem(bridgeWear);
+// ── 전쟁 때의 다리와 나루 (systems/BridgeWar · data/bridgeWar) ──
+const bridgeWar = new BridgeWar(state, bridges, ferries, pathfinder, military, combat, game.bus);
+bridgeWar.wade = mover.wade;
+bridgeWar.blocked = (x, z) => colliders.blockedAt(x, z, 0.3);
+bridgeWar.tech = (f, id) => (!f || f === PCOL ? researched(id) : f !== BANDITS.faction && f !== WAEGU.faction && aiTech(f, id));
+/** 임시 다리에 쓰는 통나무: 출정군은 지고 온 것, 고을 안의 우리 부대는 창고, 고을 주인은 고을 것 */
+bridgeWar.timber = (f, n, spend) => {
+  const own = !f || f === PCOL, F: { wood?: number } | undefined = own ? cp?.c.siege?.force : cp?.c.live?.find((L) => L.owner === f), rs = !own && cp?.c.regions[cp.c.active].owner === f ? cp.c.regions[cp.c.active] : undefined;
+  if (F) { if ((F.wood ?? 0) < n) return false; if (spend) F.wood = (F.wood ?? 0) - n; return true; }
+  if (rs) { if ((rs.res.wood ?? 0) < n) return false; if (spend) rs.res.wood = (rs.res.wood ?? 0) - n; return true; }
+  if (!own) return !cp?.c.factions[f!] && f !== BANDITS.faction && f !== WAEGU.faction;
+  if (stock.availableTotal('wood') < n) return false;
+  if (spend) stock.withdraw('wood', n, -1, '임시 다리');
+  return true;
+};
+bridgeWar.say = (t) => { if (!IN_LOBBY) toast(t, 4); };
+faction.war = { bridge: (sq, act, id) => bridgeWar.order(sq, act, id), lay: (sq, x, z) => bridgeWar.lay(sq, x, z), seize: (sq, uid) => bridgeWar.take(sq, uid), hide: (uid, side) => bridgeWar.hideBoat(uid, side) };
+game.addSystem(bridgeWar);
+game.bus.on('bridge:fire', ({ id }) => { const b = bridges.get(id), S = bridges.shape(id); if (!b || !S || IN_LOBBY) return; sound.play('bowRelease', S.a[0], S.water + 1, S.a[1], 0.7, 0.6); toast(`<b>${bridgeDef(b.kind).name}</b>에 불이 붙었습니다`, 4); });
+game.bus.on('ferry:taken', ({ uid, faction: f }) => { const b = state.building(uid); if (!b || IN_LOBBY) return; toast(!f || f === PCOL ? '<b>나룻배를 되찾았습니다</b>' : '적이 <b>나루를 차지하고 배를 빼앗았습니다</b> — 병사를 보내 되찾아야 합니다', 6); });
+game.bus.on('war:temp', () => { if (!IN_LOBBY) toast('적이 강가에서 <b>임시 다리</b>를 놓기 시작했습니다', 5); });
 const drift = new DriftRenderer(terrain);
 rig.scene.add(drift.group);
 drift.onSplash = (x, y, z, heavy) => {
@@ -1436,6 +1469,16 @@ bridgePanel.onClose = () => selectBridge(null);
 bridgePanel.waiting = (id) => { const w = traffic.waiting(id); return w[0] + w[1]; };
 bridgePanel.flooded = () => !!waterways?.flood;
 bridgePanel.day = () => state.time;
+/** 이 다리로 보낼 부대: 고른 부대, 없으면 하던 일이 없는 가까운 부대 */
+const warSquads = (x: number, z: number): number[] => {
+  const own = state.squads.filter((s) => (s.faction ?? PCOL) === PCOL && s.members.length && !s.rout && !s.wall), sel = own.filter((s) => squadUi.selected.has(s.id));
+  if (sel.length) return sel.map((s) => s.id);
+  const d = (s: SquadState) => { const c = military.centroid(s); return Math.hypot(c[0] - x, c[1] - z); };
+  const free = own.filter((s) => !s.bridge && s.siege == null && !combat.isEngaged(s) && s.members.length >= 3).sort((p, q) => d(p) - d(q))[0];
+  return free ? [free.id] : [];
+};
+bridgePanel.squads = (id) => { const S = bridges.shape(id); return S ? warSquads((S.a[0] + S.b[0]) / 2, (S.a[1] + S.b[1]) / 2) : []; };
+bridgePanel.send = (id, act) => { const err = faction.warBridge(bridgePanel.squads(id), act, id); if (!err) toast(act === 'cut' ? '부대가 다리를 헐러 갑니다' : '부대가 다리를 태우러 갑니다', 3); return err; };
 function selectBridge(id: number | null) { bridgePanel.show(id); bridgeView.mark(id, true); }
 /** 큰물이 들면 물이 천천히 불어 오르고 빠진다 (그림만 — 강물·나룻배·배다리가 함께 오른다) */
 function swellFrame(dt: number) {
@@ -1619,9 +1662,11 @@ game.bus.on('bandit:destroyed', ({ back }) => {
 panel.ferryInfo = (b) => {
   if (!b.ferry || b.status !== 'complete') return '';
   const s = ferries.status(b), S = ferries.shape(b)!;
+  const hid = b.ferry.hide !== undefined, lost = ferries.taken(b);
   return `<div class="bp-row"><span>${S.boat.name}</span><span>${s.aboard} / ${s.seats}명 탐${S.boat.cart ? ' · 달구지는 한 대' : ' · 달구지는 못 탐'}</span></div>
     <div class="bp-row"><span>기다리는 줄</span><span>움막 쪽 ${s.queue[0]} · 건너편 ${s.queue[1]}</span></div>
-    <div class="bp-row"><span>상태</span><span class="${s.crew ? '' : 'bp-full'}">${s.state}</span></div>
+    <div class="bp-row"><span>상태</span><span class="${s.crew && !hid && !lost ? '' : 'bp-full'}">${s.state}</span></div>
+    <div class="bp-row"><span>전쟁</span><span class="seg">${lost ? '<button class="btn small" data-x-act="ferry-take" title="병사를 보내 배를 되찾는다">배 되찾기</button>' : hid ? '<button class="btn small" data-x-act="ferry-show" title="다시 사람을 건네준다">다시 띄우기</button>' : '<button class="btn small" data-x-act="ferry-hide" title="적에게서 먼 쪽 물가에 배를 묶고 솔가지로 덮는다 — 아무도 쓰지 못한다">배 감추기</button>'}</span></div>
     <div class="bp-row"><span>건넨 사람</span><span>${s.carried}명 <button class="btn" data-x-act="ferry-del">나루 헐기</button></span></div>`;
 };
 panel.denInfo = (b) => {
@@ -1865,6 +1910,9 @@ panel.onExtra = (d, uid) => {
   switch (d.xAct) {
     case 'teacher': faction.setTeacher(b.uid, id); break;
     case 'ferry-del': confirmDialog('나루를 헐까요?', `선착장과 배, 사공 움막이 모두 없어집니다. 자재 ${BRIDGE_RULES.refund * 100}%를 되찾습니다.`, '헐기', () => faction.removeFerry(b.uid)); break;
+    case 'ferry-hide': say(faction.hideFerry(b.uid, bridgeWar.safeSide(b))); break;
+    case 'ferry-show': say(faction.hideFerry(b.uid, undefined)); break;
+    case 'ferry-take': say(faction.seizeFerry(warSquads(b.x, b.z), b.uid)); break;
     case 'unteacher': faction.setTeacher(b.uid, undefined); break;
     case 'student': if (id != null) faction.setStudent(b.uid, id, true); break;
     case 'unstudent': if (id != null) faction.setStudent(b.uid, id, false); break;
@@ -1899,6 +1947,23 @@ squadUi.onWall = (ids, line, s) => {
   });
 };
 squadUi.engaged = (s) => combat.isEngaged(s);
+squadUi.jobText = (s) => bridgeWar.jobText(s);
+squadUi.jobs = (ids) => {
+  const L = state.squads.filter((s) => ids.includes(s.id)).map((s) => military.centroid(s)), near = (x: number, z: number) => L.some((c) => Math.hypot(c[0] - x, c[1] - z) < 220);
+  const up = bridges.list.filter((b) => bridges.open(b) && near(...b.a)), out: ReturnType<typeof squadUi.jobs> = [];
+  if (up.length) out.push({ id: 'cut', text: '다리 헐기', tip: '다리를 오른쪽 클릭하면 병사들이 헐어 끊는다' });
+  if (up.some((b) => bridgeDef(b.kind).fire)) out.push({ id: 'burn', text: '다리 태우기', tip: '나무 다리를 오른쪽 클릭하면 횃불이나 불화살로 태운다' });
+  if (researched(BRIDGE_WAR.temp.tech)) out.push({ id: 'lay', text: '임시 다리', tip: '강 건너 갈 곳을 오른쪽 클릭하면 물가에서 임시 다리를 놓고 건너간다 (통나무가 든다)' });
+  if (ferries.list().some((b) => b.status === 'complete' && ferries.holder(b) && near(b.x, b.z))) out.push({ id: 'seize', text: '배 빼앗기', tip: '적이 쓰는 나루를 오른쪽 클릭하면 배를 빼앗는다' });
+  return out;
+};
+squadUi.onJob = (ids, job, x, z) => {
+  let err: string | null;
+  if (job === 'lay') err = faction.layBridge(ids, x, z);
+  else if (job === 'seize') { const b = ferries.list().map((q) => ({ q, d: Math.min(...ferries.shape(q)!.ends.map((e) => Math.hypot(e.at[0] - x, e.at[1] - z)), Math.hypot(q.x - x, q.z - z)) })).sort((p, q) => p.d - q.d)[0]; err = b && b.d < 30 ? faction.seizeFerry(ids, b.q.uid) : '나루를 가리켜야 함'; }
+  else { const id = bridges.at(x, z, 12)?.id; err = id !== undefined ? faction.warBridge(ids, job, id) : '다리를 가리켜야 함'; }
+  toast(err ?? { cut: '부대가 다리를 헐러 갑니다', burn: '부대가 다리를 태우러 갑니다', lay: '부대가 멈춰 <b>임시 다리</b>를 놓습니다', seize: '부대가 배를 빼앗으러 갑니다' }[job], 4);
+};
 cam.rightHook = () => squadUi.active;
 let knowAcc = 0;
 function dutyFrame(dt: number) {
@@ -2266,7 +2331,7 @@ faction.village = {
   upgradeRoad: (e) => roadNet.upgrade(e),
   bridge: (k, a, b, join) => bridges.build(k, a, b, join),
   joinBridge: (id) => { bridges.join(id); },
-  bridgeOrder: (id, o) => bridges.order(id, o),
+  bridgeOrder: (id, o) => { if (o === 'burn') return bridgeWar.torch(id); if (o === 'stop') bridgeWar.callOff(id); return bridges.order(id, o); },
   ferry: buildFerry,
   removeFerry,
   plot: (t, sh) => plots.create(t, sh),
@@ -2351,7 +2416,7 @@ const removeAll = () => {
   joinTest.stop();
   roadNet.clear();
   bridges.clear(); bridgeWear.reset(); drift.clear(); selectBridge(null);
-  bridgeCrew.reset(); ferries.reset();
+  bridgeCrew.reset(); ferries.reset(); bridgeWar.reset();
   plots.clear();
   pits.clear();
   state.households = [];
@@ -3559,7 +3624,7 @@ function loadGame(raw: unknown): string | null {
   for (const u of state.units) if (u.office && !state.buildings.some((b) => b.offices?.[u.office!]?.includes(u.id))) u.office = undefined;
   landArt.clear();
   // 새 시스템 보정은 하나가 실패해도 나머지 불러오기와 입력은 계속된다 (화면에 실패한 시스템 이름)
-  safe('큰물', () => { flood?.sync(false); swellFrame(1e6); bridgeWear.reset(); });
+  safe('큰물', () => { flood?.sync(false); swellFrame(1e6); bridgeWear.reset(); bridgeWar.reset(); });
   safe('발전표', () => research.rebuild());
   safe('서당', () => school.cleanLoaded());
   safe('잡과', () => exams.cleanLoaded());
@@ -5662,6 +5727,29 @@ Object.assign(window as object, {
     const lock = bridges.unlocked; bridges.unlocked = () => true;
     try { return flood ? seasonTest(bridges, roadNet, bridgeWear, flood, state, pathfinder, terrain, WORLD.home / 2, game.bus, { flooded: () => !!waterways?.flood, ferryPace: () => ferries.slow() }) : null; } finally { bridges.unlocked = lock; }
   },
+  /** 다리 위 싸움 · 헐기 · 태우기 · 나룻배 빼앗기 · 임시 다리 (싸움에 드는 시스템만 돌린다) */
+  warTest: (games?: number) => {
+    const lock = bridges.unlocked, free = crew.autoSupply, timed = mover.timed, lay = (kind: Parameters<typeof layBridge>[4], o: Parameters<typeof layBridge>[5]) => layBridge(bridges, roadNet, terrain, WORLD.home / 2, kind, o);
+    bridges.unlocked = () => true; crew.autoSupply = true; mover.timed = false;
+    try {
+      return warTest(bridgeWar, bridges, ferries, military, combat, pathfinder, state, {
+        step: (dt) => { colliders.sync.update(dt); mover.update(); ferries.update(dt); colliders.post.update(dt); military.update(dt); combat.update(dt); bridges.update(dt); bridgeWar.update(dt); },
+        lay, lift: (L) => liftBridge(bridges, roadNet, L), spots: () => {
+          // 관아에서 걸어 닿는 쪽에 움막이 서는, 가장 가까운 나루 자리 (건너편은 걸어서 못 가거나 아주 멀다)
+          const g = state.buildings.find((b) => b.defId === 'gwana'), hub: [number, number] = g ? (doorPoint(g, 2) as [number, number]) : [0, 0], far = (p: ReturnType<typeof ferrySpots>[number]) => Math.min(...p.shape!.ends.map((e) => Math.hypot(e.at[0] - hub[0], e.at[1] - hub[1])));
+          for (const p of ferrySpots(ferries, terrain, WORLD.home / 2, 'small', 80).sort((a, b) => far(a) - far(b))) {
+            const [a, b] = p.shape!.ends, near = pathfinder.byLand(hub, a.at, 'foot'), q = near ? p : pathfinder.byLand(hub, b.at, 'foot') ? ferries.between('small', p.shape!.b, p.shape!.a) : null;
+            if (!q || typeof q === 'string' || !q.ok) continue;
+            const r = pathfinder.find(...a.at, ...b.at, 'foot', true);
+            if (!r || pathfinder.timeOf(r, 'foot', true, 1.7) > 300) return [q];
+          }
+          return [];
+        },
+        ferry: (p) => { const id = faction.buildFerry(p.boat, p.shape!.a, p.shape!.b); if (typeof id === 'string') return id; const b = state.building(id)!; construction.skipTo(b, 99); return b; },
+        unferry: (uid) => { faction.removeFerry(uid); },
+      }, games);
+    } finally { bridges.unlocked = lock; crew.autoSupply = free; mover.timed = timed; }
+  },
   layBridge: (kind: Parameters<typeof layBridge>[4], o?: Parameters<typeof layBridge>[5]) => { const lock = bridges.unlocked; bridges.unlocked = () => true; try { return layBridge(bridges, roadNet, terrain, WORLD.home / 2, kind, o); } finally { bridges.unlocked = lock; } },
   liftBridge: (L: Parameters<typeof liftBridge>[2]) => liftBridge(bridges, roadNet, L),
   bridgeTest: () => {
@@ -5684,7 +5772,7 @@ Object.assign(window as object, {
   advice, errorReport, reportFailure, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  ferries, ferryTool, ferryView, waterways, flood, waterView, bridges, bridgeTool, bridgeView, bridgePicker, bridgeCrew, bridgeWear, bridgePanel, selectBridge, drift, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  ferries, ferryTool, ferryView, waterways, flood, waterView, bridges, bridgeTool, bridgeView, bridgePicker, bridgeCrew, bridgeWear, bridgeWar, bridgePanel, selectBridge, drift, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

@@ -219,7 +219,7 @@ export class WaeguSystem implements System {
       }
       // 목표가 무너졌거나 다 털었으면 다른 창고 하나 더, 아니면 물러난다 — 한 번 무너진 무리는 물러난다
       if (!s.rout && s.rallies && s.target) s.target = undefined;
-      if (!s.rout && !s.target && !s.withdraw) s.withdraw = true;
+      if (!s.rout && !s.target && !s.withdraw && !s.bridge) s.withdraw = true;
       return true;
     });
     if (!r.squads.length) this.depart(r);

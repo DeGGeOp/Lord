@@ -37,6 +37,13 @@ export interface SquadState {
   wall?: { f: number; s: number };
   /** 공성 진 (systems/SiegeSystem) — 진이 이 부대를 맡는다 */
   siege?: number;
+  /**
+   * 다리·나루 일 (systems/BridgeWar): 헐기 · 태우기 · 임시 다리 놓기 · 나룻배 빼앗기.
+   * id = 다리 번호 (나루는 건물 uid) · side = 맡은 쪽 (0 a, 1 b) · t = 들인 시간 (초) · far = 멀리서 불화살로 · back = 마치고 이어서 갈 곳과 목표
+   */
+  bridge?: { act: 'cut' | 'burn' | 'lay' | 'seize'; id: number; side?: 0 | 1; t?: number; far?: boolean; back?: { x: number; z: number; target?: SquadState['target'] } };
+  /** 건널 길이 전혀 없어 깊은 물을 헤엄친다 */
+  swim?: boolean;
   /** 분대장 (data/military squad.leader 신분 부대원) */
   leader?: number;
 }

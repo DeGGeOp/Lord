@@ -18,6 +18,8 @@ let mover: Mover | null = null;
  * 한 틱 동안 목표 쪽으로 걷는다. 도착하면 true.
  * Mover가 있으면 길찾기 경로를 따라가고 속도는 발밑 지면(완성된 길) 배율을 따른다.
  */
+/** 뱃길에서의 편: 이 고을 사람과 군사는 빈 글 */
+const side = (u: UnitStateData) => (!u.faction || u.faction === 'player' ? '' : u.faction);
 export function walk(u: UnitStateData, tx: number, tz: number, dt: number): boolean {
   return mover ? mover.walk(u, tx, tz, dt) : straight(u, tx, tz, ECONOMY.walkSpeed * dt);
 }
@@ -91,7 +93,7 @@ export class Mover implements System {
   parted(x0: number, z0: number, x1: number, z1: number) { return this.pf.parted(x0, z0, x1, z1, 'foot'); }
   strandedFor(id: number) { return this.paths.get(id)?.wait ?? 0; }
   reachable(u: UnitStateData, x: number, z: number) {
-    return this.noGo.get(this.goKey(u, x, z)) !== this.pf.ver && !this.pf.parted(u.x, u.z, x, z, this.mode(u), u.faction ?? '');
+    return this.noGo.get(this.goKey(u, x, z)) !== this.pf.ver && !this.pf.parted(u.x, u.z, x, z, this.mode(u), side(u));
   }
   /** 깊은 물이 가로막으면 그 앞 물가 (막지 않으면 null). 처음부터 물속(부두 위)이거나 그리로 가는 길은 막지 않는다 */
   private shore(x0: number, z0: number, x1: number, z1: number): Pt | null {
@@ -202,7 +204,7 @@ export class Mover implements System {
       }
       if (this.budget > 0 && (!this.timed || performance.now() < this.until)) {
         this.budget--;
-        const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u), u.faction ?? '', this.baseSpeed(u));
+        const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u), side(u), this.baseSpeed(u));
         // 같은 사람이 같은 곳을 짧은 동안 거듭 찾으면 (못 가는 자리) 잠시 쉰다
         const r = this.tries.get(u.id);
         if (r && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) r.n++;
@@ -213,7 +215,7 @@ export class Mover implements System {
           // 건널 길이 없는 깊은 물: 물가까지만 가서 선다
           if (this.noGo.size > 4000) this.noGo.clear();
           this.noGo.set(this.goKey(u, tx0, tz0), this.pf.ver);
-          p = { gx: tx, gz: tz, pts: this.pf.find(u.x, u.z, shore[0], shore[1], this.mode(u), this.useRoads(u), u.faction ?? '', this.baseSpeed(u)) ?? [[u.x, u.z]], i: 1, ver: this.pf.ver, stale: false, bank: true, wait: waited };
+          p = { gx: tx, gz: tz, pts: this.pf.find(u.x, u.z, shore[0], shore[1], this.mode(u), this.useRoads(u), side(u), this.baseSpeed(u)) ?? [[u.x, u.z]], i: 1, ver: this.pf.ver, stale: false, bank: true, wait: waited };
         } else p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false, shut: !pts && !!this.barrier?.(u.x, u.z, tx, tz) };
         this.paths.set(u.id, p);
       } else if (!p || moved) {

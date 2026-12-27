@@ -3,6 +3,7 @@ import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
 import { mulberry32 } from '../core/rng';
 import { bridgeDef } from '../data/bridges';
+import { BRIDGE_WAR } from '../data/bridgeWar';
 import { BRIDGE_WEAR as W } from '../data/bridgeWear';
 import { CALENDAR, seasonOf } from '../data/calendar';
 import { WATERWAYS } from '../data/waterways';
@@ -39,7 +40,7 @@ export class BridgeWear implements System {
     for (const b of [...this.bridges.list]) {
       if (!this.bridges.done(b)) continue;
       const d = bridgeDef(b.kind);
-      if (d.rot && !this.bridges.hurt(b.id, (this.bridges.apply('bridge.decay', d.rot) / CALENDAR.yearDays) * days, 'fall')) continue;
+      if (d.rot && !this.bridges.hurt(b.id, (this.bridges.apply('bridge.decay', d.rot) / CALENDAR.yearDays) * days * (b.temp ? BRIDGE_WAR.temp.rot : 1), 'fall')) continue;
       if (wet && b.flood !== wet) {
         const hit = floodHit(this.state.seed, b.id, wet, d.flood);
         if (t >= this.water!.floodFrom + hit.at) {
@@ -48,14 +49,14 @@ export class BridgeWear implements System {
           if (hit.loss && !this.bridges.hurt(b.id, this.bridges.apply('bridge.flood', hit.loss), d.fire ? 'wash' : 'fall')) continue;
         }
       }
-      if (!b.fix && !b.noFix && !b.take && !wet && this.bridges.ratio(b) < W.repair.at) b.fix = true;
+      if (!b.fix && !b.noFix && !b.take && !b.burn && !b.faction && !wet && this.bridges.ratio(b) < W.repair.at) b.fix = true;
     }
     for (let k = day0 + 1; k <= day; k++) this.season(k);
   }
 
   /** 하루에 한 번: 섶다리 철 알림 */
   private season(day: number) {
-    const F = WATERWAYS.flood, d = day % CALENDAR.yearDays, first = F.season * CALENDAR.seasonDays + F.from, L = this.bridges.list.filter((b) => bridgeDef(b.kind).flood === 'wash');
+    const F = WATERWAYS.flood, d = day % CALENDAR.yearDays, first = F.season * CALENDAR.seasonDays + F.from, L = this.bridges.list.filter((b) => bridgeDef(b.kind).flood === 'wash' && !b.temp && !b.faction);
     if (!L.length || !this.water) return;
     if (d === first - W.warnDays) { const ids = L.filter((b) => this.bridges.open(b)).map((b) => b.id); if (ids.length) this.bus.emit('bridge:season', { what: 'stow', ids }); }
     if (d % CALENDAR.seasonDays === 0 && seasonOf(day) === W.relaySeason) { const ids = L.filter((b) => b.down).map((b) => b.id); if (ids.length) this.bus.emit('bridge:season', { what: 'relay', ids }); }

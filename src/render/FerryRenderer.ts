@@ -53,6 +53,15 @@ function oarParts(B: BoatDef): Part[] {
   const L = B.len * 0.42, log = (p: P3, q: P3, r: number): Part => ({ t: 'log', p, q, r, c: C.oar, g: 0, n: 0 });
   return [log([L * 0.42, 0.62, 0], [-L * 0.5, -0.42, 0], 0.045), { t: 'beam', p: [-L, -0.98, 0], q: [-L * 0.42, -0.33, 0], w: 0.2, h: 0.05, c: C.oar, g: 0, n: 0 }];
 }
+/** 감춘 배를 덮는 솔가지: 옆에서 옆으로 겹겹이 */
+function coverParts(B: BoatDef): Part[] {
+  const out: Part[] = [], n = Math.round(B.len * 2.2), w = B.width / 2 + 0.25;
+  for (let i = 0; i < n; i++) {
+    const s = ((i + 0.5) / n - 0.5) * B.len * 0.94, g = i % 2 ? 1 : -1, tilt = ((i * 7) % 5) * 0.09 - 0.18;
+    out.push({ t: 'log', p: [s - tilt, 0.5 + (i % 3) * 0.05, -w * g], q: [s + tilt, 0.72 - (i % 3) * 0.05, w * g], r: 0.17 + (i % 4) * 0.025, c: C.pine[i % C.pine.length], g: 0, n: i });
+  }
+  return out;
+}
 const FLAT = { a: [0, 0], dir: [1, 0] } as unknown as BridgeShape;
 
 /** 나루 그리기: 선착장은 나루마다 메시 하나(짓는 만큼만), 배와 노는 크기마다 InstancedMesh */
@@ -60,7 +69,7 @@ export class FerryRenderer {
   readonly group = new THREE.Group();
   private mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   private docks = new Map<number, { mesh: THREE.Mesh; S: FerryShape; gs: number[]; parts: Part[] }>();
-  private boats = new Map<BoatId, { hull: THREE.InstancedMesh; oar: THREE.InstancedMesh; parts: Part[] }>();
+  private boats = new Map<BoatId, { hull: THREE.InstancedMesh; oar: THREE.InstancedMesh; cover: THREE.InstancedMesh; parts: Part[] }>();
   private half: THREE.Mesh | null = null;
   private halfKey = '';
   private ghost = new THREE.Group();
@@ -79,7 +88,7 @@ export class FerryRenderer {
     let k = this.boats.get(B.id);
     if (!k) {
       const parts = hullParts(B), mk = (p: Part[]) => { const m = new THREE.InstancedMesh(partsGeometry(FLAT, p, 3), this.mat, 64); m.count = 0; m.frustumCulled = false; m.castShadow = m.receiveShadow = true; this.group.add(m); return m; };
-      this.boats.set(B.id, (k = { hull: mk(parts), oar: mk(oarParts(B)), parts }));
+      this.boats.set(B.id, (k = { hull: mk(parts), oar: mk(oarParts(B)), cover: mk(coverParts(B)), parts }));
     }
     return k;
   }
@@ -90,7 +99,7 @@ export class FerryRenderer {
     this.t += dt; this.wake += dt;
     const list = this.sys.list(), wake = this.wake > 0.5;
     if (wake) this.wake = 0;
-    for (const k of this.boats.values()) k.hull.count = k.oar.count = 0;
+    for (const k of this.boats.values()) k.hull.count = k.oar.count = k.cover.count = 0;
     let making = '';
     for (const b of list) {
       const S = this.sys.shape(b)!;
@@ -121,13 +130,15 @@ export class FerryRenderer {
       }
       if (k.hull.count >= 64) continue;
       k.hull.setMatrixAt(k.hull.count++, this.m);
+      // 감춘 배: 솔가지로 덮고 노를 거둔다
+      if (b.ferry!.hide !== undefined && !go) { k.cover.setMatrixAt(k.cover.count++, this.m); continue; }
       const sway = go ? Math.sin(this.t * IDLE * 1.6) * 0.42 : 0.12;
       this.m2.makeTranslation(-S.boat.len * 0.47, 0.42, -S.boat.width * 0.12).multiply(new THREE.Matrix4().makeRotationFromEuler(this.e.set(go ? Math.cos(this.t * IDLE * 1.6) * 0.25 : 0, sway, 0)));
       k.oar.setMatrixAt(k.oar.count++, this.m2.premultiply(this.m));
       if (go && wake) { const o = -go * S.boat.len * 0.5; this.onWake(x + S.dir[0] * o, z + S.dir[1] * o, S.boat.width * 0.7); this.onWake(x - S.dir[0] * o * 0.9, z - S.dir[1] * o * 0.9, 0.7); }
     }
     if (this.half) this.half.visible = !!making;
-    for (const k of this.boats.values()) { k.hull.instanceMatrix.needsUpdate = k.oar.instanceMatrix.needsUpdate = true; }
+    for (const k of this.boats.values()) { k.hull.instanceMatrix.needsUpdate = k.oar.instanceMatrix.needsUpdate = k.cover.instanceMatrix.needsUpdate = true; }
     if (this.docks.size > list.length) for (const [id, d] of this.docks) if (!list.some((b) => b.uid === id)) { this.group.remove(d.mesh); d.mesh.geometry.dispose(); this.docks.delete(id); }
   }
 

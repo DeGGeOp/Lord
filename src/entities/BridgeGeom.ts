@@ -26,6 +26,10 @@ export interface BridgeState {
   kept?: Partial<Record<ResourceId, number>>;
   /** 이미 겪은 큰물 (그 큰물이 끝나는 날) */
   flood?: number;
+  /** 놓은 세력 (없으면 이 고을) · 군대가 놓은 임시 다리 · 지금 일(놓기·헐기)을 맡은 부대 (그러면 인부는 손대지 않는다) */
+  faction?: string; temp?: boolean; by?: number;
+  /** 불타는 중: 번진 정도 0~1 · 불이 붙은 곳 (a에서 잰 거리) */
+  burn?: { p: number; s: number };
 }
 
 /** 저장된 다리 → 지금 형식 (모르는 종류나 깨진 자리는 버린다). 7단계 전의 다리는 온전한 채로 열린다 */
@@ -42,6 +46,10 @@ export function migrateBridges(raw: unknown): BridgeState[] {
       if (q.down && DOWNS.includes(q.down.why)) o.down = { why: q.down.why, at: num(q.down.at) ? q.down.at : 0 };
     }
     if (q.noFix) o.noFix = true;
+    if (q.temp) o.temp = true;
+    if (typeof q.faction === 'string') o.faction = q.faction;
+    if (Number.isInteger(q.by) && (o.stage !== undefined || o.take)) o.by = q.by;
+    if (q.burn && num(q.burn.p) && num(q.burn.s) && o.stage === undefined && !o.down) o.burn = { p: clamp(q.burn.p, 0, 1), s: q.burn.s };
     if (num(q.flood)) o.flood = q.flood;
     const kept = Object.entries(q.kept ?? {}).filter(([r, v]) => r in RES_BY_ID && num(v) && v > 0);
     if (kept.length) o.kept = Object.fromEntries(kept);
