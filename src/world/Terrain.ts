@@ -37,6 +37,8 @@ export interface Deck {
   yAt(x: number, z: number): number;
   /** 수레가 건너는가 · 큰물이면 막히는가 · 걷는 빠르기 배율 */
   cart: boolean; floodShut: boolean; speed: number;
+  /** 헐거나 걷는 중: 바닥은 있지만 새로 들어설 수 없다 (위에 있던 사람은 가까운 끝으로 나온다) */
+  shut?: boolean;
 }
 interface Patch { poly: [number, number][]; y: number; ramp: boolean; y0: (x: number, z: number) => number }
 
@@ -90,6 +92,10 @@ export class Terrain {
   get homeSize(): number { return this.homeHalf * 2; }
   /** 이 자리 수면 높이 (한반도 한 장의 강은 바다보다 높다) */
   waterY(_x: number, _z: number): number { return WATER_LEVEL; }
+  /** 큰물로 물이 불어 오른 정도 0~1 (그림과 물에 뜬 것의 높이만 — 셈은 world/Waterways) */
+  swell = 0;
+  /** 지금 이 자리의 물이 평소보다 높은 만큼 (m) */
+  waterRise(_x: number, _z: number): number { return 0; }
   /** 검은 돌(현무암) 고장인가 */
   get darkRock(): boolean { return false; }
   /** 바다가 닿는 고장인가 (왜구) */

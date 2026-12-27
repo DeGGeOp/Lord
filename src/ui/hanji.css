@@ -523,6 +523,7 @@ html, body {
 .bar.study { height: 5px; margin: 2px 0 0; }
 .bar.hp { display: inline-block; width: 84px; height: 6px; margin: 0 4px 0 0; vertical-align: middle; }
 .bar.hp i { background: #4f8a3c; }
+.bar.hp.low i { background: var(--accent); }
 .bp-list .cls-badge, .pp-list .cls-badge { font-size: .8em; padding: 0 6px; }
 .bp-tabs { display: flex; gap: 4px; margin: 8px 0 2px; }
 .toast .toast-big { font-size: 1.35em; padding: 4px 8px; color: #3f2a12; }

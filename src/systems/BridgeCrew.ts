@@ -37,7 +37,7 @@ export class BridgeCrew extends FortCrew {
       if (!S) continue;
       const [s, v] = this.local(S, x, z);
       if (s < 0 || s > S.len || Math.abs(v) > S.hw + 0.1) continue;
-      if (this.sys.floored(b, s)) return S.top(s);
+      if (this.sys.floored(b, s)) return S.yAt(x, z);
     }
     // 물에서는 가슴 아래까지만 잠긴다 (배에서 내려 물가로 나올 때도)
     const w = this.waterAt(x, z), g = this.bed(x, z);

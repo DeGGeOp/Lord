@@ -82,6 +82,13 @@ export const BRIDGE_STAGES: Record<BridgeId, BridgeStage[]> = {
   ],
 };
 
+/** 다 된 다리에 하는 일: 걷어 두기 · 헐어 끊기 · 수리 (품은 data/bridgeWear와 data/bridges cut) */
+export const BRIDGE_TASKS: Record<'stow' | 'cut' | 'fix', BridgeStage> = {
+  stow: { id: 'stow', name: '걷어 내기', share: 1, at: 'water', acts: ['raise', 'raise', 'tap'], move: 'drop', strike: true },
+  cut: { id: 'cut', name: '헐기', share: 1, at: 'water', acts: ['mallet', 'raise', 'mallet'], move: 'drop', strike: true },
+  fix: { id: 'fix', name: '수리', share: 1, at: 'deck', acts: ['tap', 'set', 'mallet'], move: 'drop' },
+};
+
 export const BRIDGE_WORK = {
   /** 물일의 품 배수: 걸어 들어갈 수 있는 깊이 · 배를 띄워야 하는 깊이 */
   shallow: 1.3, deep: 1.8,

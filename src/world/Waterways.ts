@@ -25,19 +25,22 @@ export function floodsOf(year: number, seed: number): [number, number][] {
   }
   return out;
 }
-/** 지금 큰물이면 끝나는 날(게임 날짜), 아니면 0. 큰물 판정은 여기 한 곳 */
-export function floodAt(time: number, seed: number): number {
-  const y = Math.floor(time / CALENDAR.yearDays), d = time - y * CALENDAR.yearDays;
+/** 지금 큰물이면 [든 날, 끝나는 날] (게임 날짜), 아니면 null. 큰물 판정은 여기 한 곳 */
+export function floodSpan(time: number, seed: number): [number, number] | null {
+  const y = Math.floor(time / CALENDAR.yearDays), y0 = y * CALENDAR.yearDays, d = time - y0;
   const f = floodsOf(y, seed).find(([a, b]) => d >= a && d < b);
-  return f ? y * CALENDAR.yearDays + f[1] : 0;
+  return f ? [y0 + f[0], y0 + f[1]] : null;
 }
+/** 지금 큰물이면 끝나는 날, 아니면 0 */
+export const floodAt = (time: number, seed: number): number => floodSpan(time, seed)?.[1] ?? 0;
 
 export interface WaterInfo { cls: WaterClass; name: string; w: number; depth: number; /** 강 한가운데 깊이 */ mid: number; flow: number; ford: Ford | null }
 
 /** 물 정보 묻기 (지도 좌표). 지형에서 바로 셈하므로 저장하지 않는다 */
 export class Waterways {
-  /** 큰물이 끝나는 날 (0 = 큰물 아님) */
+  /** 큰물이 끝나는 날 (0 = 큰물 아님) · 든 날 */
   flood = 0;
+  floodFrom = 0;
   /** 거짓이면 예전 저장: 좁은 강도 어디서나 건넌다 */
   fordsOnly = true;
   constructor(readonly t: KoreaTerrain) {}

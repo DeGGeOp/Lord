@@ -3,7 +3,8 @@ import { mulberry32 } from '../core/rng';
 import { BRIDGE_LOOK } from '../data/bridges';
 import { BRIDGE_STAGES, BRIDGE_WORK as K } from '../data/bridgeStages';
 import { ROAD_LOOK } from '../data/roads';
-import { bridgeParts, finished, shapeOf, type BridgeShape, type BridgeState, type P2, type P3, type Part } from '../entities/BridgeGeom';
+import { WATERWAYS } from '../data/waterways';
+import { bridgeParts, finished, ruinParts, shapeOf, wearLevel, wornParts, type BridgeShape, type BridgeState, type P2, type P3, type Part } from '../entities/BridgeGeom';
 import type { BridgeId } from '../data/bridges';
 import type { WorkBoat } from '../systems/BridgeCrew';
 import type { BridgeSystem } from '../systems/BridgeSystem';
@@ -13,7 +14,7 @@ const ICO = new THREE.IcosahedronGeometry(1, 1);
 
 /** 부재들을 한 메시로 (다리마다 하나 — 그리는 횟수 = 다리 수). userData.starts = 부재마다 첫 꼭짓점 */
 export function partsGeometry(S: BridgeShape, parts: Part[], seed: number): THREE.BufferGeometry {
-  const pos: number[] = [], nrm: number[] = [], col: number[] = [], rnd = mulberry32(seed + 5), c = new THREE.Color(), starts: number[] = [];
+  const pos: number[] = [], nrm: number[] = [], col: number[] = [], lift: number[] = [], rnd = mulberry32(seed + 5), c = new THREE.Color(), starts: number[] = [], floats = S.kind === 'bae';
   const [ax, az] = S.a, [dx, dz] = S.dir;
   // 다리 좌표 [s, y, v] → 세상
   const W = (p: THREE.Vector3) => new THREE.Vector3(ax + dx * p.x - dz * p.z, p.y, az + dz * p.x + dx * p.z);
@@ -24,7 +25,10 @@ export function partsGeometry(S: BridgeShape, parts: Part[], seed: number): THRE
   };
   const V = (p: P3) => new THREE.Vector3(...p);
   const up = new THREE.Vector3(0, 1, 0), alt = new THREE.Vector3(1, 0, 0);
+  /** 배다리: 부재마다 물을 따라 떠오르는 몫 */
+  const float = () => { if (floats) for (let i = lift.length; i < pos.length / 3; i++) lift.push(S.float((pos[i * 3] - ax) * dx + (pos[i * 3 + 2] - az) * dz)); };
   for (const P of parts) {
+    float();
     starts.push(pos.length / 3);
     c.setHex(P.c).multiplyScalar(1 + (rnd() - 0.5) * 2 * BRIDGE_LOOK.vary);
     if (P.t === 'rock') {
@@ -59,6 +63,8 @@ export function partsGeometry(S: BridgeShape, parts: Part[], seed: number): THRE
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  float();
+  if (floats) g.setAttribute('aLift', new THREE.Float32BufferAttribute(lift, 1));
   g.computeBoundingSphere();
   g.userData.starts = [...starts, pos.length / 3];
   return g;
@@ -67,7 +73,7 @@ export function partsGeometry(S: BridgeShape, parts: Part[], seed: number): THRE
 interface Mover { mesh: THREE.Mesh; i: number; t: number; dur: number; out: boolean; landed: boolean }
 /** 조각들을 차례대로 드러내는 메시 하나: 자리 잡은 앞부분은 그리는 범위로, 들어오는 조각은 따로 움직인다 */
 interface Rows { mesh: THREE.Mesh; rows: { g: number; n: number; from: number; to: number; at: THREE.Vector3; s: number }[]; shown: number; movers: Mover[]; pool: THREE.Mesh[] }
-interface Job { kind: BridgeId; S: BridgeShape; main: Rows; tmp: Rows | null }
+interface Job { kind: BridgeId; S: BridgeShape; main: Rows; tmp: Rows | null; /** 걷거나 헐어 내리는 중 */ down: boolean }
 
 /** 다리 그리기: 다 놓인 다리는 메시 하나, 놓기 미리보기는 비치는 모습 */
 export class BridgeRenderer {
@@ -78,7 +84,11 @@ export class BridgeRenderer {
   private okMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: true });
   private badMat = new THREE.MeshBasicMaterial({ color: ROAD_LOOK.previewBad, transparent: true, opacity: 0.5 });
   private hot = new THREE.MeshBasicMaterial({ color: ROAD_LOOK.previewBad, transparent: true, opacity: 0.4, depthTest: false });
+  private pickMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.28, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   private marked: THREE.Mesh | null = null;
+  private markOf: { id: number; pick: boolean } | null = null;
+  /** 배다리가 떠오른 높이 */
+  private rise = { value: 0 };
 
   /** 짓는 중인 다리 */
   private jobs = new Map<number, Job>();
@@ -91,28 +101,35 @@ export class BridgeRenderer {
   makeLift: (lv: number) => THREE.Group = () => new THREE.Group();
   onLand: (x: number, y: number, z: number, wet: boolean, what: 'wood' | 'stone' | 'earth') => void = () => {};
 
-  constructor(private sys: BridgeSystem, private terrain: Terrain) {}
+  constructor(private sys: BridgeSystem, private terrain: Terrain) {
+    this.mat.onBeforeCompile = (s) => {
+      s.uniforms.uRise = this.rise;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLift; uniform float uRise;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y += aLift * uRise;');
+    };
+  }
 
   changed(ids: number[]) {
     for (const id of ids) {
-      const S = this.sys.shape(id), m = this.meshes.get(id);
+      const S = this.sys.shape(id), m = this.meshes.get(id), b = this.sys.get(id);
       this.endJob(id);
-      if (!S) { if (m) { this.group.remove(m); m.geometry.dispose(); this.meshes.delete(id); } continue; }
-      const b = this.sys.get(id)!;
-      if (!this.sys.done(b)) { if (m) { this.group.remove(m); m.geometry.dispose(); this.meshes.delete(id); } this.startJob(b, S); continue; }
-      const g = partsGeometry(S, finished(bridgeParts(S, id)), id);
+      if (!S || !b) { if (m) { this.group.remove(m); m.geometry.dispose(); this.meshes.delete(id); } continue; }
+      if (b.stage !== undefined || b.take) { if (m) { this.group.remove(m); m.geometry.dispose(); this.meshes.delete(id); } this.startJob(b, S); continue; }
+      const g = partsGeometry(S, b.down ? ruinParts(S, id, b.down.why, b.kept?.wood ?? 0) : wornParts(S, id, wearLevel(this.sys.ratio(b))), id);
       if (m) { m.geometry.dispose(); m.geometry = g; continue; }
       const mesh = new THREE.Mesh(g, this.mat);
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh); this.meshes.set(id, mesh);
     }
+    if (this.markOf && ids.includes(this.markOf.id)) this.mark(this.markOf.id, this.markOf.pick);
   }
 
   // ── 짓는 모습 ──
 
   private startJob(b: BridgeState, S: BridgeShape) {
-    const parts = this.sys.pieces(b.id)!.parts, main = this.rows(S, finished(parts), b.id), tmp = parts.filter((p) => p.tmp);
-    const job: Job = { kind: b.kind, S, main, tmp: tmp.length ? this.rows(S, tmp, b.id) : null };
+    const parts = this.sys.pieces(b.id)!.parts, heads = BRIDGE_STAGES[b.kind].findIndex((q) => q.id === 'head'), all = finished(parts);
+    // 걷거나 헐 때 다리머리는 끝까지 남는다
+    const main = this.rows(S, b.take ? [...all.filter((p) => p.g === heads), ...all.filter((p) => p.g !== heads)] : all, b.id), tmp = b.take ? [] : parts.filter((p) => p.tmp);
+    const job: Job = { kind: b.kind, S, main, tmp: tmp.length ? this.rows(S, tmp, b.id) : null, down: !!b.take };
     this.jobs.set(b.id, job);
     // 불러온 공사: 이미 놓인 만큼은 바로 보인다
     const [a, t] = this.targets(b, job);
@@ -138,6 +155,7 @@ export class BridgeRenderer {
   }
   /** 지금 보여야 할 조각 수 [다리, 임시 틀] */
   private targets(b: BridgeState, j: Job): [number, number] {
+    if (j.down) return [j.main.rows.length - this.sys.placed(b), 0];
     const g = b.stage ?? 99, k = this.sys.placed(b), n = (r: Rows) => { let c = 0; while (c < r.rows.length && (r.rows[c].g < g || (r.rows[c].g === g && r.rows[c].n < k))) c++; return c; };
     const strike = BRIDGE_STAGES[j.kind][g]?.strike;
     return [n(j.main), j.tmp ? (strike ? j.tmp.rows.length - k : n(j.tmp)) : 0];
@@ -173,7 +191,8 @@ export class BridgeRenderer {
       q.t += dt / q.dur;
       const row = r.rows[q.i], S = j.S, p = q.mesh.position, k = Math.min(1, q.t), e = 1 - (1 - k) ** 3, g = row.s < S.len / 2 ? -1 : 1;
       p.set(0, 0, 0);
-      if (q.out) p.y = -2.6 * k * k; // 걷어 낸 틀은 아래로 내려앉아 물에 든다
+      if (q.out && j.down) { const o = 2.2 * k * k * g; p.set(S.dir[0] * o, 0.9 * Math.sin((k * Math.PI) / 2), S.dir[1] * o); } // 떼어 낸 부재는 들어 물가 쪽으로
+      else if (q.out) p.y = -2.6 * k * k; // 걷어 낸 틀은 아래로 내려앉아 물에 든다
       else switch (st(q.i).move) {
         case 'drive': p.y = 1.5 * (1 - Math.min(1, (Math.floor(k * 5) + Math.min(1, (k * 5) % 1 * 4)) / 5)); break;
         case 'slide': { const o = K.slideFrom * (1 - e) * g; p.set(S.dir[0] * o, 0.25 * Math.sin(Math.PI * k), S.dir[1] * o); break; }
@@ -182,7 +201,7 @@ export class BridgeRenderer {
         default: p.y = K.dropFrom * (1 - k * k);
       }
       if (q.t < 1) continue;
-      const wet = q.out || (st(q.i).at === 'water' && row.at.y < S.water + 0.8 && row.s > S.s0 && row.s < S.s1);
+      const wet = (q.out && !j.down) || (st(q.i).at === 'water' && row.at.y < S.water + 0.8 && row.s > S.s0 && row.s < S.s1);
       this.onLand(row.at.x, wet ? S.water : row.at.y, row.at.z, wet, st(q.i).id === 'earth' ? 'earth' : j.kind === 'seop' || j.kind === 'namu' || j.kind === 'bae' || r === j.tmp ? 'wood' : 'stone');
       p.set(0, 0, 0);
       if (q.out) this.free(r, q); else q.landed = true;
@@ -192,6 +211,7 @@ export class BridgeRenderer {
 
   /** 매 프레임 (dt = 게임 초) */
   frame(dt: number, boats: WorkBoat[]) {
+    this.rise.value = this.terrain.swell * WATERWAYS.swell.up.big;
     for (const [id, j] of this.jobs) {
       const b = this.sys.get(id);
       if (!b) continue;
@@ -236,11 +256,12 @@ export class BridgeRenderer {
     });
     for (let i = list.length; i < this.ghosts.length; i++) this.ghosts[i].mesh.visible = false;
   }
-  /** 허물 다리를 붉게 */
-  mark(id: number | null) {
+  /** 허물 다리를 붉게 (pick = 고른 다리를 밝게) */
+  mark(id: number | null, pick = false) {
+    this.markOf = id === null ? null : { id, pick };
     if (this.marked) { this.group.remove(this.marked); this.marked = null; }
     const m = id === null ? undefined : this.meshes.get(id) ?? this.jobs.get(id)?.main.mesh;
-    if (m) { this.marked = new THREE.Mesh(m.geometry, this.hot); this.marked.renderOrder = 6; this.group.add(this.marked); }
+    if (m) { this.marked = new THREE.Mesh(m.geometry, pick ? this.pickMat : this.hot); this.marked.renderOrder = 6; this.group.add(this.marked); }
   }
   stats() { let tris = 0; for (const m of this.meshes.values()) tris += m.geometry.getAttribute('position').count / 3; return { bridges: this.meshes.size, jobs: this.jobs.size, movers: [...this.jobs.values()].reduce((n, j) => n + j.main.movers.length + (j.tmp?.movers.length ?? 0), 0), tris }; }
 }

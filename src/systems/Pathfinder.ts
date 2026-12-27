@@ -153,8 +153,8 @@ export class Pathfinder {
         const o = (dj << PB) | di;
         const deck = t.deckAt(x, z);
         if (deck) {
-          // 다리: 4 = 수레는 못 지나는 다리, 3 = 여울처럼 큰물에 잠기는 징검다리
-          const tb = deck.floodShut ? 3 : deck.cart ? 0 : 4, sc = 1 / deck.speed;
+          // 다리: 4 = 수레는 못 지나는 다리, 3 = 여울처럼 큰물에 잠기는 징검다리, 1 = 헐거나 걷는 중
+          const tb = deck.shut ? 1 : deck.floodShut ? 3 : deck.cart ? 0 : 4, sc = 1 / deck.speed;
           if (tb !== p.tb[o] || Math.abs(sc - p.sc[o]) > 0.4) changed = true;
           p.tb[o] = tb; p.sc[o] = sc;
           continue;
@@ -538,6 +538,7 @@ export class Pathfinder {
     const n = Math.ceil(this.n / MOVEMENT.path.coarse), K = MOVEMENT.path.coarse * this.cell;
     this.spans.clear();
     for (const d of list) {
+      if (d.shut) continue;
       const m = Math.max(1, Math.ceil(Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1])));
       let pi = -1, pj = -1;
       const mark = (i: number, j: number) => { const k = j * n + i, l = this.spans.get(k); if (!l) this.spans.set(k, [d]); else if (!l.includes(d)) l.push(d); };
@@ -868,8 +869,8 @@ export class Pathfinder {
       // 모드별 1m 비용 [foot, cart] — 수레는 못 다니는 등급(소로)에 들어갈 수 없다
       const unit = (['foot', 'cart'] as TravelMode[]).map((m) => {
         const deck = e.bridge !== undefined ? this.terrain.deckAt(...e.pts[e.pts.length >> 1]) : null;
-        // 짓는 중인 다리는 바닥이 없다
-        if (e.bridge !== undefined && !deck) return Infinity;
+        // 짓는 중이거나 무너진 다리는 바닥이 없다
+        if (e.bridge !== undefined && (!deck || deck.shut)) return Infinity;
         if (deck && ((m === 'cart' && !deck.cart) || (deck.floodShut && this.flood))) return Infinity;
         const mult = roadGrade(e.grade).allows.includes(m) ? speedMult(m, e.grade) * (deck?.speed ?? 1) : 0;
         return mult > 0 ? 1 / mult : Infinity;

@@ -74,7 +74,8 @@ export class FactionController {
   buildBridge(kind: BridgeId, a: P2, b: P2, join = true) { return this.v.bridge(kind, a, b, join); }
   /** 다리머리를 가까운 길과 잇기 */
   joinBridge(id: number) { this.v.joinBridge(id); }
-  removeBridge(id: number) { return this.v.removeBridge(id); }
+  /** 다리에 내리는 명령: 고치기 · 저절로 고침 켜고 끄기 · 걷어 두기 · 헐어 끊기 · 헐고 자리까지 치우기 · 그만두기 · 다시 놓기. 돌려주는 글 = 안 되는 까닭 */
+  bridgeOrder(id: number, order: BridgeOrder) { return this.v.bridgeOrder(id, order); }
   /** 나루 짓기 (만든 건물 uid, 못 지으면 까닭) — 허물기는 건물 허물기와 같다 */
   buildFerry(boat: import('../data/ferries').BoatId, a: P2, b: P2) { return this.v.ferry(boat, a, b); }
   removeFerry(uid: number) { return this.v.removeFerry(uid); }
@@ -176,6 +177,7 @@ export interface EarthCommands {
   demolish(id: number): string | null;
 }
 
+export type BridgeOrder = 'repair' | 'auto' | 'manual' | 'stow' | 'cut' | 'clear' | 'stop' | 'relay';
 export interface PitPlan { x: number; z: number; rot: number; w: number; d: number; stair: number; rimY: number }
 export interface VillageCommands {
   place(p: Placement): BuildingState;
@@ -186,7 +188,7 @@ export interface VillageCommands {
   upgradeRoad(edge: number): boolean;
   bridge(kind: BridgeId, a: P2, b: P2, join: boolean): number;
   joinBridge(id: number): void;
-  removeBridge(id: number): boolean;
+  bridgeOrder(id: number, order: BridgeOrder): string | null;
   ferry(boat: import('../data/ferries').BoatId, a: P2, b: P2): number | string;
   removeFerry(uid: number): boolean;
   plot(type: PlotTypeId, shape: PlotShape): PlotState;

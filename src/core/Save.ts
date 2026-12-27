@@ -91,7 +91,8 @@ import { WATER, WELL } from '../data/water';
 /* v30: 다리 (bridges: 종류와 양쪽 다리머리, roads.edges[].bridge)와 fordsOnly(작은 강은 여울과 다리로만). 예전 저장은 다리 없이, 좁은 강을 어디서나 건너는 채로 열린다. */
 /* v31: 짓는 중인 다리 (bridges[].stage 공정·work 진행·paid 자재를 썼는가). v30의 다리는 다 지은 것으로 연다. */
 /* v32: 나루 (건물 'ferry'·'ferry_large'의 ferry 칸 — 양쪽 물가, 배 자리). v31까지는 나루가 없다 */
-export const SAVE_VERSION = 32;
+/* v33: 다리의 내구도와 철 (bridges[].hp·fix·take·down·kept·flood). v32까지의 다리는 온전한 채로 연다 */
+export const SAVE_VERSION = 33;
 import { worldSize } from '../data/worldSizes';
 import { migrateBridges, type BridgeState } from '../entities/BridgeGeom';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';

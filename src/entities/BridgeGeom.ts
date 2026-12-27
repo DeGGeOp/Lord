@@ -1,23 +1,51 @@
 import { BRIDGE_LOOK as L, BRIDGE_RULES as R, bridgeDef, isBridgeId, type BridgeId } from '../data/bridges';
 import { BRIDGE_STAGES } from '../data/bridgeStages';
+import { BRIDGE_WEAR as W, type BridgeDown } from '../data/bridgeWear';
+import { RES_BY_ID, type ResourceId } from '../data/resources';
 import { clamp, mulberry32 } from '../core/rng';
 import type { Deck, Terrain } from '../world/Terrain';
 
 export type P2 = [number, number];
 export type P3 = [number, number, number];
+export type { BridgeDown };
+const DOWNS: BridgeDown[] = ['stow', 'wash', 'fall', 'burn', 'cut'];
 /** 놓인 다리 (저장): 양쪽 다리머리 a, b를 잇는 곧은 줄. 모양은 여기서 다시 셈한다 */
 export interface BridgeState {
   id: number; kind: BridgeId; a: P2; b: P2;
   /** 짓는 중: 공정 단계(data/bridgeStages의 번째) · 그 단계의 진행(0~1) · 자재를 썼는가. 없으면 다 된 다리 */
   stage?: number; work?: number; paid?: boolean;
+  /** 남은 튼튼함 (없으면 온전) */
+  hp?: number;
+  /** 고치는 중 · 자재를 이미 쓴 몫 (0~1, 내구도) · 저절로 고치지 않는다 */
+  fix?: boolean; fixPaid?: number; noFix?: boolean;
+  /** 걷거나 헐어 내리는 중 (work 0~1). clear = 다 내리면 자리까지 치운다 */
+  take?: { why: 'stow' | 'cut'; work: number; clear?: boolean };
+  /** 건널 수 없게 된 다리: 자리와 길은 남아 다시 놓을 수 있다. at = 그날 */
+  down?: { why: BridgeDown; at: number };
+  /** 걷어서 물가에 쌓아 둔 자재 (다시 놓을 때 먼저 쓴다) */
+  kept?: Partial<Record<ResourceId, number>>;
+  /** 이미 겪은 큰물 (그 큰물이 끝나는 날) */
+  flood?: number;
 }
 
-/** 저장된 다리 → 지금 형식 (모르는 종류나 깨진 자리는 버린다) */
+/** 저장된 다리 → 지금 형식 (모르는 종류나 깨진 자리는 버린다). 7단계 전의 다리는 온전한 채로 열린다 */
 export function migrateBridges(raw: unknown): BridgeState[] {
-  const at = (p: unknown): p is P2 => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
-  return (Array.isArray(raw) ? raw as BridgeState[] : []).filter((b) => b && Number.isInteger(b.id) && isBridgeId(b.kind) && at(b.a) && at(b.b)).map(({ stage, work, paid, ...b }) => {
-    if (typeof stage !== 'number' || !(stage >= 0)) return b;
-    return { ...b, stage: Math.min(Math.floor(stage), BRIDGE_STAGES[b.kind].length - 1), work: Number.isFinite(work) ? clamp(work!, 0, 1) : 0, ...(paid ? { paid: true } : {}) };
+  const at = (p: unknown): p is P2 => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite), num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  return (Array.isArray(raw) ? raw as BridgeState[] : []).filter((b) => b && Number.isInteger(b.id) && isBridgeId(b.kind) && at(b.a) && at(b.b)).map((q) => {
+    const { id, kind, a, b } = q, o: BridgeState = { id, kind, a: [...a], b: [...b] };
+    if (num(q.stage) && q.stage >= 0) { o.stage = Math.min(Math.floor(q.stage), BRIDGE_STAGES[kind].length - 1); o.work = num(q.work) ? clamp(q.work, 0, 1) : 0; if (q.paid) o.paid = true; }
+    else {
+      if (num(q.hp)) o.hp = clamp(q.hp, 0, bridgeDef(kind).hp * 10);
+      if (q.fix) o.fix = true;
+      if (num(q.fixPaid) && q.fixPaid > 0) o.fixPaid = Math.min(1, q.fixPaid);
+      if (q.take && (q.take.why === 'stow' || q.take.why === 'cut')) o.take = { why: q.take.why, work: num(q.take.work) ? clamp(q.take.work, 0, 1) : 0, ...(q.take.clear ? { clear: true } : {}) };
+      if (q.down && DOWNS.includes(q.down.why)) o.down = { why: q.down.why, at: num(q.down.at) ? q.down.at : 0 };
+    }
+    if (q.noFix) o.noFix = true;
+    if (num(q.flood)) o.flood = q.flood;
+    const kept = Object.entries(q.kept ?? {}).filter(([r, v]) => r in RES_BY_ID && num(v) && v > 0);
+    if (kept.length) o.kept = Object.fromEntries(kept);
+    return o;
   });
 }
 
@@ -34,6 +62,10 @@ export interface BridgeShape extends Deck {
   top(s: number): number;
   /** 다리 가운데 줄 밑의 땅 */
   bed(s: number): number;
+  /** 가운데 줄에서 옆으로 v 떨어진 땅 */
+  ground(s: number, v: number): number;
+  /** 물이 불면 따라 떠오르는 몫 0~1 (배다리의 물 위 부분) */
+  float(s: number): number;
 }
 
 const smooth = (t: number) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -48,10 +80,11 @@ export function pierSpots(kind: BridgeId, wet: number): number[] {
   return Array.from({ length: n - 1 }, (_, k) => ((k + 1) * wet) / n);
 }
 
-export function shapeOf(t: Terrain, kind: BridgeId, a: P2, b: P2): BridgeShape {
+/** swell = 지금 물이 불어 오른 높이 (배다리는 그만큼 떠오른다) */
+export function shapeOf(t: Terrain, kind: BridgeId, a: P2, b: P2, swell: () => number = () => 0): BridgeShape {
   const d = bridgeDef(kind), len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dir: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
   const at = (s: number): P2 => [a[0] + dir[0] * s, a[1] + dir[1] * s];
-  const bed = (s: number) => t.groundAt(...at(s));
+  const bed = (s: number) => t.groundAt(...at(s)), ground = (s: number, v: number) => t.groundAt(a[0] + dir[0] * s - dir[1] * v, a[1] + dir[1] * s + dir[0] * v);
   let s0 = Infinity, s1 = -Infinity, water = -Infinity, depth = 0;
   for (let s = 0; s <= len; s += 0.25) { const [x, z] = at(s); if (t.isWater(x, z, true)) { s0 = Math.min(s0, s); s1 = s; water = Math.max(water, t.waterY(x, z)); depth = Math.max(depth, t.waterY(x, z) - t.groundAt(x, z)); } }
   if (s1 < s0) { s0 = len / 2; s1 = len / 2; water = Math.min(bed(0), bed(len)); }
@@ -74,12 +107,12 @@ export function shapeOf(t: Terrain, kind: BridgeId, a: P2, b: P2): BridgeShape {
     if (s < s0 || s > s1) tab[i] = Math.max(tab[i], bed(s) + (e < 0.3 ? 0 : 0.03));
   }
   const top = (s: number) => { const f = clamp(s / len, 0, 1) * n, i = Math.min(n - 1, Math.floor(f)); return tab[i] + (tab[i + 1] - tab[i]) * (f - i); };
-  const hw = Math.max(d.width / 2, R.minHalf);
+  const hw = Math.max(d.width / 2, R.minHalf), float = kind === 'bae' ? (s: number) => smooth(Math.min(s / Math.max(0.5, s0), (len - s) / Math.max(0.5, len - s1))) : () => 0;
   return {
-    kind, a, b, len, dir, s0, s1, water, depth, arches, hw, top, bed,
+    kind, a, b, len, dir, s0, s1, water, depth, arches, hw, top, bed, ground, float,
     piers: kind === 'hongye' ? Array.from({ length: arches - 1 }, (_, k) => s0 + ((k + 1) * wet) / arches) : pierSpots(kind, wet).map((s) => s0 + s),
     on(x, z) { const u = x - a[0], v = z - a[1], s = u * dir[0] + v * dir[1]; return s >= 0 && s <= len && Math.abs(-u * dir[1] + v * dir[0]) <= hw; },
-    yAt(x, z) { return top((x - a[0]) * dir[0] + (z - a[1]) * dir[1]); },
+    yAt: kind === 'bae' ? (x, z) => { const s = (x - a[0]) * dir[0] + (z - a[1]) * dir[1]; return top(s) + float(s) * swell(); } : (x, z) => top((x - a[0]) * dir[0] + (z - a[1]) * dir[1]),
     cart: d.cart, floodShut: d.floodShut, speed: d.speed,
   };
 }
@@ -113,6 +146,44 @@ export function bridgeParts(S: BridgeShape, id: number): Part[] {
 }
 export const finished = (parts: Part[]) => parts.filter((p) => !p.tmp);
 
+/** 겉모습 단계: 0 멀쩡 · 1 낡음 · 2 위태로움 (수레가 못 건넌다) */
+export const wearLevel = (ratio: number): 0 | 1 | 2 => (ratio >= W.worn ? 0 : ratio >= W.cart ? 1 : 2);
+const dim = (c: number, k: number) => { const f = (v: number) => Math.round(v * k); return (f((c >> 16) & 255) << 16) | (f((c >> 8) & 255) << 8) | f(c & 255); };
+/** 빠져도 되는 부재 (바닥과 난간). 뼈대는 늘 남는다 */
+const LOOSE: Record<BridgeId, string[]> = { jing: [], seop: ['pine', 'earth'], namu: ['plank', 'rail'], dolssak: ['slab'], dolneol: ['slab', 'rail'], hongye: ['rail'], bae: ['plank', 'rail'] };
+/** 낡은 모습: 바닥과 난간이 군데군데 빠지고 어둡다 */
+export function wornParts(S: BridgeShape, id: number, level: 0 | 1 | 2): Part[] {
+  const parts = finished(bridgeParts(S, id));
+  if (!level) return parts;
+  const names = BRIDGE_STAGES[S.kind].map((q) => q.id), rnd = mulberry32(id * 977 + 5), stone = S.kind.startsWith('dol') || S.kind === 'hongye', gone = new Map<string, boolean>();
+  const miss = (st: string) => (LOOSE[S.kind].includes(st) ? (st === 'rail' ? [0, 0.2, 0.55] : stone ? [0, 0.04, 0.14] : [0, 0.1, 0.24])[level] : 0);
+  return parts.filter((p) => { const k = `${p.g}|${p.n}`; let g = gone.get(k); if (g === undefined) gone.set(k, (g = rnd() < miss(names[p.g]))); return !g; }).map((p) => ({ ...p, c: dim(p.c, stone ? 1 - level * 0.05 : 1 - level * 0.13) }));
+}
+/** 건널 수 없게 된 다리에 남은 것: 다리머리와, 까닭에 따라 부러지거나 탄 기둥 밑동. 걷어 둔 것은 물가에 쌓은 통나무 */
+export function ruinParts(S: BridgeShape, id: number, why: BridgeDown, logs = 0): Part[] {
+  const names = BRIDGE_STAGES[S.kind].map((q) => q.id), rnd = mulberry32(id * 1301 + 3), out: Part[] = [], stone = S.kind.startsWith('dol') || S.kind === 'hongye';
+  const dry = (s: number) => s <= S.s0 + 0.35 || s >= S.s1 - 0.35;
+  for (const p of finished(bridgeParts(S, id))) {
+    const st = names[p.g], q = p.t === 'rock' ? p.p : p.q, s = (p.p[0] + q[0]) / 2;
+    if (st === 'head') { if (S.kind !== 'bae' ? S.kind !== 'hongye' || dry(s) || p.p[1] < S.water + 0.2 : dry(p.p[0]) && dry(q[0]) && why !== 'burn') out.push(why === 'burn' && p.t === 'log' ? { ...p, c: 0x2b2521 } : p); continue; }
+    if (why === 'stow') continue;
+    // 돌다리: 교각과 물가 쪽 돌은 남고 바닥이 빠진다. 나무다리: 기둥 밑동만 들쭉날쭉
+    if (stone) { if (st === 'pier' || (S.kind === 'hongye' && (st === 'ring' || st === 'fill') && Math.min(s - S.s0, S.s1 - s) < (S.s1 - S.s0) * 0.16 && p.p[1] < S.water + 1.2)) out.push(p); continue; }
+    if ((st === 'post' || st === 'pile') && p.t === 'log' && (why !== 'wash' || rnd() < 0.45)) {
+      const up = p.q[1] > p.p[1] ? p : { ...p, p: p.q, q: p.p }, hi = Math.min(up.q[1], S.water + 0.1 + rnd() * 0.6), f = (hi - up.p[1]) / Math.max(0.01, up.q[1] - up.p[1]);
+      if (f > 0.15 && Math.abs(up.q[1] - up.p[1]) > 0.6) out.push({ ...up, q: [up.p[0] + (up.q[0] - up.p[0]) * f, hi, up.p[2] + (up.q[2] - up.p[2]) * f], c: why === 'burn' ? 0x2b2521 : up.c });
+    }
+  }
+  // 걷어 둔 통나무 더미: 다리머리 옆 뭍에 나란히 눕힌다
+  const n = Math.min(14, Math.ceil(logs / 1.5)), base = 5;
+  for (let k = 0, row = 0, i = 0; k < n; k++) {
+    const wide = base - row, v = S.hw + 1.1 + row * 0.12 + i * 0.24, y = 0.1 + row * 0.21, s = -3 + (k % 3) * 0.1, e = -0.1 + (k % 2) * 0.15;
+    out.push({ t: 'log', p: [s, S.ground(s, S.hw + 1.6) + y, v], q: [e, S.ground(e, S.hw + 1.6) + y, v], r: 0.115, c: k % 2 ? L.log : L.logDark, g: 0, n: 900 + k });
+    if (++i >= wide) { i = 0; row = Math.min(base - 1, row + 1); }
+  }
+  return out;
+}
+
 function drawParts(S: BridgeShape, id: number, out: { push(P: Raw): void }, pc: (stage: string, order?: number) => void) {
   const d = bridgeDef(S.kind), rnd = mulberry32(id * 7919 + 13), W = d.width, H = W / 2, y = S.top;
   const log = (p: P3, q: P3, r: number, c: number) => out.push({ t: 'log', p, q, r, c });
@@ -135,7 +206,8 @@ function drawParts(S: BridgeShape, id: number, out: { push(P: Raw): void }, pc: 
         const top = Math.min(y(face), y(e)) - thick;
         for (const v of [-H * 0.8, 0, H * 0.8]) { pc('head', 0); log([face, base, v], [face, top, v], 0.11, L.logDark); }
         for (let k = 0; k < 3; k++) { pc('head', 1 + k); log([face - g * 0.14, base + 0.35 + k * 0.24, -H - 0.15], [face - g * 0.14, base + 0.35 + k * 0.24, H + 0.15], 0.11, L.log); }
-        across(0.6, (a, b) => { pc('head', 10); beam([a, Math.min(y(a), y(b)) - thick, 0], [b, Math.min(y(a), y(b)) - thick, 0], W + 0.1, 0.45, L.earth); }, Math.min(e, face), Math.max(e, face));
+        // 흙은 땅까지 채운다 (둑이 가파르면 그만큼 두껍다)
+        across(0.6, (a, b) => { const t = Math.min(y(a), y(b)) - thick; pc('head', 10); beam([a, t, 0], [b, t, 0], W + 0.1, Math.max(0.45, t - Math.max(base, Math.min(S.bed(a), S.bed(b))) + 0.1), L.earth); }, Math.min(e, face), Math.max(e, face));
       }
     }
   };

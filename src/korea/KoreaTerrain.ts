@@ -329,7 +329,7 @@ export class KoreaTerrain {
   beyondAt(x: number, z: number): number { return this.grid(this.p.beyond, x, z) * this.km; }
 
   /** 가장 가까운 물줄기: [물가까지 거리(음수 = 물 안), 폭, 물 높이] */
-  readonly rv = { edge: Infinity, w: 0, y: 0, t: 1, grad: 0, name: '' };
+  readonly rv = { edge: Infinity, w: 0, y: 0, t: 1, grad: 0, name: '', /** 흘러 내려가는 쪽 */ dx: 0, dz: 0 };
   river(x: number, z: number) {
     const o = this.rv; o.edge = Infinity; o.t = 1;
     const l = this.hash.get((Math.floor(z / CELL) + 2048) * 4096 + Math.floor(x / CELL) + 2048);
@@ -344,7 +344,8 @@ export class KoreaTerrain {
       // 물 안이면 더 깊은 쪽, 밖이면 물가 폭에 견준 가까움으로 고른다
       if (e < o.edge) { id = k; o.edge = e; o.w = w; o.y = lerp(s[k + 3], s[k + 7], t); o.t = clamp(e / (R.bank + w * R.bankK), 0, 1); }
     }
-    if (id >= 0) { o.grad = this.segGrad[id / 8]; o.name = this.p.rivers[this.segRiver[id / 8]].name; }
+    // 강 점은 어귀에서 위로 세므로 흐르는 쪽은 거꾸로다
+    if (id >= 0) { o.grad = this.segGrad[id / 8]; o.name = this.p.rivers[this.segRiver[id / 8]].name; const dx = s[id] - s[id + 4], dz = s[id + 1] - s[id + 5], l = Math.sqrt(dx * dx + dz * dz) || 1; o.dx = dx / l; o.dz = dz / l; }
     return o;
   }
 

@@ -109,7 +109,7 @@ export class FerryRenderer {
       const c = done ? this.sys.boatS(b) : S.ends[0].berth, x = S.a[0] + S.dir[0] * c, z = S.a[1] + S.dir[1] * c, rot = Math.atan2(-S.dir[1], S.dir[0]);
       if (!done && g < STAGE.hull) continue;
       const k = this.kind(S.boat), go = done ? this.sys.moving(b) : 0, bob = Math.sin(this.t * 1.3 + b.uid) * 0.02;
-      this.m.compose(this.p.set(x, S.water + 0.04 + bob, z), this.q.setFromEuler(this.e.set(Math.sin(this.t * 1.1 + b.uid * 2) * 0.012, rot, bob * 0.3)), this.one);
+      this.m.compose(this.p.set(x, S.water + this.sys.rise(S) + 0.04 + bob, z), this.q.setFromEuler(this.e.set(Math.sin(this.t * 1.1 + b.uid * 2) * 0.012, rot, bob * 0.3)), this.one);
       if (!done) {
         // 배를 짓는 중: 바닥널부터 붙여 나간다 (한 번에 하나만 따로 그린다)
         if (making) continue;

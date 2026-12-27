@@ -91,7 +91,8 @@ export class BridgeTool {
     if (!this.mode || !this.hover) return;
     if (this.mode === 'demolish') {
       const b = this.sys.at(...this.hover);
-      if (b) this.cmd.removeBridge(b.id);
+      const why = b && this.cmd.bridgeOrder(b.id, 'clear');
+      if (why) this.flash(why);
     } else if (!this.a) this.a = this.hover;
     else if (typeof this.sys.between(this.a, this.hover) === 'string') this.flash(this.sys.between(this.a, this.hover) as string);
     else this.b = this.hover;
@@ -123,7 +124,7 @@ export class BridgeTool {
       this.view.preview([]); this.picker.hide();
       const b = this.sys.at(...h);
       this.view.mark(b?.id ?? null);
-      say(`<b>${b ? `${bridgeDef(b.kind).name} 허물기` : '다리 허물기'}</b><span>${b ? `클릭 · 자재 ${BRIDGE_RULES.refund * 100}%를 되찾음` : '허물 다리를 클릭'} · Esc 끝내기</span>`, !!b);
+      say(`<b>${b ? `${bridgeDef(b.kind).name} ${b.take ? '허무는 중' : '허물기'}` : '다리 허물기'}</b><span>${!b ? '허물 다리를 클릭' : this.sys.done(b) ? `클릭 · 인부가 헐고 자재 ${BRIDGE_RULES.refund * 100}%를 되찾음` : '클릭 · 바로 치움'} · Esc 끝내기</span>`, !!b);
       return;
     }
     if (!this.a) { this.view.preview([]); this.picker.hide(); say('<b>다리 놓기</b><span>이쪽 물가를 클릭 · Esc 끝내기</span>'); return; }

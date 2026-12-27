@@ -150,6 +150,9 @@ async function clickGwana(p, label) {
     const bw = await p.evaluate(() => bridgeWorkTest());
     ok(bw.stages.length >= 4 && !bw.bad.length, `다리 공사: ${bw.stages.join(' → ')} (일꾼 ${bw.men}), 큰물에 멈추고 불러와도 이어짐 ${bw.bad.join()}`);
 
+    const sn = await p.evaluate(() => seasonTest());
+    ok(sn && !sn.bad.length && sn.washed === 2 && sn.relaid === 4, `계절 ${sn?.days}일: 큰물 ${sn?.floods}번, 섶다리 떠내려감 ${sn?.washed} · 걷음 ${sn?.stowed} · 가을에 다시 놓음 ${sn?.relaid}, 새로 든 통나무 ${sn?.wood.join('↔')}, 나루 빠르기 ×${sn?.slow} ${sn?.bad.join()}`);
+
     const fy = await p.evaluate(() => ferryTest()), sm = fy.info.small, lg = fy.info.large;
     ok(!fy.bad.length && (sm.번 >= 3 || sm === '자리 없음') && (lg.번 >= 3 || lg === '자리 없음'), `나루: 작은 배 ${JSON.stringify(sm)}, 큰 배 ${JSON.stringify(lg)} ${fy.bad.join()}`);
 

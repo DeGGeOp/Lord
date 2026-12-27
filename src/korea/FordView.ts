@@ -42,5 +42,7 @@ export class FordView {
     }
     lens.dispose(); stone.dispose();
   }
+  /** 큰물이 들면 여울 물결이 묻힌다 (돌은 불어난 물에 잠긴다) */
+  flood(k: number) { this.foam.opacity = 0.55 * (1 - k); }
   dispose() { for (const m of this.group.children as THREE.Mesh[]) m.geometry.dispose(); this.foam.dispose(); this.rock.dispose(); }
 }

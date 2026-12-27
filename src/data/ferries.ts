@@ -40,8 +40,8 @@ export const FERRY = {
   dwell: 3, hold: 4,
   /** 건너편에서 손님이 없으면 이만큼 뒤에 집 쪽으로 돌아온다 (초) */
   home: 20,
-  /** 사공이 둘이면 빠르기 배수 */
-  second: 1.25,
+  /** 사공이 둘이면 · 큰물이면 빠르기 배수 */
+  second: 1.25, flood: 0.5,
   /** 줄: 사람 사이 · 달구지 사이 (m) · 부르던 사람이 이만큼 걷지 않으면 줄에서 뺀다 (초) */
   queue: 0.85, queueCart: 5, forget: 3,
   /** 목적지가 이만큼 바뀌면 줄에서 나와 다시 길을 찾는다 (m) */
@@ -49,5 +49,5 @@ export const FERRY = {
   look: { hull: 0x70523a, plank: 0x9a7a55, rib: 0x5d4532, pile: 0x5d4a37, beam: 0x7b6045, oar: 0x8d6c4a, rope: 0xa8926a },
 };
 export const boatOf = (id: BoatId) => BOATS[id];
-/** 길찾기가 보는 건너는 시간 (초) */
-export const ferryTime = (id: BoatId, wet: number) => CROSSINGS.ferry.wait + wet / BOATS[id].speed;
+/** 길찾기가 보는 건너는 시간 (초). k = 배 빠르기 배수 */
+export const ferryTime = (id: BoatId, wet: number, k = 1) => CROSSINGS.ferry.wait + wet / (BOATS[id].speed * k);

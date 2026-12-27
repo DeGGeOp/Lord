@@ -17,6 +17,8 @@ export interface KoreaUniforms {
   uKm: { value: number };
   /** 정착 지대 짙기 · 표시 켜기 0~1 */
   uSettle: { value: THREE.Texture }; uZones: { value: number };
+  /** 큰물로 강이 불어 오른 정도 0~1 */
+  uFlood: { value: number };
 }
 
 /** 국경 거리 글(texture) 해상도: 실제 1km당 점 */
@@ -68,7 +70,7 @@ export function makeUniforms(prep: KoreaPrep, v: KoreaVectors, sdf: Float32Array
   return {
     uOrigin: { value: new THREE.Vector2() }, uRegion: { value: region }, uLines: { value: lines },
     uSize: { value: new THREE.Vector2(w * prep.km, h * prep.km) },
-    uMap: { value: 0 }, uTint: { value: 0 }, uBorder: { value: 1 }, uPx: { value: 0.001 }, uKm: { value: prep.km }, uSettle: { value: settle }, uZones: { value: 0 },
+    uMap: { value: 0 }, uTint: { value: 0 }, uBorder: { value: 1 }, uPx: { value: 0.001 }, uKm: { value: prep.km }, uSettle: { value: settle }, uZones: { value: 0 }, uFlood: { value: 0 },
   };
 }
 

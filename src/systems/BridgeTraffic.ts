@@ -40,7 +40,7 @@ export class BridgeTraffic implements System {
     const keep = new Map<number, Lane>();
     for (const b of this.bridges.list) {
       const d = bridgeDef(b.kind), S = this.bridges.shape(b.id);
-      if (d.twoLane || !d.cart || !S || !this.bridges.done(b)) continue;
+      if (d.twoLane || !S?.cart || !this.bridges.done(b)) continue;
       const old = this.lanes.get(b.id);
       keep.set(b.id, old && old.S === S ? old : { id: b.id, S, queue: [[], []], pass: new Map(), last: 0, run: 0 });
     }

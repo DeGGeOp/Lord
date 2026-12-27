@@ -1,15 +1,17 @@
 import type { EventBus } from '../core/EventBus';
 import type { System } from '../core/Game';
 import type { GameState } from '../core/GameState';
-import { BRIDGE_STAGES, BRIDGE_WORK as K, type BridgeStage } from '../data/bridgeStages';
+import { BRIDGE_STAGES, BRIDGE_TASKS, BRIDGE_WORK as K, type BridgeStage } from '../data/bridgeStages';
+import { BRIDGE_WEAR as W } from '../data/bridgeWear';
 import { DAY } from '../data/daynight';
 import { BRIDGES, BRIDGE_RULES as R, bridgeDef, type BridgeDef, type BridgeId } from '../data/bridges';
 import { FORT_OWNER, FORT_RULES } from '../data/walls';
 import type { ResourceId } from '../data/resources';
 import { ROAD_ORDER, ROAD_RULES, roadGrade, type RoadGradeId } from '../data/roads';
-import { bridgeParts, pierSpots, shapeOf, type BridgeShape, type BridgeState, type P2, type Part } from '../entities/BridgeGeom';
+import { bridgeParts, pierSpots, shapeOf, wearLevel, type BridgeDown, type BridgeShape, type BridgeState, type P2, type Part } from '../entities/BridgeGeom';
 import { nearestOnPoly, polyLengths, spline } from '../entities/Road';
 import type { Deck, Terrain } from '../world/Terrain';
+import type { BridgeOrder } from './FactionController';
 import type { Occupancy } from './Occupancy';
 import type { Materials, RoadNetwork, RoadPlan } from './RoadNetwork';
 
@@ -22,8 +24,10 @@ export interface BridgeOption { kind: BridgeId; ok: boolean; why: string; a: P2;
 export interface StagePlan { st: BridgeStage; labor: number; mats: Materials; skip: boolean }
 /** 부재 조각 하나: 어느 단계의 몇 번째 · 가운데 자리 (다리 좌표) */
 export interface Piece { g: number; n: number; s: number; y: number; v: number }
+/** 다리에 걸린 일: 짓기(다시 놓기) · 걷어 두기 · 헐기 · 고치기 */
+export type BridgeJob = 'build' | 'stow' | 'cut' | 'fix';
 /** 지금 일하는 공사 (인부·장치 그림이 본다) */
-export interface BridgeSite { id: number; st: BridgeStage; shape: BridgeShape; piece: Piece | null; deep: boolean }
+export interface BridgeSite { id: number; job: BridgeJob; st: BridgeStage; shape: BridgeShape; piece: Piece | null; deep: boolean }
 export type BridgeStop = 'flood' | 'mats' | 'night' | 'wait';
 export interface RoadCross { cross: Crossing; options: BridgeOption[]; pick: BridgeOption | null }
 export interface CrossPlan {
@@ -34,10 +38,17 @@ export interface CrossPlan {
   ok: boolean; reason: string; length: number;
 }
 
+const sum = (m: Materials, k = 1, round: (v: number) => number = Math.floor): Materials => {
+  const out: Materials = {};
+  for (const [r, v] of Object.entries(m) as [ResourceId, number][]) { const q = round(v * k + 1e-6); if (q > 0) out[r] = q; }
+  return out;
+};
+
 /**
  * 다리 놓기 (data/bridges). 상태는 GameState.bridges — 종류와 양쪽 다리머리만 적고 모양은 땅에서 다시 셈한다.
  * - 다리 바닥은 terrain.setDecks로 알린다 → 걷기·길찾기·클릭이 땅처럼 본다
  * - 길 그래프에는 다리 간선 하나로 들어간다 (RoadNetwork.addBridge) → 길을 따라 강 너머까지 이어진다
+ * - 무너지거나 걷은 다리(down)는 자리와 길 간선이 남아 그 자리에 다시 놓을 수 있다. 낡고 다치는 때는 systems/BridgeWear
  */
 export class BridgeSystem implements System {
   readonly name = 'bridges';
@@ -51,13 +62,16 @@ export class BridgeSystem implements System {
   refund: (m: Materials, x: number, z: number) => void = () => {};
   /** 여울까지의 거리 (m) · 물 위에 다른 것이 있는가 (부두) */
   /** 자재를 쓴다 (모자라면 거짓) · 인부 수 · 일 빠르기 · 일하는 때 · 큰물 · 겨울 */
-  take: (m: Materials) => boolean = () => true;
+  take: (m: Materials, b: BridgeState) => boolean = () => true;
   crewCount: () => number = () => R.crew;
   speed: () => number = () => 1;
   working: () => boolean = () => true;
   flooded: () => boolean = () => false;
   winter: () => boolean = () => false;
   onDone: (b: BridgeState) => void = () => {};
+  /** 수정자 (발전표·지역) · 이 다리에 사람이 있는가 (걷거나 헐기 전에 다 내려올 때까지 기다린다) */
+  apply: (key: string, base: number) => number = (_k, v) => v;
+  busy: (S: BridgeShape) => boolean = () => false;
   fordDist: (x: number, z: number) => number = () => Infinity;
   blockWater: (x: number, z: number) => string | null = () => null;
   /** 바닥이 바뀜 → 길찾기 (rects = 바뀐 범위) */
@@ -69,8 +83,7 @@ export class BridgeSystem implements System {
       if (look) return;
       const near = this.list.filter((b) => [b.a, b.b].some(([x, z]) => x > x0 - 6 && x < x1 + 6 && z > z0 - 6 && z < z1 + 6));
       if (!near.length) return;
-      for (const b of near) this.shapes.set(b.id, shapeOf(terrain, b.kind, b.a, b.b));
-      for (const b of near) this.piecesOf.delete(b.id);
+      for (const b of near) { this.shapes.set(b.id, this.reshape(b)); this.piecesOf.delete(b.id); }
       terrain.setDecks(this.decks());
       bus.emit('bridges:changed', { ids: near.map((b) => b.id) });
     });
@@ -79,9 +92,18 @@ export class BridgeSystem implements System {
   get list(): BridgeState[] { return this.state.bridges; }
   get(id: number) { return this.list.find((b) => b.id === id); }
   shape(id: number) { return this.shapes.get(id); }
-  /** 다 지었는가 */
-  done(b: BridgeState) { return b.stage === undefined; }
-  /** 건널 수 있는 바닥 (짓는 중인 다리는 빠진다) */
+  /** 다 지어 서 있는가 (무너지거나 걷은 다리는 아니다) */
+  done(b: BridgeState) { return b.stage === undefined && !b.down; }
+  /** 지금 건널 수 있는가 (걷거나 헐기 시작하면 새로 오르지 못한다) */
+  open(b: BridgeState) { return this.done(b) && !b.take; }
+  private reshape(b: BridgeState): BridgeShape {
+    const mx = (b.a[0] + b.b[0]) / 2, mz = (b.a[1] + b.b[1]) / 2, S = shapeOf(this.terrain, b.kind, b.a, b.b, () => (this.terrain.swell ? this.terrain.waterRise(mx, mz) : 0));
+    this.flags(b, S);
+    return S;
+  }
+  /** 낡은 다리는 수레가 못 건너고, 걷거나 헐면 닫힌다 */
+  private flags(b: BridgeState, S: BridgeShape) { S.cart = bridgeDef(b.kind).cart && this.ratio(b) >= W.cart; S.shut = !!b.take; }
+  /** 디딜 바닥 (짓는 중이거나 무너진 다리는 빠진다) */
   private decks(): BridgeShape[] { return this.list.filter((b) => this.done(b)).map((b) => this.shapes.get(b.id)!).filter(Boolean); }
   /** 이 자리의 다리 */
   at(x: number, z: number, pad = 1): BridgeState | null {
@@ -296,6 +318,14 @@ export class BridgeSystem implements System {
     const S = this.shapes.get(b.id);
     return S ? this.stagesFor(bridgeDef(b.kind), S.len, S.arches || S.piers.length, S.depth) : [];
   }
+  /** 짓는 데 드는 품 모두 (인일) */
+  private laborOf(b: BridgeState) { return this.stages(b).reduce((t, q) => t + q.labor, 0); }
+  /** 이 다리에 걸린 일과 그 품·자재 (없으면 null). 고치기의 품은 온 다리를 고칠 때의 것 */
+  job(b: BridgeState): { job: BridgeJob; st: BridgeStage; labor: number; mats: Materials } | null {
+    if (b.stage !== undefined) { const q = this.stages(b)[b.stage]; return { job: 'build', st: q.st, labor: q.labor, mats: q.mats }; }
+    if (b.take) return { job: b.take.why, st: BRIDGE_TASKS[b.take.why], labor: this.laborOf(b) * (b.take.why === 'stow' ? W.stow.labor : bridgeDef(b.kind).cut), mats: {} };
+    return b.fix ? { job: 'fix', st: BRIDGE_TASKS.fix, labor: this.laborOf(b) * W.repair.labor, mats: this.repairMats(b) } : null;
+  }
   /** 부재와 단계별 조각 (짓는 동안만 쓰므로 물을 때 만든다) */
   pieces(id: number): { parts: Part[]; list: Piece[][] } | null {
     const was = this.piecesOf.get(id), S = this.shapes.get(id), b = this.get(id);
@@ -312,71 +342,242 @@ export class BridgeSystem implements System {
     this.piecesOf.set(id, out);
     return out;
   }
-  /** 지금 단계에 들어온 조각 수 */
-  placed(b: BridgeState): number { return this.done(b) ? 0 : Math.floor((b.work ?? 0) * (this.pieces(b.id)?.list[b.stage!].length ?? 0) + 1e-6); }
+  /** 걷거나 헐 때 떼어 내는 차례: 지은 차례의 거꾸로 (다리머리와 임시 틀은 뺀다) */
+  takeOrder(b: BridgeState): Piece[] {
+    const L = BRIDGE_STAGES[b.kind], P = this.pieces(b.id);
+    if (!P) return [];
+    const tmp = new Set(P.parts.filter((p) => p.tmp).map((p) => p.g));
+    return P.list.flatMap((l, g) => (L[g].id === 'head' || L[g].strike || tmp.has(g) ? [] : l)).reverse();
+  }
+  /** 지금 단계에 들어온 조각 수 (걷거나 헐 때는 떼어 낸 조각 수) */
+  placed(b: BridgeState): number {
+    if (b.take) return Math.floor(b.take.work * this.takeOrder(b).length + 1e-6);
+    return b.stage === undefined ? 0 : Math.floor((b.work ?? 0) * (this.pieces(b.id)?.list[b.stage].length ?? 0) + 1e-6);
+  }
   /** 이 자리에 디딜 바닥이 깔렸는가 (s = 다리 좌표) */
   floored(b: BridgeState, s: number): boolean {
-    if (this.done(b)) return true;
     const L = BRIDGE_STAGES[b.kind], at = L.findIndex((q) => q.deck);
-    if (at < 0 || b.stage! < at) return false;
-    if (b.stage! > at) return true;
+    if (b.take && at >= 0) { const gone = this.takeOrder(b).slice(0, this.placed(b)).filter((p) => p.g >= at); return !gone.length || s < gone.reduce((m, p) => Math.min(m, p.s), Infinity) - 0.2; }
+    if (this.done(b)) return true;
+    if (at < 0 || b.stage === undefined || b.stage < at) return false;
+    if (b.stage > at) return true;
     const list = this.pieces(b.id)!.list[at], k = this.placed(b);
     return k > 0 && s < list[k - 1].s - 0.2;
   }
 
+  // ── 내구도 ─────────────────────────
+
+  maxHp(b: BridgeState) { return this.apply('bridge.hp', bridgeDef(b.kind).hp); }
+  /** 남은 내구도 0~1 (서 있지 않으면 0) */
+  ratio(b: BridgeState) { return !this.done(b) ? 0 : b.hp === undefined ? 1 : Math.max(0, Math.min(1, b.hp / this.maxHp(b))); }
+  private setRatio(b: BridgeState, r: number) {
+    const was = this.ratio(b), S = this.shapes.get(b.id);
+    if (r >= 0.9995) { delete b.hp; delete b.fix; delete b.fixPaid; this.piecesOf.delete(b.id); r = 1; } else b.hp = this.maxHp(b) * r;
+    const cart = S?.cart;
+    if (S) this.flags(b, S);
+    if (S && S.cart !== cart) { this.sync([b]); if (!S.cart) this.bus.emit('bridge:worn', { id: b.id }); }
+    else if (wearLevel(was) !== wearLevel(r)) this.bus.emit('bridges:changed', { ids: [b.id] });
+  }
+  /** 닳거나 다친다 (loss = 온전할 때의 몫). 다 닳으면 why로 무너진다. 서 있으면 참 */
+  hurt(id: number, loss: number, why: BridgeDown = 'fall'): boolean {
+    const b = this.get(id);
+    if (!b || !this.done(b)) return false;
+    const r = this.ratio(b) - loss;
+    if (r < W.collapse) { this.fell(id, why); return false; }
+    if (loss > 0) this.setRatio(b, r);
+    return true;
+  }
+  /** 건널 수 없게 된다: 바닥이 사라지고 자리만 남는다 (떠내려감 · 무너짐 · 탐 · 걷음 · 끊음) */
+  fell(id: number, why: BridgeDown) {
+    const b = this.get(id);
+    if (!b || !this.done(b)) return;
+    const all: Materials = {}, r0 = this.ratio(b), n = b.take?.work ?? 0;
+    for (const q of this.stages(b)) for (const [r, v] of Object.entries(q.mats) as [ResourceId, number][]) all[r] = (all[r] ?? 0) + v;
+    // 되찾는 자재는 다리 곁에 쌓여 다시 놓을 때 먼저 쓴다
+    const kept = sum(all, (W.keep[why] ?? 0) * r0);
+    for (const r of Object.keys(kept) as ResourceId[]) if (!(W.keepOnly[why] ?? [r]).includes(r)) delete kept[r];
+    delete b.hp; delete b.fix; delete b.fixPaid; delete b.take;
+    b.down = { why, at: this.state.time };
+    if (Object.keys(kept).length) b.kept = kept; else delete b.kept;
+    this.stalled.delete(id);
+    this.sync([b]);
+    this.bus.emit('bridge:down', { id, why, gone: n });
+  }
+  /** 고치는 데 드는 자재 (이미 쓴 몫은 뺀다) */
+  repairMats(b: BridgeState): Materials {
+    const S = this.shapes.get(b.id), lost = 1 - this.ratio(b) - (b.fixPaid ?? 0);
+    return S && lost > 1e-3 ? sum(this.costOf(bridgeDef(b.kind), S.len, S.arches || S.piers.length), W.repair.cost * lost, Math.round) : {};
+  }
+  /** 다시 놓는 데 드는 자재 (곁에 쌓아 둔 것은 뺀다) */
+  relayMats(b: BridgeState): Materials {
+    const out: Materials = {}, L = this.stages(b);
+    for (const q of L.slice(this.relayFrom(b))) for (const [r, v] of Object.entries(q.mats) as [ResourceId, number][]) out[r] = (out[r] ?? 0) + v;
+    for (const [r, v] of Object.entries(b.kept ?? {}) as [ResourceId, number][]) if (out[r]) { out[r] = Math.max(0, out[r]! - v); if (!out[r]) delete out[r]; }
+    return out;
+  }
+  /** 다리머리가 남아 있으면 그다음 공정부터 */
+  private relayFrom(b: BridgeState) { return BRIDGE_STAGES[b.kind][0].id === 'head' ? 1 : 0; }
+
   /** 할 일이 없는 단계를 넘긴다 */
   private skip(b: BridgeState) { const L = this.stages(b); while (b.stage! < L.length - 1 && L[b.stage!].skip) b.stage!++; }
   /** 공사 형편 (표시·시험) */
-  status(b: BridgeState): { name: string; total: number; placed: number; of: number; stop: BridgeStop | null; lack: Materials | null } {
-    const L = this.stages(b), all = L.reduce((t, q) => t + q.labor, 0) || 1;
-    if (this.done(b)) return { name: '', total: 1, placed: 0, of: 0, stop: null, lack: null };
-    const q = L[b.stage!], total = (L.slice(0, b.stage).reduce((t, x) => t + x.labor, 0) + q.labor * (b.work ?? 0)) / all, lack = this.stalled.get(b.id)?.lack ?? null;
+  status(b: BridgeState): { job: BridgeJob | null; name: string; total: number; placed: number; of: number; stop: BridgeStop | null; lack: Materials | null } {
+    const j = this.job(b);
+    if (!j) return { job: null, name: '', total: 1, placed: 0, of: 0, stop: null, lack: null };
+    const L = this.stages(b), all = L.reduce((t, q) => t + q.labor, 0) || 1, lack = this.stalled.get(b.id)?.lack ?? null;
+    const total = j.job === 'build' ? (L.slice(0, b.stage).reduce((t, x) => t + x.labor, 0) + j.labor * (b.work ?? 0)) / all : j.job === 'fix' ? this.ratio(b) : b.take!.work;
     const stop = this.floodStop(b) ? 'flood' : lack ? 'mats' : !this.working() ? 'night' : this.sites.some((s) => s.id === b.id) ? null : 'wait';
-    return { name: q.st.name, total, placed: this.placed(b), of: this.pieces(b.id)?.list[b.stage!].length ?? 0, stop, lack };
+    return { job: j.job, name: j.st.name, total, placed: this.placed(b), of: j.job === 'build' ? this.pieces(b.id)?.list[b.stage!].length ?? 0 : j.job === 'fix' ? 0 : this.takeOrder(b).length, stop, lack };
   }
   /** 큰물로 물일이 멈췄는가 */
-  floodStop(b: BridgeState) { return !this.done(b) && BRIDGE_STAGES[b.kind][b.stage!].at === 'water' && this.flooded(); }
+  floodStop(b: BridgeState) { const st = b.stage !== undefined ? BRIDGE_STAGES[b.kind][b.stage] : b.take ? BRIDGE_TASKS[b.take.why] : null; return !!st && st.at === 'water' && this.flooded(); }
 
   update(dt: number) {
     this.clock += dt;
     this.sites = [];
-    if (!this.working()) return;
-    const todo = this.list.filter((b) => !this.done(b) && !this.floodStop(b) && this.supply(b)).slice(0, K.sites);
+    const on = this.list.filter((b) => b.stage !== undefined || b.take || b.fix);
+    if (!on.length || !this.working()) return;
+    // 걷고 헐기가 먼저, 고치기가 나중
+    const rank = (b: BridgeState) => (b.take ? 0 : b.stage !== undefined ? 1 : 2), todo: BridgeState[] = [];
+    for (const b of on.sort((p, q) => rank(p) - rank(q))) { if (todo.length >= K.sites) break; if (!this.floodStop(b) && this.supply(b)) todo.push(b); }
     if (!todo.length) return;
     // 인부를 공사마다 똑같이 나눈다. 품은 인일이고 하루 일은 성벽 공사와 같은 시간 동안 한다
     const day = DAY.length * (FORT_RULES.workTo - FORT_RULES.workFrom), power = (this.crewCount() * this.speed() * (this.winter() ? K.winter : 1) * dt) / day / todo.length;
-    for (const b of todo) {
-      const L = this.stages(b), q = L[b.stage!], S = this.shapes.get(b.id)!;
-      b.work = (b.work ?? 0) + power / Math.max(0.05, q.labor);
-      const list = this.pieces(b.id)!.list[b.stage!];
-      this.sites.push({ id: b.id, st: q.st, shape: S, piece: list[Math.min(list.length - 1, Math.floor(b.work * list.length))] ?? null, deep: S.depth > K.wade });
-      if (b.work < 1) continue;
-      b.stage!++; b.work = 0; delete b.paid;
-      if (b.stage! < L.length) { this.skip(b); this.bus.emit('bridge:stage', { id: b.id }); continue; }
-      this.finish(b.id);
-    }
+    for (const b of todo) this.advance(b, power);
   }
-  /** 이 단계의 자재를 쓴다 */
+  private advance(b: BridgeState, power: number) {
+    const j = this.job(b)!, S = this.shapes.get(b.id)!, add = power / Math.max(0.05, j.labor);
+    const site = (list: Piece[], f: number) => { this.sites.push({ id: b.id, job: j.job, st: j.st, shape: S, piece: list[Math.max(0, Math.min(list.length - 1, Math.floor(f * list.length)))] ?? null, deep: S.depth > K.wade }); };
+    if (j.job === 'fix') {
+      const r = this.ratio(b), up = Math.min(add, 1 - r), deck = BRIDGE_STAGES[b.kind].findIndex((q) => q.deck);
+      // 바닥을 오가며 고친다
+      site(this.pieces(b.id)!.list[Math.max(0, deck)], (r * 6) % 1);
+      b.fixPaid = Math.max(0, (b.fixPaid ?? 0) - up);
+      this.setRatio(b, r + up);
+      return;
+    }
+    if (j.job !== 'build') {
+      const t = b.take!;
+      // 다리 위의 사람이 다 내려온 뒤에 (오래 버티면 그냥 시작한다)
+      if (!t.work && this.busy(S) && this.clock - (this.takeAt.get(b.id) ?? this.clock) < W.clear) return;
+      t.work += add;
+      site(this.takeOrder(b), t.work);
+      if (t.work < 1) return;
+      if (t.clear) this.remove(b.id); else this.fell(b.id, t.why);
+      return;
+    }
+    const L = this.stages(b);
+    b.work = (b.work ?? 0) + add;
+    site(this.pieces(b.id)!.list[b.stage!], b.work);
+    if (b.work < 1) return;
+    b.stage!++; b.work = 0; delete b.paid;
+    if (b.stage! < L.length) { this.skip(b); this.bus.emit('bridge:stage', { id: b.id }); return; }
+    this.finish(b.id);
+  }
+  private takeAt = new Map<number, number>();
+  /** 이 일의 자재를 쓴다 (짓기는 공정마다, 고치기는 잃은 만큼). 곁에 쌓아 둔 것을 먼저 */
   private supply(b: BridgeState): boolean {
-    if (b.paid) return true;
+    const j = this.job(b)!;
+    if (j.job === 'build' ? b.paid : j.job !== 'fix' || 1 - this.ratio(b) - (b.fixPaid ?? 0) < 1e-3) return true;
     const w = this.stalled.get(b.id);
     if (w && this.clock < w.at) return false;
-    const mats = this.stages(b)[b.stage!].mats;
-    if (Object.keys(mats).length && !this.take(mats)) { this.stalled.set(b.id, { lack: mats, at: this.clock + K.retry }); return false; }
+    const mats: Materials = {}, own: Materials = {};
+    for (const [r, v] of Object.entries(j.mats) as [ResourceId, number][]) { const k = j.job === 'build' ? Math.min(v, b.kept?.[r] ?? 0) : 0; if (k) own[r] = k; if (v > k) mats[r] = v - k; }
+    if (Object.keys(mats).length && !this.take(mats, b)) { this.stalled.set(b.id, { lack: mats, at: this.clock + K.retry }); return false; }
     this.stalled.delete(b.id);
+    if (j.job === 'fix') { b.fixPaid = 1 - this.ratio(b); return true; }
+    for (const [r, v] of Object.entries(own) as [ResourceId, number][]) { b.kept![r] = b.kept![r]! - v; if (b.kept![r]! <= 0) delete b.kept![r]; }
+    if (b.kept && !Object.keys(b.kept).length) delete b.kept;
     b.paid = true;
     return true;
   }
   /** 다 지었다: 이제 건널 수 있다 (시험·디버그는 바로 부른다) */
   finish(id: number) {
     const b = this.get(id);
-    if (!b || this.done(b)) return;
-    delete b.stage; delete b.work; delete b.paid;
+    if (!b || b.stage === undefined) return;
+    delete b.stage; delete b.work; delete b.paid; delete b.hp;
+    if (b.kept) { this.refund(b.kept, b.a[0], b.a[1]); delete b.kept; }
     this.stalled.delete(id);
     this.sync([b]);
     this.piecesOf.delete(id);
     this.onDone(b);
   }
+
+  // ── 고치기·걷기·끊기·다시 놓기 (돌려주는 글 = 안 되는 까닭, 되면 null) ──────────
+
+  /** 다리에 내리는 명령 (FactionController가 부른다) */
+  order(id: number, o: BridgeOrder): string | null {
+    const b = this.get(id);
+    if (!b) return '다리 없음';
+    switch (o) {
+      case 'repair': return this.repair(id);
+      case 'auto': case 'manual': this.setAuto(id, o === 'auto'); return null;
+      case 'stow': case 'cut': return this.takeDown(id, o);
+      case 'stop': return this.stopTake(id);
+      case 'relay': return this.relay(id);
+      // 서 있는 다리는 인부가 헐고, 짓다 만 것이나 무너진 것은 바로 치운다
+      case 'clear': if (this.done(b)) return this.takeDown(id, 'cut', true); this.remove(id); return null;
+    }
+  }
+
+  repair(id: number): string | null {
+    const b = this.get(id);
+    if (!b || !this.open(b)) return '고칠 수 있는 다리가 아님';
+    if (this.ratio(b) >= 1) return '온전함';
+    b.fix = true;
+    return null;
+  }
+  /** 저절로 고치기 켜고 끄기 */
+  setAuto(id: number, on: boolean) { const b = this.get(id); if (!b) return; if (on) delete b.noFix; else { b.noFix = true; delete b.fix; } }
+  /** 걷어 두기 (큰물에 떠내려가는 다리만) · 헐기. clear = 다 헐면 자리까지 치운다 */
+  takeDown(id: number, why: 'stow' | 'cut', clear = false): string | null {
+    const b = this.get(id);
+    if (!b) return '다리 없음';
+    if (!this.done(b)) return '서 있는 다리가 아님';
+    if (why === 'stow' && bridgeDef(b.kind).flood !== 'wash') return '걷어 두는 다리가 아님';
+    if (b.take) { if (clear) b.take.clear = true; else delete b.take.clear; b.take.why = b.take.work ? b.take.why : why; return null; }
+    b.take = { why, work: 0, ...(clear ? { clear: true } : {}) };
+    delete b.fix;
+    this.takeAt.set(id, this.clock);
+    this.sync([b]);
+    return null;
+  }
+  /** 걷거나 헐던 일을 그만둔다: 떼어 낸 만큼 내구도가 줄어 고쳐야 한다 */
+  stopTake(id: number): string | null {
+    const b = this.get(id);
+    if (!b?.take) return '하던 일이 없음';
+    const r = this.ratio(b) * (1 - b.take.work);
+    if (r < W.collapse) return '너무 많이 헐었음';
+    delete b.take;
+    this.setRatio(b, r);
+    if (r < 1) b.fix = true;
+    this.sync([b]);
+    return null;
+  }
+  /** 무너지거나 걷은 다리를 그 자리에 다시 놓는다 */
+  relay(id: number): string | null {
+    const b = this.get(id);
+    if (!b?.down) return '다시 놓을 다리가 아님';
+    const d = bridgeDef(b.kind);
+    if (!this.unlocked(d.tech)) return `해금 안 됨 — '${this.techName(d.tech!)}' 연구`;
+    b.stage = this.relayFrom(b); b.work = 0; delete b.down;
+    this.skip(b);
+    this.sync([b]);
+    return null;
+  }
+  /** 닫힌 다리 위나 사라진 다리 자리의 깊은 물에 있는 사람이 나갈 곳 (아니면 null) */
+  refuge(x: number, z: number, cart: boolean): P2 | null {
+    for (const b of this.closed) {
+      const S = this.shapes.get(b.id);
+      if (!S || (!b.down && !b.take && !(cart && !S.cart))) continue;
+      const u = x - S.a[0], w = z - S.a[1], s = u * S.dir[0] + w * S.dir[1], v = -u * S.dir[1] + w * S.dir[0];
+      if (s <= 0 || s >= S.len || Math.abs(v) > S.hw + (b.down ? 3 : 0.3) || (b.down && !this.wet(x, z))) continue;
+      const g = s < S.len / 2 ? -1 : 1, e = g < 0 ? S.a : S.b;
+      return [e[0] + S.dir[0] * g * W.stepOff, e[1] + S.dir[1] * g * W.stepOff];
+    }
+    return null;
+  }
+  private closed: BridgeState[] = [];
 
   // ── 놓기·허물기 (FactionController가 부른다) ──────────
 
@@ -405,17 +606,18 @@ export class BridgeSystem implements System {
       if (r && r.dc >= 1.5) this.roads.commit([[p[0], p[1]], [r.x, r.z]], ROAD_ORDER.indexOf(g) < ROAD_ORDER.indexOf(r.edge.grade) ? g : r.edge.grade);
     }
   }
-  /** 허문다 (자재 일부를 되찾는다) */
+  /** 자리까지 없앤다 (자재 일부를 되찾는다) — 서 있는 다리는 takeDown으로 헐고 나서 여기로 온다 */
   remove(id: number): boolean {
     const b = this.get(id);
     if (!b) return false;
-    // 짓다 만 다리는 지금까지 쓴 자재에서
-    const mats: Materials = {};
-    this.stages(b).forEach((q, i) => { if (this.done(b) || i < b.stage! || (i === b.stage && b.paid)) for (const [r, v] of Object.entries(q.mats) as [ResourceId, number][]) mats[r] = (mats[r] ?? 0) + v; });
-    for (const r of Object.keys(mats) as ResourceId[]) mats[r] = Math.floor(mats[r]! * R.refund);
-    this.refund(mats, b.a[0], b.a[1]);
+    // 짓다 만 다리는 지금까지 쓴 자재에서, 무너진 다리는 곁에 쌓아 둔 것만
+    const mats: Materials = {}, r0 = this.done(b) ? this.ratio(b) : 1;
+    if (!b.down) this.stages(b).forEach((q, i) => { if (this.done(b) || i < b.stage! || (i === b.stage && b.paid)) for (const [r, v] of Object.entries(q.mats) as [ResourceId, number][]) mats[r] = (mats[r] ?? 0) + v; });
+    const back = sum(mats, R.refund * r0);
+    for (const [r, v] of Object.entries(b.kept ?? {}) as [ResourceId, number][]) back[r] = (back[r] ?? 0) + v;
+    this.refund(back, b.a[0], b.a[1]);
     this.state.bridges = this.list.filter((x) => x.id !== id);
-    this.shapes.delete(id); this.stalled.delete(id); this.piecesOf.delete(id);
+    this.shapes.delete(id); this.stalled.delete(id); this.piecesOf.delete(id); this.takeAt.delete(id);
     this.roads.removeBridge(id);
     this.sync([b]);
     return true;
@@ -423,7 +625,11 @@ export class BridgeSystem implements System {
 
   /** 모양과 바닥을 다시 (changed = 바뀐 다리) */
   private sync(changed: BridgeState[]) {
-    for (const b of changed) if (this.get(b.id)) { this.shapes.set(b.id, shapeOf(this.terrain, b.kind, b.a, b.b)); this.piecesOf.delete(b.id); }
+    for (const b of changed) if (this.get(b.id)) {
+      const S = this.shapes.get(b.id);
+      if (S) this.flags(b, S); else { this.shapes.set(b.id, this.reshape(b)); this.piecesOf.delete(b.id); }
+    }
+    this.closed = this.list.filter((b) => b.down || b.take || (this.done(b) && bridgeDef(b.kind).cart && this.ratio(b) < W.cart));
     const decks = this.decks();
     this.terrain.setDecks(decks);
     this.onDecks(decks, changed.map(({ a, b }) => ({ x0: Math.min(a[0], b[0]) - 4, z0: Math.min(a[1], b[1]) - 4, x1: Math.max(a[0], b[0]) + 4, z1: Math.max(a[1], b[1]) + 4 })));
@@ -431,7 +637,7 @@ export class BridgeSystem implements System {
   }
 
   /** 새 세상 (길은 부르는 쪽이 지운다) */
-  clear() { const was = this.list; this.state.bridges = []; this.shapes.clear(); this.stalled.clear(); this.piecesOf.clear(); this.sites = []; if (was.length) this.sync(was); }
+  clear() { const was = this.list; this.state.bridges = []; this.shapes.clear(); this.stalled.clear(); this.piecesOf.clear(); this.takeAt.clear(); this.closed = []; this.sites = []; if (was.length) this.sync(was); }
   /** 불러온 뒤 (길을 먼저 불러온다): 길 그래프에 없는 다리, 다리가 없는 다리 간선은 버린다 */
   load(list: BridgeState[], nextId: number) {
     this.clear();

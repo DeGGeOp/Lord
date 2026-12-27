@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../src/core/GameState';
-import { BRIDGES } from '../src/data/bridges';
+import { BRIDGES, bridgeDef, type BridgeId } from '../src/data/bridges';
 import { CROSSINGS } from '../src/data/crossings';
 import type { UnitStateData } from '../src/entities/Unit';
 import type { BridgeSystem } from '../src/systems/BridgeSystem';
@@ -10,7 +10,7 @@ import type { Pt } from '../src/systems/Pathfinder';
 const L = CROSSINGS.lane;
 /** x축을 따라 0~20m에 놓인 다리 */
 function world(kind = 'namu') {
-  const S = { a: [0, 0], b: [20, 0], len: 20, dir: [1, 0], hw: 1.5, on: (x: number, z: number) => x >= 0 && x <= 20 && Math.abs(z) <= 1.5 };
+  const S = { a: [0, 0], b: [20, 0], len: 20, dir: [1, 0], hw: 1.5, cart: bridgeDef(kind as BridgeId).cart, on: (x: number, z: number) => x >= 0 && x <= 20 && Math.abs(z) <= 1.5 };
   const state = { units: [] as UnitStateData[] } as unknown as GameState;
   const sys = { list: [{ id: 1, kind }], shape: () => S, done: () => true } as unknown as BridgeSystem, t = new BridgeTraffic(state, sys);
   t.sync();

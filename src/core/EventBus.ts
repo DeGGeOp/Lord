@@ -61,6 +61,12 @@ export interface GameEvents {
   'bridges:changed': { ids: number[] };
   /** 다리 공사가 다음 공정으로 */
   'bridge:stage': { id: number };
+  /** 다리를 건널 수 없게 됨 (떠내려감·무너짐·탐·걷음·끊음). gone = 이미 떼어 낸 몫 0~1 */
+  'bridge:down': { id: number; why: import('../data/bridgeWear').BridgeDown; gone: number };
+  /** 낡아서 수레가 못 건너게 됨 */
+  'bridge:worn': { id: number };
+  /** 다리 철 알림: 곧 큰물 (걷어 둘 섶다리) · 가을 (다시 놓을 섶다리) */
+  'bridge:season': { what: 'stow' | 'relay'; ids: number[] };
   /** 부지가 생기거나 바뀌거나 없어짐 */
   'plots:changed': { id: number };
   /** 담장 구간 공정이 진행됨 (겉모습 갱신) */

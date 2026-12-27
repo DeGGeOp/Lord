@@ -24,7 +24,7 @@ export const CROSSINGS = {
   lane: { see: 34, ask: 15, stop: 4.5, gap: 5.5, side: 2.1, turn: 10, follow: 6, clear: 2.5, batch: 3, forget: 1.5, hurry: 25 },
   /**
    * 건널 길이 없는 깊은 물: 물가 bank(m) 앞에서 선다. giveUp초 서 있으면 하던 일을 내려놓고 다른 일을 찾는다.
-   * 집과 끊긴 사람만 patience초 기다린 뒤 헤엄쳐 돌아온다 (큰물에는 못 한다)
+   * 집과 끊긴 사람만 patience초 기다린 뒤 헤엄쳐 돌아온다 (큰물에는 못 한다). float = 헤엄칠 때 물에 잠기는 깊이 (m)
    */
-  deep: { bank: 1.2, giveUp: 4, patience: 40, swim: 0.4 },
+  deep: { bank: 1.2, giveUp: 4, patience: 40, swim: 0.4, float: 1.15 },
 };

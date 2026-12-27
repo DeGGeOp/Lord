@@ -133,6 +133,13 @@ export class WorldTerrain extends Terrain {
   override inBounds(x: number, z: number, margin = 0): boolean { return Math.abs(x + this.ox) < this.korea.halfX - margin && Math.abs(z + this.oz) < this.korea.halfZ - margin; }
   override seaDepth(x: number, z: number): number { return -this.korea.coast(x + this.ox, z + this.oz); }
   override waterY(x: number, z: number): number { const r = this.korea.river(x + this.ox, z + this.oz); return r.edge < 12 ? Math.max(WATER_LEVEL, r.y) : WATER_LEVEL; }
+  override waterRise(x: number, z: number): number {
+    if (!this.swell) return 0;
+    const r = this.korea.river(x + this.ox, z + this.oz);
+    return r.edge < 12 ? this.swell * WATERWAYS.swell.up[waterClass(r.w).id] : 0;
+  }
+  /** 물이 흘러 내려가는 쪽 (길이 1). 물줄기가 없으면 null */
+  flowDir(x: number, z: number): [number, number] | null { const r = this.korea.river(x + this.ox, z + this.oz); return r.edge < 12 ? [r.dx, r.dz] : null; }
   override get homeHalf(): number { return WORLD.home / 2; }
   override get darkRock(): boolean { return this.korea.regionAt(this.ox, this.oz) === 9; }
   override get coastal(): boolean {

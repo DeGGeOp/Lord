@@ -63,7 +63,7 @@ export const LIVE_KEYS = [
   'cart.capacity', 'military.trainTime', 'unit.', 'birth.chance', 'carry.', 'satisfaction.', 'housing.capacity',
   'food.need', 'well.radius', 'labor.',
   'school.capacity', 'school.study', 'exam.pass', 'office.', 'tax.', 'class.', 'squad.',
-  'fort.',
+  'fort.', 'bridge.',
 ];
 
 /** 규칙 (unlockMechanic): 들어온 것만 ready */

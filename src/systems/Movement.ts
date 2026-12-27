@@ -81,6 +81,8 @@ export class Mover implements System {
   traffic: { hold(u: UnitStateData, pts: Pt[], i: number): Pt | null } | null = null;
   /** 지금 헤엄쳐서라도 건널 사람인가 (waited = 물가에 선 시간) */
   swims: (u: UnitStateData, waited: number) => boolean = () => false;
+  /** 닫힌 다리 위나 사라진 다리 자리의 물속에 있으면 나갈 곳 (systems/BridgeSystem refuge) */
+  refuge: (u: UnitStateData) => [number, number] | null = () => null;
   /** 물가에 막혀 섰다 (한 번에 한 번) */
   onBank: (u: UnitStateData, tx: number, tz: number) => void = () => {};
   /** 못 간 곳 (4m 칸 → 그때의 길 판) */
@@ -179,6 +181,8 @@ export class Mover implements System {
   walk(u: UnitStateData, tx0: number, tz0: number, dt: number): boolean {
     if (this.ferry?.hold(u, tx0, tz0)) return false;
     let step = this.baseSpeed(u) * this.multAt(u) * dt;
+    const out = this.refuge(u);
+    if (out) { this.paths.delete(u.id); straight(u, out[0], out[1], step); return false; }
     let [tx, tz] = u.direct || u.vehicle ? [tx0, tz0] : this.freeTarget(u, tx0, tz0);
     // 성문이 닫힌 성: 자기 쪽 성문 앞에서 기다린다
     const held = u.direct ? null : this.redirect?.(u, tx, tz) ?? null;

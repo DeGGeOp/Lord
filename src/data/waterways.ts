@@ -32,6 +32,11 @@ export const WATERWAYS = {
    * 판정은 world/Waterways.floodAt 한 곳에서만 한다 (나중에 날씨가 생기면 그 함수만 바꾼다).
    */
   flood: { season: 1, from: 5, to: 24, count: [1, 2] as [number, number], days: [3, 5] as [number, number], gap: 3, rise: { stream: 0.3, small: 0.9, big: 1.4, sea: 0 } as Record<WaterKind, number> },
+  /**
+   * 큰물 때 화면에서 물이 불어 오르는 높이 (m, 강 종류별 — 선착장 널이 잠기지 않게 rise보다 낮다) · 1m 오를 때 한쪽으로 넓어지는 폭 (m) ·
+   * 다 불어 오르는 데 걸리는 시간 (초)
+   */
+  swell: { up: { stream: 0.3, small: 0.42, big: 0.42, sea: 0 } as Record<WaterKind, number>, spread: 5.5, sec: 14 },
   /** 오버레이: 이보다 가까운 여울에 이름표 (m) · 가장 많이 다는 수 · 색 */
   view: { labelR: 420, labels: 14, labelDist: 700, fordColor: 0xf2d27a, closedColor: 0xc0503c },
 };
