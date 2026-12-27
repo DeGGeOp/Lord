@@ -18,9 +18,9 @@ const ready = (p) => p.waitForFunction(() => window.state && window.game && wind
 
 const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 /** 게임 열기. draw가 거짓이면 그리기를 멈춰 셈만 빠르게 한다 */
-async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw = false, q = '', view = [960, 600] } = {}) {
+async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw = false, q = '', view = [960, 600], dpr = 1 } = {}) {
   const b = await launch();
-  const p = await b.newPage({ viewport: { width: view[0], height: view[1] } });
+  const p = await b.newPage({ viewport: { width: view[0], height: view[1] }, deviceScaleFactor: dpr });
   p.setDefaultTimeout(180000);
   const errors = [], warns = {};
   p.on('pageerror', (e) => errors.push(e.message));

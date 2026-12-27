@@ -38,6 +38,8 @@ export interface WaterInfo { cls: WaterClass; name: string; w: number; depth: nu
 export class Waterways {
   /** 큰물이 끝나는 날 (0 = 큰물 아님) */
   flood = 0;
+  /** 거짓이면 예전 저장: 좁은 강도 어디서나 건넌다 */
+  fordsOnly = true;
   constructor(readonly t: KoreaTerrain) {}
   at(x: number, z: number): WaterInfo | null {
     const t = this.t, r = t.river(x, z), F = WATERWAYS.flood;

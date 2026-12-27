@@ -88,8 +88,10 @@ import { WATER, WELL } from '../data/water';
  * v27: 지도 크기 (world: 크기 id·축소 분모). 없는 저장은 '크게(1/50)'로 본다.
  */
 /* v28: 한반도 한 장에서 벌이는 판 (open: 축소 분모). 좌표는 고을 좌표 — 원점은 지역과 크기로 늘 같게 정해진다. */
-export const SAVE_VERSION = 29;
+/* v30: 다리 (bridges: 종류와 양쪽 다리머리, roads.edges[].bridge)와 fordsOnly(작은 강은 여울과 다리로만). 예전 저장은 다리 없이, 좁은 강을 어디서나 건너는 채로 열린다. */
+export const SAVE_VERSION = 30;
 import { worldSize } from '../data/worldSizes';
+import { migrateBridges, type BridgeState } from '../entities/BridgeGeom';
 import { migrateEarth, type EarthState } from '../entities/Earthwork';
 import { HOUSEHOLD } from '../data/households';
 import { migrateForts, type FortState } from '../entities/Fort';
@@ -124,6 +126,10 @@ export interface SaveData {
   /** 채석 구덩이 */
   pits: PitState[];
   roads: RoadState | null;
+  /** v30 */
+  bridges: BridgeState[];
+  nextBridgeId?: number;
+  fordsOnly: boolean;
   plots: PlotState[];
   nextPlotId: number;
   households: Household[];
@@ -199,6 +205,9 @@ export function serialize(state: GameState): SaveData {
     }),
     pits: copy(state.pits),
     roads: copy(state.roads),
+    bridges: copy(state.bridges),
+    nextBridgeId: state.nextBridgeId,
+    fordsOnly: state.fordsOnly,
     plots: copy(state.plots),
     nextPlotId: state.nextPlotId,
     households: copy(state.households),
@@ -302,6 +311,10 @@ export function migrateSave(raw: unknown): SaveData | null {
     nodes: Array.isArray(r.nodes) ? r.nodes : [],
     pits: (r.version ?? 1) >= 6 && Array.isArray(r.pits) ? r.pits : [],
     roads: r.roads ?? null,
+    bridges: (r.version ?? 1) >= 30 ? migrateBridges(r.bridges) : [],
+    nextBridgeId: typeof r.nextBridgeId === 'number' ? r.nextBridgeId : 1,
+    // 예전 저장: 밭과 일터가 좁은 강 건너에 있을 수 있어 어디서나 건너던 대로 둔다
+    fordsOnly: (r.version ?? 1) >= 30 && r.fordsOnly !== false,
     plots: (r.version ?? 1) >= 2 && Array.isArray(r.plots) ? r.plots : [],
     nextPlotId: r.nextPlotId ?? 1,
     // v29 전: 출산 기다림이 '햇수(실제 분)' → 날

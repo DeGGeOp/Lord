@@ -1,6 +1,7 @@
 import type { GameRules } from '../core/GameState';
 import type { P2 } from '../core/geom';
 import type { PlotTypeId, WallId } from '../data/plots';
+import type { BridgeId } from '../data/bridges';
 import type { RoadGradeId } from '../data/roads';
 import type { BuildingState } from '../entities/Building';
 import type { Household } from '../entities/Household';
@@ -69,6 +70,11 @@ export class FactionController {
   cutRoad(edge: number, s: number) { this.v.cutRoad(edge, s); }
   removeRoad(edge: number) { this.v.removeRoad(edge); }
   upgradeRoad(edge: number) { return this.v.upgradeRoad(edge); }
+  /** 다리 놓기 (만든 번호, 못 놓으면 -1) · 허물기 (systems/BridgeSystem) */
+  buildBridge(kind: BridgeId, a: P2, b: P2, join = true) { return this.v.bridge(kind, a, b, join); }
+  /** 다리머리를 가까운 길과 잇기 */
+  joinBridge(id: number) { this.v.joinBridge(id); }
+  removeBridge(id: number) { return this.v.removeBridge(id); }
   createPlot(type: PlotTypeId, shape: PlotShape) { return this.v.plot(type, shape); }
   setPlotType(id: number, type: PlotTypeId) { return this.v.plotType(id, type); }
   setPlotShape(id: number, shape: PlotShape) { this.v.plotShape(id, shape); }
@@ -175,6 +181,9 @@ export interface VillageCommands {
   cutRoad(edge: number, s: number): void;
   removeRoad(edge: number): void;
   upgradeRoad(edge: number): boolean;
+  bridge(kind: BridgeId, a: P2, b: P2, join: boolean): number;
+  joinBridge(id: number): void;
+  removeBridge(id: number): boolean;
   plot(type: PlotTypeId, shape: PlotShape): PlotState;
   plotType(id: number, type: PlotTypeId): string | null;
   plotShape(id: number, shape: PlotShape): void;

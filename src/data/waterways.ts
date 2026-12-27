@@ -6,8 +6,8 @@ export type WaterKind = 'sea' | 'big' | 'small' | 'stream';
 export interface WaterClass { id: WaterKind; name: string; /** 이 폭까지 (m) */ maxW: number; color: number; cross: string }
 export const WATER_CLASSES: WaterClass[] = [
   { id: 'stream', name: '개울', maxW: 4, color: 0x8fc7c4, cross: '사람은 어디서나 천천히 건넘, 수레는 못 건넘' },
-  { id: 'small', name: '작은 강', maxW: 12, color: 0x4f93b8, cross: '사람은 여울에서 건넘' },
-  { id: 'big', name: '큰 강', maxW: Infinity, color: 0x2c5a94, cross: '드문 여울 말고는 걸어서 못 건넘' },
+  { id: 'small', name: '작은 강', maxW: 12, color: 0x4f93b8, cross: '사람은 여울과 다리로 건넘' },
+  { id: 'big', name: '큰 강', maxW: Infinity, color: 0x2c5a94, cross: '드문 여울이나 다리로만 건넘' },
 ];
 export const SEA_CLASS: WaterClass = { id: 'sea', name: '바다', maxW: Infinity, color: 0x2c5a94, cross: '걸어서 못 건넘' };
 
@@ -16,11 +16,7 @@ export const WATERWAYS = {
   depth: [[3, 0.6], [4, 0.7], [8, 1.2], [12, 1.5], [40, 2.6]] as [number, number][],
   /** 물가 끝의 깊이 (m) */
   edgeDepth: 0.25,
-  /**
-   * 작은 강을 여울에서만 건너게 한다. 다리를 놓을 수 있게 되면(다리와 나루 3단계) 켠다 —
-   * 그 전에 켜면 예전 마을의 밭과 일터가 강 건너로 끊긴다. 끄면 legacyW까지는 어디서나 건넌다.
-   */
-  fordsOnly: false,
+  /** 예전 저장(v30 전)에서 사람이 어디서나 건너는 강의 폭 (m). 새 게임은 개울만 어디서나, 작은 강은 여울과 다리로 건넌다 */
   legacyW: 8,
   /** 걷는 빠르기 배율 · 길찾기 비용 (맨땅의 몇 배) */
   wade: { stream: { speed: 0.7, cost: 3 }, ford: { speed: 0.45, cost: 3 } },

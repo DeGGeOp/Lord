@@ -118,7 +118,7 @@ export class WaterOverlay {
     if (!i) return;
     const row = (k: string, v: string) => `<div class="row"><span>${k}</span><span>${v}</span></div>`;
     const cross = i.ford ? (this.water.open(i.ford) ? '여울 — 사람은 천천히 건넘, 수레는 못 건넘' : '여울 — 큰물로 막힘')
-      : i.cls.id === 'small' && !WATERWAYS.fordsOnly && i.w <= WATERWAYS.legacyW ? WATER_CLASSES[0].cross : i.cls.cross;
+      : i.cls.id === 'small' && !this.water.fordsOnly && i.w <= WATERWAYS.legacyW ? WATER_CLASSES[0].cross : i.cls.cross;
     this.tip.innerHTML = `<h4>${i.name || i.cls.name} <small>${i.ford ? '여울' : i.cls.name}</small></h4>`
       + (i.w ? row('폭', `${i.w.toFixed(0)}m`) + row('깊이', `여기 ${i.depth.toFixed(1)}m · 한가운데 ${i.mid.toFixed(1)}m`) + row('물살', `${flowName(i.flow)} (초속 ${i.flow.toFixed(1)}m)`) : row('깊이', `${i.depth.toFixed(1)}m`))
       + `<div class="sec">${cross}${this.water.flood && i.w ? '<br>큰물이 져 물이 불었습니다' : ''}</div>`;

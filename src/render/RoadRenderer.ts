@@ -62,8 +62,16 @@ export class RoadRenderer {
     const lays = new Map<number, NodeLayout>();
     const ends = new Map<string, EndInfo>();
     for (const n of nodes) {
-      const at = this.net.edgesAt(n.id);
+      const all = this.net.edgesAt(n.id), at = all.filter((e) => e.bridge === undefined);
+      // 다리머리에 닿은 길 끝은 둥글리지 않고 곧게 잘라 다리 바닥에 맞댄다
       if (!at.length) continue;
+      if (at.length === 1 && all.length > 1 && at[0].a !== at[0].b) {
+        const br = all.find((e) => e.bridge !== undefined)!, [p, q] = [br.pts[0], br.pts[br.pts.length - 1]], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, atA = at[0].a === n.id;
+        // 길이 가는 쪽으로 본 다리 방향
+        const g = ((br.a === n.id) === atA ? -1 : 1) / l;
+        ends.set(`${at[0].id}:${atA ? 'a' : 'b'}`, { T: 0, tan: [(q[0] - p[0]) * g, (q[1] - p[1]) * g], miter: 1 });
+        continue;
+      }
       const lay = mesher.layout(n, at);
       lays.set(n.id, lay);
       for (const arm of lay.arms) ends.set(`${arm.e.id}:${arm.atA ? 'a' : 'b'}`, mesher.endInfo(lay, arm));
@@ -83,7 +91,7 @@ export class RoadRenderer {
     const parent = new Map<number, number>();
     const find = (a: number): number => { let r = a; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(a, r); return r; };
     for (const n of nodes) parent.set(n.id, n.id);
-    for (const e of edges) if (parent.has(e.a) && parent.has(e.b)) { const ra = find(e.a), rb = find(e.b); if (ra !== rb) parent.set(ra, rb); }
+    for (const e of edges) if (e.bridge === undefined && parent.has(e.a) && parent.has(e.b)) { const ra = find(e.a), rb = find(e.b); if (ra !== rb) parent.set(ra, rb); }
     const groups = new Map<number, Cached[]>();
     const keysOf = new Map<number, string[]>();
     const add = (root: number, key: string, c: Cached) => {
@@ -92,6 +100,7 @@ export class RoadRenderer {
       keysOf.get(root)!.push(`${key}@${c.ver}`);
     };
     for (const e of edges) {
+      if (e.bridge !== undefined) continue;
       const ea = ends.get(`${e.id}:a`) ?? { T: 0 }, eb = ends.get(`${e.id}:b`) ?? { T: 0 };
       const sig = `${e.grade}|${shapeSig(e)}|${endSig(ea)}|${endSig(eb)}`;
       const key = `e${e.id}`;
@@ -135,20 +144,22 @@ export class RoadRenderer {
   }
 
   /** 놓기 미리보기 (bad = 점별 불가) */
-  showPreview(pts: [number, number][], bad: boolean[], grade: RoadGradeId, widthOverride?: number) {
-    if (pts.length < 2) { this.preview.visible = false; return; }
+  showPreview(pts: [number, number][], bad: boolean[], grade: RoadGradeId, widthOverride?: number) { this.showPreviews([{ pts, bad }], grade, widthOverride); }
+  /** 다리로 끊긴 길: 토막마다 하나씩 */
+  showPreviews(list: { pts: [number, number][]; bad: boolean[] }[], grade: RoadGradeId, widthOverride?: number) {
+    if (!list.some((q) => q.pts.length > 1)) { this.preview.visible = false; return; }
     const W = (widthOverride ?? roadGrade(grade).width) / 2;
     const ok = new THREE.Color(ROAD_LOOK.previewOk), no = new THREE.Color(ROAD_LOOK.previewBad);
     const pos: number[] = [], col: number[] = [];
-    const side = (i: number, sgn: number): [number, number, number] => {
+    const side = (pts: [number, number][], i: number, sgn: number): [number, number, number] => {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
       let dx = b[0] - a[0], dz = b[1] - a[1];
       const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
       const x = pts[i][0] - dz * W * sgn, z = pts[i][1] + dx * W * sgn;
       return [x, Math.max(this.terrain.heightAt(x, z), 0) + 0.14, z];
     };
-    for (let i = 1; i < pts.length; i++) {
-      const A = side(i - 1, -1), B = side(i, -1), C = side(i, 1), D = side(i - 1, 1);
+    for (const { pts, bad } of list) for (let i = 1; i < pts.length; i++) {
+      const A = side(pts, i - 1, -1), B = side(pts, i, -1), C = side(pts, i, 1), D = side(pts, i - 1, 1);
       pos.push(...A, ...C, ...B, ...A, ...D, ...C);
       const c = bad[i] || bad[i - 1] ? no : ok;
       for (let t = 0; t < 6; t++) col.push(c.r, c.g, c.b);

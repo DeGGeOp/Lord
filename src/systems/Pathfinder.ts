@@ -4,7 +4,8 @@ import { WATERWAYS } from '../data/waterways';
 import { MOVEMENT } from '../data/movement';
 import { COLLIDE } from '../data/colliders';
 import { ROAD_RULES, roadGrade, type Surface, type TravelMode } from '../data/roads';
-import type { Terrain } from '../world/Terrain';
+import { edgeWidth } from '../entities/Road';
+import type { Deck, Terrain } from '../world/Terrain';
 import type { Occupancy } from './Occupancy';
 import type { RoadNetwork } from './RoadNetwork';
 
@@ -142,6 +143,14 @@ export class Pathfinder {
       for (let di = r[0]; di <= r[2]; di++) {
         const x = -this.half + (p.i0 + di + 0.5) * this.cell;
         const o = (dj << PB) | di;
+        const deck = t.deckAt(x, z);
+        if (deck) {
+          // 다리: 4 = 수레는 못 지나는 다리, 3 = 여울처럼 큰물에 잠기는 징검다리
+          const tb = deck.floodShut ? 3 : deck.cart ? 0 : 4, sc = 1 / deck.speed;
+          if (tb !== p.tb[o] || Math.abs(sc - p.sc[o]) > 0.4) changed = true;
+          p.tb[o] = tb; p.sc[o] = sc;
+          continue;
+        }
         const s = t.slopeAt(x, z), wet = t.isWater(x, z), wade = wet ? t.wadeKind(x, z) : 0;
         // 0 통과 · 1 막힘 · 2 얕은 개울 · 3 여울 (수레는 2·3 못 지남, 큰물이면 3은 모두 못 지남)
         const tb = wade ? wade + 1 : wet || s > MOVEMENT.slopeBlock ? 1 : 0, sc = wade ? wadeCost(wade) : 1 + s * MOVEMENT.slopePenalty;
@@ -211,7 +220,8 @@ export class Pathfinder {
   blockKind(c: number): number {
     this.sync();
     const n = this.n, i = c % n, j = (c / n) | 0;
-    if (this.pageAt(i, j).tb[((j & PM) << PB) | (i & PM)]) return 1;
+    const tb = this.pageAt(i, j).tb[((j & PM) << PB) | (i & PM)];
+    if (tb && tb !== 4) return 1;
     const o = this.occ.ownerOf(c);
     if (o < 0) return 3;
     const col = this.colliders;
@@ -443,8 +453,31 @@ export class Pathfinder {
     const C = this.coarseGrid(), k = cj * C.n + ci;
     if (!C.ok.get(k)) this.paintCoarse(ci, cj);
     // 얕은 물이 든 칸: 1 = 개울, 2 = 여울
-    const wade = C.wade.get(k);
+    const wade = C.wade.get(k), br = this.spans.get(k);
+    if (br && !this.dead[mode].has(k) && br.some((d) => (mode === 'foot' || d.cart) && !(d.floodShut && this.flood))) return 1;
     return this.dead[mode].has(k) || (wade && (mode === 'cart' || (wade === 2 && this.flood))) ? Infinity : C.cost.get(k);
+  }
+  /** 다리가 지나는 굵은 칸 (좁은 다리는 점 열여섯으로는 보이지 않으므로 따로 적는다) */
+  private spans = new Map<number, Deck[]>();
+  /** 다리가 바뀜: 굵은 칸을 다시 적고 그 범위를 다시 칠한다 */
+  setBridges(list: Deck[], rects: { x0: number; z0: number; x1: number; z1: number }[]) {
+    const n = Math.ceil(this.n / MOVEMENT.path.coarse), K = MOVEMENT.path.coarse * this.cell;
+    this.spans.clear();
+    for (const d of list) {
+      const m = Math.max(1, Math.ceil(Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1])));
+      let pi = -1, pj = -1;
+      const mark = (i: number, j: number) => { const k = j * n + i, l = this.spans.get(k); if (!l) this.spans.set(k, [d]); else if (!l.includes(d)) l.push(d); };
+      for (let q = 0; q <= m; q++) {
+        const i = Math.floor((d.a[0] + ((d.b[0] - d.a[0]) * q) / m + this.half) / K), j = Math.floor((d.a[1] + ((d.b[1] - d.a[1]) * q) / m + this.half) / K);
+        mark(i, j);
+        // 대각선으로 넘어가는 칸은 모서리 칸도 (굵은 길이 끊기지 않게)
+        if (pi >= 0 && i !== pi && j !== pj) mark(pi, j);
+        pi = i; pj = j;
+      }
+    }
+    for (const r of rects) this.refreshTerrain(r.x0, r.z0, r.x1, r.z1);
+    this.islands = [];
+    this.invalidate();
   }
   private paintCoarse(ci: number, cj: number) {
     const C = this.coarseGrid(), k = cj * C.n + ci;
@@ -551,6 +584,16 @@ export class Pathfinder {
     const chain: Pt[] = [];
     for (let c = t0; c !== -1; c = par[c]) chain.push([-this.half + ((c % n) + oi + 0.5) * K, -this.half + (((c / n) | 0) + oj + 0.5) * K]);
     chain.reverse();
+    // 다리를 지나는 칸은 가운데 대신 다리 위의 점으로 (칸 가운데는 물이기 쉽다)
+    const deckCell = chain.map(([x, z]) => {
+      const l = this.spans.get(Math.floor((z + this.half) / K) * all + Math.floor((x + this.half) / K));
+      return l?.find((d) => (mode === 'foot' || d.cart) && !(d.floodShut && this.flood));
+    });
+    deckCell.forEach((d, i) => {
+      if (!d) return;
+      const ux = d.b[0] - d.a[0], uz = d.b[1] - d.a[1], f = Math.max(0, Math.min(1, ((chain[i][0] - d.a[0]) * ux + (chain[i][1] - d.a[1]) * uz) / (ux * ux + uz * uz)));
+      chain[i] = [d.a[0] + ux * f, d.a[1] + uz * f];
+    });
     chain[0] = [sx, sz];
     chain[chain.length - 1] = [tx, tz];
     // leg(m)마다 끊은 점 → 0.5m 격자 A*로 잇기
@@ -561,7 +604,9 @@ export class Pathfinder {
       acc += d; wadeAcc += d;
       // 물을 건너는 동안은 자주 끊는다: 물은 비용이 커서 한 번에 이으면 물가 땅을 넓게 뒤지다 포기한다
       const mid = mode === 'foot' && wadeAcc >= 2 * K && this.terrain.isWater(chain[i][0], chain[i][1]) && this.terrain.wadeKind(chain[i][0], chain[i][1]) > 0;
-      if (acc >= P.leg || mid || i === chain.length - 1) { marks.push(chain[i]); acc = 0; if (mid) wadeAcc = 0; }
+      // 다리에 오르는 곳과 내리는 곳에서도 끊는다
+      const deck = deckCell[i] && i + 1 < chain.length && (deckCell[i - 1] !== deckCell[i] || deckCell[i + 1] !== deckCell[i]);
+      if (acc >= P.leg || mid || deck || i === chain.length - 1) { marks.push(chain[i]); acc = 0; if (mid) wadeAcc = 0; }
     }
     const out: Pt[] = [];
     for (let i = 0; i + 1 < marks.length; i++) {
@@ -725,7 +770,7 @@ export class Pathfinder {
   // ── 길 그래프 ────────────────────
 
   private buildGraph(): GV[] {
-    const key = `${this.roads.version}`;
+    const key = `${this.roads.version}${this.flood ? 'f' : ''}`;
     if (this.graph && this.graph.key === key) return this.graph.vs;
     const vs: GV[] = [];
     const nodeV = new Map<number, number>();
@@ -744,7 +789,9 @@ export class Pathfinder {
       const n = Math.max(1, Math.round(L / ROAD_RULES.graphStep));
       // 모드별 1m 비용 [foot, cart] — 수레는 못 다니는 등급(소로)에 들어갈 수 없다
       const unit = (['foot', 'cart'] as TravelMode[]).map((m) => {
-        const mult = roadGrade(e.grade).allows.includes(m) ? speedMult(m, e.grade) : 0;
+        const deck = e.bridge !== undefined ? this.terrain.deckAt(...e.pts[e.pts.length >> 1]) : null;
+        if (deck && ((m === 'cart' && !deck.cart) || (deck.floodShut && this.flood))) return Infinity;
+        const mult = roadGrade(e.grade).allows.includes(m) ? speedMult(m, e.grade) * (deck?.speed ?? 1) : 0;
         return mult > 0 ? 1 / mult : Infinity;
       });
       let prevV = vOfNode(e.a), prevI = 0;
@@ -780,7 +827,7 @@ export class Pathfinder {
       const p = path[i];
       const nd = nodes.find((n) => Math.abs(n.x - p[0]) < 0.05 && Math.abs(n.z - p[1]) < 0.05);
       if (!nd) { if (dist2(p, out[out.length - 1]) > 1e-3) out.push(p); continue; }
-      const widths = this.roads.edgesAt(nd.id).map((e) => roadGrade(e.grade).width / 2);
+      const widths = this.roads.edgesAt(nd.id).map((e) => edgeWidth(e) / 2);
       const r = Math.min(...widths) * 0.8;
       // 앞뒤로 r만큼 떨어진 점
       const back = along(path, i, -1, r), fwd = along(path, i, 1, r);

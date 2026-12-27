@@ -1,4 +1,4 @@
-import { WATERWAYS } from '../data/waterways';
+import { WATER_CLASSES, WATERWAYS } from '../data/waterways';
 import type { Ford, KoreaTerrain } from '../korea/KoreaTerrain';
 import type { WorldTerrain } from '../world/WorldTerrain';
 import type { Pathfinder, Pt } from './Pathfinder';
@@ -24,7 +24,7 @@ export function fordShapes(t: KoreaTerrain) {
 /** 여울 길찾기: 사람은 여울로 건너고, 수레와 큰물 때는 여울로 못 건너는가 (고을 안, 앞에서부터 max곳) */
 export function fordPaths(g: WorldTerrain, pf: Pathfinder, half: number, max = 12) {
   const out = { tried: 0, foot: 0, cart: 0, flood: 0, after: 0, bad: [] as string[] };
-  const near = g.korea.p.fords.map((f) => ({ ...f, x: f.x - g.ox, z: f.z - g.oz })).filter((f) => Math.abs(f.x) < half - 60 && Math.abs(f.z) < half - 60 && f.w > WATERWAYS.legacyW).slice(0, max);
+  const near = g.korea.p.fords.map((f) => ({ ...f, x: f.x - g.ox, z: f.z - g.oz })).filter((f) => Math.abs(f.x) < half - 60 && Math.abs(f.z) < half - 60 && f.w > WATER_CLASSES[0].maxW).slice(0, max);
   const bank = (f: Ford, s: number): Pt => [f.x - f.dz * (f.w / 2 + 6) * s, f.z + f.dx * (f.w / 2 + 6) * s];
   // 길이 이 여울을 지나는가
   const over = (f: Ford, p: Pt[] | null) => !!p && p.some((b, i) => i > 0 && [0, 0.25, 0.5, 0.75, 1].some((k) => Math.hypot(p[i - 1][0] + (b[0] - p[i - 1][0]) * k - f.x, p[i - 1][1] + (b[1] - p[i - 1][1]) * k - f.z) < Math.max(f.half, f.w / 4) + 1));

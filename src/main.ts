@@ -114,8 +114,13 @@ import { JOIN_TEST } from './data/roadJoinTest';
 import { RoadRenderer } from './render/RoadRenderer';
 import { VehicleRenderer } from './render/VehicleRenderer';
 import { RoadBar, RoadTool } from './ui/RoadTool';
+import { BridgePicker, BridgeTool, bridgeButtons } from './ui/BridgeTool';
+import { BridgeSystem } from './systems/BridgeSystem';
+import { bridgeTest } from './systems/BridgeTest';
+import { BridgeRenderer } from './render/BridgeRenderer';
 import { ROAD_RULES, roadGrade } from './data/roads';
-import { nearestOnPoly, segIntersect, type RoadState } from './entities/Road';
+import { WATERWAYS } from './data/waterways';
+import { edgeWidth, nearestOnPoly, segIntersect, type RoadState } from './entities/Road';
 import { FORT_DEFENSE, FORT_RULES, fortDef, type FortId } from './data/walls';
 import type { FortLine } from './entities/Fort';
 import { emptyForts } from './entities/Fort';
@@ -326,6 +331,14 @@ const flood = waterways ? new FloodSystem(state, game.bus, waterways, pathfinder
 /** 우리 고을 안에 여울이 있는가 (큰물 알림을 띄울지) */
 const nearFords = !!world?.t.p.fords.some((f) => world.inside(world.region, f.x, f.z));
 const mover = new Mover(state, roadNet, pathfinder);
+mover.deck = (x, z) => terrain.deckAt(x, z)?.speed ?? 1;
+/** 새 게임은 작은 강을 여울과 다리로만 건넌다. 예전 저장은 좁은 강을 어디서나 */
+function setFordsOnly(on: boolean) {
+  state.fordsOnly = on;
+  if (!world || world.terrain.fordsOnly === on) return;
+  world.terrain.fordsOnly = waterways!.fordsOnly = on;
+  pathfinder.refreshTerrain();
+}
 if (world) mover.wade = (x, z) => (terrain.isWater(x, z) ? terrain.wadeKind(x, z) : 0);
 /** 고을 둘레 밖의 화면용 나무: 건물·길이 놓이면 치운다 */
 let clearTrees: ((b: { x0: number; z0: number; x1: number; z1: number }) => void) | null = null;
@@ -486,6 +499,27 @@ roadBar.onPick = (m) => {
   if (roadTool.mode === m) roadTool.cancel(); else roadTool.start(m);
 };
 roadTool.onChange = (m) => roadBar.setActive(m);
+
+// ── 다리 (data/bridges) ─────────────────────────────
+const bridges = new BridgeSystem(state, terrain, roadNet, occupancy, game.bus);
+bridges.onDecks = (list, rects) => pathfinder.setBridges(list, rects);
+bridges.canPay = (m) => crew.autoSupply || roadNet.canPay(m);
+bridges.pay = (m) => { if (!crew.autoSupply) for (const [k, v] of Object.entries(m)) stock.withdraw(k as ResourceId, v ?? 0, -1, '다리 공사'); };
+bridges.refund = (m, x, z) => { for (const [k, v] of Object.entries(m) as [ResourceId, number][]) { const b = v > 0 ? stock.nearestSpace(x, z, k) : null; if (b) stock.ledger.produce(k, stock.deposit(b, k, v), b.uid, '다리 헐기'); } };
+if (world) bridges.fordDist = (x, z) => world.t.p.fords.reduce((m, f) => { const dx = x + world.home.ox - f.x, dz = z + world.home.oz - f.z; return Math.min(m, Math.hypot(dx, dz) - WATERWAYS.ford.half); }, Infinity);
+const bridgeView = new BridgeRenderer(bridges, terrain);
+rig.scene.add(bridgeView.group);
+game.bus.on('bridges:changed', ({ ids }) => {
+  bridgeView.changed(ids);
+  for (const id of ids) { const s = bridges.shape(id); if (s) roadView.terrainChanged(Math.min(s.a[0], s.b[0]) - 3, Math.min(s.a[1], s.b[1]) - 3, Math.max(s.a[0], s.b[0]) + 3, Math.max(s.a[1], s.b[1]) + 3); }
+});
+const bridgePicker = new BridgePicker(ui, bridges);
+const bridgeTool = new BridgeTool(faction, bridges, bridgeView, bridgePicker, terrain, labels);
+roadTool.bridges = { sys: bridges, view: bridgeView, picker: bridgePicker };
+bridgePicker.onPick = (id) => { if (bridgeTool.active) bridgeTool.pick(id); else roadTool.pickBridge(id); };
+bridgePicker.onSnap = () => { bridgeTool.refreshIfOn(); roadTool.refreshIfOn(); };
+bridgePicker.onBuild = () => { if (bridgeTool.active) bridgeTool.confirm(); else roadTool.confirm(); };
+bridgeTool.onChange = bridgeButtons(roadBar.el, (m) => { dropTools('bridge'); if (bridgeTool.mode === m) bridgeTool.cancel(); else bridgeTool.start(m); });
 placer.onChange = (on) => { if (!on) buildBar.setActive(null); if (!on && veinAuto) { setVeinOverlay(false); veinAuto = false; } if (!on) { docks.preview(null, false); if (waterAuto && !fishSelected()) { setEcoOverlay('water', false); waterAuto = false; } } if (on) { dropTools('place'); } };
 
 // ── 부지 ─────────────────────────────
@@ -493,6 +527,7 @@ const plots = new PlotSystem(state, terrain, occupancy, roadNet, game.bus);
 labor.plots = () => plots.plots;
 farms.plots = () => plots.plots;
 plots.allowedOf = (id) => Registry.building(id).allowedPlots;
+bridges.blockWater = (x, z) => (state.buildings.some((b) => { const d = dockOf(b); return !!d && onDeck(d, x, z, 3); }) ? '부두와 겹침' : null);
 roadNet.blockAt = (x, z) => (plots.plotAt(x, z) ? '부지와 겹침' : null);
 link.plotLinked = (b) => { const p = plots.plot(b.plot); return !!p && plots.connected(p); };
 const plotView = new PlotRenderer(terrain, plots);
@@ -755,8 +790,8 @@ game.bus.on('roads:changed', ({ edges }) => {
   for (const id of edges) {
     const e = roadNet.edge(id);
     if (!e) continue;
-    fortRoad(e);
-    const r = roadGrade(e.grade).width / 2 + 0.8;
+    if (e.bridge === undefined) fortRoad(e);
+    const r = edgeWidth(e) / 2 + 0.8;
     for (const n of nature) {
       if (!present(n)) continue;
       if (nearestOnPoly(e.pts, n.x, n.z).d < r + 0.6 * n.scale) clearNode(n);
@@ -1192,7 +1227,9 @@ const buildBar = new BuildBar(ui, toolbars, Registry.buildings());
 buildBar.onPick = (id) => { if (placer.active && buildBar.active === id) placer.cancel(); else { select(null); placer.start(id); } buildBar.setActive(placer.active ? id : null); };
 buildBar.toggleBtn.addEventListener('click', () => { if (buildBar.open) fortBar.show(false); else placer.cancel(); });
 fortBar.el.addEventListener('shown', () => buildBar.show(false));
-fortTool.unlocked = fortBar.unlocked = researched;
+bridgePicker.onOpen = () => { buildBar.show(false); fortBar.show(false); };
+fortTool.unlocked = fortBar.unlocked = bridges.unlocked = researched;
+bridges.techName = (id) => research.item(id)?.name ?? id;
 fortBar.techName = (id) => research.item(id)?.name ?? id;
 fortBar.onPick = (m) => { dropTools('fort'); if (fortTool.mode === m) fortTool.cancel(); else fortTool.start(m); };
 fortBar.onAuto = (on) => { fortTool.autoChi = on; fortBar.setAuto(on); };
@@ -2024,6 +2061,9 @@ faction.village = {
   cutRoad: (e, at) => { roadNet.cut(e, at); },
   removeRoad: (e) => roadNet.removeSpan(e),
   upgradeRoad: (e) => roadNet.upgrade(e),
+  bridge: (k, a, b, join) => bridges.build(k, a, b, join),
+  joinBridge: (id) => { bridges.join(id); },
+  removeBridge: (id) => bridges.remove(id),
   plot: (t, sh) => plots.create(t, sh),
   plotType: (id, t) => plots.setType(id, t),
   plotShape: (id, sh) => { plots.setShape(id, sh); },
@@ -2105,6 +2145,7 @@ const removeAll = () => {
   speedTest.stop();
   joinTest.stop();
   roadNet.clear();
+  bridges.clear();
   plots.clear();
   pits.clear();
   state.households = [];
@@ -3129,6 +3170,7 @@ function startVillage(): BuildingState | null {
   const g = placeDone('gwana', START[0], START[1], 0, 11);
   if (!g) return null;
   state.startVersion = C.version;
+  setFordsOnly(true);
   // 관아 앞 소로를 깔고, 움막은 그 길 양쪽(관아 왼쪽 마당가)에 길을 보고 선다
   const road = startRoad(g);
   for (let i = 0; i < C.households; i++) {
@@ -3230,7 +3272,7 @@ function loadGame(raw: unknown): string | null {
     reboot({ seed: d.seed || state.seed, action: 'load', region: d.region, open: d.open });
     return '세상을 다시 세우는 중…';
   }
-  placer.cancel(); roadTool.cancel(); fortTool.cancel(); earthTool.cancel(); plotTool.cancel();
+  placer.cancel(); roadTool.cancel(); bridgeTool.cancel(); fortTool.cancel(); earthTool.cancel(); plotTool.cancel();
   removeAll();
   state.faction = d.faction;
   state.region = d.region ?? DEFAULT_REGION;
@@ -3252,7 +3294,9 @@ function loadGame(raw: unknown): string | null {
     } else natureMesh.setAmount(id, amt);
   }
   forest.invalidate();
+  setFordsOnly(d.fordsOnly);
   roadNet.load(d.roads);
+  bridges.load(d.bridges, d.nextBridgeId ?? 1);
   for (const raw of d.buildings) {
     if (!Registry.buildings().some((x) => x.id === raw.defId)) { console.warn(`[불러오기] 알 수 없는 건물 ${raw.defId} — 건너뜀`, raw.uid); continue; }
     const b = migrateBuilding(raw);
@@ -4058,7 +4102,7 @@ function inputMode(): InputMode {
   if (pause.isOpen || dialogOpen()) return 'menu';
   if (researchPanel.open) return 'research';
   if (placer.active) return 'place';
-  if (roadTool.active) return 'road';
+  if (roadTool.active || bridgeTool.active) return 'road';
   if (fortTool.active || earthTool.active) return 'fort';
   if (plotTool.active) return 'plot';
   if (pitTool.active) return 'pit';
@@ -4070,7 +4114,7 @@ function inputMode(): InputMode {
   if (squadUi.active) return 'squad';
   return 'default';
 }
-const TOOLS = { place: placer, road: roadTool, fort: fortTool, earth: earthTool, plot: plotTool, pit: pitTool, area: areaTool, land: landTool };
+const TOOLS = { place: placer, road: roadTool, bridge: bridgeTool, fort: fortTool, earth: earthTool, plot: plotTool, pit: pitTool, area: areaTool, land: landTool };
 /** 도구는 한 번에 하나: 켜려는 것(keep) 말고는 모두 끈다 */
 function dropTools(keep?: keyof typeof TOOLS) {
   for (const k of Object.keys(TOOLS) as (keyof typeof TOOLS)[]) if (k !== keep && TOOLS[k].active) TOOLS[k].cancel();
@@ -4104,7 +4148,7 @@ window.addEventListener('keydown', (e) => {
     else pause.toggle();
     return;
   }
-  if (pitTool.key(e) || areaTool.key(e) || roadTool.key(e) || fortTool.key(e) || earthTool.key(e) || plotTool.key(e) || placer.key(e)) return;
+  if (pitTool.key(e) || areaTool.key(e) || roadTool.key(e) || bridgeTool.key(e) || fortTool.key(e) || earthTool.key(e) || plotTool.key(e) || placer.key(e)) return;
   if (isKey(e, 'map') && cp) campaignMap.show();
   else if (isKey(e, 'variant')) e.preventDefault();
   else if (isKey(e, 'pause')) { e.preventDefault(); if (game.speed) { lastSpeed = game.speed; setSpeed(0); } else setSpeed(lastSpeed); }
@@ -4147,12 +4191,12 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   // 문 옮기기: 담장 가까이 눌러 끌기
   else if (gatePlot != null && dragGate(e.clientX, e.clientY, true)) down = null;
   // 부지 고치기: 고른 부지의 핸들
-  else if (gatePlot == null && !placer.active && !roadTool.active && !fortTool.active && !earthTool.active && !plotTool.active && !landTool.active && plotPanel.shown != null) {
+  else if (gatePlot == null && !placer.active && !roadTool.active && !bridgeTool.active && !fortTool.active && !earthTool.active && !plotTool.active && !landTool.active && plotPanel.shown != null) {
     const g = cam.pickGround(e.clientX, e.clientY);
     if (g && plotEdit.press(plotPanel.shown, g.x, g.z)) down = null;
   }
   // 부대 상자 고르기 (도구가 없을 때)
-  if (down && !placer.active && !roadTool.active && !fortTool.active && !earthTool.active && !plotTool.active && !pitTool.active && !areaTool.active && !landTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
+  if (down && !placer.active && !roadTool.active && !bridgeTool.active && !fortTool.active && !earthTool.active && !plotTool.active && !pitTool.active && !areaTool.active && !landTool.active && gatePlot == null) squadUi.boxStart(e.clientX, e.clientY);
 });
 function dragGate(cx: number, cy: number, start: boolean): boolean {
   const p = gatePlot != null ? plots.plot(gatePlot) : undefined;
@@ -4198,6 +4242,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
     return;
   }
   if (roadTool.active) { roadTool.click(); return; }
+  if (bridgeTool.active) { bridgeTool.click(); return; }
   if (fortTool.active) { fortTool.click(); return; }
   if (earthTool.active) { earthTool.click(); return; }
   if (placer.active) { placer.click(e.shiftKey); return; }
@@ -4211,7 +4256,7 @@ renderer.domElement.addEventListener('mouseup', (e) => {
   selectPlot(uid == null && !fl && p ? plots.plotAt(p.x, p.z)?.id ?? null : null);
 });
 
-renderer.domElement.addEventListener('dblclick', () => { roadTool.dblclick(); fortTool.dblclick(); });
+renderer.domElement.addEventListener('dblclick', () => { roadTool.dblclick(); bridgeTool.dblclick(); fortTool.dblclick(); });
 
 const resize = () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -4231,6 +4276,7 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   landTool.pointer(e.clientX, e.clientY);
   landTool.move(p);
   roadTool.move(p, e.shiftKey);
+  bridgeTool.move(p);
   fortTool.move(p);
   earthTool.move(p);
   plotTool.move(p, { shift: e.shiftKey, alt: e.altKey });
@@ -5371,6 +5417,11 @@ Object.assign(window as object, {
   },
   simRngState,
   korea, world, descend, towns, armyView, cpLive: cp, armyAt,
+  bridgeTest: () => {
+    const lock = bridges.unlocked, free = crew.autoSupply;
+    bridges.unlocked = () => true; crew.autoSupply = true;
+    try { return bridgeTest(bridges, roadNet, pathfinder, terrain, WORLD.home / 2); } finally { bridges.unlocked = lock; crew.autoSupply = free; }
+  },
   waterTest: () => { if (!world) return null; const r = { shape: fordShapes(world.t), path: fordPaths(world.terrain, pathfinder, WORLD.home / 2) }; pathfinder.setFlood(!!waterways!.flood); return r; },
   pagedTest: () => pagedTest(state, terrain, colliders.idsOf),
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,
@@ -5379,7 +5430,7 @@ Object.assign(window as object, {
   advice, errorReport, reportFailure, tutorial, seen, buildBar, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, roadBar, plotBar, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
-  waterways, flood, waterView, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
+  waterways, flood, waterView, bridges, bridgeTool, bridgeView, bridgePicker, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortBar, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthBar, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
   /** 예전 형식 건물 데이터를 불러와 본다 (세이브 호환 확인용) */
   loadLegacy(raw: Partial<BuildingState> & { uid: number; defId: string }) {
     const b = migrateBuilding(raw);

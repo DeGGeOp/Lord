@@ -1,4 +1,4 @@
-import type { RoadGradeId } from '../data/roads';
+import { roadGrade, type RoadGradeId } from '../data/roads';
 
 /**
  * 길 그래프 (순수 데이터 — 저장 대상).
@@ -14,6 +14,9 @@ export interface RoadEdge {
   grade: RoadGradeId;
   /** 꺾은선 (첫 점 = 노드 a, 끝 점 = 노드 b) */
   pts: [number, number][];
+  /** 다리면 다리 번호와 바닥 폭 (m) */
+  bridge?: number;
+  w?: number;
 }
 
 export interface RoadState {
@@ -35,12 +38,16 @@ export function migrateRoads(raw?: Partial<RoadState> | null): RoadState {
     id: e.id, a: e.a, b: e.b,
     grade: (grades.includes(e.grade) ? e.grade : 'small') as RoadGradeId,
     pts: e.pts.map(([x, z]) => [x, z] as [number, number]),
+    ...(e.bridge ? { bridge: e.bridge, w: e.w } : {}),
   }));
   const used = new Set(edges.flatMap((e) => [e.a, e.b]));
   const nodes = (r.nodes ?? []).filter((n) => used.has(n.id)).map((n) => ({ id: n.id, x: n.x, z: n.z }));
   const maxId = Math.max(0, ...nodes.map((n) => n.id), ...edges.map((e) => e.id));
   return { nodes, edges, nextId: Math.max(r.nextId ?? 1, maxId + 1) };
 }
+
+/** 길(다리) 폭 (m) */
+export const edgeWidth = (e: RoadEdge) => e.w ?? roadGrade(e.grade).width;
 
 /** 꺾은선 길이·누적 길이 */
 export function polyLengths(pts: [number, number][]): number[] {

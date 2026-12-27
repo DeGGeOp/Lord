@@ -7,6 +7,10 @@ import type { RoadRenderer } from '../render/RoadRenderer';
 import { subPoly, type RoadNetwork, type Snap } from '../systems/RoadNetwork';
 import type { Terrain } from '../world/Terrain';
 import type { WorldLabels } from './WorldLabels';
+import { bridgeDef, type BridgeId } from '../data/bridges';
+import type { BridgeRenderer } from '../render/BridgeRenderer';
+import type { BridgeSystem, CrossPlan } from '../systems/BridgeSystem';
+import type { BridgePicker } from './BridgeTool';
 
 export type RoadMode = RoadGradeId | 'demolish' | 'upgrade';
 
@@ -17,6 +21,7 @@ export type RoadMode = RoadGradeId | 'demolish' | 'upgrade';
  * 철거: 클릭한 곳을 중심으로 cutLength(2m)만큼 잘라 길을 둘로 나눈다. 누른 채 끌면 지나간 곳을 계속 자른다.
  *       Shift+클릭은 교차점에서 교차점까지 한 번에. 가리키는 곳은 빨갛게 미리 보인다.
  * 등급 올리기는 길을 클릭.
+ * 줄이 물에 닿으면 그 자리마다 다리 고르개가 뜨고, 확정하면 길과 다리가 한 줄로 이어진다.
  */
 export class RoadTool {
   mode: RoadMode | null = null;
@@ -26,6 +31,10 @@ export class RoadTool {
   private shift = false;
   /** 철거 끌기 중: 마지막으로 자른 곳 */
   private dragCut: { x: number; z: number } | null = null;
+  /** 다리 (main이 잇는다) — 건너는 곳마다 고른 종류 */
+  bridges: { sys: BridgeSystem; view: BridgeRenderer; picker: BridgePicker } | null = null;
+  private picks: BridgeId[] = [];
+  private cross: CrossPlan | null = null;
   onChange: (mode: RoadMode | null) => void = () => {};
   /** 길을 놓았다 (만든 간선) */
   onBuilt: (edges: number[]) => void = () => {};
@@ -45,6 +54,7 @@ export class RoadTool {
   start(mode: RoadMode) {
     this.mode = mode;
     this.ctrl = [];
+    this.picks = [];
     this.onChange(mode);
     this.refresh();
   }
@@ -55,10 +65,16 @@ export class RoadTool {
     this.ctrl = [];
     this.dragCut = null;
     this.view.hidePreview();
+    this.noBridge();
     this.marker.visible = false;
     this.labels.remove('road');
     this.onChange(null);
   }
+
+  private noBridge() { this.cross = null; this.bridges?.view.preview([]); this.bridges?.picker.hide(); }
+  /** 고르개에서 고름 (마지막으로 건너는 물) */
+  pickBridge(id: BridgeId) { if (this.cross) { this.picks[this.cross.crosses.length - 1] = id; this.refresh(); } }
+  refreshIfOn() { if (this.mode) this.refresh(); }
 
   key(e: KeyboardEvent): boolean {
     if (!this.mode) return false;
@@ -102,6 +118,7 @@ export class RoadTool {
   private cutAt(x: number, z: number): boolean {
     const hit = this.net.nearest(x, z, 0.6);
     if (!hit) return false;
+    if (hit.edge.bridge !== undefined) { this.flash('다리는 다리 허물기로'); return false; }
     this.cmd.cutRoad(hit.edge.id, hit.s);
     return true;
   }
@@ -112,7 +129,7 @@ export class RoadTool {
       const e = this.net.pick(this.hover.x, this.hover.z);
       if (!e) return;
       if (this.mode === 'demolish') return; // 누를 때 이미 처리
-      if (!this.cmd.upgradeRoad(e.id)) this.flash('올릴 수 없음');
+      if (!this.cmd.upgradeRoad(e.id)) this.flash(e.bridge !== undefined ? '다리는 올릴 수 없음' : '올릴 수 없음');
       this.refresh();
       return;
     }
@@ -137,10 +154,26 @@ export class RoadTool {
     return pts;
   }
 
-  private confirm() {
+  confirm() {
     if (!this.mode || !this.isGrade(this.mode)) return;
     const pts = this.ctrl.length >= 2 ? this.ctrl : this.points();
     if (pts.length < 2) return;
+    const cp = this.bridges?.sys.planRoad(pts, this.mode, this.picks);
+    if (cp) {
+      if (!cp.ok) { this.flash(cp.reason); return; }
+      // 다리를 먼저 놓고 길을 다리머리에 붙인다
+      const ids = cp.crosses.map((c) => this.cmd.buildBridge(c.pick!.kind, c.pick!.a, c.pick!.b, false));
+      if (ids.some((id) => id < 0)) this.flash('다리를 놓을 수 없음');
+      const made: number[] = [];
+      let miss = false;
+      for (const s of cp.segs) { const m = this.cmd.buildRoad(s.ctrl, this.mode); if (!m.length) miss = true; made.push(...m); }
+      for (const id of ids) this.cmd.joinBridge(id);
+      if (miss) this.flash('길 일부를 잇지 못함 — 다리머리에서 다시 그리기');
+      this.ctrl = []; this.picks = [];
+      this.onBuilt(made);
+      this.refresh();
+      return;
+    }
     const plan = this.net.plan(pts, this.mode);
     if (!plan.ok) { this.flash(plan.reason); return; }
     const made = this.cmd.buildRoad(pts, this.mode);
@@ -157,6 +190,7 @@ export class RoadTool {
   private refresh() {
     const m = this.mode, h = this.hover;
     if (!m) return;
+    if (!h || !this.isGrade(m) || this.points().length < 2) this.noBridge();
     // 스냅 표시
     this.marker.visible = !!h?.snap;
     if (h?.snap) this.marker.position.set(h.x, this.terrain.heightAt(h.x, h.z) + 0.25, h.z);
@@ -203,6 +237,17 @@ export class RoadTool {
       this.labels.set('road', `<b>${g.name}</b><span>폭 ${g.width}m · ${g.allows.includes('cart') ? '사람·수레' : '사람만'} · 클릭해서 시작</span>`, 'ghost', () => pos);
       return;
     }
+    const cp = this.bridges?.sys.planRoad(pts, m, this.picks) ?? null;
+    if (cp && this.bridges) {
+      this.cross = cp;
+      const last = cp.crosses[cp.crosses.length - 1], kinds = cp.crosses.map((c) => (c.pick ? bridgeDef(c.pick.kind).name : '다리 없음')).join(', ');
+      this.view.showPreviews(cp.segs.map((s) => s.plan), m);
+      this.bridges.view.preview(cp.crosses.filter((c) => !c.cross.why).map((c) => { const o = c.pick ?? c.options[1]; return { kind: o.kind, a: o.a, b: o.b, ok: !!c.pick }; }));
+      this.bridges.picker.show(last, cp.ok ? '' : cp.reason, cp.ok);
+      this.labels.set('road', `<b>${g.name} ${cp.length.toFixed(0)}m + ${kinds}</b><span>${cp.ok ? '더블클릭·Enter 확정' : cp.reason} · Backspace 되돌리기 · Esc 취소</span>`, cp.ok ? 'ghost' : 'ghost bad', () => pos);
+      return;
+    }
+    this.noBridge();
     const plan = this.net.plan(pts, m);
     this.view.showPreview(plan.pts, plan.bad, m);
     const snapTxt = h.snap ? (h.snap.node !== undefined ? ' · 길 끝에 붙음' : ' · 길 중간에 붙음') : '';

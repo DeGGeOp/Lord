@@ -101,8 +101,12 @@ export class Mover implements System {
   /** 발밑이 얕은 물인가 (0 아님 · 1 개울 · 2 여울) */
   wade: (x: number, z: number) => 0 | 1 | 2 = () => 0;
 
+  /** 다리 위 걷는 빠르기 배율 (다리가 아니면 1) */
+  deck: (x: number, z: number) => number = () => 1;
+
   /** 지금 발밑 속도 배율 */
-  multAt(u: UnitStateData, x = u.x, z = u.z) {
+  multAt(u: UnitStateData, x = u.x, z = u.z) { return this.groundMult(u, x, z) * this.deck(x, z); }
+  private groundMult(u: UnitStateData, x: number, z: number) {
     const wade = u.vehicle ? 0 : this.wade(x, z);
     if (wade) return WATERWAYS.wade[wade === 1 ? 'stream' : 'ford'].speed;
     const mode = this.mode(u);

@@ -7,6 +7,7 @@ import type { VeinState } from '../entities/Vein';
 import type { BuildingState } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { UnitStateData } from '../entities/Unit';
+import type { BridgeState } from '../entities/BridgeGeom';
 import { emptyRoads, type RoadState } from '../entities/Road';
 import type { PlotState } from '../entities/Plot';
 import type { Household } from '../entities/Household';
@@ -53,6 +54,11 @@ export class GameState {
   startVersion?: number;
   /** 길 그래프 + 구간 공정 */
   roads: RoadState = emptyRoads();
+  /** 다리 (systems/BridgeSystem) */
+  bridges: BridgeState[] = [];
+  nextBridgeId = 1;
+  /** 작은 강을 여울과 다리로만 건너는 판 (v30부터의 새 게임) */
+  fordsOnly = true;
   /** 건축 부지 */
   plots: PlotState[] = [];
   nextPlotId = 1;

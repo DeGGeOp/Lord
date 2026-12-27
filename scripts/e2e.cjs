@@ -145,6 +145,9 @@ async function clickGwana(p, label) {
     ok(wt.shape.fords > 100 && !wt.shape.bad.length, `여울 ${wt.shape.fords}곳이 모두 얕고 양쪽 물가로 이어짐 (가장 깊은 곳 ${wt.shape.deepest}m) ${wt.shape.bad.join()}`);
     ok(wt.path.tried > 0 && !wt.path.bad.length, `고을 안 여울 ${wt.path.tried}곳: 사람은 건너고, 수레와 큰물 때는 못 건넘 ${wt.path.bad.join()}`);
 
+    const bt = await p.evaluate(() => bridgeTest());
+    ok(Object.keys(bt.built).length >= 5 && !bt.bad.length, `다리 ${JSON.stringify(bt.built)}: 길과 이어지고 규칙대로 건너며, 허물면 처음으로 돌아감 ${bt.bad.join()}`);
+
     console.log('4. HUD 단추');
     await p.locator('[data-water]').click();
     ok(await p.evaluate(() => waterView.on && waterView.group.visible && waterView.group.children.length === 2), '물길 단추로 물길 보기가 켜짐');

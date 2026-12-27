@@ -113,9 +113,12 @@ export class WorldTerrain extends Terrain {
     return this.edits.get((j >> PB) * this.px + (i >> PB))?.d[((j & PM) << PB) | (i & PM)] ?? 0;
   }
 
+  /** 작은 강을 여울에서만 건너는 판인가 (새 게임은 참 — 예전 저장은 legacyW까지 어디서나) */
+  fordsOnly = true;
   /** 물: 바다, 그리고 바다보다 높은 곳을 흐르는 강 (강바닥보다 높여 메운 땅은 물이 아니다) */
-  override isWater(x: number, z: number): boolean {
-    const y = this.heightAt(x, z);
+  override isWater(x: number, z: number, under = false): boolean {
+    if (!under && this.deckAt(x, z)) return false;
+    const y = under ? this.groundAt(x, z) : this.heightAt(x, z);
     if (y < WATER_LEVEL + 0.3) return true;
     const r = this.korea.river(x + this.ox, z + this.oz);
     return r.edge < 0.3 && y < r.y + 0.1;
@@ -124,7 +127,7 @@ export class WorldTerrain extends Terrain {
     const r = this.korea.river(x + this.ox, z + this.oz), W = WATERWAYS;
     // 어귀 가까운 낮은 물가는 뭍 끝 1m 남짓도 물로 친다
     if (r.edge >= 1.5 || r.y <= WATER_LEVEL || this.seaDepth(x, z) >= 0) return 0;
-    if (r.w <= (W.fordsOnly ? waterClass(0).maxW : W.legacyW)) return 1;
+    if (r.w <= (this.fordsOnly ? waterClass(0).maxW : W.legacyW)) return 1;
     return this.korea.fordAt(x + this.ox, z + this.oz) ? 2 : 0;
   }
   override inBounds(x: number, z: number, margin = 0): boolean { return Math.abs(x + this.ox) < this.korea.halfX - margin && Math.abs(z + this.oz) < this.korea.halfZ - margin; }

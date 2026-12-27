@@ -30,6 +30,14 @@ export interface Waterway {
 
 export const WATER_LEVEL = 0;
 
+/** 다리 바닥: a에서 b까지 곧은 띠 */
+export interface Deck {
+  a: [number, number]; b: [number, number]; hw: number;
+  on(x: number, z: number): boolean;
+  yAt(x: number, z: number): number;
+  /** 수레가 건너는가 · 큰물이면 막히는가 · 걷는 빠르기 배율 */
+  cart: boolean; floodShut: boolean; speed: number;
+}
 interface Patch { poly: [number, number][]; y: number; ramp: boolean; y0: (x: number, z: number) => number }
 
 /**
@@ -215,8 +223,38 @@ export class Terrain {
 
   /** 임의 좌표의 높이 (삼각형 보간 — 렌더 메시와 정확히 일치) */
   heightAt(x: number, z: number): number {
+    if (this.deckN) { const d = this.deckAt(x, z); if (d) return d.yAt(x, z); }
     if (this.patchN) { const p = this.patchAt(x, z); if (p) return p.ramp ? p.y0(x, z) : p.y; }
     return this.groundAt(x, z);
+  }
+
+  // ── 다리 바닥 (systems/BridgeSystem) ─────────────
+  // 사람·수레·길찾기·클릭이 모두 heightAt을 거치므로 다리 위를 땅처럼 걷는다. 다리 밑의 땅은 groundAt.
+  private deckN = 0;
+  private deckCells = new Map<number, Deck[]>();
+  setDecks(list: Deck[]) {
+    this.deckN = list.length;
+    this.deckCells.clear();
+    const c = (v: number) => clamp(Math.floor((v + this.half) / this.cell), 0, this.res - 2);
+    for (const d of list) {
+      // 비스듬한 긴 다리도 지나는 칸만 적는다
+      const n = Math.max(1, Math.ceil(Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) / this.cell)), r = d.hw + this.cell;
+      for (let k = 0; k <= n; k++) {
+        const x = d.a[0] + ((d.b[0] - d.a[0]) * k) / n, z = d.a[1] + ((d.b[1] - d.a[1]) * k) / n;
+        for (let j = c(z - r); j <= c(z + r); j++) for (let i = c(x - r); i <= c(x + r); i++) {
+          const q = j * this.res + i, l = this.deckCells.get(q);
+          if (!l) this.deckCells.set(q, [d]); else if (!l.includes(d)) l.push(d);
+        }
+      }
+    }
+  }
+  /** 이 자리의 다리 바닥 (없으면 null) */
+  deckAt(x: number, z: number): Deck | null {
+    if (!this.deckN) return null;
+    const l = this.deckCells.get(Math.floor((z + this.half) / this.cell) * this.res + Math.floor((x + this.half) / this.cell));
+    if (!l) return null;
+    for (const d of l) if (d.on(x, z)) return d;
+    return null;
   }
 
   // ── 흙판 (축대·계단식 논밭 — systems/EarthworkSystem) ─────────────
@@ -264,6 +302,7 @@ export class Terrain {
 
   /** 경사 (높이 변화량 / 거리). 0 = 평지, 1 = 45도 */
   slopeAt(x: number, z: number): number {
+    if (this.deckN && this.deckAt(x, z)) return 0.1;
     // 흙판 위는 평평하다 (돌계단은 오를 수 있는 비탈). 벽은 점유가 막는다
     if (this.patchN) { const p = this.patchAt(x, z); if (p) return p.ramp ? 0.4 : 0; }
     const e = this.cell;
@@ -274,8 +313,9 @@ export class Terrain {
 
   /** 물이 걸어서 건널 만한가 (강이 있는 지도만): 0 못 건넘 · 1 얕은 개울 · 2 여울 (큰물에는 못 건넘). 수레는 어느 쪽도 못 건넌다 */
   wadeKind(_x: number, _z: number): 0 | 1 | 2 { return 0; }
-  isWater(x: number, z: number): boolean {
-    return this.heightAt(x, z) < WATER_LEVEL + 0.3;
+  /** 물인가. 다리 위는 물이 아니다 (under = 다리가 있어도 그 밑을 본다) */
+  isWater(x: number, z: number, under = false): boolean {
+    return (under ? this.groundAt(x, z) : this.heightAt(x, z)) < WATER_LEVEL + 0.3;
   }
 
   inBounds(x: number, z: number, margin = 0): boolean {

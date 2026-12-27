@@ -219,6 +219,7 @@ export function land(h: LandHost): Table {
   // 길: 가운데와 양옆을 훑어 메시가 덮는가 · 땅에서 떴는가
   const rc = cover(h.roads, C); let n = 0, gap = 0, high = 0;
   for (const e of h.net.roads.edges) {
+    if (e.bridge !== undefined) continue;
     const w = roadGrade(e.grade).width * I.roadSide;
     for (let i = 1; i < e.pts.length; i++) {
       const [ax, az] = e.pts[i - 1], [bx, bz] = e.pts[i], l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l;

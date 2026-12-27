@@ -4,7 +4,7 @@ import type { EventBus } from '../core/EventBus';
 import type { GameState } from '../core/GameState';
 import type { ResourceId } from '../data/resources';
 import { ROAD_ORDER, ROAD_RULES, roadGrade, type RoadGradeId, type Surface } from '../data/roads';
-import { migrateRoads, nearestOnPoly, pointAt, polyLengths, resample, segIntersect, spline, type RoadEdge, type RoadNode, type RoadState } from '../entities/Road';
+import { edgeWidth, migrateRoads, nearestOnPoly, pointAt, polyLengths, resample, segIntersect, spline, type RoadEdge, type RoadNode, type RoadState } from '../entities/Road';
 import type { Terrain } from '../world/Terrain';
 import type { Occupancy } from './Occupancy';
 
@@ -28,6 +28,7 @@ export interface RoadPlan {
   snapB: Snap | null;
 }
 
+const isBridge = (e: RoadEdge) => e.bridge !== undefined;
 const SURF: Surface[] = ['ground', 'small', 'medium', 'large'];
 const RANK: Record<Surface, number> = { ground: 0, small: 1, medium: 2, large: 3 };
 const DEG = Math.PI / 180;
@@ -100,15 +101,16 @@ export class RoadNetwork {
   }
 
   /** 가장 가까운 길 (가장자리까지의 거리 d, 가운데선까지 dc) */
-  nearest(x: number, z: number, maxD = Infinity): { edge: RoadEdge; d: number; dc: number; x: number; z: number; s: number } | null {
+  nearest(x: number, z: number, maxD = Infinity, skip?: (e: RoadEdge) => boolean): { edge: RoadEdge; d: number; dc: number; x: number; z: number; s: number } | null {
     let best: { edge: RoadEdge; d: number; dc: number; x: number; z: number; s: number } | null = null;
     for (const e of this.roads.edges) {
+      if (skip?.(e)) continue;
       // 테두리 상자까지도 지금 찾은 것보다 멀면 꺾은선을 훑지 않는다
-      const b = this.boxOf(e), w = roadGrade(e.grade).width / 2;
+      const b = this.boxOf(e), w = edgeWidth(e) / 2;
       const bx = Math.max(b[0] - x, x - b[2], 0), bz = Math.max(b[1] - z, z - b[3], 0);
       if (Math.sqrt(bx * bx + bz * bz) - w > Math.min(maxD, best ? best.d : Infinity)) continue;
       const p = nearestOnPoly(e.pts, x, z);
-      const d = Math.max(0, p.d - roadGrade(e.grade).width / 2);
+      const d = Math.max(0, p.d - w);
       if (d <= maxD && (!best || d < best.d || (d === best.d && p.d < best.dc))) best = { edge: e, d, dc: p.d, x: p.x, z: p.z, s: p.s };
     }
     return best;
@@ -124,11 +126,13 @@ export class RoadNetwork {
     const D = ROAD_RULES.snapDist;
     let bn: RoadNode | null = null, bd = Infinity;
     for (const n of this.roads.nodes) {
-      const w = Math.max(...this.edgesAt(n.id).map((e) => roadGrade(e.grade).width / 2), 0);
       const d = Math.hypot(n.x - x, n.z - z);
+      if (d > D + 4) continue;
+      const w = Math.max(...this.edgesAt(n.id).map((e) => edgeWidth(e) / 2), 0);
       if (d < D + w && d < bd) { bd = d; bn = n; }
     }
-    const r = this.nearest(x, z, D);
+    // 다리는 양 끝(다리머리)에만 붙는다
+    const r = this.nearest(x, z, D, isBridge);
     // 노드보다 길 중간이 확실히 더 가까우면 길 중간
     if (bn && (!r || bd <= r.dc + 1.2)) return { x: bn.x, z: bn.z, node: bn.id };
     if (r) return { x: r.x, z: r.z, edge: r.edge.id, s: r.s };
@@ -145,11 +149,11 @@ export class RoadNetwork {
   }
 
   /** 미리보기: 급경사·물·건물·맵 밖·너무 비스듬한 교차는 빨강 */
-  plan(ctrl: [number, number][], grade: RoadGradeId, opts: { snapEnds?: boolean } = {}): RoadPlan {
+  plan(ctrl: [number, number][], grade: RoadGradeId, opts: { snapEnds?: boolean; snapA?: boolean; snapB?: boolean } = {}): RoadPlan {
     let pts = ctrl.length >= 2 ? spline(ctrl, ROAD_RULES.sampleStep) : ctrl.slice();
     const snapEnds = opts.snapEnds ?? true;
-    const sA = snapEnds && pts.length >= 2 ? this.snap(pts[0][0], pts[0][1]) : null;
-    const sB = snapEnds && pts.length >= 2 ? this.snap(pts[pts.length - 1][0], pts[pts.length - 1][1]) : null;
+    const sA = (opts.snapA ?? snapEnds) && pts.length >= 2 ? this.snap(pts[0][0], pts[0][1]) : null;
+    const sB = (opts.snapB ?? snapEnds) && pts.length >= 2 ? this.snap(pts[pts.length - 1][0], pts[pts.length - 1][1]) : null;
     if (sA) pts[0] = [sA.x, sA.z];
     if (sB) pts[pts.length - 1] = [sB.x, sB.z];
     if (pts.length >= 2) pts = resample(pts, ROAD_RULES.sampleStep);
@@ -164,7 +168,7 @@ export class RoadNetwork {
       for (const k of [-1, 0, 1]) {
         const px = x - dz * w * k, pz = z + dx * w * k;
         if (!t.inBounds(px, pz, 3)) { reason ||= '맵 밖'; return true; }
-        if (t.isWater(px, pz)) { reason ||= '물을 건널 수 없음 (다리는 나중에)'; return true; }
+        if (t.isWater(px, pz, true)) { reason ||= '물에 닿음'; return true; }
         if (k === 0 && this.occ.coreNear(px, pz, w)) { reason ||= '건물과 겹침'; return true; }
         const wo = this.occ.ownerOf(this.occ.cellOf(px, pz));
         // 성벽은 지날 수 있다 (그 자리에 성문이 난다 — main fortRoad)
@@ -188,7 +192,7 @@ export class RoadNetwork {
       if (sA && this.junctionTooSharp(sA, pts[k][0] - pts[0][0], pts[k][1] - pts[0][1])) sharp(msg, 0, 3);
       const n = pts.length - 1;
       if (sB && this.junctionTooSharp(sB, pts[n - k][0] - pts[n][0], pts[n - k][1] - pts[n][1])) sharp(msg, n - 3, n);
-      for (const c of this.crossings(pts, polyLengths(pts))) if (c.angle < ROAD_RULES.minJunctionAngle * DEG) sharp(msg, c.i - 2, c.i + 2);
+      for (const c of this.crossings(pts, polyLengths(pts))) if (isBridge(this.edge(c.edge)!)) sharp('다리와 겹침', c.i - 2, c.i + 2); else if (c.angle < ROAD_RULES.minJunctionAngle * DEG) sharp(msg, c.i - 2, c.i + 2);
     }
     const acc = polyLengths(pts);
     const length = acc[acc.length - 1] ?? 0;
@@ -308,6 +312,26 @@ export class RoadNetwork {
     return made;
   }
 
+  // ── 다리 (systems/BridgeSystem이 부른다) ──────
+
+  /** 다리 간선: 두 다리머리를 잇는 곧은 줄. 땅을 고르지 않고, 자르거나 등급을 올릴 수 없다 */
+  addBridge(bridge: number, a: [number, number], b: [number, number], grade: RoadGradeId, w: number): RoadEdge {
+    const at = ([x, z]: [number, number]) => this.roads.nodes.find((n) => Math.hypot(n.x - x, n.z - z) < 0.05) ?? this.addNode(x, z);
+    const A = at(a), B = at(b);
+    const e: RoadEdge = { id: this.roads.nextId++, a: A.id, b: B.id, grade, pts: resample([[A.x, A.z], [B.x, B.z]], ROAD_RULES.sampleStep), bridge, w };
+    this.roads.edges.push(e);
+    this.changed([e.id]);
+    return e;
+  }
+  bridgeEdge(bridge: number) { return this.roads.edges.find((e) => e.bridge === bridge); }
+  removeBridge(bridge: number) {
+    const e = this.bridgeEdge(bridge);
+    if (!e) return;
+    this.dropEdge(e.id);
+    this.cleanNodes();
+    this.changed([e.id]);
+  }
+
   // ── 철거 ──────────────────────────
 
   /** 간선 하나 통째로 지우기 (남는 노드 정리) */
@@ -327,7 +351,7 @@ export class RoadNetwork {
       let cur = e, node = cur.a === from ? cur.b : cur.a;
       for (;;) {
         const next = this.edgesAt(node).filter((x) => x.id !== cur.id);
-        if (next.length !== 1 || out.has(next[0].id)) return;
+        if (next.length !== 1 || isBridge(next[0]) || out.has(next[0].id)) return;
         cur = next[0];
         out.add(cur.id);
         node = cur.a === node ? cur.b : cur.a;
@@ -342,6 +366,8 @@ export class RoadNetwork {
 
   /** 한 구간 전체 철거 (Shift+클릭) */
   removeSpan(edgeId: number) {
+    const at = this.edge(edgeId);
+    if (!at || isBridge(at)) return [];
     const ids = this.spanOf(edgeId);
     for (const id of ids) { const e = this.edge(id); if (e) this.refundLength(e.grade, this.length(e)); this.dropEdge(id); }
     this.cleanNodes();
@@ -361,7 +387,7 @@ export class RoadNetwork {
   /** 클릭한 지점(s)을 가운데로 cutLength만큼 잘라 낸다. 남은 토막이 짧으면 함께 지운다 */
   cut(edgeId: number, s: number, len = ROAD_RULES.cutLength): number[] {
     const e = this.edge(edgeId);
-    if (!e) return [];
+    if (!e || isBridge(e)) return [];
     const acc = this.lengths(e), L = acc[acc.length - 1];
     const [s0, s1] = this.cutRange(e, s, len);
     this.refundLength(e.grade, s1 - s0);
@@ -391,7 +417,7 @@ export class RoadNetwork {
   /** 등급 올리기: 소로 → 중로 → 대로 (차액 없이 새 등급 비용 전부) */
   upgrade(edgeId: number): boolean {
     const e = this.edge(edgeId);
-    if (!e) return false;
+    if (!e || isBridge(e)) return false;
     const i = ROAD_ORDER.indexOf(e.grade);
     if (i >= ROAD_ORDER.length - 1) return false;
     const next = ROAD_ORDER[i + 1];
@@ -408,7 +434,7 @@ export class RoadNetwork {
   load(raw?: Partial<RoadState> | null) {
     this.state.roads = migrateRoads(raw);
     this.acc.clear();
-    for (const e of this.roads.edges) this.flatten(e);
+    for (const e of this.roads.edges) if (!isBridge(e)) this.flatten(e);
     this.changed(this.roads.edges.map((e) => e.id));
   }
 
@@ -498,7 +524,8 @@ export class RoadNetwork {
         const target = smooth[Math.min(k, smooth.length - 1)];
         if (this.keepGround(i * t.cell - t.half, j * t.cell - t.half)) continue;
         const old = t.vertexY(j * t.res + i);
-        if (old < 0.3) continue;
+        // 물속 바닥은 돋우지 않는다 (물가 길이 강을 메우지 않게)
+        if (old < 0.3 || t.isWater(vx, vz, true)) continue;
         const wgt = ROAD_RULES.flatten * (p.d <= w ? 1 : 1 - (p.d - w) / m);
         t.setVertexY(j * t.res + i, old + (target - old) * wgt);
       }
@@ -508,11 +535,11 @@ export class RoadNetwork {
 
   /** 격자 색인 다시 (+ 점유 검사용 길 모양) */
   rebuild() {
-    this.occ.setRoads(this.roads.edges.map((e) => ({ id: e.id, pts: e.pts, hw: roadGrade(e.grade).width / 2 })));
+    this.occ.setRoads(this.roads.edges.map((e) => ({ id: e.id, pts: e.pts, hw: edgeWidth(e) / 2 })));
     this.grid.clear();
     for (const e of this.roads.edges) {
       const g = RANK[e.grade];
-      const w = roadGrade(e.grade).width / 2;
+      const w = edgeWidth(e) / 2;
       const r = Math.ceil(w / this.cell);
       for (const [x, z] of e.pts) {
         const mark = (c: number) => { if (c >= 0 && this.grid.get(c) < g) this.grid.set(c, g); };
