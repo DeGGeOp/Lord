@@ -181,6 +181,8 @@ export class PeopleView {
   /** 배에 가만히 실려 가는 사람이 보는 쪽 (걷는 시늉을 하지 않는다). 아니면 null · 수레의 발밑 높이 */
   ridingOf: (id: number) => number | null = () => null;
   cartY: (id: number, x: number, z: number, ground: number) => number = (_i, _x, _z, g) => g;
+  /** 처음 그리는 수레가 보는 쪽 (멈춘 채 불러와도 소가 다리 밖에 서지 않게) */
+  startOf: (u: UnitStateData) => number = () => 0;
   extra: () => UnitStateData[] = () => [];
   private *all(): Iterable<UnitStateData> { yield* this.state.units; yield* this.extra(); }
   private vis = new Map<number, Vis>();
@@ -247,7 +249,7 @@ export class PeopleView {
       const look = lookOf(u);
       let v = this.vis.get(u.id);
       if (!v || v.lookId !== look.id) {
-        v = this.newVis(look, u.seed!, v?.x ?? u.x, v?.z ?? u.z, v?.heading ?? 0);
+        v = this.newVis(look, u.seed!, v?.x ?? u.x, v?.z ?? u.z, v?.heading ?? (u.vehicle ? this.startOf(u) : 0));
         this.vis.set(u.id, v);
       }
       if (u.vehicle) { this.driver(v, u.x, u.z, dt, k, cam, u.id, u.sex !== 'f'); continue; }
@@ -628,7 +630,8 @@ export class PeopleView {
     if (moving || ride !== null) {
       let d = (ride ?? Math.atan2(b.x - ox, b.z - oz)) - v.heading;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      v.heading += d * Math.min(1, dt * 4);
+      // 배속이 빠르거나 화면이 느려도 간 거리만큼은 돌아선다 (소가 다리 밖으로 나가 보이지 않게)
+      v.heading += d * Math.min(1, Math.max(dt * 4, moved * 2.4));
     }
     const s = Math.sin(v.heading), c = Math.cos(v.heading);
     const O = DRIVER_OFFSET;

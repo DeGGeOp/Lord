@@ -598,6 +598,10 @@ mover.ferry = ferries;
 labor.onCall = (u) => { const b = u.role === 'gather' && u.home != null ? state.building(u.home) : undefined; return !!b?.ferry; };
 colliders.onBoat = (id) => ferries.aboard(id);
 people.ridingOf = (id) => ferries.riding(id);
+people.startOf = (u) => {
+  const n = mover.pathOf(u.id)?.find((q) => Math.hypot(q[0] - u.x, q[1] - u.z) > 0.5); if (n) return Math.atan2(n[0] - u.x, n[1] - u.z);
+  const b = bridges.at(u.x, u.z), S = b && bridges.shape(b.id); return S ? Math.atan2(S.dir[0], S.dir[1]) : 0;
+};
 people.cartY = (id, x, z, g) => ferries.footY(id, x, z) ?? g;
 game.addSystem(ferries);
 /** 나루 짓기 (faction.buildFerry가 부른다) — 움막은 건물로, 선착장과 배는 그 건물의 공정을 따라 만들어진다 */
