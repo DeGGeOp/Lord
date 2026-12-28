@@ -34,7 +34,8 @@ const PARTS = {
   async people(url, ok) { const g = await openGame(url, { region: 'honam' }); const t = await g.p.evaluate(() => integrity.people()); show(t); ok(t.total === 0, `사람·병사 ${t.rows.length}종 모양 어긋남 ${t.total}`); return g; },
   // 마을을 열흘 키우고(점프·순간이동도 함께 본다) 성 세 곳을 세운 뒤
   async land(url, ok) {
-    const g = await openGame(url, { region: 'honam' });
+    // 창을 높게: 사람이 크게 보여 매 장 자세를 셈한다 → 점프 검사가 가장 빡빡하다
+    const g = await openGame(url, { region: 'honam', view: [960, 2400] });
     const r = await g.p.evaluate(async () => {
       village.start({ threats: false }); await village.step(10);
       for (let i = 0; i < 90; i++) people.frame(1 / 30, cam.camera);   // 화면 쪽 몸을 셈의 자리로 맞춘다

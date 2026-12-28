@@ -447,7 +447,7 @@ export class PeopleView {
       }, dt, posing, oh);
       if (malletOn && (v.inHand ?? !!u.hold)) v.tool = 'handMallet';
       if (gDraw) v.tool = (v.inHand ?? !!u.hold) ? gHand : gBack;
-      if (this.jumpCheck && u.role === 'build') this.checkJump(v, u);
+      if (this.jumpCheck && posing && u.role === 'build') this.checkJump(v, u);
     }
     for (const id of this.vis.keys()) if (!seen.has(id)) this.vis.delete(id);
 
@@ -614,7 +614,7 @@ export class PeopleView {
     v.y += Math.max(-lim, Math.min(lim, d));
   }
 
-  /** 디버그: 몸(골반) 높이가 한 프레임에 기준(60fps로 환산)보다 많이 바뀌면 경고 */
+  /** 디버그: 몸(골반) 높이가 한 프레임에 기준(60fps로 환산)보다 많이 바뀌면 경고. 자세를 새로 셈한 장에만 불러, 여러 장마다 셈하는 먼 사람은 그 사이 시간으로 나눈다 */
   private checkJump(v: Vis, u: UnitStateData) {
     const root = v.y + v.pose.pelvisY * (v.look.scale ?? 1);
     const dt = this.t - v.jT;
