@@ -1,3 +1,4 @@
+import { FRAME } from '../data/frame';
 import { EventBus } from './EventBus';
 import { frameLog } from './FrameLog';
 
@@ -58,6 +59,9 @@ export class Game {
   /** 화면 없이 셈만 앞으로 (시험용): sec초어치 틱 */
   advance(sec: number) { for (let n = Math.round(sec * this.tickRate); n > 0; n--) this.stepOnce(1 / this.tickRate); }
 
+  /** 화면만 한 장 (시간은 흐르지 않는다) */
+  drawOnce() { for (const f of this.frameUpdaters) { try { f.frame(0, 0); } catch (e) { this.onError('화면 갱신', e); } } }
+
   private loop = (now: number) => {
     if (!this.running) return;
     // 탭 전환 등으로 생긴 큰 공백은 잘라낸다
@@ -67,9 +71,11 @@ export class Game {
 
     const step = 1 / this.tickRate;
     this.acc += frameDt * this.speed;
-    let guard = 0;
+    let left = FRAME.maxTicks;
     const t0 = this.prof ? performance.now() : 0;
-    while (this.acc >= step && guard++ < 30) { this.stepOnce(step); this.acc -= step; }
+    while (this.acc >= step && left-- > 0) { this.stepOnce(step); this.acc -= step; }
+    // 못 따라잡은 셈은 버린다 (쌓아 두면 다음 장이 더 길어진다)
+    if (this.acc >= step) this.acc %= step;
     const alpha = this.acc / step;
     const t1 = this.prof ? performance.now() : 0;
     for (const f of this.frameUpdaters) { try { f.frame(frameDt, alpha); } catch (e) { this.onError('화면 갱신', e); } }

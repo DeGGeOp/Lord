@@ -578,6 +578,9 @@ export class GatherSystem implements System {
     return e;
   }
 
+  /** 흙 캐는 곳의 칸 표를 미리 (불러오기 화면 뒤에서 — 첫 틱이 길어지지 않게) */
+  prepare() { for (const b of this.state.buildings) { const g = gatherOf(Registry.building(b.defId)); if (g?.node === 'soil' && b.status === 'complete') this.cellsOf(b, g); } }
+
   /** 칸에 남은 흙 */
   soilLeft(b: BuildingState, k: number) {
     return b.dig?.[k]?.[0] ?? CLAY.perCell;

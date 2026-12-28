@@ -112,6 +112,8 @@ import { RoadLink } from './systems/RoadLink';
 import { CartSystem } from './systems/CartSystem';
 import { SpeedTest } from './systems/SpeedTest';
 import { BridgeScene } from './systems/BridgeScene';
+import { FRAME } from './data/frame';
+import { ShaderWarm } from './render/ShaderWarm';
 import { BRIDGE_SCENE } from './data/bridgeScene';
 import { RoadJoinTest } from './systems/RoadJoinTest';
 import { shapeOf, PlotSystem } from './systems/PlotSystem';
@@ -2387,6 +2389,7 @@ function placeBuilding(p: Placement): BuildingState {
   // 부지: 들어간 부지 / 부지 없이 놓은 생산 건물은 자동 생산 부지
   if (p.fit?.plot) b.plot = p.fit.plot.id;
   else if (p.fit?.auto) b.plot = plots.create(p.fit.autoType ?? 'work', p.fit.auto, true).id;
+ 
   // 부지 담장 (서당 싸리 울타리 등 — 연무장은 부속 건물이 다 지어진 뒤: systems/AnnexSystem)
   const pw = Registry.building(p.defId).plotWall;
   if (pw && b.plot && !pw.afterAnnexes) { const pp = plots.plot(b.plot); if (pp && pp.wall.type === 'none') setWall(pp, pw.type); }
@@ -5760,6 +5763,13 @@ const HOLD = !!new URLSearchParams(location.search).get('hold');
 if (HOLD) setSpeed(0);
 // 길잡이: 새 게임이면 처음부터, 불러온 판이면 멈춘 걸음부터
 if (!IN_LOBBY && !HOLD && userSettings.tutorial) { if (bootParams().action === 'new') tutorial.go(0); else if (state.tutorial !== undefined) tutorial.go(state.tutorial); }
+// 첫 틱과 첫 장에 몰리는 일을 불러오기 화면 뒤에서 (게임 시간은 흘리지 않는다)
+if (!IN_LOBBY) {
+  await loading.step(0.98, '그림을 준비하는 중');
+  for (const b of state.buildings) link.connected(b.uid);
+  gather.prepare();
+  await new ShaderWarm().run(renderer, rig.scene, cam.camera, cam.target, () => game.drawOnce(), FRAME.shaderWait);
+}
 game.start();
 loading.done();
 
