@@ -1,5 +1,6 @@
 import { keyName } from '../core/Keys';
 import { MOUSE } from '../data/keys';
+import { frameLog } from '../core/FrameLog';
 import { keyTable } from './SettingsPanel';
 
 /** 조작법 창 (data/keys의 표 그대로) */
@@ -18,10 +19,20 @@ export class DebugOverlay {
   private frames = 0;
   private acc = 0;
   private fps = 0;
+  private body = document.createElement('div');
+  private jams = document.createElement('div');
+  private jamN = -1;
+  /** [지금 마을 재기] */
+  onMeasure: () => Promise<void> = async () => {};
 
   constructor(root: HTMLElement) {
     this.el = document.createElement('div');
     this.el.className = 'debug hanji';
+    const b = document.createElement('button');
+    b.className = 'btn'; b.textContent = '지금 마을 재기';
+    b.onclick = async () => { b.disabled = true; b.textContent = '10초 동안 재는 중'; try { await this.onMeasure(); } finally { b.disabled = false; b.textContent = '지금 마을 재기'; } };
+    this.jams.className = 'debug-jams';
+    this.el.append(this.body, b, this.jams);
     root.appendChild(this.el);
   }
 
@@ -32,9 +43,11 @@ export class DebugOverlay {
     this.fps = this.frames / this.acc;
     this.frames = 0; this.acc = 0;
     if (this.el.classList.contains('hidden')) return;
-    this.el.innerHTML =
+    this.body.innerHTML =
       `<b>FPS</b> ${this.fps.toFixed(0)}<br>` +
       Object.entries(lines).map(([k, v]) => `<b>${k}</b> ${v}`).join('<br>');
+    const L = frameLog.list, last = L.at(-1), key = last ? L.length + last.ms + Number(last.at.replace(/:/g, '')) : 0;
+    if (key !== this.jamN) { this.jamN = key; this.jams.innerHTML = `<b>끊김</b> ${L.length ? `최근 ${L.length}개` : '없음'}${frameLog.lines(6).map((t) => `<br>${t}`).join('')}`; }
   }
 }
 

@@ -12,7 +12,10 @@ import { SwiddenSystem, frontOf, isSwidden } from './systems/SwiddenSystem';
 import { EarthBar, EarthTool } from './ui/EarthTool';
 import { GENTRY } from './data/gentry';
 import { MAP } from './data/map';
-import { bootParams, isLobby, lobbyKind, reboot } from './core/Boot';
+import { bootParams, isLobby, lobbyKind, perfMode, reboot } from './core/Boot';
+import { frameLog } from './core/FrameLog';
+import { gpuName } from './core/perfProbe';
+import { VERSION } from './core/version';
 import { TOOL_RULE } from './data/fidget';
 import './ui/fonts.css';
 import './ui/hanji.css';
@@ -3544,9 +3547,20 @@ async function saveToSlot(slot: string): Promise<string | null> {
   return why;
 }
 // ── 자동 저장: 한 철마다, 그리고 실제 시간 몇 분마다 (data/save) ──
+/** 재는 동안에는 자동 저장을 미룬다 (저장이 재는 값을 흐린다) */
+let measuring = false;
+const perfInfo = () => ({
+  그래픽카드: gpuName(), '창 크기': `${innerWidth}×${innerHeight}`, '픽셀 비율': `${Math.round(renderer.getPixelRatio() * 100) / 100} (화면 ${Math.round(devicePixelRatio * 100) / 100})`,
+  화질: DISPLAY.quality[userSettings.quality].name, 버전: VERSION,
+});
+debug.onMeasure = async () => {
+  const { measureHere } = await import('./debug/PerfScenes'), was = game.speed;
+  measuring = true; if (!was) setSpeed(1);
+  try { await measureHere({ game, state, renderer }, ui, perfInfo); } finally { measuring = false; if (!was) setSpeed(0); }
+};
 const autoSave = { season: Math.floor(state.time / SAVES.auto.everyDays), real: performance.now(), busy: false, fails: 0, tick: () => autoSaveTick() };
 function autoSaveTick() {
-  if (IN_LOBBY || autoSave.busy || !game.speed || state.campaign?.over) return;
+  if (IN_LOBBY || autoSave.busy || measuring || perfMode() || !game.speed || state.campaign?.over) return;
   const season = Math.floor(state.time / SAVES.auto.everyDays), min = SAVES.auto.everyMinutes;
   if (season === autoSave.season && !(min && performance.now() - autoSave.real > min * 60000)) return;
   autoSave.season = season; autoSave.real = performance.now(); autoSave.busy = true;
@@ -4781,9 +4795,13 @@ game.addFrameUpdater({
     updateBufferHud(dt);
     updateClock();
     rig.follow(cam.target, cam.distance);
+    frameLog.mark('땅·나무');
     if (korea) koreaFrame(dt);
+    frameLog.mark('한반도 지도');
     if (world) world.step(3);
+    frameLog.mark('행군로 만들기');
     buildings.frame(dt, state.buildings);
+    frameLog.mark('건물');
     damageView.update(state.buildings);
     updateAlarmBar();
     sound.frame(dt, cam.camera, cam.distance);
@@ -4791,7 +4809,9 @@ game.addFrameUpdater({
     arrowFx.frame(dt);
     waeguShip.update(dt, waegu.shipPose(), waegu.raid?.dx ?? 0, waegu.raid?.dz ?? 1);
     if (cp) { campaignTick(dt); campaignMap.update(dt); }
+    frameLog.mark('팔도');
     autoSaveTick();
+    frameLog.mark('자동 저장');
     if (weaponGallery.on) {
       weaponGallery.tick(dt);
       if (weaponGallery.step !== galleryStep) {
@@ -4802,6 +4822,7 @@ game.addFrameUpdater({
     }
     landArt.frame(dt);
     doors.frame(dt, cam.target.x, cam.target.z);
+    frameLog.mark('문');
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
     docks.update(state.buildings);
@@ -4815,10 +4836,14 @@ game.addFrameUpdater({
     veinCues.frame(dt);
     if (cueDirty) { cueDirty = false; veinCues.build(state.veins); }
     pitView.frame(dt * game.speed);
+    frameLog.mark('짐승·물·구덩이');
     people.frame(dt, cam.camera);
+    frameLog.mark('사람');
     wellRingFrame(dt);
     vehicles.frame(dt, cam.camera);
+    frameLog.mark('수레');
     roadView.frame(dt);
+    frameLog.mark('길');
     wallView.frame(dt);
     fortCrew.update(dt * game.speed);
     earthCrew.update(dt * game.speed);
@@ -4828,13 +4853,16 @@ game.addFrameUpdater({
     bridgeTagFrame(dt);
     litterView.frame([...fortCrew.shown(), ...earthCrew.shown(), ...bridgeCrew.shown()]);
     swidFx.frame(dt * Math.min(3, game.speed), state.plots);
+    frameLog.mark('다리·나루·일터');
     fortView.frame(dt);
     fortPanel.frame(dt);
+    frameLog.mark('성벽');
     bridgePanel.frame(dt);
     drift.frame(dt * game.speed);
     swellFrame(dt * Math.max(1, game.speed));
     siegeView.frame(dt * Math.max(0.0001, game.speed));
     siegePanel.frame(dt);
+    frameLog.mark('공성 장비');
     tutorialFrame(dt);
     siegeClip(dt);
     occView.frame(dt, cam.target.x, cam.target.z);
@@ -4847,9 +4875,12 @@ game.addFrameUpdater({
     plotPanel.update(dt);
     panel.update(dt, buildings.selected != null ? state.building(buildings.selected) : undefined);
     dutyFrame(dt);
+    frameLog.mark('창·표시');
     renderer.render(rig.scene, cam.camera);
+    frameLog.mark('그리기');
     badges.update(dt);
     labels.update(dt, cam.camera, window.innerWidth, window.innerHeight);
+    frameLog.mark('글자표');
     const info = renderer.info.render;
     const st = buildings.stats();
     debug.update(dt, {
@@ -4863,6 +4894,7 @@ game.addFrameUpdater({
       '지면': hover,
       '팔도': cp ? `${cp.lastMs.toFixed(2)}ms · 부대 ${cp.c.armies.length}` : '-',
     });
+    frameLog.mark('측정 표시');
   },
 });
 
@@ -5738,7 +5770,7 @@ dev.onIntegrity = async () => {
   labels.flash(`<b>모양 무결성 검사</b><span>건물 ${b.total} · 지형 ${l.total} · 다리 ${r.total}</span>`, b.total + l.total + r.total ? 'warn' : 'info', cam.target.clone(), 4);
 };
 
-// 성능 재기 (?perf=1: 장면 네 개를 차례로 재서 표로 · ?perf=scene: 도구만, scripts/perf.cjs가 쓴다)
+// 성능 재기 (?perf=1: 장면들을 차례로 재서 표로 · ?perf=scene: 도구만, scripts/perf.cjs가 쓴다)
 const perfArg = new URLSearchParams(location.search).get('perf');
 if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }) => {
   const P = new PerfScenes({
@@ -5764,7 +5796,7 @@ if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }
     clear: () => { siegeTowns.length = 0; removeAll(); state.threats = { bandits: false, waegu: false }; stock.ledger.checking = false; state.foodGrace = state.time + 9; },
   });
   Object.assign(window, { perf: P });
-  if (perfArg === '1') void P.run(ui);
+  if (perfArg === '1') void P.run(ui, perfInfo);
 });
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게

@@ -1,5 +1,6 @@
 import './error.css';
 import { recentCommands } from '../core/CommandLog';
+import { frameLog } from '../core/FrameLog';
 import { VERSION } from '../core/version';
 
 /**
@@ -41,6 +42,9 @@ export function errorReport(): string {
     '[오류]',
     ...[...seen.values()].map((f) => `${f.name} (${f.count}번, 처음 ${f.first})\n${f.text}`),
     '',
+    `[끊김 ${frameLog.list.length}개 — 한 장이 오래 걸린 때]`,
+    ...frameLog.lines(),
+    '',
     `[최근 명령 ${cmds.length}개]`,
     ...cmds.map((c) => `${c.day}일 ${c.name} ${c.args}`),
   ].join('\n');
@@ -67,6 +71,12 @@ function drawBanner() {
   banner.textContent = `문제가 되풀이됩니다: ${[...seen.values()].map((f) => `${f.name} ${f.count}번`).join(' · ')}`;
 }
 
+/** 글을 복사한다 (못 하면 골라서 복사할 수 있게 글 상자를 채운다) */
+export async function copyText(text: string, b: HTMLElement, box: HTMLTextAreaElement) {
+  try { await navigator.clipboard.writeText(text); b.textContent = '복사했습니다'; }
+  catch { box.hidden = false; box.value = text; box.select(); b.textContent = '글을 골라 복사하세요'; }
+}
+
 function button(text: string, on: (b: HTMLButtonElement) => void, primary = false) {
   const b = document.createElement('button');
   b.className = primary ? 'err-btn primary' : 'err-btn';
@@ -91,11 +101,7 @@ function openWindow() {
   if (hooks) foot.append(button('계속하기', () => { win?.remove(); win = null; hooks?.hold(false); }, true));
   else foot.append(button('새로고침', () => location.reload(), true));
   if (save) foot.append(button(`마지막 저장 불러오기 (${save.label})`, () => save.load()));
-  foot.append(button('오류 보고서 복사', async (b) => {
-    const text = errorReport(), box = win!.querySelector<HTMLTextAreaElement>('.err-text')!;
-    try { await navigator.clipboard.writeText(text); b.textContent = '복사했습니다'; }
-    catch { box.hidden = false; box.value = text; box.select(); b.textContent = '글을 골라 복사하세요'; }
-  }));
+  foot.append(button('오류 보고서 복사', async (b) => copyText(errorReport(), b, win!.querySelector<HTMLTextAreaElement>('.err-text')!)));
   document.body.appendChild(win);
 }
 

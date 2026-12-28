@@ -1,3 +1,4 @@
+import { PERF_BOOT } from '../data/perfScenes';
 import { idbFlush } from './idb';
 import { settings } from './Settings';
 /**
@@ -37,9 +38,14 @@ export function bootParams(): BootParams {
   if (open) p.open = open;
   const region = q.get('region');
   if (region) p.region = region;
+  // 성능 재기: 주소에 ?perf=1만 있어도 정해 둔 고을이 바로 열린다
+  if (perfMode() && !p.action) { p.open ??= PERF_BOOT.open; p.region ??= PERF_BOOT.region; p.seed ??= PERF_BOOT.seed; }
   cached = p;
   return p;
 }
+
+/** 성능 재기로 열었는가 (?perf=1 · ?perf=scene): 로비를 건너뛰고 자동 저장도 하지 않는다 */
+export const perfMode = () => new URLSearchParams(location.search).has('perf');
 
 /** 이 값으로 세상을 다시 세운다 (페이지 다시 읽기). 주소의 개발용 값은 지운다 */
 export function reboot(p: BootParams) {
@@ -57,14 +63,14 @@ function go() {
 }
 
 /**
- * 로비로 시작하는가: 할 일(새 게임·불러오기)이 없고 개발용 주소 값(?play · ?seed · ?region · ?open)도 없으면 로비.
+ * 로비로 시작하는가: 할 일(새 게임·불러오기)이 없고 개발용 주소 값(?play · ?seed · ?region · ?open · ?perf)도 없으면 로비.
  * 게임 안에서 새로고침하면 로비로 돌아간다 (이어 하려면 불러오기).
  */
 export function isLobby(): boolean {
   const p = bootParams();
   if (p.action) return false;
   const q = new URLSearchParams(location.search);
-  return !q.has('play') && !q.has('seed') && !q.has('open') && !q.has('region');
+  return !q.has('play') && !q.has('seed') && !q.has('open') && !q.has('region') && !q.has('perf');
 }
 /** 어느 로비를 띄우는가: 게임 본편 없이 도는 수묵화 로비, 또는 게임으로 세운 조선 마을. 움직임을 끄면 늘 수묵화의 정지 그림 */
 export const lobbyKind = (): 'ink' | 'village' => (settings.lobbyBg === 'village' && !settings.lobbyStill && !new URLSearchParams(location.search).has('ink') ? 'village' : 'ink');

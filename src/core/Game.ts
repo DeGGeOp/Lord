@@ -1,4 +1,5 @@
 import { EventBus } from './EventBus';
+import { frameLog } from './FrameLog';
 
 /** 시뮬레이션 시스템 공통 인터페이스. 로직은 고정 틱으로만 돈다. */
 export interface System {
@@ -48,9 +49,10 @@ export class Game {
 
   private stepOnce(step: number) {
     this.stepping = true;
-    for (const s of this.systems) { try { s.update(step); } catch (e) { this.onError(s.name, e); } }
-    this.tick++;
+    for (const s of this.systems) { try { s.update(step); } catch (e) { this.onError(s.name, e); } frameLog.mark(s.name); }
+    this.tick++; frameLog.tick();
     this.bus.emit('game:tick', { dt: step, tick: this.tick });
+    frameLog.mark('tick');
     this.stepping = false;
   }
   /** 화면 없이 셈만 앞으로 (시험용): sec초어치 틱 */
@@ -59,6 +61,7 @@ export class Game {
   private loop = (now: number) => {
     if (!this.running) return;
     // 탭 전환 등으로 생긴 큰 공백은 잘라낸다
+    frameLog.begin(now - this.last);
     const frameDt = Math.min((now - this.last) / 1000, 0.25);
     this.last = now;
 

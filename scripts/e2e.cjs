@@ -109,6 +109,28 @@ async function clickGwana(p, label) {
   try {
     // --part game | korea | sizes: 서로 기대지 않는 세 부분을 따로 (나란히 돌려 시간 줄이기). 없으면 모두
     const part = arg('--part', 'all');
+    // 성능 재기: 주소에 ?perf=1만 붙여도 바로 돌고, 재는 화면은 자동 저장을 하지 않는다. 게임 안에서는 F3 → [지금 마을 재기]
+    if (part === 'perf' || part === 'all') {
+      console.log('성능 재기');
+      await p.goto(`${URL}?perf=1`); ok(await waitGame(p), '?perf=1만으로 게임이 바로 열림');
+      await p.waitForFunction(() => document.querySelectorAll('.perf-box td').length >= 13, null, { timeout: 120000 });
+      const r = await p.evaluate(() => { const c = [...document.querySelectorAll('.perf-box td')].map((e) => e.textContent); return { n: document.querySelectorAll('.perf-box th').length, c: c.slice(0, 4), info: document.querySelector('.perf-info').textContent, bg: getComputedStyle(document.querySelector('.perf-box')).backgroundColor }; });
+      ok(r.n === 13 && r.c[0] === '초반' && Number(r.c[2]) > 0, `첫 장면을 재서 표에 적음 (${r.c.join(' ')})`);
+      ok(['그래픽카드', '창 크기', '픽셀 비율', '화질', '버전'].every((k) => r.info.includes(k)), '컴퓨터 형편이 표에 있음');
+      const autos = () => p.evaluate(() => Object.keys(localStorage).filter((k) => /a[123]/.test(k)).length);
+      const was = await autos();
+      await p.evaluate(() => { game.speed = 1; autoSave.season = -1; autoSave.real = -1e9; autoSave.tick(); });
+      ok(!(await p.evaluate(() => autoSave.busy)) && (await autos()) === was, '재는 화면은 자동 저장을 하지 않음');
+      await p.goto(`${URL}?open=100&region=honam&seed=7`); await waitGame(p); await p.waitForTimeout(500);
+      if (!(await p.isVisible('.debug'))) await p.keyboard.press('F3');
+      await p.click('.debug .btn'); await p.waitForSelector('.perf-foot .btn', { timeout: 60000 });
+      await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await p.click('.perf-foot .btn');
+      const t = await p.evaluate(() => navigator.clipboard.readText());
+      ok(/^그래픽카드: /.test(t) && /\| 지금 마을 \| 1 \|/.test(t), 'F3 [지금 마을 재기]의 표를 복사함');
+      const j = await p.evaluate(() => { const t0 = performance.now(); while (performance.now() - t0 < 300); return new Promise((r) => setTimeout(() => r(document.querySelector('.debug-jams').textContent), 2500)); });
+      ok(/끊김 최근 \d+개/.test(j) && /ms \(\d+틱\)/.test(j), `끊김이 이름과 함께 남음 (${j.slice(0, 90)})`);
+    }
     // game = 기본 크기(1/50) · open = 같은 차례를 가장 작은 지도(1/100)의 다른 지역에서
     if (part === 'game' || part === 'open') {
     const open = part === 'open';

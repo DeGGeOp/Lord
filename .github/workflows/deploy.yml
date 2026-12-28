@@ -49,6 +49,7 @@ jobs:
           - e2e.cjs --part korea
           - e2e.cjs --part sizes
           - e2e.cjs --part tutorial
+          - e2e.cjs --part perf
           - visual.cjs --part buildings,people,land
     env:
       E2E_SHOTS: ${{ github.workspace }}/shots-out

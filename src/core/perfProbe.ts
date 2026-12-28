@@ -4,10 +4,13 @@ import { Noise2D } from './rng';
 import { setSetting, settings, type PerfResult } from './Settings';
 
 /** 그래픽 카드 없이 CPU로 그리는가 (게임 그림판을 만들 때 한 번 본다) */
-let software = false;
+let software = false, card = '';
+/** 그래픽카드 이름 (브라우저가 알려 주는 대로) */
+export const gpuName = () => card || '알 수 없음';
 export function noteGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
-  software = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  card = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  software = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(card);
 }
 
 /** 게임 그림판을 만들기 전에: 웹 그래픽을 쓸 수 있는가, 그래픽 카드가 그리는가 */
