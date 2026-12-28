@@ -58,8 +58,8 @@ export function trafficTest(sys: BridgeSystem, roads: RoadNetwork, pf: Pathfinde
     const L = Math.hypot(to[0] - from[0], to[1] - from[1]), f = (k * 5) / L;
     return { id: state.nextUnitId++, role: 'debug', debug: true, home: -1, x: from[0] + (to[0] - from[0]) * f, z: from[1] + (to[1] - from[1]) * f, state: 'wander', timer: 0, ...(cart ? { vehicle: 'ox_cart' } : {}) } as unknown as UnitStateData;
   };
-  const timed = mover.timed, units = state.units, swims = mover.swims, say = mover.onBank;
-  mover.timed = false; mover.swims = () => false; mover.onBank = () => {};
+  const units = state.units, swims = mover.swims, say = mover.onBank;
+  mover.swims = () => false; mover.onBank = () => {};
   const run = (us: { u: UnitStateData; to: P2 }[], sec: number, each?: () => void) => {
     const left = new Set(us); let time = 0;
     state.units = [...units, ...us.map((q) => q.u)];
@@ -121,7 +121,7 @@ export function trafficTest(sys: BridgeSystem, roads: RoadNetwork, pf: Pathfinde
     if (traffic.passing(id).length) bad.push('없어진 다리에 차례가 남음');
   } finally {
     for (const m of made) if (roads.edge(m)) roads.remove(m);
-    mover.timed = timed; mover.swims = swims; mover.onBank = say; state.units = units;
+    mover.swims = swims; mover.onBank = say; state.units = units;
   }
   return { bad, info };
 }

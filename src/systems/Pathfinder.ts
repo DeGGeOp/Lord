@@ -150,6 +150,8 @@ export class Pathfinder {
       this.pages[k] = p;
       this.live.push(p);
     }
+    // 처음 쓰는 조각은 칸 몫을 더 낸다 (미리 칠했는지와 상관없이 같은 몫 → 같은 결과)
+    if (!p.used) this.quota -= MOVEMENT.path.pageCells;
     p.used = this.gen; p.warm = false;
     if (!p.terrainOk) this.paintTerrain(p);
     return p;
@@ -563,6 +565,7 @@ export class Pathfinder {
     const C = this.coarseGrid(), k = cj * C.n + ci;
     // 2 = 미리 칠해 두고 처음 쓰는 칸
     const ok = C.ok.get(k);
+    if (ok !== 1) this.quota -= MOVEMENT.path.coarseCells;
     if (ok === 2) C.ok.set(k, 1); else if (!ok) this.paintCoarse(ci, cj);
     // 얕은 물이 든 칸: 1 = 개울, 2 = 여울
     const wade = C.wade.get(k), br = this.spans.get(k);
@@ -628,7 +631,7 @@ export class Pathfinder {
     const i = Math.floor((x + this.half) / this.cell), j = Math.floor((z + this.half) / this.cell);
     if (i < 0 || j < 0 || i >= this.n || j >= this.n || this.pages[(j >> PB) * this.px + (i >> PB)]?.terrainOk) return false;
     const old = this.pages[(j >> PB) * this.px + (i >> PB)], p = this.pageAt(i, j);
-    if (!old) p.warm = true;
+    if (!old) { p.warm = true; p.used = 0; }
     return true;
   }
   /** 지형이 바뀐 범위의 굵은 칸을 다시 계산하게 */

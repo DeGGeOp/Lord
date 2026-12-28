@@ -5819,7 +5819,6 @@ Object.assign(window as object, {
   /** 시험용: 화면 없이 게임 날 수만큼 앞으로 (팔도까지). 컴퓨터 빠르기와 상관없이 같은 결과가 나온다 */
   simStep(days: number) {
     const sec = days * DAY.length, chunk = 1;
-    mover.timed = false;
     for (let t = 0; t < sec - 1e-6; t += chunk) { game.advance(chunk); campaignTick(chunk); }
   },
   simRngState, pathWarm,
@@ -5852,8 +5851,8 @@ Object.assign(window as object, {
   },
   /** 다리 위 싸움 · 헐기 · 태우기 · 나룻배 빼앗기 · 임시 다리 (싸움에 드는 시스템만 돌린다) */
   warTest: (games?: number) => {
-    const lock = bridges.unlocked, free = crew.autoSupply, timed = mover.timed, lay = (kind: Parameters<typeof layBridge>[4], o: Parameters<typeof layBridge>[5]) => layBridge(bridges, roadNet, terrain, WORLD.home / 2, kind, o);
-    bridges.unlocked = () => true; crew.autoSupply = true; mover.timed = false;
+    const lock = bridges.unlocked, free = crew.autoSupply, lay = (kind: Parameters<typeof layBridge>[4], o: Parameters<typeof layBridge>[5]) => layBridge(bridges, roadNet, terrain, WORLD.home / 2, kind, o);
+    bridges.unlocked = () => true; crew.autoSupply = true;
     try {
       return warTest(bridgeWar, bridges, ferries, military, combat, pathfinder, state, {
         step: (dt) => { colliders.sync.update(dt); mover.update(); ferries.update(dt); colliders.post.update(dt); military.update(dt); combat.update(dt); bridges.update(dt); bridgeWar.update(dt); },
@@ -5871,13 +5870,12 @@ Object.assign(window as object, {
         ferry: (p) => { const id = faction.buildFerry(p.boat, p.shape!.a, p.shape!.b); if (typeof id === 'string') return id; const b = state.building(id)!; construction.skipTo(b, 99); return b; },
         unferry: (uid) => { faction.removeFerry(uid); },
       }, games);
-    } finally { bridges.unlocked = lock; crew.autoSupply = free; mover.timed = timed; }
+    } finally { bridges.unlocked = lock; crew.autoSupply = free; }
   },
   /** 장면 '다리 테스트'를 세워 초만큼 돌리고 살핀다 */
   bridgeSceneTest: (sec: number = BRIDGE_SCENE.test) => {
-    const miss = openBridgeScene(), timed = mover.timed; mover.timed = false;
+    const miss = openBridgeScene();
     for (let t = 0; t < sec; t += 0.5) game.advance(0.5);
-    mover.timed = timed;
     const s = bridgeScene?.sites ?? [];
     return { miss, bad: bridgeScene?.verdict() ?? [], sites: s.map((q) => ({ 이름: q.name, 폭: q.bridge?.wet.toFixed(1) ?? '', 사람: q.people, 수레: q.carts, 병사: q.men, 줄: q.line })) };
   },

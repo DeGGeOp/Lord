@@ -6,11 +6,16 @@ import { MOVEMENT } from '../data/movement';
 import type { TravelMode } from '../data/roads';
 import { vehicle } from '../data/vehicles';
 import type { UnitStateData } from '../entities/Unit';
-import { speedMult, type Pathfinder, type Pt } from './Pathfinder';
+import { speedMult, type Pathfinder, type Pt, type Search } from './Pathfinder';
 import type { RoadNetwork } from './RoadNetwork';
 import type { ColliderSystem } from './ColliderSystem';
 
 interface PathState { gx: number; gz: number; pts: Pt[]; i: number; ver: number; stale: boolean; sx?: number; sz?: number; st?: number; shut?: boolean; /** 깊은 물에 막혀 물가까지만 가는 길 · 물가에 선 시간 (초) */ bank?: boolean; wait?: number; /** 비켜 섰다가 다시 간다 */ aside?: boolean }
+
+/** 찾은 길: 목표까지 · 없으면 깊은 물 앞 물가까지(bank) */
+interface Route { pts: Pt[] | null; bank?: Pt[] }
+/** 여러 틱에 나눠 하는 긴 찾기 하나 */
+interface SlowJob { id: number; tx: number; tz: number; g: Search<Route>; ver: number; from: Pt; out?: Route; age: number }
 
 let mover: Mover | null = null;
 
@@ -54,8 +59,11 @@ export class Mover implements System {
   readonly name = 'movement';
   private paths = new Map<number, PathState>();
   private budget = 0;
-  /** 한 틱 길찾기 시간 예산 끝 (넘으면 그 틱은 곧장) */
-  private until = 0;
+  /** 이번 틱에 새 찾기가 더 펼칠 수 있는 칸 수 */
+  private cells = 0;
+  /** 나눠 하는 찾기 (한 번에 하나) · 제 차례를 기다리는 사람 */
+  private job: SlowJob | null = null;
+  private slow = new Set<number>();
   private sweep = 0;
   /** 이 일꾼이 길을 쓸 수 있는가 (소속 건물이 길과 연결됐는가) */
   useRoads: (u: UnitStateData) => boolean = () => true;
@@ -135,9 +143,6 @@ export class Mover implements System {
 
   /** 거듭 찾은 길 (사람 → 목표·횟수·언제까지, 틱) */
   private tries = new Map<number, { x: number; z: number; n: number; until: number }>();
-  /** 틱마다 쓰는 실제 시간 한도를 지키는가. 시험에서는 끈다 — 컴퓨터 빠르기에 따라 결과가 달라지지 않게 */
-  timed = true;
-
   /** 기본 속도 (도보 / 탈것) */
   baseSpeed(u: UnitStateData) { return u.vehicle ? vehicle(u.vehicle).speed : ECONOMY.walkSpeed; }
 
@@ -162,17 +167,51 @@ export class Mover implements System {
 
   update(): void {
     this.budget = MOVEMENT.path.maxPerTick;
-    this.until = performance.now() + MOVEMENT.path.tickMs;
+    this.cells = MOVEMENT.path.tickCells;
     this.pf.sync();
+    const J = this.job;
+    if (J && !J.out) { const r = this.pf.resume(J.g, 1, MOVEMENT.path.slowCells); if (r.done) J.out = r.value; }
+    // 찾아 달라던 사람이 떠났거나 갈 곳이 바뀌었다
+    else if (J && ++J.age > 20) this.job = null;
     if (++this.sweep % 50 === 0) {
       const alive = new Set(this.state.units.map((u) => u.id));
       for (const id of this.paths.keys()) if (!alive.has(id)) this.paths.delete(id);
       for (const id of this.tries.keys()) if (!alive.has(id)) this.tries.delete(id);
+      this.slow.clear();
     }
   }
 
   /** 경로 버리기 (순간이동 등) */
-  forget(id: number) { this.paths.delete(id); }
+  forget(id: number) { this.paths.delete(id); this.cancel(id); }
+  private cancel(id: number) { if (this.job?.id === id) { this.pf.drop(); this.job = null; } this.slow.delete(id); }
+
+  /** 목표까지의 길, 없고 깊은 물이 가로막으면 물가까지의 길 */
+  private *route(u: UnitStateData, tx: number, tz: number, wait: number): Search<Route> {
+    const { x, z } = u, mode = this.mode(u), roads = this.useRoads(u), who = side(u), v = this.baseSpeed(u);
+    const pts = yield* this.pf.search(x, z, tx, tz, mode, roads, who, v), shore = pts ? null : this.shore(x, z, tx, tz);
+    if (!shore || this.swims(u, wait)) return { pts };
+    return { pts, bank: (yield* this.pf.search(x, z, shore[0], shore[1], mode, roads, who, v)) ?? [[x, z]] };
+  }
+  /**
+   * 길을 부탁한다. 이번 틱의 몫 안에서 끝나면 바로, 길면 다음 틱들에 이어서 — 그동안은 null.
+   * 긴 찾기가 이미 도는 동안 새로 부탁한 것이 길면 버리고 제 차례를 기다린다.
+   */
+  private ask(u: UnitStateData, tx: number, tz: number, near: number, wait: number): { r: Route; ver: number; from: Pt } | null {
+    const J = this.job;
+    if (J && J.id === u.id) {
+      if (Math.hypot(J.tx - tx, J.tz - tz) > near) this.cancel(u.id);
+      else if (!J.out) return null;
+      else { this.job = null; return { r: J.out, ver: J.ver, from: J.from }; }
+    }
+    if (this.budget <= 0 || this.cells <= 0 || (this.job && this.slow.has(u.id))) return null;
+    this.budget--;
+    const g = this.route(u, tx, tz, wait), ver = this.pf.ver, from: Pt = [u.x, u.z], q = this.pf.resume(g, this.job ? 0 : 1, this.cells);
+    this.cells -= q.spent;
+    if (q.done) { this.slow.delete(u.id); return { r: q.value!, ver, from }; }
+    if (this.job) this.slow.add(u.id);
+    else { this.job = { id: u.id, tx, tz, g, ver, from, age: 0 }; this.slow.delete(u.id); }
+    return null;
+  }
 
   /** 디버그: 일꾼의 남은 경로 */
   pathOf(id: number): Pt[] | null {
@@ -193,7 +232,7 @@ export class Mover implements System {
     if (d < 1e-4 || (d < 0.12 && (tx !== tx0 || tz !== tz0))) { this.paths.delete(u.id); return !held; }
     if (u.direct || (d < MOVEMENT.path.direct && this.lineClear(u.x, u.z, tx, tz))) { this.paths.delete(u.id); return straight(u, tx, tz, step) && !held; }
 
-    let p = this.paths.get(u.id);
+    let p = this.paths.get(u.id), late = false;
     const moved = !p || Math.hypot(p.gx - tx, p.gz - tz) > Math.max(0.6, d * MOVEMENT.path.retarget);
     // 길이 없어 곧장 가던 사람은 바뀔 때마다 다시, 길이 있던 사람은 그 길에 닿는 곳이 바뀐 때만 다시 찾는다
     if (p && !moved && p.ver !== this.pf.ver) { if (p.shut || p.bank || p.pts.length <= 2 || this.pf.crossesChange(p.pts, p.i, p.ver)) p.stale = true; else p.ver = this.pf.ver; }
@@ -202,25 +241,26 @@ export class Mover implements System {
       if (r && r.n >= MOVEMENT.retry.max && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) {
         return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) && !held : false;
       }
-      if (this.budget > 0 && (!this.timed || performance.now() < this.until)) {
-        this.budget--;
-        const pts = this.pf.find(u.x, u.z, tx, tz, this.mode(u), this.useRoads(u), side(u), this.baseSpeed(u));
+      const waited = p && !moved ? p.wait : undefined, got = this.ask(u, tx, tz, Math.max(0.6, d * MOVEMENT.path.retarget), waited ?? 0);
+      if (got) {
+        const { pts, bank } = got.r, ver = got.ver;
         // 같은 사람이 같은 곳을 짧은 동안 거듭 찾으면 (못 가는 자리) 잠시 쉰다
         const r = this.tries.get(u.id);
         if (r && this.sweep < r.until && Math.hypot(r.x - tx0, r.z - tz0) < 1) r.n++;
         else this.tries.set(u.id, { x: tx0, z: tz0, n: 1, until: this.sweep + MOVEMENT.retry.window });
-        // 길이 없고 성벽이 가로막으면 곧장 가지 않고 선다 (길이 바뀌면 다시)
-        const waited = p && !moved ? p.wait : undefined, shore = pts ? null : this.shore(u.x, u.z, tx, tz);
-        if (shore && !this.swims(u, waited ?? 0)) {
+        if (bank) {
           // 건널 길이 없는 깊은 물: 물가까지만 가서 선다
           if (this.noGo.size > 4000) this.noGo.clear();
-          this.noGo.set(this.goKey(u, tx0, tz0), this.pf.ver);
-          p = { gx: tx, gz: tz, pts: this.pf.find(u.x, u.z, shore[0], shore[1], this.mode(u), this.useRoads(u), side(u), this.baseSpeed(u)) ?? [[u.x, u.z]], i: 1, ver: this.pf.ver, stale: false, bank: true, wait: waited };
-        } else p = { gx: tx, gz: tz, pts: pts ?? [[u.x, u.z], [tx, tz]], i: 1, ver: this.pf.ver, stale: false, shut: !pts && !!this.barrier?.(u.x, u.z, tx, tz) };
+          this.noGo.set(this.goKey(u, tx0, tz0), ver);
+          p = { gx: tx, gz: tz, pts: bank, i: 1, ver, stale: false, bank: true, wait: waited };
+        } else p = { gx: tx, gz: tz, pts: pts ?? [got.from, [tx, tz]], i: 1, ver, stale: false, shut: !pts && !!this.barrier?.(u.x, u.z, tx, tz) };   // 길이 없고 성벽이 가로막으면 곧장 가지 않고 선다 (길이 바뀌면 다시)
+        // 찾는 동안 걷던 길로 더 갔으면: 새 길의 첫 구간으로 곧장 못 들어설 때만 찾기 시작한 자리로 되돌아가 들어선다
+        if (p.pts.length > 1 && Math.hypot(got.from[0] - u.x, got.from[1] - u.z) > 0.5 && !this.lineClear(u.x, u.z, p.pts[1][0], p.pts[1][1])) p.i = 0;
         this.paths.set(u.id, p);
-      } else if (!p || moved) {
-        // 예산이 없으면 이번 틱은 곧장 — 막혔으면 제자리 (다음 틱에 경로를 찾는다)
-        return this.lineClear(u.x, u.z, tx, tz) ? straight(u, tx, tz, step) && !held : false;
+      } else {
+        // 아직 찾는 중: 걷던 길이 있으면 그 길을, 없으면 (다 걸었으면) 선다
+        if (!p) return false;
+        late = moved;
       }
     }
     if (p.shut) return false;
@@ -244,7 +284,7 @@ export class Mover implements System {
     }
     // 경로 따라가기 (한 틱에 여러 꼭짓점을 넘을 수 있다)
     const pts = p.pts;
-    if (!p.bank) pts[pts.length - 1] = [tx, tz];
+    if (!p.bank && !late) pts[pts.length - 1] = [tx, tz];
     while (p.i < pts.length) {
       const [wx, wz] = pts[p.i];
       const dx = wx - u.x, dz = wz - u.z;
@@ -260,7 +300,7 @@ export class Mover implements System {
       u.z += (dz / dd) * step;
       return false;
     }
-    if (p.bank) return false;
+    if (p.bank || late) return false;
     this.paths.delete(u.id);
     return !held;
   }

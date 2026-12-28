@@ -11,7 +11,7 @@ export const MOVEMENT: {
   slopePenalty: number;
   stuck: { dist: number; time: number };
   retry: { max: number; window: number };
-  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickMs: number; coarseDist: number; coarse: number; coarseBlock: number; leg: number; greedy: number; sealMax: number; legExpand: number; retarget: number };
+  path: { direct: number; longDist: number; roadEntryRadius: number; entryCandidates: number; maxExpand: number; maxPerTick: number; cacheSize: number; exitRings: number; smoothSpan: number; tickCells: number; slowCells: number; pageCells: number; coarseCells: number; coarseDist: number; coarse: number; coarseBlock: number; leg: number; greedy: number; sealMax: number; legExpand: number; retarget: number };
 } = {
   speed: {
     foot: { ground: 1.0, small: 1.2, medium: 1.3, large: 1.4 },
@@ -42,8 +42,15 @@ export const MOVEMENT: {
     exitRings: 48,
     /** 경로 다듬기에서 한 번에 건너뛰는 최대 거리 (m) */
     smoothSpan: 48,
-    /** 한 틱 길찾기 시간 예산 (ms) — 넘으면 남은 요청은 다음 틱 */
-    tickMs: 6,
+    /**
+     * 한 틱에 펼칠 칸 수 (시계가 아니라 칸으로 세어, 빠른 컴퓨터든 느린 컴퓨터든 같은 결과가 나온다).
+     * tickCells = 그 틱에 새로 찾는 길 모두의 몫. 이 안에 못 끝낸 긴 찾기는 하나씩 slowCells만큼 다음 틱들에 이어서 한다
+     */
+    tickCells: 4000,
+    slowCells: 4000,
+    /** 처음 밟는 땅 조각(32m)과 처음 보는 굵은 칸(4m)에 더 매기는 몫 — 칠하는 데 드는 셈만큼 */
+    pageCells: 4000,
+    coarseCells: 3,
     /** 한 틱에 새로 계산할 경로 수 (넘으면 다음 틱) */
     maxPerTick: 24,
     /** 경로 캐시 크기 */

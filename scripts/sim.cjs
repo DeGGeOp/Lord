@@ -15,7 +15,7 @@ const PARTS = {
         const hash = (v) => { const s = JSON.stringify(v); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
         // 사냥감이 서는 자리는 화면 쪽이 Math.random으로 고른다 → 시험에서는 그것도 정해 둔다
         let seed = 1; Math.random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
-        mover.timed = false; const out = [perf.build(id)];
+        const out = [perf.build(id)];
         for (let k = 0; k < 6; k++) {
           for (let i = 0; i < 10; i++) { game.advance(5); await new Promise((r) => setTimeout(r, 0)); }
           const d = JSON.parse(JSON.stringify(serialize(state))), { units, buildings, plots, households } = d;
