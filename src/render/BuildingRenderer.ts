@@ -46,6 +46,8 @@ export class BuildingRenderer {
   private lookOf = new Map<number, string>();
   /** 먼 건물 묶음 · 건물 종류·변형마다 하나인 아주 먼 모양 */
   readonly far = new FarBuildings();
+  /** 아주 먼 모양으로 바꾸는 거리 (자동 화질이 줄인다) */
+  veryFar = BUILDING_LOD.veryFar;
   private kinds = new Map<string, FarShape>();
   onPartShown: ((uid: number, p: THREE.Vector3, stage: import('../data/stages').StageId, dur: number) => void) | null = null;
 
@@ -136,7 +138,7 @@ export class BuildingRenderer {
       let level: 0 | 1 | 2 = 0;
       const own = v.isBaked && this.shapes(l) && d > SHADOW.simple;
       if (own && !this.far.has(b.uid)) { v.group.updateMatrix(); this.far.add(b.uid, l.far!, l.very!, v.group.matrix); }
-      if (own && d > L.far + (was ? -1 : 1) * L.band) level = d > L.veryFar + (was === 2 ? -1 : 1) * L.veryBand ? 2 : 1;
+      if (own && d > L.far + (was ? -1 : 1) * L.band) level = d > this.veryFar + (was === 2 ? -1 : 1) * L.veryBand ? 2 : 1;
       // 아주 가깝지 않으면 그림자는 간단한 모양이 드리운다
       v.setSoft(own);
       this.far.setSoft(b.uid, own);

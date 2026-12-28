@@ -34,7 +34,7 @@ export function settingsView(): HTMLElement {
   const render = () => {
     const [cmin, cmax, cstep] = DISPLAY.camSpeed;
     let h = `<div class="dbg-title">화면</div>`
-      + row('그래픽 품질', seg('quality', (Object.keys(DISPLAY.quality) as QualityId[]).map((q) => [q, DISPLAY.quality[q].name]), settings.quality), '느리면 낮춘다. 낮음은 그림자를 그리지 않는다')
+      + row('그래픽 품질', seg('quality', (Object.keys(DISPLAY.quality) as QualityId[]).map((q) => [q, DISPLAY.quality[q].name]), settings.quality), '자동은 느려지면 조금 낮추고 여유가 생기면 다시 올린다. 낮음은 그림자를 그리지 않는다')
       + row('창과 글자 크기', seg('uiScale', DISPLAY.uiScale.map((v) => [v, pct(v)]), settings.uiScale))
       + row('로비 배경', seg('lobbyBg', [['ink', '한반도 수묵화'], ['village', '조선 마을']], settings.lobbyBg))
       + chk('로비 배경 움직임 끄기', 'lobbyStill', settings.lobbyStill, '한반도 수묵화의 정지 그림을 대신 보여 준다')
@@ -67,7 +67,7 @@ export function settingsView(): HTMLElement {
     if (!t) return;
     const v = t.dataset.v!;
     switch (t.dataset.set) {
-      case 'quality': settings.lobbyTier = undefined; setSetting('quality', v as QualityId); break;   // 로비 단계도 다시 찾는다
+      case 'quality': settings.lobbyTier = undefined; if (v !== settings.quality) settings.autoLevel = 0; setSetting('quality', v as QualityId); break;   // 로비 단계도 다시 찾는다
       case 'lobbyBg': setSetting('lobbyBg', v === 'village' ? 'village' : 'ink'); break;
       case 'uiScale': setSetting('uiScale', Number(v)); break;
       case 'rotStep': setSetting('rotStep', Number(v)); break;

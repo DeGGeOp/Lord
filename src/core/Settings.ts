@@ -16,6 +16,8 @@ export interface UserSettings {
   sfxMute: boolean;
   /** 화면 (data/display) */
   quality: QualityId;
+  /** 자동 화질이 이 컴퓨터에서 찾은 단계 (0 = 가장 좋음) */
+  autoLevel: number;
   uiScale: number;
   camSpeed: number;
   /** 마우스가 화면 가장자리에 닿으면 이동 */
@@ -42,7 +44,7 @@ export type LobbyBg = 'ink' | 'village';
 export interface PerfResult { gpuMs: number; cpuMs: number; memGB: number }
 
 const KEY = 'sangryang.settings';
-const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'high', uiScale: 1, camSpeed: 1, edgeScroll: true, showDebug: false, showDev: false, tutorial: true, keys: {}, lobbyBg: 'ink', lobbyStill: false, worldTune: true };
+const DEFAULTS: UserSettings = { rotStep: ROTATION.defaultStep, roadSnap: true, workerBadgesAlways: false, sfxVolume: SOUND.defaultVolume, sfxMute: false, quality: 'auto', autoLevel: 0, uiScale: 1, camSpeed: 1, edgeScroll: true, showDebug: false, showDev: false, tutorial: true, keys: {}, lobbyBg: 'ink', lobbyStill: false, worldTune: true };
 
 function load(): UserSettings {
   try {
@@ -53,7 +55,8 @@ function load(): UserSettings {
       workerBadgesAlways: typeof raw.workerBadgesAlways === 'boolean' ? raw.workerBadgesAlways : DEFAULTS.workerBadgesAlways,
       sfxVolume: typeof raw.sfxVolume === 'number' ? Math.max(0, Math.min(1, raw.sfxVolume)) : DEFAULTS.sfxVolume,
       sfxMute: typeof raw.sfxMute === 'boolean' ? raw.sfxMute : DEFAULTS.sfxMute,
-      quality: raw.quality && raw.quality in DISPLAY.quality ? raw.quality : DEFAULTS.quality,
+      quality: raw.quality && raw.quality in DISPLAY.quality ? raw.quality : Object.keys(raw).length ? 'high' : DEFAULTS.quality,   // 예전 설정은 그대로 둔다
+      autoLevel: Number.isInteger(raw.autoLevel) && raw.autoLevel! >= 0 ? raw.autoLevel! : 0,
       uiScale: DISPLAY.uiScale.includes(raw.uiScale as number) ? raw.uiScale! : DEFAULTS.uiScale,
       camSpeed: typeof raw.camSpeed === 'number' ? Math.max(DISPLAY.camSpeed[0], Math.min(DISPLAY.camSpeed[1], raw.camSpeed)) : DEFAULTS.camSpeed,
       edgeScroll: typeof raw.edgeScroll === 'boolean' ? raw.edgeScroll : DEFAULTS.edgeScroll,

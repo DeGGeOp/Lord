@@ -15,9 +15,14 @@ class FrameLog {
   private t = 0;
   private ticks = 0;
   private skip = 0;
+  /** 앞 장: 걸린 시간 · 그중 그리기가 아닌 일 (ms, 자동 화질이 본다) */
+  gap = 0;
+  busy = 0;
 
   /** 새 장: gap = 앞 장 시작에서 지금까지 (ms) */
   begin(gap: number) {
+    this.gap = gap; this.busy = 0;
+    for (const s of this.slots.values()) if (s.name !== '그리기') this.busy += s.ms;
     if (gap > FRAME_LOG.over && this.skip <= 0 && document.visibilityState === 'visible') this.note(gap);
     if (this.skip > 0) this.skip--;
     for (const s of this.slots.values()) s.ms = 0;

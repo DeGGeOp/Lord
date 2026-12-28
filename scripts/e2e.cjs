@@ -239,6 +239,17 @@ async function clickGwana(p, label) {
       return bad;
     });
     ok(!modes.length, `도구 갈아타기·Esc·창 닫기·알림 묶기${modes.length ? ': ' + modes.slice(0, 5).join(' / ') : ''}`);
+    // 자동 화질: 처음 값이고, 느린 장을 넣으면 그리기 값이 차례로 바뀌며, 다른 화질을 고르면 바로 따른다
+    const auto = await p.evaluate(() => {
+      const now = () => [renderer.getPixelRatio(), rig.sun.shadow.mapSize.x, buildings.veryFar].join('/'), pick = (v) => { settingsPanel.toggle(true); document.querySelector(`[data-set="quality"][data-v="${v}"]`).click(); settingsPanel.toggle(false); };
+      const first = JSON.parse(localStorage.getItem('sangryang.settings') ?? '{}').quality ?? 'auto', out = [];
+      game.running = false; pick('high'); out.push(now()); pick('auto'); out.push(now());
+      let t = 0, was = 0; while (t < 400000 && autoQuality.level < 2) { t += 30; autoQuality.frame(t, 30 - autoQuality.level, 5); if (autoQuality.level !== was) { was = autoQuality.level; out.push(now()); } }
+      const kept = JSON.parse(localStorage.getItem('sangryang.settings')).autoLevel;
+      pick('mid'); out.push(now()); pick('auto'); out.push(now()); game.start();
+      return { first, kept, out: out.join(' → ') };
+    });
+    ok(auto.first === 'auto' && auto.kept === 2 && auto.out === '1/2048/200 → 1/2048/200 → 1/1024/200 → 1/1024/130 → 1/1024/200 → 1/2048/200', `자동 화질: 처음 값 ${auto.first}, 기억한 단계 ${auto.kept}, ${auto.out}`);
     // 작은 화면·큰 글자에서도 창이 화면 안에
     const fits = [];
     for (const [w, h, ui] of [[W, H, 1], [1024, 640, 1], [1280, 720, 1.3]]) {

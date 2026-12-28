@@ -42,7 +42,7 @@ function startTier(): InkTier | null {
   if (forced) return forced;
   if (settings.lobbyTier === 'still' || probeGpu() !== 'ok') return null;
   const ms = perfResult().gpuMs, by = TIERS.find((t) => ms <= INK.pick[t]);
-  return by ? TIERS[Math.max(TIERS.indexOf(by), TIERS.indexOf(settings.quality), settings.lobbyTier ? TIERS.indexOf(settings.lobbyTier) : 0)] : null;
+  return by ? TIERS[Math.max(TIERS.indexOf(by), settings.quality === 'auto' ? 0 : TIERS.indexOf(settings.quality), settings.lobbyTier ? TIERS.indexOf(settings.lobbyTier) : 0)] : null;
 }
 function stop() {
   gen++; cancelAnimationFrame(raf); back.classList.remove('live');

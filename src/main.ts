@@ -15,6 +15,7 @@ import { MAP } from './data/map';
 import { bootParams, isLobby, lobbyKind, perfMode, reboot } from './core/Boot';
 import { PathWarm } from './systems/PathWarm';
 import { frameLog } from './core/FrameLog';
+import { AutoQuality, qualitySteps } from './core/AutoQuality';
 import { gpuName } from './core/perfProbe';
 import { VERSION } from './core/version';
 import { TOOL_RULE } from './data/fidget';
@@ -489,8 +490,18 @@ cam.guard = new CameraGuard(state, (uid) => { const m = buildings.visual(uid)?.m
 cam.setMaxDistance(korea ? korea.length * KOREA.map.max : terrain.size * MAP.camera.maxDistanceK);
 if (korea && world) setupOpenView(korea, world);
 /** 화면 설정 적용 (data/display) — 바꾸면 바로 */
+/** 자동 화질: 느려지면 한 단계씩 낮춘다 (core/AutoQuality). 찾은 단계는 설정에 남긴다 */
+const autoSteps = () => qualitySteps(window.devicePixelRatio);
+const autoQuality = new AutoQuality(userSettings.autoLevel, () => autoSteps().length, (n) => setSetting('autoLevel', n));
+const autoOn = () => userSettings.quality === 'auto' && !IN_LOBBY && !perfMode();   // 성능 시험은 늘 같은 화질로
+/** 지금 화질 값 */
+const quality = () => { const l = autoSteps(); return autoOn() ? l[Math.min(autoQuality.level, l.length - 1)] : { ...DISPLAY.quality[userSettings.quality], veryFar: BUILDING_LOD.veryFar }; };
+let qualityWas = userSettings.quality;
+let applyFar: (m: number) => void = () => {};
 const applyDisplay = () => {
-  const q = DISPLAY.quality[userSettings.quality];
+  // 설정에서 '자동'을 다시 고르면 가장 좋은 단계부터 새로 찾는다
+  if (qualityWas !== userSettings.quality) { qualityWas = userSettings.quality; autoQuality.restart(); }
+  const q = quality();
   cam.panSpeed = MAP.camera.panSpeed * userSettings.camSpeed;
   cam.edgeScroll = userSettings.edgeScroll;
   document.documentElement.style.setProperty('--ui', String(userSettings.uiScale));
@@ -498,8 +509,8 @@ const applyDisplay = () => {
   if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
   const sh = rig.sun.shadow, size = IN_LOBBY ? Math.min(LOBBY.shadowMap, q.shadow) : q.shadow;
   if (size && sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
+  applyFar(q.veryFar);
 };
-applyDisplay();
 onSettings(applyDisplay);
 const roadView = new RoadRenderer(terrain, roadNet);
 rig.scene.add(roadView.group);
@@ -509,6 +520,8 @@ rig.scene.add(vehicles.group);
 const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
 buildings.camPos = cam.camera.position;
+applyFar = (m) => { buildings.veryFar = m; };
+applyDisplay();
 buildings.camera = cam.camera;
 const shadows = new ShadowPass(renderer, rig.scene, rig.sun);
 shadows.casters.push(buildings.far);
@@ -3556,11 +3569,13 @@ async function saveToSlot(slot: string): Promise<string | null> {
   return why;
 }
 // ── 자동 저장: 한 철마다, 그리고 실제 시간 몇 분마다 (data/save) ──
+/** 화질 이름 (자동이면 지금 단계의 값까지) */
+const qualityName = () => { const q = quality(); return DISPLAY.quality[userSettings.quality].name + (autoOn() ? ` (픽셀 ${Math.round(q.pixelRatio * 100) / 100} · 그림자 ${q.shadow} · 먼 모양 ${q.veryFar}m)` : ''); };
 /** 재는 동안에는 자동 저장을 미룬다 (저장이 재는 값을 흐린다) */
 let measuring = false;
 const perfInfo = () => ({
   그래픽카드: gpuName(), '창 크기': `${innerWidth}×${innerHeight}`, '픽셀 비율': `${Math.round(renderer.getPixelRatio() * 100) / 100} (화면 ${Math.round(devicePixelRatio * 100) / 100})`,
-  화질: DISPLAY.quality[userSettings.quality].name, 버전: VERSION,
+  화질: qualityName(), 버전: VERSION,
 });
 debug.onMeasure = async () => {
   const { measureHere } = await import('./debug/PerfScenes'), was = game.speed;
@@ -3585,7 +3600,7 @@ setErrorHooks({
   info: () => ({
     '지도 크기': state.open ? `1/${state.open}` : '예전 지도', 지역: state.region, 시드: state.seed,
     날짜: `${calendarText(state.time)} (${state.time.toFixed(2)}일)`, 배속: heldSpeed || game.speed, 사람: state.units.length, 건물: state.buildings.length,
-    화질: userSettings.quality, '불러온 저장의 버전': loadedGame,
+    화질: qualityName(), '불러온 저장의 버전': loadedGame,
   }),
   hold: (on) => { if (on) { heldSpeed = game.speed; if (heldSpeed) setSpeed(0); } else if (heldSpeed) { setSpeed(heldSpeed); heldSpeed = 0; } },
   lastSave: () => { const m = listSlots().sort((a, b) => b.savedAt - a.savedAt)[0]; return m && { label: `${slotName(m.slot)}, ${m.date}`, load: () => void bootSlot(m.slot) }; },
@@ -4787,7 +4802,7 @@ function koreaZoom(k: KoreaScene) {
 }
 function koreaFrame(dt: number) {
   korea!.frame(dt, cam, koreaAt, rig.scene.fog as THREE.Fog, rig.sky);
-  rig.sun.castShadow = cam.distance < 700 && DISPLAY.quality[userSettings.quality].shadow > 0;
+  rig.sun.castShadow = cam.distance < 700 && quality().shadow > 0;
   document.body.classList.toggle('map-view', mapView());
   towns?.update(dt, dt * game.speed, cam.camera, cam.target, cam.distance, mapView());
   crossView?.update(dt * game.speed, cam.target, cam.distance, mapView());
@@ -4797,6 +4812,8 @@ function koreaFrame(dt: number) {
 game.addFrameUpdater({
   frame(dt) {
     if (IN_LOBBY) lobbyFrame(dt);
+    // 재는 동안·안 보이는 탭에서는 화질을 바꾸지 않는다
+    if (autoOn()) { if (measuring || document.hidden) autoQuality.reset(); else autoQuality.frame(performance.now(), frameLog.gap, frameLog.busy); }
     if (korea) koreaZoom(korea);
     cam.update(dt);
     terrainMesh?.update(cam.camera.position);
@@ -4895,6 +4912,7 @@ game.addFrameUpdater({
     // 통계는 창이 열려 있을 때만 셈한다
     debug.update(dt, () => { const info = renderer.info.render, st = buildings.stats(); return {
       '입력': inputMode(),
+      '화질': qualityName(),
       '드로우콜': info.calls,
       '삼각형': info.triangles.toLocaleString(),
       '건물': `${st.count}채 · 부재 ${st.parts.toLocaleString()} · 병합 ${st.baked}`,
@@ -5830,7 +5848,7 @@ if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }
 });
 
 // 개발 중 콘솔에서 상태를 들여다볼 수 있게
-Object.assign(window as object, {
+Object.assign(window as object, { autoQuality,
   /** 시험용: 화면 없이 게임 날 수만큼 앞으로 (팔도까지). 컴퓨터 빠르기와 상관없이 같은 결과가 나온다 */
   simStep(days: number) {
     const sec = days * DAY.length, chunk = 1;

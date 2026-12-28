@@ -18,7 +18,7 @@ const ready = (p) => p.waitForFunction(() => window.state && window.game && wind
 
 const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 /** 게임 열기. draw가 거짓이면 그리기를 멈춰 셈만 빠르게 한다 */
-async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw = false, q = '', view = [960, 600], dpr = 1 } = {}) {
+async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw = false, q = '', view = [960, 600], dpr = 1, quality = 'high' } = {}) {
   const b = await launch();
   const p = await b.newPage({ viewport: { width: view[0], height: view[1] }, deviceScaleFactor: dpr });
   p.setDefaultTimeout(180000);
@@ -30,6 +30,8 @@ async function openGame(url, { region = 'gyeonggi', den = 50, seed = 4242, draw 
   });
   await p.goto(`${url}?open=${den}&region=${region}&seed=${seed}&hold=1${q}`);
   await ready(p);
+  // 화면 시험은 늘 같은 화질로 (자동이면 느린 시험 컴퓨터에서 저절로 낮아진다)
+  if (quality) await p.evaluate((v) => setSetting('quality', v), quality);
   await p.evaluate((draw) => { game.speed = 0; if (!draw) { game.running = false; renderer.render = () => {}; } }, draw);
   await p.addScriptTag({ path: path.join(__dirname, 'village.js') });
   return { b, p, errors, warns, close: () => b.close() };
