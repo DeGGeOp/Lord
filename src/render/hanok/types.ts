@@ -124,6 +124,8 @@ export interface HanokModel {
   bays?: BayFill[];
   /** 지붕 골격 (디버그·검사용) */
   roofs?: import('./roof').Roof[];
+  /** 기단 윗면 높이 */
+  floorY?: number;
 }
 
 /** 지붕 연결부·박공 검사 결과 (기와 지붕만, HanokGenerator가 채움) */

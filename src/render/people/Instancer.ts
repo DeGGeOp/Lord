@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { SHADOW } from '../../data/renderLod';
+import { farGeo } from './farGeo';
 
-interface Batch { mesh: THREE.InstancedMesh; capacity: number; count: number }
+interface Batch { geo: THREE.BufferGeometry; mesh: THREE.InstancedMesh; capacity: number; count: number; /** 그림자를 드리우는 것 (앞에서부터) */ cast: number }
 
 /**
  * (지오메트리, 재질)별 InstancedMesh 묶음. 매 프레임 begin → push… → end.
@@ -18,7 +20,7 @@ export class Instancer {
     if (!m) this.byGeo.set(geo, (m = new Map()));
     let b = m.get(mat);
     if (!b) {
-      b = { mesh: this.makeMesh(geo, mat, 64), capacity: 64, count: 0 };
+      b = { geo, mesh: this.makeMesh(geo, mat, 64), capacity: 64, count: 0, cast: -1 };
       m.set(mat, b);
       this.batches.add(b);
     }
@@ -54,8 +56,25 @@ export class Instancer {
   }
 
   begin() {
-    for (const b of this.batches) b.count = 0;
+    for (const b of this.batches) { b.count = 0; b.cast = -1; }
   }
+
+  /** 여기까지 넣은 것만 그림자를 드리운다 (가까운 것부터 넣고 부른다) */
+  castMark() { for (const b of this.batches) b.cast = b.count; this.marked = true; }
+  private marked = false;
+  /** 그림자: 가까운 사람만, 간단한 통 모양으로 (그림자 한 점이 4cm보다 굵어 차이가 없다) */
+  shadowOn() {
+    if (!this.marked) return;
+    for (const b of this.batches) {
+      if (!b.count) continue;
+      const g = b.geo;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      b.mesh.count = Math.max(0, b.cast);
+      b.mesh.visible = b.cast > 0 && g.boundingSphere!.radius > SHADOW.part;
+      b.mesh.geometry = farGeo(g);
+    }
+  }
+  shadowOff() { if (this.marked) for (const b of this.batches) { b.mesh.count = b.count; b.mesh.visible = b.count > 0; b.mesh.geometry = b.geo; } }
 
   push(geo: THREE.BufferGeometry, mat: THREE.Material, matrix: THREE.Matrix4, color: THREE.Color) {
     const b = this.batch(geo, mat);
@@ -78,6 +97,7 @@ export class Instancer {
   end() {
     for (const b of this.batches) {
       b.mesh.count = b.count;
+      b.mesh.visible = b.count > 0;
       if (b.count) {
         b.mesh.instanceMatrix.needsUpdate = true;
         b.mesh.instanceColor!.needsUpdate = true;

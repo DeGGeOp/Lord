@@ -4,6 +4,7 @@ import { FORT_LOOK, fortDef } from '../data/walls';
 import type { SiegeEngine } from '../entities/Siege';
 import { fortProfile, type FortSystem } from '../systems/FortSystem';
 import type { SiegeSystem } from '../systems/SiegeSystem';
+import { SceneBatch } from './SceneBatch';
 import type { ArrowFx } from './ArrowFx';
 import { Buf, COL, h3 } from './FortRenderer';
 
@@ -138,6 +139,8 @@ interface Flight { kind: string; ax: number; ay: number; az: number; bx: number;
  */
 export class SiegeRenderer {
   readonly group = new THREE.Group();
+  /** 장비와 진의 조각은 모두 여기 한 묶음으로 그린다 */
+  private batch = new SceneBatch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }));
   private models = new Map<number, Model>();
   private camps = new Map<number, { g: THREE.Group; logs: THREE.Object3D[] }>();
   private flights: Flight[] = [];
@@ -160,8 +163,9 @@ export class SiegeRenderer {
     this.smoke = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshBasicMaterial({ color: 0x4a4541, transparent: true, opacity: 0.3, depthWrite: false }), 200);
     for (const m of [this.rocks, this.flame, this.core, this.smoke]) { m.count = 0; m.frustumCulled = false; this.group.add(m); }
     this.rocks.castShadow = true;
+    this.group.add(this.batch.mesh);
   }
-  reset() { for (const m of this.models.values()) this.group.remove(m.root); this.models.clear(); for (const c of this.camps.values()) this.group.remove(c.g); this.camps.clear(); this.flights = []; this.puffs = []; }
+  reset() { this.models.clear(); this.camps.clear(); this.flights = []; this.puffs = []; }
 
   private dim(e: SiegeEngine): Dim {
     const l = this.fort.line(e.fort ?? this.siege.camp(e.camp)?.fort), D = fortDef(l ? (e.s != null ? this.fort.typeAt(l, e.s) : l.type) : 'mokchaek'), P = fortProfile(D);
@@ -182,8 +186,11 @@ export class SiegeRenderer {
     this.t += dt;
     this.frameEngines(dt);
     this.frameCamps();
+    this.batch.sync(this.roots());
     this.frameFx(dt);
   }
+
+  private *roots() { for (const m of this.models.values()) yield m.root; for (const c of this.camps.values()) yield c.g; }
 
   private frameEngines(dt: number) {
     const seen = new Set<number>();
@@ -191,11 +198,11 @@ export class SiegeRenderer {
       seen.add(e.id);
       const D = this.dim(e), key = `${e.kind}:${D.H}:${D.par}:${D.gap.toFixed(2)}`;
       let m = this.models.get(e.id);
-      if (m && m.key !== key && e.state !== 'wreck') { this.group.remove(m.root); m = undefined; }
-      if (!m) { m = build(e.kind, D); m.key = key; m.x = e.x; m.z = e.z; m.rot = e.rot; m.y = this.groundAt(e.x, e.z); this.models.set(e.id, m); this.group.add(m.root); }
+      if (m && m.key !== key && e.state !== 'wreck') m = undefined;
+      if (!m) { m = build(e.kind, D); m.key = key; m.x = e.x; m.z = e.z; m.rot = e.rot; m.y = this.groundAt(e.x, e.z); this.models.set(e.id, m); }
       this.pose(e, m, dt);
     }
-    for (const [id, m] of this.models) if (!seen.has(id)) { this.group.remove(m.root); m.root.traverse((o) => { if ((o as THREE.Mesh).geometry) (o as THREE.Mesh).geometry.dispose(); }); this.models.delete(id); }
+    for (const [id, m] of this.models) if (!seen.has(id)) { m.root.traverse((o) => { if ((o as THREE.Mesh).geometry) (o as THREE.Mesh).geometry.dispose(); }); this.models.delete(id); }
   }
 
   private pose(e: SiegeEngine, m: Model, dt: number) {
@@ -269,11 +276,11 @@ export class SiegeRenderer {
         const logs: THREE.Object3D[] = [], bx = c.x + p.tx * 12 + p.nx * 4, bz = c.z + p.tz * 12 + p.nz * 4;
         for (let i = 0; i < 15; i++) { const r = i < 5 ? 0 : i < 9 ? 1 : i < 12 ? 2 : i < 14 ? 3 : 4, n = [5, 4, 3, 2, 1][r], j = i - [0, 5, 9, 12, 14][r]; const q = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 2.6, 7).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: FORT_LOOK.colors.wood, flatShading: true })); q.castShadow = true; q.position.set(bx + p.tx * (j - (n - 1) / 2) * 0.35, this.groundAt(bx, bz) + 0.17 + r * 0.3, bz + p.tz * (j - (n - 1) / 2) * 0.35); q.rotation.y = Math.atan2(p.nx, p.nz); g.add(q); logs.push(q); }
         v = { g, logs };
-        this.camps.set(c.id, v); this.group.add(g);
+        this.camps.set(c.id, v);
       }
       v?.logs.forEach((o, i) => { o.visible = c.wood > i * 3; });
     }
-    for (const [id, v] of this.camps) if (!seen.has(id)) { this.group.remove(v.g); this.camps.delete(id); }
+    for (const id of [...this.camps.keys()]) if (!seen.has(id)) this.camps.delete(id);
   }
 
   private frameFx(dt: number) {

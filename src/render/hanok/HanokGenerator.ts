@@ -2188,6 +2188,7 @@ export function generateHanok(def: BuildingDef, opts: { seed: number; padDepth: 
     bays,
     roofCheck: straw ? undefined : rc,
     roofs,
+    floorY: fH,
     roofTops: roofs.map((r) => r.warp(r.H) - Ye),
   };
 }

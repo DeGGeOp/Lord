@@ -5,6 +5,8 @@ import { BUILDING_LOD } from '../data/renderLod';
 import type { ResourceId, StockKey } from '../data/resources';
 import { STAGES, type StageId } from '../data/stages';
 import { primitives } from './hanok/geometry';
+import { visibleOnly } from './hanok/farShape';
+import type { FarTris } from './FarBuildings';
 import { BASE_COLORS, bakedMaterial, farTileMaterial, latticeMaterial, latticeUvScale, partMaterial, type LatticePattern } from './hanok/materials';
 import type { Appear, HanokModel, PartSpec } from './hanok/types';
 
@@ -29,9 +31,10 @@ interface Batch {
 export interface BakedSet {
   list: { name: string; geo: THREE.BufferGeometry; mat: () => THREE.Material }[];
   /** 멀리서 볼 간단한 모양: 몸체 · 기와 판 */
-  far: { geo: THREE.BufferGeometry; tile: boolean }[];
+  /** 먼 모양 만들기 (여러 장에 나눠 한다 — render/BuildingRenderer) */
+  far: (() => Generator<void, FarTris>) | null;
 }
-export const disposeBaked = (s: BakedSet) => { for (const m of s.list) m.geo.dispose(); for (const f of s.far) f.geo.dispose(); };
+export const disposeBaked = (s: BakedSet) => { for (const m of s.list) m.geo.dispose(); };
 
 interface PartRT {
   spec: PartSpec;
@@ -294,7 +297,41 @@ export class BuildingVisual {
   }
 
   /** 움직이는 부재가 없고 굽기도 끝났는가 */
-  get settled() { return !!this.baked && !this.active.size; }
+  get settled() { return !!this.baked && !this.active.size && (this.loose <= 0 || !this.group.visible); }
+
+  /** 재고 더미·문짝을 한 장으로 합친 것. 바뀌면 풀고, 잠잠해지면 다시 합친다 */
+  private props: THREE.Group | null = null;
+  private loose = 0;
+  /** 이번 장에 더 합쳐도 되는 건물 수 (BuildingRenderer가 장마다 채운다) */
+  static quota = 0;
+  private loosen() {
+    this.loose = BUILDING_LOD.propsQuiet;
+    if (!this.props) return;
+    this.group.remove(this.props);
+    for (const m of this.props.children as THREE.Mesh[]) m.geometry.dispose();
+    this.props = null;
+    for (const b of this.batches) b.mesh.visible = true;
+  }
+  private joinProps() {
+    this.loose = 0;
+    const g = new THREE.Group();
+    for (const m of this.collect((p) => p.a >= 1 && !!(p.spec.stock || p.spec.door), (p) => this.matrixOf(p), true)) {
+      const mesh = new THREE.Mesh(m.geo, m.mat());
+      mesh.castShadow = m.name !== 'lattice'; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+      g.add(mesh);
+    }
+    this.props = g;
+    this.group.add(g);
+    for (const b of this.batches) if (b.stock || b.door) b.mesh.visible = false;
+  }
+
+  /** 그림자를 간단한 모양이 대신 드리우는가 (render/FarBuildings) */
+  private soft = false;
+  setSoft(on: boolean) {
+    if (on === this.soft || !this.baked) return;
+    this.soft = on;
+    for (const m of this.baked.children) if (m.name === 'main' || m.name === 'slab') m.castShadow = !on;
+  }
 
   frame(dt: number) {
     if (this.active.size) {
@@ -312,27 +349,37 @@ export class BuildingVisual {
     } else if (!this.baked && this.syncKey.startsWith(`${this.stageIds.length - 1}:`)) {
       this.bakeTimer += dt;
       if (this.bakeTimer > 0.8) this.bake();
+    } else if (this.loose > 0 && this.group.visible) {
+      this.loose -= dt;
+      if (this.loose <= 0) { if (BuildingVisual.quota > 0) { BuildingVisual.quota--; this.joinProps(); } else this.loose = 1e-3; }
     }
+  }
+
+  /** 부재의 지금 자리 (등장 움직임·문 연 각) */
+  private matrixOf(p: PartRT): THREE.Matrix4 {
+    const m = animMatrix(p.spec, p.a, _m);
+    const d = p.spec.door;
+    const ang = d ? this.doorAng.get(d.id) ?? 0 : 0;
+    if (d && ang) {
+      // 경첩 축(세로)으로 돌린다
+      _t.makeTranslation(-d.hx, 0, -d.hz);
+      m.premultiply(_t);
+      _t.makeRotationY(ang * d.sign);
+      m.premultiply(_t);
+      _t.makeTranslation(d.hx, 0, d.hz);
+      m.premultiply(_t);
+    }
+    return m;
   }
 
   private write(p: PartRT) {
     const { mesh, fade } = p.batch;
+    if (this.baked && (p.batch.stock || p.batch.door)) this.loosen();
     if (p.a <= 0) {
       mesh.setMatrixAt(p.index, ZERO);
       fade.setX(p.index, 0);
     } else {
-      const m = animMatrix(p.spec, p.a, _m);
-      const d = p.spec.door;
-      const ang = d ? this.doorAng.get(d.id) ?? 0 : 0;
-      if (d && ang) {
-        // 경첩 축(세로)으로 돌린다
-        _t.makeTranslation(-d.hx, 0, -d.hz);
-        m.premultiply(_t);
-        _t.makeRotationY(ang * d.sign);
-        m.premultiply(_t);
-        _t.makeTranslation(d.hx, 0, d.hz);
-        m.premultiply(_t);
-      }
+      const m = this.matrixOf(p);
       mesh.setMatrixAt(p.index, m);
       fade.setX(p.index, Math.min(1, p.a * 1.6));
     }
@@ -364,53 +411,32 @@ export class BuildingVisual {
       for (const [k, a] of keep) g.setAttribute(k, a);
     }
     this.piles.group.visible = false;
+    this.soft = false;
+    this.loose = this.batches.some((b) => b.stock || b.door) ? 1e-3 : 0;
     this.lodFar = !this.lodFar;
     this.setLod(!this.lodFar);
   }
 
   /** 멀리서 볼 모양: 작은 부재·안 보이는 부재를 빼고 둥근 나무는 네모로 */
   private makeFar(): BakedSet['far'] {
-    const prims = primitives(), L = BUILDING_LOD, main: THREE.BufferGeometry[] = [], slab: THREE.BufferGeometry[] = [];
-    const col = new THREE.Color(), v = [0, 0, 0];
-    for (const p of this.parts) {
-      if (p.target !== 1 || p.spec.buried || p.spec.stock || p.spec.lod === 'detail' || L.hiddenMats.includes(p.spec.mat)) continue;
-      const own = this.model.geoms.get(p.spec.geom);
-      const isSlab = p.spec.lod === 'slab' && !!own?.attributes.uv, e = p.spec.matrix.elements;
-      let src = own ?? prims[p.spec.geom];
-      if (!own) {
-        for (let i = 0; i < 3; i++) v[i] = Math.hypot(e[i * 4], e[i * 4 + 1], e[i * 4 + 2]);
-        const [a, b] = [...v].sort((x, y) => y - x);
-        if (a < L.dropLong || b < L.dropMid) continue;
-        if (/^(log|cyl|post|sukiwa|plinth)/.test(p.spec.geom)) src = prims.box;
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', src.attributes.position.clone());
-      g.setAttribute('normal', src.attributes.normal.clone());
-      if (isSlab) g.setAttribute('uv', src.attributes.uv.clone());
-      g.applyMatrix4(p.spec.matrix);
-      col.setHex(p.batch.color).multiplyScalar(p.spec.tint ?? 1);
-      const n = g.attributes.position.count, arr = new Float32Array(n * 3), sh = src.attributes.shade;
-      for (let i = 0; i < n; i++) { const k = sh ? sh.getX(i) : 1; arr[i * 3] = col.r * k; arr[i * 3 + 1] = col.g * k; arr[i * 3 + 2] = col.b * k; }
-      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      (isSlab ? slab : main).push(g);
-    }
-    const out: BakedSet['far'] = [];
-    for (const [list, tile] of [[main, false], [slab, true]] as const) {
-      const geo = list.length ? mergeGeometries(list, false) : null;
-      list.forEach((g) => g.dispose());
-      if (geo) out.push({ geo, tile });
-    }
-    return out;
+    const L = BUILDING_LOD, list = this.parts.filter((p) => p.target === 1 && !p.spec.buried && !p.spec.stock && p.spec.lod !== 'detail' && !L.hiddenMats.includes(p.spec.mat)).map((p) => ({ spec: p.spec, color: p.batch.color }));
+    return () => farTris(this.def.id, this.model, list);
   }
 
   private makeBaked(): BakedSet {
+    return { list: this.collect((p) => p.target === 1 && !p.spec.buried && !p.spec.stock && !p.spec.door, (p) => p.spec.matrix), far: this.makeFar() };
+  }
+
+  /** 고른 부재를 정점색으로 구워 합친다. whole = 자세한 부재도 몸체에 */
+  private collect(pick: (p: PartRT) => boolean, at: (p: PartRT) => THREE.Matrix4, whole = false): BakedSet['list'] {
     const prims = primitives();
     const lists: Record<'main' | 'detail' | 'slab', THREE.BufferGeometry[]> = { main: [], detail: [], slab: [] };
     const pats = new Map<LatticePattern, THREE.BufferGeometry[]>();
     const _s = new THREE.Vector3();
     const col = new THREE.Color();
     for (const p of this.parts) {
-      if (p.target !== 1 || p.spec.buried || p.spec.stock || p.spec.door) continue;
+      if (!pick(p)) continue;
+      const mx = at(p);
       const src = this.model.geoms.get(p.spec.geom) ?? prims[p.spec.geom];
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position.clone());
@@ -423,15 +449,15 @@ export class BuildingVisual {
         const [ku, kv] = latticeUvScale(p.spec.pattern, _s.x, _s.y);
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ku, uv.getY(i) * kv);
         g.setAttribute('uv', uv);
-        g.applyMatrix4(p.spec.matrix);
+        g.applyMatrix4(mx);
         let l = pats.get(p.spec.pattern);
         if (!l) pats.set(p.spec.pattern, (l = []));
         l.push(g);
         continue;
       }
-      const slab = p.spec.lod === 'slab' && !!src.attributes.uv;
+      const slab = !whole && p.spec.lod === 'slab' && !!src.attributes.uv;
       if (slab) g.setAttribute('uv', src.attributes.uv.clone());
-      g.applyMatrix4(p.spec.matrix);
+      g.applyMatrix4(mx);
       col.setHex(p.batch.color).multiplyScalar(p.spec.tint ?? 1);
       const n = g.attributes.position.count;
       const arr = new Float32Array(n * 3);
@@ -441,7 +467,7 @@ export class BuildingVisual {
         arr[i * 3] = col.r * k; arr[i * 3 + 1] = col.g * k; arr[i * 3 + 2] = col.b * k;
       }
       g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      lists[slab ? 'slab' : p.spec.lod === 'detail' ? 'detail' : 'main'].push(g);
+      lists[slab ? 'slab' : !whole && p.spec.lod === 'detail' ? 'detail' : 'main'].push(g);
     }
     const out: BakedSet['list'] = [];
     for (const key of ['main', 'detail', 'slab'] as const) {
@@ -457,7 +483,7 @@ export class BuildingVisual {
       if (!merged) continue;
       out.push({ name: 'lattice', geo: merged, mat: () => latticeMaterial(pat, true) });
     }
-    return { list: out, far: this.makeFar() };
+    return out;
   }
 
   /** 기와 LOD: 멀면 기와 한 장씩을 숨기고 바탕 판에 기와 줄 텍스처를 입힌다 (완공·병합 후에만) */
@@ -474,6 +500,8 @@ export class BuildingVisual {
 
   private unbake() {
     if (!this.baked) return;
+    this.loosen();
+    this.loose = 0;
     this.group.remove(this.baked);
     if (this.bakedSet && !this.share) disposeBaked(this.bakedSet);
     this.baked = null; this.bakedSet = null;
@@ -485,7 +513,7 @@ export class BuildingVisual {
   get partCount() { return this.parts.length; }
   get drawCalls() {
     return this.baked
-      ? this.baked.children.length + this.batches.filter((b) => b.stock).length
+      ? this.baked.children.length + (this.props ? this.props.children.length : this.batches.filter((b) => b.stock || b.door).length)
       : this.batches.length + this.piles.group.children.length;
   }
 
@@ -495,6 +523,54 @@ export class BuildingVisual {
     if (!this.sharedModel) for (const g of this.model.geoms.values()) g.dispose();
     this.piles.dispose();
   }
+}
+
+const keepCache = new Map<string, Uint32Array>();
+/** 멀리서 볼 모양 */
+function* farTris(id: string, model: HanokModel, parts: { spec: PartSpec; color: number }[]): Generator<void, FarTris> {
+  const prims = primitives(), L = BUILDING_LOD, main: THREE.BufferGeometry[] = [], slab: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color(), v = [0, 0, 0];
+  let hash = 7, turn = 0;
+  for (const p of parts) {
+    if (++turn % 40 === 0) yield;
+    const own = model.geoms.get(p.spec.geom);
+    const isSlab = p.spec.lod === 'slab' && !!own?.attributes.uv, e = p.spec.matrix.elements;
+    let src = own ?? prims[p.spec.geom];
+    if (!own) {
+      for (let i = 0; i < 3; i++) v[i] = Math.hypot(e[i * 4], e[i * 4 + 1], e[i * 4 + 2]);
+      const [a, b] = [...v].sort((x, y) => y - x);
+      if (a < L.dropLong || b < L.dropMid) continue;
+      if (/^(log|cyl|post|sukiwa|plinth)/.test(p.spec.geom)) src = prims.box;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', src.attributes.position.clone());
+    g.setAttribute('normal', src.attributes.normal.clone());
+    if (isSlab) g.setAttribute('uv', src.attributes.uv.clone());
+    g.applyMatrix4(p.spec.matrix);
+    col.setHex(p.color).multiplyScalar(p.spec.tint ?? 1);
+    const n = g.attributes.position.count, arr = new Float32Array(n * 3), sh = src.attributes.shade;
+    for (let i = 0; i < n; i++) { const k = sh ? sh.getX(i) : 1; arr[i * 3] = col.r * k; arr[i * 3 + 1] = col.g * k; arr[i * 3 + 2] = col.b * k; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    hash = (Math.imul(hash, 31) + n * 2 + +isSlab) | 0;
+    (isSlab ? slab : main).push(g);
+  }
+  const flat = (list: THREE.BufferGeometry[], key: string) => {
+    const g = list.map((q) => (q.index ? q.toNonIndexed() : q).attributes[key].array as Float32Array), out = new Float32Array(g.reduce((n, q) => n + q.length, 0));
+    let o = 0; for (const q of g) { out.set(q, o); o += q.length; }
+    return out;
+  };
+  const mp = flat(main, 'position'), mc = flat(main, 'color'), sp = flat(slab, 'position'), sc = flat(slab, 'color'), su = flat(slab, 'uv');
+  [...main, ...slab].forEach((g) => g.dispose());
+  const all = new Float32Array(mp.length + sp.length); all.set(mp); all.set(sp, mp.length);
+  const T = L.farTris, nm = mp.length / 9;
+  // 짜임이 같은 집은 보이는 면도 같다 (나무 굵기·빛깔만 조금씩 다르다)
+  const key = `${id}|${all.length}|${nm}|${hash}`;
+  let keep = keepCache.get(key);
+  if (!keep) { yield; keepCache.set(key, (keep = yield* visibleOnly(all, model.roofs?.length ? (model.roofCheck ? T.tile : T.straw) : T.other))); }
+  yield;
+  const take = (src: Float32Array, ids: number[], w: number) => { const o = new Float32Array(ids.length * w); ids.forEach((t, i) => o.set(src.subarray(t * w, t * w + w), i * w)); return o; };
+  const a = [...keep].filter((t) => t < nm), b = [...keep].filter((t) => t >= nm).map((t) => t - nm);
+  return { body: { pos: take(mp, a, 9), col: take(mc, a, 9) }, tile: b.length ? { pos: take(sp, b, 9), col: take(sc, b, 9), uv: take(su, b, 6) } : null };
 }
 
 /** 등장 연출이 적용된 행렬 */

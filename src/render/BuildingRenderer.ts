@@ -10,9 +10,11 @@ import { categoryOf, PACKAGING_ORDER, RESOURCES, resourcesOfPackaging } from '..
 import { bufferOf, storageOf } from '../data/buildings/types';
 import type { WorldLabels } from '../ui/WorldLabels';
 import { Terrain } from '../world/Terrain';
-import { BUILDING_LOD } from '../data/renderLod';
+import { BUILDING_LOD, FAR_SHAPE, SHADOW } from '../data/renderLod';
+import { FarBuildings, type FarShape, type FarTris } from './FarBuildings';
+import { veryFar } from './hanok/farShape';
+import { BASE_COLORS } from './hanok/materials';
 import { BuildingVisual, disposeBaked, type BakedSet } from './BuildingVisual';
-import { bakedMaterial, farTileMaterial } from './hanok/materials';
 import type { HanokModel } from './hanok/types';
 import { generateHanok } from './hanok/HanokGenerator';
 import { Smoke } from './Smoke';
@@ -22,7 +24,7 @@ const resName = Object.fromEntries(RESOURCES.map((r) => [r.id, r.name])) as Reco
 /** 게임 상태의 건물 목록을 3D 장면과 맞춘다. */
 
 /** 한 생김새 (건물 종류·변형·시드·터 깊이): 모델과 병합 형상을 함께 쓰고, 먼 것은 한 번에 그린다 */
-interface Look { model: HanokModel; baked: BakedSet | null; far: THREE.InstancedMesh[]; users: number; radius: number; n: number }
+interface Look { model: HanokModel; baked: BakedSet | null; far: FarShape | null; very: FarShape | null; job: Generator<void, void> | null; kind: string; users: number; radius: number }
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sp = new THREE.Sphere();
 
 export class BuildingRenderer {
@@ -42,8 +44,9 @@ export class BuildingRenderer {
   camera: THREE.Camera | null = null;
   private looks = new Map<string, Look>();
   private lookOf = new Map<number, string>();
-  private farOn = new Set<number>();
-  private farGroup = new THREE.Group();
+  /** 먼 건물 묶음 · 건물 종류·변형마다 하나인 아주 먼 모양 */
+  readonly far = new FarBuildings();
+  private kinds = new Map<string, FarShape>();
   onPartShown: ((uid: number, p: THREE.Vector3, stage: import('../data/stages').StageId, dur: number) => void) | null = null;
 
   constructor(
@@ -51,7 +54,7 @@ export class BuildingRenderer {
     private construction: ConstructionSystem,
     private labels: WorldLabels,
   ) {
-    this.group.add(this.smoke.points, this.farGroup);
+    this.group.add(this.smoke.points, this.far.group);
     this.selection = new THREE.Group();
     this.selection.visible = false;
     this.group.add(this.selection);
@@ -86,7 +89,7 @@ export class BuildingRenderer {
       const model = generateHanok(def, o);
       const L = this.layout(b); let radius = 4;
       for (const p of [L.eave, ...L.core]) for (const [x, z] of p) radius = Math.max(radius, Math.hypot(x, z));
-      this.looks.set(key, (look = { model, baked: null, far: [], users: 0, radius: radius + model.top.y, n: 0 }));
+      this.looks.set(key, (look = { model, baked: null, far: null, very: null, job: null, kind: `${def.id}|${b.variantId}|${o.mineWall ?? ''}|${o.podium ? JSON.stringify(o.podium) : ''}`, users: 0, radius: radius + model.top.y }));
     }
     look.users++;
     this.lookOf.set(b.uid, key);
@@ -110,11 +113,11 @@ export class BuildingRenderer {
   /** 건물을 치울 때: 그 생김새를 쓰는 집이 더 없으면 형상을 버린다 */
   private release(uid: number) {
     const key = this.lookOf.get(uid), l = key != null ? this.looks.get(key) : undefined;
-    this.lookOf.delete(uid); this.farOn.delete(uid);
+    this.lookOf.delete(uid); this.far.remove(uid);
     if (!l || --l.users > 0) return;
     for (const g of l.model.geoms.values()) g.dispose();
     if (l.baked) disposeBaked(l.baked);
-    for (const m of l.far) { this.farGroup.remove(m); m.dispose(); }
+    if (l.far) this.far.dropShape(l.far);
     this.looks.delete(key!);
   }
 
@@ -124,36 +127,65 @@ export class BuildingRenderer {
     if (!cam || !at) return;
     cam.updateMatrixWorld();
     _fr.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-    for (const l of this.looks.values()) l.n = 0;
+    const L = BUILDING_LOD;
     for (const b of buildings) {
       const v = this.visuals.get(b.uid), l = this.looks.get(this.lookOf.get(b.uid) ?? '');
       if (!v || !l) continue;
-      _sp.center.copy(v.group.position); _sp.radius = l.radius + BUILDING_LOD.shadowPad;
-      const seen = _fr.intersectsSphere(_sp), d = at.distanceTo(v.group.position);
-      const far = v.isBaked && d > BUILDING_LOD.far + (this.farOn.has(b.uid) ? -1 : 1) * BUILDING_LOD.band && !!l.baked?.far.length;
-      if (far) this.farOn.add(b.uid); else this.farOn.delete(b.uid);
-      v.group.visible = seen && !far;
-      if (!seen || !far) continue;
-      if (!l.far.length || l.far[0].instanceMatrix.count < l.users) {
-        for (const m of l.far) { this.farGroup.remove(m); m.dispose(); }
-        l.far = l.baked!.far.map((f) => {
-          const m = new THREE.InstancedMesh(f.geo, f.tile ? farTileMaterial() : bakedMaterial(), Math.ceil(l.users * 1.5) + 2);
-          m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.name = 'far';
-          this.farGroup.add(m); return m;
-        });
-      }
-      v.group.updateMatrix();
-      for (const m of l.far) m.setMatrixAt(l.n, v.group.matrix);
-      l.n++;
+      _sp.center.copy(v.group.position); _sp.radius = l.radius + L.shadowPad;
+      const d = at.distanceTo(v.group.position), was = this.far.level(b.uid);
+      let level: 0 | 1 | 2 = 0;
+      const own = v.isBaked && this.shapes(l) && d > SHADOW.simple;
+      if (own && !this.far.has(b.uid)) { v.group.updateMatrix(); this.far.add(b.uid, l.far!, l.very!, v.group.matrix); }
+      if (own && d > L.far + (was ? -1 : 1) * L.band) level = d > L.veryFar + (was === 2 ? -1 : 1) * L.veryBand ? 2 : 1;
+      // 아주 가깝지 않으면 그림자는 간단한 모양이 드리운다
+      v.setSoft(own);
+      this.far.setSoft(b.uid, own);
+      // 먼 것은 묶음이 낱개로 화면 밖을 거른다 (그림자는 빛 쪽에서 따로 거른다)
+      this.far.setLevel(b.uid, level);
+      v.group.visible = !level && _fr.intersectsSphere(_sp);
     }
-    for (const l of this.looks.values()) for (const m of l.far) { m.count = l.n; m.visible = l.n > 0; if (l.n) m.instanceMatrix.needsUpdate = true; }
   }
+
+  /** 이 생김새의 먼 모양이 다 되었는가 (아니면 만들 차례에 넣는다. 될 때까지는 가까운 모양 그대로) */
+  private shapes(l: Look): boolean {
+    if (l.far) return true;
+    if (!l.job && l.baked?.far) { l.job = this.build(l, l.baked.far); this.jobs.push(l); }
+    return false;
+  }
+  private *build(l: Look, make: () => Generator<void, FarTris>): Generator<void, void> {
+    const t = yield* make();
+    yield;
+    let very = this.kinds.get(l.kind);
+    if (!very) {
+      const all = { pos: new Float32Array(t.body.pos.length + (t.tile?.pos.length ?? 0)), col: new Float32Array(t.body.pos.length + (t.tile?.pos.length ?? 0)) };
+      all.pos.set(t.body.pos); all.col.set(t.body.col);
+      if (t.tile) { all.pos.set(t.tile.pos, t.body.pos.length); all.col.set(t.tile.col, t.body.pos.length); }
+      const straw = !l.model.roofCheck, c = new THREE.Color(l.model.palette[straw ? 'thatch' : 'tile'] ?? BASE_COLORS[straw ? 'thatch' : 'tile']);
+      very = this.far.shape(yield* veryFar(l.model, all, { straw, color: [c.r, c.g, c.b], uv: FAR_SHAPE.tileUv }));
+      this.kinds.set(l.kind, very);
+      yield;
+    }
+    l.very = very; l.far = this.far.shape(t);
+  }
+  /** 먼 모양 만들기를 ms만큼만 잇는다 (불러오기 화면 뒤에서는 Infinity로 끝까지) */
+  makeFar(ms: number) {
+    const t0 = performance.now();
+    while (this.jobs.length && performance.now() - t0 < ms) {
+      const l = this.jobs[0];
+      if (!l.users || l.job!.next().done) { this.jobs.shift(); l.job = null; }
+    }
+  }
+  private jobs: Look[] = [];
+  /** 다음 장에 먼 모양을 끝까지 만든다 (마을을 한꺼번에 세운 시험 장면) */
+  rush = false;
 
   private frameNo = 0;
   private alive = new Set<number>();
   frame(dt: number, buildings: BuildingState[]) {
     const alive = this.alive, turn = ++this.frameNo;
     alive.clear();
+    BuildingVisual.quota = BUILDING_LOD.propsPerFrame;
+    this.makeFar(BUILDING_LOD.farMs);
     for (const b of buildings) {
       alive.add(b.uid);
       const v = this.visuals.get(b.uid) ?? this.create(b);
@@ -216,6 +248,7 @@ export class BuildingRenderer {
       }
     }
     this.cull(buildings);
+    if (this.rush) { this.rush = false; this.makeFar(Infinity); }
     this.smoke.update(dt);
   }
 

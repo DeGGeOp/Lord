@@ -183,6 +183,7 @@ import { FOREST } from './data/forestry';
 import { ForestSystem } from './systems/Forest';
 import { present, standing, type ResourceNode } from './entities/ResourceNode';
 import { CameraController } from './render/CameraController';
+import { ShadowPass } from './render/ShadowPass';
 import { BuildingRenderer } from './render/BuildingRenderer';
 import { ConstructionSystem } from './systems/ConstructionSystem';
 import { DebugCrewSystem } from './systems/DebugCrewSystem';
@@ -509,6 +510,8 @@ const labels = new WorldLabels(ui);
 const buildings = new BuildingRenderer(terrain, construction, labels);
 buildings.camPos = cam.camera.position;
 buildings.camera = cam.camera;
+const shadows = new ShadowPass(renderer, rig.scene, rig.sun);
+shadows.casters.push(buildings.far);
 buildings.noStore = (res) => !stock.anySpace(res);
 rig.scene.add(buildings.group);
 // 건설 일꾼: 비계 높이·다음 부재 자리는 렌더 모델에서, 부재가 나타나면 옆 일꾼이 마무리
@@ -534,6 +537,7 @@ natureMesh.onLand = (x, y, z) => { for (let i = 0; i < 3; i++) people.renderer.d
 // 문짝 여닫기 · 지붕 감추기 (그리기만)
 const doors = new DoorAnimator(state, colliders, buildings);
 people.pushOf = doors.pushOf;
+shadows.casters.push(people.renderer);
 colliders.idsOf = (b) => {
   const v = buildings.visual(b.uid);
   return v ? { ver: v.colVer, ids: () => v.colliderIds() } : null;
@@ -5767,7 +5771,9 @@ if (!IN_LOBBY) {
   await loading.step(0.98, '그림을 준비하는 중');
   for (const b of state.buildings) link.connected(b.uid);
   gather.prepare();
-  await new ShaderWarm().run(renderer, rig.scene, cam.camera, cam.target, () => game.drawOnce(), FRAME.shaderWait);
+  game.drawOnce();
+  buildings.makeFar(Infinity);
+  await new ShaderWarm().run(renderer, rig.scene, cam.camera, cam.target, () => { shadows.force(); game.drawOnce(); }, FRAME.shaderWait);
 }
 game.start();
 loading.done();
@@ -5816,7 +5822,7 @@ if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }
       return `성 ${Math.round(t.x)},${Math.round(t.z)}`;
     },
     crossings: () => { const lock = bridges.unlocked; bridges.unlocked = () => true; try { return bridgeScene?.many(BRIDGE_SCENE.many.bridges, BRIDGE_SCENE.many.ferries) ?? ''; } finally { bridges.unlocked = lock; } },
-    view: (x, z, distance) => { const t = siegeTowns[0]; cam.lookAt(t?.x ?? x, t?.z ?? z); cam.setView({ distance }); },
+    view: (x, z, distance) => { const t = siegeTowns[0]; cam.lookAt(t?.x ?? x, t?.z ?? z); cam.setView({ distance }); buildings.rush = true; },
     clear: () => { siegeTowns.length = 0; removeAll(); state.threats = { bandits: false, waegu: false }; stock.ledger.checking = false; state.foodGrace = state.time + 9; },
   });
   Object.assign(window, { perf: P });

@@ -89,6 +89,9 @@ serialize(state) → SaveData(JSON) → writeSlot → IndexedDB
 
 - 같은 모양은 `InstancedMesh` 하나로 그린다. 사람은 `render/people`, 건물은 `render/BuildingRenderer`(멀면 겉모양별 묶음), 자연물은 `render/NatureMesh`.
 - 건물 모양은 `render/hanok/HanokGenerator`가 부재 목록(`PartSpec[]`)으로 만든다. 부재마다 공정 단계와 차례가 있어서 진행률대로 하나씩 나타난다.
+- 건물 모양은 세 가지다. 95m까지는 부재를 합친 것, 200m까지는 밖에서 보이는 면만 남긴 것, 그 너머는 지붕·벽·기단만(`render/hanok/farShape`). 뒤의 둘은 `render/FarBuildings`가 `BatchedMesh` 두 묶음으로 그린다. 먼 모양은 `BuildingRenderer.makeFar`가 한 장에 2ms씩 나눠 만들고, 될 때까지는 가까운 모양을 쓴다.
+- 그림자는 `render/ShadowPass`가 두 장에 한 번 그린다. 그리는 동안만 먼 건물·사람을 더 간단한 모양으로 바꾼다. 같은 일을 할 것은 `casters`에 넣는다.
+- 공성 장비처럼 조각이 많은 것은 `render/SceneBatch`로 한 번에 그린다. 새 재질·묶음 짝이 생기면 `render/ShaderWarm`에도 더한다.
 - 거리와 화질 값은 `data/renderLod.ts`, `data/display.ts`.
 
 ## 8. 입력

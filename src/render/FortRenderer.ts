@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ChunkBatch } from './SceneBatch';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FORT_LOOK, FORT_PARTS, FORT_RULES, fortDef, type FortId } from '../data/walls';
 import type { FortGate, FortLine, FortSeg, P2 } from '../entities/Fort';
@@ -51,15 +52,22 @@ class Inst {
     this.c.push(k[0], k[1], k[2]);
     this.n++;
   }
-  mesh(geo: THREE.BufferGeometry, mat: THREE.Material, cast: boolean): THREE.InstancedMesh | null {
-    if (!this.n) return null;
-    const im = new THREE.InstancedMesh(geo, mat, this.n);
-    im.instanceMatrix.array.set(this.m);
-    im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.c), 3);
-    im.castShadow = cast; im.receiveShadow = true;
-    im.computeBoundingSphere();
-    return im;
+  /** 부재마다 형상을 펴서 at째 정점부터 적는다 */
+  write(geo: THREE.BufferGeometry, pos: Float32Array, col: Float32Array, at: number) {
+    const src = geo.attributes.position, idx = geo.index, k = idx ? idx.count : src.count, m = this.m, c = this.c;
+    let o = at * 3;
+    for (let i = 0; i < this.n; i++) {
+      const e = i * 16;
+      for (let j = 0; j < k; j++, o += 3) {
+        const v = idx ? idx.getX(j) : j, x = src.getX(v), y = src.getY(v), z = src.getZ(v);
+        pos[o] = m[e] * x + m[e + 4] * y + m[e + 8] * z + m[e + 12];
+        pos[o + 1] = m[e + 1] * x + m[e + 5] * y + m[e + 9] * z + m[e + 13];
+        pos[o + 2] = m[e + 2] * x + m[e + 6] * y + m[e + 10] * z + m[e + 14];
+        col[o] = c[i * 3]; col[o + 1] = c[i * 3 + 1]; col[o + 2] = c[i * 3 + 2];
+      }
+    }
   }
+  verts(geo: THREE.BufferGeometry) { return this.n * (geo.index ? geo.index.count : geo.attributes.position.count); }
 }
 const UP: V3 = [0, 1, 0];
 
@@ -86,7 +94,7 @@ function stakeGeo() {
   return g;
 }
 
-interface Chunk { group: THREE.Group; dirty: boolean }
+interface Chunk { dirty: boolean }
 interface DoorVis { group: THREE.Group; l: THREE.Object3D; r: THREE.Object3D; k: number }
 
 /** 켜 높이 목록 (아래 → 위, 합 = H) */
@@ -104,7 +112,7 @@ export function courses(H: number): number[] {
 
 /**
  * 성벽 그리기 (systems/FortSystem 상태 → 메시).
- * 성벽 한 줄을 구간 여덟(약 32m)씩 묶어 묶음마다 성돌·말뚝은 InstancedMesh, 흙·판자·여장·문루는 정점색 메시 하나.
+ * 성벽 한 줄을 구간 여덟(약 32m)씩 묶어 묶음마다 형상을 만들고, 그리기는 전체를 두 번에 한다(ChunkBatch).
  * 공정·파손이 바뀐 묶음만 0.2초 간격으로 다시 만든다. 성문 문짝은 따로(여닫는 움직임).
  */
 export class FortRenderer {
@@ -113,7 +121,9 @@ export class FortRenderer {
   private doors = new Map<number, DoorVis>();
   private bridges = new Map<number, THREE.Mesh>();
   private mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
-  private instMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide });
+  /** 성벽 전체를 두 묶음으로: 그림자 있는 것(흙·판자·말뚝) · 성돌 */
+  private solid = new ChunkBatch(this.mat, true);
+  private stones = new ChunkBatch(this.mat, false);
   private stone = stoneGeo();
   private stake = stakeGeo();
   private acc = 0;
@@ -131,7 +141,7 @@ export class FortRenderer {
     this.preview.visible = false; this.preview.frustumCulled = false; this.preview.renderOrder = 4;
     this.ring = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf3e3a6, transparent: true, opacity: 0.9, depthTest: false }));
     this.ring.visible = false; this.ring.frustumCulled = false; this.ring.renderOrder = 5;
-    this.group.add(this.preview, this.ring);
+    this.group.add(this.preview, this.ring, this.solid.mesh, this.stones.mesh);
   }
 
   /** 한 구간(없으면 줄 전체)이 바뀜 */
@@ -147,12 +157,12 @@ export class FortRenderer {
   private mark(line: number, c: number | 'p') {
     const k = `${line}:${c}`;
     let e = this.chunks.get(k);
-    if (!e) { e = { group: new THREE.Group(), dirty: true }; this.chunks.set(k, e); this.group.add(e.group); }
+    if (!e) { e = { dirty: true }; this.chunks.set(k, e); }
     e.dirty = true;
   }
-  private kill(k: string) { const e = this.chunks.get(k); if (!e) return; this.clear(e.group); this.group.remove(e.group); this.chunks.delete(k); }
+  private kill(k: string) { if (this.chunks.delete(k)) this.wipe(k); }
+  private wipe(k: string) { this.solid.drop(k); this.stones.drop(k); }
   private drop(line: number) { for (const k of [...this.chunks.keys()]) if (k.startsWith(`${line}:`)) this.kill(k); }
-  private clear(g: THREE.Group) { for (const o of [...g.children]) { g.remove(o); if (o instanceof THREE.InstancedMesh) o.dispose(); else if (o instanceof THREE.Mesh) o.geometry.dispose(); } }
   reset() { for (const k of [...this.chunks.keys()]) this.kill(k); for (const d of this.doors.values()) this.group.remove(d.group); this.doors.clear(); for (const b of this.bridges.values()) this.group.remove(b); this.bridges.clear(); this.select(null); for (const l of this.fort.lines) this.changed(l.id); }
   terrainChanged(x0: number, z0: number, x1: number, z1: number) {
     for (const l of this.fort.lines) {
@@ -171,7 +181,7 @@ export class FortRenderer {
         if (!e.dirty) continue;
         if (n && performance.now() - t0 > 12) break;
         e.dirty = false; n++;
-        this.build(k, e.group);
+        this.build(k);
       }
       if (n) { this.acc = 0; this.stats.rebuilt += n; this.stats.ms = performance.now() - t0; }
     }
@@ -179,17 +189,20 @@ export class FortRenderer {
     this.frameLift(dt);
   }
 
-  private build(key: string, g: THREE.Group) {
-    this.clear(g);
+  private build(key: string) {
     const [a, b] = key.split(':');
     const l = this.fort.line(+a);
-    if (!l) return;
+    if (!l) { this.wipe(key); return; }
     const buf = new Buf(), st = new Inst(), sk = new Inst();
     if (b === 'p') this.parts(l, buf, st, sk);
     else { const K = FORT_LOOK.chunk, i0 = +b * K; for (let i = i0; i < Math.min(l.segs.length, i0 + K); i++) this.seg(l, i, buf, st, sk); }
-    const m = buf.mesh(this.mat); if (m) g.add(m);
-    const s = st.mesh(this.stone, this.instMat, false); if (s) g.add(s);
-    const k = sk.mesh(this.stake, this.instMat, true); if (k) g.add(k);
+    // 흙·판자·말뚝은 그림자를 드리우고, 성돌은 벽 속살이 대신 드리운다
+    const nb = buf.pos.length / 3, nk = sk.verts(this.stake), pos = new Float32Array((nb + nk) * 3), col = new Float32Array((nb + nk) * 3);
+    pos.set(buf.pos); col.set(buf.col); sk.write(this.stake, pos, col, nb);
+    this.solid.set(key, pos, col);
+    const ns = st.verts(this.stone) * 3, sp = new Float32Array(ns), sc = new Float32Array(ns);
+    st.write(this.stone, sp, sc, 0);
+    this.stones.set(key, sp, sc);
     this.stats.stones += st.n; this.stats.stakes += sk.n;
   }
 
