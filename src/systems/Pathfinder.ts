@@ -115,7 +115,8 @@ export class Pathfinder {
   private viaVer = 0;
 
   /** 통계 (디버그) */
-  stats = { computed: 0, cached: 0, failed: 0, expanded: 0 };
+  /** cells = 펼친 칸 (64칸마다 그때그때 더한다 → 여러 틱에 나눠도 틱마다 센다, 횟수 예산 시험) */
+  stats = { computed: 0, cached: 0, failed: 0, expanded: 0, cells: 0 };
 
   constructor(private terrain: Terrain, private occ: Occupancy, private roads: RoadNetwork) {
     this.n = occ.n;
@@ -855,7 +856,7 @@ export class Pathfinder {
       P.closed[po] = gen;
       if (c === ct) { found = true; break; }
       if (++expanded > max) break;
-      if ((expanded & 63) === 0 && (this.quota -= 64) <= 0) yield;
+      if ((expanded & 63) === 0) { this.stats.cells += 64; if ((this.quota -= 64) <= 0) yield; }
       const gc = P.g[po];
       const A = cost.cells(page), k0 = A[po], cc = (c === cs || c === ct) && k0 > 3 ? 3 : k0;
       // 조각 안쪽 칸은 이웃도 같은 조각이라 바로 읽는다

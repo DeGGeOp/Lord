@@ -69,6 +69,7 @@ import { Registry } from './core/Registry';
 import { accepts, bufferOf, gatherOf, pickVariant, storageOf, variantsOf } from './data/buildings/types';
 import { CameraGuard } from './render/CameraGuard';
 import { BUILDING_LOD } from './data/renderLod';
+import { PERF_BUDGET } from './data/perfBudget';
 import { DEBUG_VIEWS } from './data/debugViews';
 import { jointCheck, jointSum } from './render/hanok/jointCheck';
 import { generateHanok, RIDGE_GAP_TOL } from './render/hanok/HanokGenerator';
@@ -5843,7 +5844,7 @@ if (perfArg && !IN_LOBBY) void import('./debug/PerfScenes').then(({ PerfScenes }
     view: (x, z, distance) => { const t = siegeTowns[0]; cam.lookAt(t?.x ?? x, t?.z ?? z); cam.setView({ distance }); buildings.rush = true; },
     clear: () => { siegeTowns.length = 0; removeAll(); state.threats = { bandits: false, waegu: false }; stock.ledger.checking = false; state.foodGrace = state.time + 9; },
   });
-  Object.assign(window, { perf: P });
+  Object.assign(window, { perf: P, perfBudget: PERF_BUDGET });
   if (perfArg === '1') void P.run(ui, perfInfo);
 });
 

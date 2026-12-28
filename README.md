@@ -96,6 +96,7 @@ npm run preview
 | `npm run lint` | 코드 규칙 (경고 0이어야 함) |
 | `npm run test:e2e` | 화면 조작 |
 | `npm run test:visual` | 모양 검사 전부 |
+| `npm run test:budget` | 횟수 예산 (그리기 호출·삼각형·길찾기 칸·부지·셰이더) |
 | `npm run test:perf` | 성능 장면 |
 | `npm run test:soak` | 오래 돌리기 |
 

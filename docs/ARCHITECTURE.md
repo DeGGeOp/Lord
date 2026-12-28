@@ -108,7 +108,8 @@ serialize(state) → SaveData(JSON) → writeSlot → IndexedDB
 | `npm test` | 린트, 빌드, 단위, 통합, 건물·사람 모양 | 고칠 때마다 |
 | `npm run test:e2e` | 화면 조작, 로비, 한반도, 지도 크기, 길잡이 | 화면을 고쳤을 때 |
 | `npm run test:visual` | 모양 검사 전부와 기준 그림 비교 | 모양을 고쳤을 때 |
-| `npm run test:perf` | 성능 장면 | 그리기·길찾기를 고쳤을 때 |
+| `npm run test:budget` | 횟수 예산: 그리기 호출, 삼각형, 한 틱 길찾기 칸, 다시 만든 부지, 시작한 뒤 새 셰이더 (`data/perfBudget.ts`) | 그리기·길찾기·부지를 고쳤을 때. 배포 전에는 늘 |
+| `npm run test:perf` | 성능 장면 (시간·메모리는 막지 않고 표로만) | 패치마다 표를 보고서에 붙인다 |
 | `npm run test:soak` | 오래 돌리기 (장부, 멈춤, 메모리) | 규칙을 고쳤을 때 |
 
 모양을 일부러 바꿨다면 `node scripts/visual.cjs --part sheets --update`로 기준 그림을 새로 만든다. 로비 배경을 바꿨다면 `npm run lobby:still` 뒤 `--part lobby --update`.

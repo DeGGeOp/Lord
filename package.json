@@ -1,7 +1,7 @@
 {
   "name": "sangryang",
   "private": true,
-  "version": "0.6.3",
+  "version": "0.6.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,6 +14,7 @@
     "test:unit": "vitest run tests",
     "test:sim": "node scripts/sim.cjs",
     "test:visual": "npm run build && node scripts/visual.cjs",
+    "test:budget": "npm run build && node scripts/budget.cjs",
     "test:perf": "npm run build && node scripts/perf.cjs",
     "test:e2e": "npm run build && node scripts/e2e.cjs",
     "test:soak": "npm run build && node scripts/soak.cjs"
