@@ -33,6 +33,7 @@ export class Instancer {
     m.castShadow = true;
     m.receiveShadow = true;
     m.frustumCulled = false;
+    m.matrixAutoUpdate = false;
     m.count = 0;
     this.group.add(m);
     return m;
@@ -70,7 +71,8 @@ export class Instancer {
     const out = b.mesh.instanceMatrix.array as Float32Array, k = b.count * 16;
     for (let i = 0; i < 16; i++) out[k + i] = arr[o + i];
     out[k + 12] += dx; out[k + 13] += dy; out[k + 14] += dz;
-    b.mesh.setColorAt(b.count++, color);
+    const col = b.mesh.instanceColor!.array as Float32Array, q = b.count++ * 3;
+    col[q] = color.r; col[q + 1] = color.g; col[q + 2] = color.b;
   }
 
   end() {

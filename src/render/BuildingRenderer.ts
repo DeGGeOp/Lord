@@ -149,11 +149,19 @@ export class BuildingRenderer {
     for (const l of this.looks.values()) for (const m of l.far) { m.count = l.n; m.visible = l.n > 0; if (l.n) m.instanceMatrix.needsUpdate = true; }
   }
 
+  private frameNo = 0;
+  private alive = new Set<number>();
   frame(dt: number, buildings: BuildingState[]) {
-    const alive = new Set<number>();
+    const alive = this.alive, turn = ++this.frameNo;
+    alive.clear();
     for (const b of buildings) {
       alive.add(b.uid);
       const v = this.visuals.get(b.uid) ?? this.create(b);
+      if (b.status === 'complete' && v.model.smoke) {
+        this.smoke.emit(b.uid, v.group.localToWorld(v.model.smoke.clone()), dt);
+      }
+      // 다 지어 굽기까지 끝난 건물은 몇 장에 한 번만 저장량·모습을 맞춘다 (건물마다 차례를 흩는다)
+      if (b.status === 'complete' && v.settled && (turn + b.uid) % BUILDING_LOD.settledEvery !== 0) continue;
       for (const [res, f] of this.stock) v.setStock(res, f);
       // 임시 저장이 있는 건물: 그 자원 더미는 이 건물의 저장량을 따른다 (비면 받침목만)
       const buf = bufferOf(v.def, b.variantId);
@@ -195,9 +203,6 @@ export class BuildingRenderer {
           .map(([k, n]) => `${resName[k] ?? k} ${Math.ceil(n ?? 0)}`).join(' · ');
         this.labels.set(key, `<b>자재 부족</b><span>${miss}</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
       } else this.labels.remove(key);
-      if (b.status === 'complete' && v.model.smoke) {
-        this.smoke.emit(b.uid, v.group.localToWorld(v.model.smoke.clone()), dt);
-      }
     }
     for (const [uid, v] of this.visuals) {
       if (!alive.has(uid)) {

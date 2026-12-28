@@ -293,6 +293,9 @@ export class BuildingVisual {
     this.stockFrac.set(res, THREE.MathUtils.clamp(frac, 0, 1));
   }
 
+  /** 움직이는 부재가 없고 굽기도 끝났는가 */
+  get settled() { return !!this.baked && !this.active.size; }
+
   frame(dt: number) {
     if (this.active.size) {
       for (const p of this.active) {
@@ -346,6 +349,7 @@ export class BuildingVisual {
       mesh.castShadow = m.name === 'main' || m.name === 'slab';
       mesh.receiveShadow = true;
       mesh.name = m.name;
+      mesh.matrixAutoUpdate = false;
       grp.add(mesh);
     }
     this.baked = grp;

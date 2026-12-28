@@ -2,7 +2,7 @@ import type { WeaponDef } from '../../data/weapons';
 import { POSE_SETS, type PoseSetDef, type WKey } from '../../data/weaponPoses';
 import { hash01 } from '../../data/fidget';
 import { idlePose, noise1, runPose, walkPose } from './anim';
-import { createPose, lerpPose, type Pose } from './Pose';
+import { createPose, lerpPose, type Pose, resetPose } from './Pose';
 
 /**
  * 무기 자세 (data/weaponPoses의 키를 몸 자세 + 무기 채널로).
@@ -86,7 +86,7 @@ export function wFlee(p: Pose, def: WeaponDef, phase: number) {
 /** 겨눔 (싸움 중 기다림): 숨쉬기 · 사람마다 다른 흔들림 · 사기가 꺾이면 두리번거리며 떤다 */
 export function wReady(p: Pose, def: WeaponDef, t: number, seed: number, waver = 0) {
   const S = poseSetOf(def), sp = personSpeed(seed, S);
-  Object.assign(p, createPose());
+  resetPose(p);
   applyKey(p, S.ready, def);
   const b = Math.sin(t * 3.1 * sp + seed);
   p.pelvisY -= 0.015 + b * 0.012;
@@ -140,7 +140,7 @@ export function wRecoil(p: Pose, def: WeaponDef, k: number, t: number) {
 
 /** 쓰러짐: 무기를 놓친다 (무기는 몸 옆 땅에 — 몸이 넘어가는 기울기는 PersonView.lie) */
 export function wFall(p: Pose, def: WeaponDef, k: number) {
-  Object.assign(p, createPose());
+  resetPose(p);
   const e = Math.min(1, k);
   p.shoulderL = p.shoulderR = 0.4 * e; p.shoulderAbdL = p.shoulderAbdR = 0.1 + 0.7 * e;
   p.elbowL = p.elbowR = 0.3; p.hipL = 0.25 * (1 - e); p.kneeL = 0.5 * (1 - e) + 0.1; p.kneeR = 0.15;

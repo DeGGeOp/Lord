@@ -2,7 +2,7 @@ import { weaponDef } from '../../data/weapons';
 import type { UnitStateData } from '../../entities/Unit';
 import { CLIPS, crouchPose, idlePose, noise1, sampleLoop, walkPose, type ToolKind } from './anim';
 import type { DutyVis } from './dutyPoses';
-import { createPose, type Pose } from './Pose';
+import { type Pose, resetPose } from './Pose';
 
 /**
  * 성벽 공사 · 공성 동작 (u.fortAct — systems/FortCrew · WallTopSystem · SiegeSystem이 정한다).
@@ -21,7 +21,7 @@ export function ramPose(p: Pose, t: number, off = 0) {
   const def = weaponDef('dalgu')!, g = def.grip.ready;
   const k = (((t / RAM_BEAT + off) % 1) + 1) % 1;
   const lift = k < 0.55 ? sm(k / 0.55) : k < 0.72 ? 1 - ((k - 0.55) / 0.17) ** 2 : 0;
-  Object.assign(p, createPose());
+  resetPose(p);
   p.torsoPitch = 0.24 - lift * 0.2; p.kneeL = p.kneeR = 0.32 - lift * 0.2; p.hipL = 0.3 - lift * 0.15; p.hipR = 0.12 - lift * 0.1; p.pelvisY = -0.06 + lift * 0.05;
   p.headPitch = 0.3;
   p.hipAbdL = p.hipAbdR = 0.14;
@@ -40,7 +40,7 @@ export function throwPose(p: Pose, k: number, t: number) {
 }
 /** 오르기: 손발을 번갈아 (d = 오른 거리 m) */
 export function climbPose(p: Pose, d: number) {
-  Object.assign(p, createPose());
+  resetPose(p);
   const s = Math.sin((d / 0.6) * Math.PI * 2), a = (s + 1) / 2, b = 1 - a;
   p.torsoPitch = 0.12; p.headPitch = -0.35;
   p.shoulderL = 1.55 + a * 1.0; p.elbowL = 0.75 - a * 0.45; p.shoulderR = 1.55 + b * 1.0; p.elbowR = 0.75 - b * 0.45;

@@ -36,7 +36,7 @@ export class DebugOverlay {
     root.appendChild(this.el);
   }
 
-  update(dt: number, lines: Record<string, string | number>) {
+  update(dt: number, lines: () => Record<string, string | number>) {
     this.frames++;
     this.acc += dt;
     if (this.acc < 0.25) return;
@@ -45,7 +45,7 @@ export class DebugOverlay {
     if (this.el.classList.contains('hidden')) return;
     this.body.innerHTML =
       `<b>FPS</b> ${this.fps.toFixed(0)}<br>` +
-      Object.entries(lines).map(([k, v]) => `<b>${k}</b> ${v}`).join('<br>');
+      Object.entries(lines()).map(([k, v]) => `<b>${k}</b> ${v}`).join('<br>');
     const L = frameLog.list, last = L.at(-1), key = last ? L.length + last.ms + Number(last.at.replace(/:/g, '')) : 0;
     if (key !== this.jamN) { this.jamN = key; this.jams.innerHTML = `<b>끊김</b> ${L.length ? `최근 ${L.length}개` : '없음'}${frameLog.lines(6).map((t) => `<br>${t}`).join('')}`; }
   }

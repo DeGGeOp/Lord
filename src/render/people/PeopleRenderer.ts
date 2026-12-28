@@ -42,6 +42,10 @@ export interface PersonView {
   /** 무기 술 흔들림 상태 (렌더러가 채운다) */
   wfx?: WeaponFx;
   parts?: PartCache;
+  /** 이번에 자세를 새로 셈했는가 (PeopleView가 켜고 렌더러가 끈다 · 없으면 늘 새로) */
+  fresh?: boolean;
+  /** 카메라까지 거리 (m) */
+  far?: number;
   /** 옷자락 스프링 상태 (렌더러가 채운다) */
   flap?: FlapState;
 }
@@ -66,7 +70,7 @@ export function pickColors(look: AppearanceDef, seed: number): PersonColors {
 }
 
 /** 먼 사람의 부위 행렬을 적어 둔 것: 자세를 새로 셈하지 않는 프레임에는 자리만 옮겨 다시 쓴다 */
-export interface PartCache { key: string; x: number; y: number; z: number; heading: number; age: number; n: number; geo: THREE.BufferGeometry[]; mat: THREE.Material[]; col: THREE.Color[]; m: Float32Array }
+export interface PartCache { lod: number; tool?: ToolKind; weapon?: string; filled: number; water: boolean; x: number; y: number; z: number; heading: number; n: number; geo: THREE.BufferGeometry[]; mat: THREE.Material[]; col: THREE.Color[]; m: Float32Array }
 interface TPart { obj: THREE.Mesh; geo: THREE.BufferGeometry; mat: THREE.Material; slot: PartSlot; lod: boolean }
 interface Template { rig: Rig; parts: TPart[] }
 
@@ -156,16 +160,16 @@ export class PeopleRenderer {
       this.drawn++;
       const far = dd > d2, simple = dd > this.simpleDist * this.simpleDist;
       const lie = v.lie ?? 0;
-      const c = v.parts, pk = simple ? `${v.tool ?? ''}|${v.weapon ?? ''}|${v.carry?.filled ?? -1}|${v.water ? 1 : 0}` : '';
-      if (simple && c && c.key === pk && !lie && !v.dark && ++c.age < (dd > PEOPLE_LOD.slow * PEOPLE_LOD.slow ? PEOPLE_LOD.everyFar : PEOPLE_LOD.every) && Math.abs(c.heading - v.heading) < 0.2) {
+      const c = v.parts, lod = simple ? 2 : far ? 1 : 0, keep = v.fresh !== undefined && far && !lie && !v.dark;
+      if (keep && !v.fresh && c && c.lod === lod && c.tool === v.tool && c.weapon === v.weapon && c.filled === (v.carry?.filled ?? -1) && c.water === !!v.water && Math.abs(c.heading - v.heading) < (simple ? 0.2 : 0.08)) {
         for (let i = 0; i < c.n; i++) this.inst.pushRaw(c.geo[i], c.mat[i], c.m, i * 16, v.x - c.x, v.y - c.y, v.z - c.z, c.col[i]);
         continue;
       }
       let rec: PartCache | null = null;
-      if (simple && !lie && !v.dark) {
-        rec = c ?? { key: '', x: 0, y: 0, z: 0, heading: 0, age: 0, n: 0, geo: [], mat: [], col: [], m: new Float32Array(16 * 40) };
-        // 처음 적을 때는 나이를 흩어 한 프레임에 몰리지 않게
-        rec.age = c ? 0 : this.drawn % PEOPLE_LOD.every; rec.key = pk; rec.x = v.x; rec.y = v.y; rec.z = v.z; rec.heading = v.heading; rec.n = 0;
+      if (keep) {
+        rec = c ?? { lod, filled: -1, water: false, x: 0, y: 0, z: 0, heading: 0, n: 0, geo: [], mat: [], col: [], m: new Float32Array(16 * 40) };
+        v.fresh = false;
+        rec.lod = lod; rec.tool = v.tool; rec.weapon = v.weapon; rec.filled = v.carry?.filled ?? -1; rec.water = !!v.water; rec.x = v.x; rec.y = v.y; rec.z = v.z; rec.heading = v.heading; rec.n = 0;
         v.parts = rec;
       } else v.parts = undefined;
       const t = this.template(v);

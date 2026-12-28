@@ -103,7 +103,7 @@ export class SquadInput {
     for (const s of this.state.squads) {
       if ((s.faction ?? 'player') === this.mine) continue;
       for (const id of s.members) {
-        const u = this.state.units.find((q) => q.id === id);
+        const u = this.state.unit(id);
         if (!u || u.fallen) continue;
         const [sx, sy, vis] = this.screen(u.x, this.heightAt(u.x, u.z) + 1, u.z);
         const d = Math.hypot(sx - x, sy - y);
@@ -148,7 +148,7 @@ export class SquadInput {
     for (const s of this.state.squads) {
       if (!this.own(s.id)) continue;
       for (const id of s.members) {
-        const u = this.state.units.find((q) => q.id === id);
+        const u = this.state.unit(id);
         if (!u) continue;
         const [sx, sy, vis] = this.screen(u.x, this.heightAt(u.x, u.z) + 1, u.z);
         if (vis && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) { this.selected.add(s.id); break; }
@@ -223,26 +223,36 @@ export class SquadInput {
     return true;
   }
 
+  /** 깃발에 마지막으로 적은 것 (바뀔 때만 다시 적는다) */
+  private wrote = new WeakMap<HTMLElement, { x: number; y: number; vis: boolean | null; cls: string; html: string; at: number }>();
+  private barHtml = '';
   update() {
-    const seen = new Set<number>();
+    const seen = new Set<number>(), now = performance.now();
     for (const s of this.state.squads) {
       seen.add(s.id);
       let f = this.flags.get(s.id);
       if (!f) { f = document.createElement('div'); f.dataset.squad = String(s.id); this.layer.appendChild(f); this.flags.set(s.id, f); }
       const c = this.mil.centroid(s);
       const [x, y, vis] = this.screen(c[0], this.heightAt(c[0], c[1]) + 4.2, c[1]);
-      f.style.display = vis ? 'block' : 'none';
-      f.style.transform = `translate(${x}px, ${y}px)`;
+      const w = (this.wrote.get(f) ?? this.wrote.set(f, { x: NaN, y: 0, vis: null, cls: '', html: '', at: 0 }).get(f))!;
+      if (w.vis !== vis) { w.vis = vis; f.style.display = vis ? 'block' : 'none'; }
+      if (!vis) continue;
+      if (!(Math.abs(x - w.x) < 0.5 && Math.abs(y - w.y) < 0.5)) { w.x = x; w.y = y; f.style.transform = `translate(${x}px, ${y}px)`; }
       const foe = (s.faction ?? 'player') !== this.mine;
-      f.className = `squad-flag${this.selected.has(s.id) ? ' on' : ''}${foe ? ' foe' : ''}${s.rout ? ' rout' : ''}${this.engaged(s) ? ' fight' : ''}`;
+      const cls = `squad-flag${this.selected.has(s.id) ? ' on' : ''}${foe ? ' foe' : ''}${s.rout ? ' rout' : ''}${this.engaged(s) ? ' fight' : ''}`;
+      const turned = cls !== w.cls;
+      if (turned) { w.cls = cls; f.className = cls; }
+      // 숫자·막대는 1초에 네 번 (모습이 바뀌면 바로)
+      if (!turned && now - w.at < 250) continue;
+      w.at = now;
       let mor = 0, hp = 0;
       const max = Math.max(1, this.mil.stat(s.unit, 'morale')), hmax = Math.max(1, this.mil.stat(s.unit, 'hp'));
-      for (const id of s.members) { const u = this.state.units.find((q) => q.id === id); mor += (u?.soldier?.morale ?? 0) / max; hp += Math.max(0, u?.soldier?.hp ?? 0) / hmax; }
+      for (const id of s.members) { const u = this.state.unit(id); mor += (u?.soldier?.morale ?? 0) / max; hp += Math.max(0, u?.soldier?.hp ?? 0) / hmax; }
       const n = Math.max(1, s.members.length);
       const mr = this.moraleOf ? this.moraleOf(s) : mor / n;
       const job = this.jobText(s), tag = s.rout ? '<span class="sf-tag">패주</span>' : job ? `<span class="sf-tag">${job}</span>` : s.hold ? '<span class="sf-tag">유지</span>' : '';
       const html = `<span class="sf-ic">${unitDef(s.unit).icon}</span><b>${s.members.length}</b>${tag}<span class="sf-bars"><i class="m" style="width:${Math.min(1, mr) * 100}%"></i><i class="h" style="width:${(hp / n) * 100}%"></i></span>`;
-      if (f.innerHTML !== html) f.innerHTML = html;
+      if (w.html !== html) { w.html = html; f.innerHTML = html; }
     }
     for (const [id, f] of this.flags) if (!seen.has(id)) { f.remove(); this.flags.delete(id); this.selected.delete(id); }
     // 고른 부대 명령 줄
@@ -261,7 +271,7 @@ export class SquadInput {
         ${jobs.map((j) => `<button class="btn${j === on ? ' on' : ''}" data-sq="job:${j.id}" title="${j.tip}">${j.text}</button>`).join('')}
         <button class="btn" data-sq="clear">고르기 풀기</button>
         <span class="muted">${on ? `<b>${on.text}</b> — ${on.tip}` : `오른쪽 클릭: 이동 · 적 부대 위 오른쪽 클릭: 공격 · Ctrl+오른쪽 클릭: 건물 공격 · 오른쪽 끌기: 앞줄 폭·방향 · Ctrl+A: 모두`}</span>`;
-      if (this.bar.innerHTML !== html) this.bar.innerHTML = html;
+      if (this.barHtml !== html) { this.barHtml = html; this.bar.innerHTML = html; }
     }
     // 디버그: 이동 경로 (부대원 → 진형 자리)
     this.paths.visible = this.showPaths;
@@ -270,7 +280,7 @@ export class SquadInput {
       for (const s of this.state.squads) {
         const sl = this.mil.slots(s);
         s.members.forEach((id, i) => {
-          const u = this.state.units.find((q) => q.id === id);
+          const u = this.state.unit(id);
           if (!u || !sl[i]) return;
           pts.push(u.x, this.heightAt(u.x, u.z) + 0.3, u.z, sl[i][0], this.heightAt(sl[i][0], sl[i][1]) + 0.3, sl[i][1]);
         });

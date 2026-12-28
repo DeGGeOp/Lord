@@ -2,7 +2,7 @@ import type { CarryStyle } from '../../data/carry/types';
 import { AMP, MALLET, SWING, TAP, TRAITS, hash01, span, type Posture } from '../../data/fidget';
 import { armIK } from './ik';
 import { BODY } from './Rig';
-import { createPose, POSE_KEYS, type Pose } from './Pose';
+import { POSE_KEYS, type Pose, resetPose } from './Pose';
 
 /**
  * 사람 동작.
@@ -69,7 +69,7 @@ export function sampleLoop(c: Clip, time: number, out: Pose): Pose {
 
 export function idlePose(out: Pose, time: number): Pose {
   const breath = Math.sin(time * 1.7);
-  Object.assign(out, createPose());
+  resetPose(out);
   out.pelvisY = breath * 0.004;
   out.squash = breath * 0.014;
   out.torsoPitch = 0.03 + breath * 0.012;
@@ -85,7 +85,7 @@ export function idlePose(out: Pose, time: number): Pose {
 
 /** 걷기. stride: 다리 흔들림 폭 (치마는 작게) */
 export function walkPose(out: Pose, phase: number, stride = 0.42): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const s = Math.sin(phase), c = Math.cos(phase);
   out.hipL = s * stride;
   out.hipR = -s * stride;
@@ -104,7 +104,7 @@ export function walkPose(out: Pose, phase: number, stride = 0.42): Pose {
 
 /** 뛰기 (어린이) */
 export function runPose(out: Pose, phase: number): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const s = Math.sin(phase), c = Math.cos(phase);
   out.hipL = s * 0.75;
   out.hipR = -s * 0.75;
@@ -187,7 +187,7 @@ export function noise1(x: number, k: number): number {
 
 /** 자세 바탕 (작업 높이별) — 동글동글하게 작은 각도 */
 function postureBase(out: Pose, posture: Posture) {
-  Object.assign(out, createPose());
+  resetPose(out);
   switch (posture) {
     case 'squat':
       out.pelvisY = -0.26; out.hipL = out.hipR = 1.05; out.kneeL = out.kneeR = 1.85; out.hipAbdL = out.hipAbdR = 0.25;
@@ -426,7 +426,7 @@ const FIDGET_TILT = 0.28;
 
 /** 마루에 걸터앉기: 앉은 자리 높이(땅 기준, 사람 크기로 나눈 값)에 골반을 맞추고 손은 무릎에, 고개는 노이즈로 둘러본다 */
 export function sitPose(out: Pose, time: number, seed: number, seatLocal: number): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   out.pelvisY = seatLocal + 0.04 - 0.685;
   out.hipL = out.hipR = 1.5;
   out.kneeL = out.kneeR = 1.45 + noise1(time * 0.2, seed + 40) * 0.12;
@@ -444,7 +444,7 @@ export function sitPose(out: Pose, time: number, seed: number, seatLocal: number
 
 /** 방바닥에 앉기: cross = 책상다리, wall = 벽에 등 대고 무릎 세우기. 발 높이 = 바닥(루트), 골반은 바닥 바로 위 */
 export function floorSitPose(out: Pose, time: number, seed: number, mode: 'cross' | 'wall'): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const breath = Math.sin(time * 1.4);
   out.squash = breath * 0.012;
   if (mode === 'cross') {
@@ -469,7 +469,7 @@ export function floorSitPose(out: Pose, time: number, seed: number, mode: 'cross
 
 /** 벽·담장에 기대 서기: 등을 조금 젖히고 한쪽 무릎을 굽히고 손은 뒤로 */
 export function leanPose(out: Pose, time: number, seed: number): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const side = (seed & 1) ? 1 : -1;
   out.pelvisY = -0.025;
   out.torsoPitch = -0.13 + noise1(time * 0.2, seed + 60) * 0.02;
@@ -575,7 +575,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
  * 내리기는 t를 거꾸로 돌린다. pileYaw/placeYaw: 더미·짐 틀 쪽으로 몸을 트는 각도, placeLow: 짐 틀이 낮으면(그릇) 1
  */
 export function stackPose(out: Pose, t: number, pileYaw: number, placeYaw: number, placeLow = 0): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   // 0 = 집는 자세, 1 = 올리는 자세
   const u = t < 0.35 ? 0 : t < 0.8 ? sm((t - 0.35) / 0.45) : 1;
   const down = t < 0.35 ? sm(Math.min(1, t / 0.2)) : 1 - u;
@@ -594,7 +594,7 @@ export function stackPose(out: Pose, t: number, pileYaw: number, placeYaw: numbe
 
 /** 새끼줄 묶기: 짐 틀 쪽으로 몸을 틀고 두 손을 번갈아 돌린다 */
 export function tiePose(out: Pose, t: number, yaw: number): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const w = Math.sin(t * Math.PI * 6);
   out.torsoYaw = yaw;
   out.torsoPitch = 0.3;
@@ -610,7 +610,7 @@ export function tiePose(out: Pose, t: number, yaw: number): Pose {
 
 /** 쪼그려 지게를 지거나 내리기 (k 0→1→0), 머리 짐이면 두 손으로 그릇을 든다 (lift 0 = 땅, 1 = 머리 위) */
 export function crouchPose(out: Pose, k: number, style: CarryStyle, lift: number): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   out.hipL = out.hipR = 1.05 * k;
   out.kneeL = out.kneeR = 1.85 * k;
   out.pelvisY = -0.3 * k;
@@ -632,7 +632,7 @@ export function crouchPose(out: Pose, k: number, style: CarryStyle, lift: number
 
 /** 살금살금: 몸을 낮추고 작은 걸음, 활은 왼손에 앞으로 낮게 */
 export function stalkPose(out: Pose, phase: number, moving: boolean): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const s = moving ? Math.sin(phase) : 0, c = moving ? Math.cos(phase) : 1;
   out.pelvisY = -0.14 + (moving ? Math.abs(c) * 0.012 : 0);
   out.torsoPitch = 0.48;
@@ -649,7 +649,7 @@ export function stalkPose(out: Pose, phase: number, moving: boolean): Pose {
  * draw 0→1 당기기, release > 0 이면 놓은 뒤 오른손이 뒤로 튕긴다 (0→1).
  */
 export function aimPose(out: Pose, draw: number, release: number): Pose {
-  Object.assign(out, createPose());
+  resetPose(out);
   const d = draw * draw * (3 - 2 * draw);
   out.pelvisY = -0.33;
   out.torsoPitch = 0.08;

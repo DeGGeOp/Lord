@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GameState } from '../../core/GameState';
 import { Registry } from '../../core/Registry';
-import { WATER, WELL } from '../../data/water';
+import { WATER, WELL, type Vessel } from '../../data/water';
 import type { BuildingState } from '../../entities/Building';
 import { localToWorld } from '../../entities/BuildingLayout';
 import type { Household } from '../../entities/Household';
@@ -26,6 +26,8 @@ const _c = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
  */
 export class WaterRenderer {
   private last = performance.now();
+  private lidOpen = new Set<number>();
+  private carried = new Set<number>();
   /** 이 거리 밖은 물통·두레박을 그리지 않는다 */
   far = 160;
 
@@ -37,8 +39,8 @@ export class WaterRenderer {
     this.last = now;
     // 사람이 쓰는 중인 두레박 (우물 uid → 자리 번호)
     const inUse = new Map<number, Set<number>>();
-    const lidOpen = new Set<number>();
-    const carried = new Set<number>();
+    const { lidOpen, carried } = this;
+    lidOpen.clear(); carried.clear();
     for (const u of this.state.units) {
       const w = u.role === 'water' ? u.water : undefined;
       if (!w) continue;
@@ -58,7 +60,7 @@ export class WaterRenderer {
     for (const h of this.state.households) {
       const j = this.water.jar(h);
       if (!j || Math.hypot(j.x - cam.x, j.z - cam.z) > this.far) continue;
-      this.drawJar(push, h, j, lidOpen.has(h.id), !carried.has(h.id), cam);
+      this.drawJar(push, h, j, lidOpen.has(h.id), !carried.has(h.id), cam, now);
     }
   }
 
@@ -89,7 +91,17 @@ export class WaterRenderer {
     });
   }
 
-  private drawJar(push: Push, h: Household, j: JarSpot, open: boolean, idle: boolean, cam: THREE.Vector3) {
+  /** 물통 옆 빈 그릇의 종류 (누가 길을지는 자주 바뀌지 않으므로 잠깐 적어 둔다) */
+  private vessels = new Map<number, { v: Vessel; until: number }>();
+  private vesselOf(h: Household, now: number): Vessel {
+    const c = this.vessels.get(h.id);
+    if (c && now < c.until) return c.v;
+    const v = this.water.vesselOfHouse(h);
+    this.vessels.set(h.id, { v, until: now + 500 + (h.id % 8) * 60 });
+    return v;
+  }
+
+  private drawJar(push: Push, h: Household, j: JarSpot, open: boolean, idle: boolean, cam: THREE.Vector3, now: number) {
     const g = waterGeoms(), { smooth } = peopleMaterials();
     const y = this.terrain.heightAt(j.x, j.z);
     const heading = Math.atan2(j.ax - j.x, j.az - j.z);
@@ -102,7 +114,7 @@ export class WaterRenderer {
     // 물통 옆 빈 그릇 (길러 갈 사람이 집어 든다)
     const r = vesselRestOf(j);
     const gy = this.terrain.heightAt(r.x, r.z);
-    const vessel = this.water.vesselOfHouse(h);
+    const vessel = this.vesselOf(h, now);
     _q.setFromAxisAngle(UP, r.heading);
     if (vessel === 'jige') {
       const right = new THREE.Vector3(1, 0, 0).applyQuaternion(_q);

@@ -711,7 +711,7 @@ game.addSystem(foodSys);
 // 물: 우물 수면·걸어 둔 두레박·물독·빈 그릇은 사람 그림과 같은 묶음으로
 const waterArt = new WaterRenderer(state, terrain, waterSys, construction);
 people.renderer.extra = (push, cam) => waterArt.draw(push, cam);
-people.jarOf = (hh) => { const h = state.households.find((x) => x.id === hh); return h ? waterSys.jar(h) : undefined; };
+people.jarOf = (hh) => { const h = state.household(hh); return h ? waterSys.jar(h) : undefined; };
 // 모든 움직임이 끝난 뒤: 충돌체 밖으로 밀기 · 사람끼리 떼기 · 좁은 문 번갈아
 game.addSystem(colliders.post);
 // 생태: 서식 구역 (숲·산 짐승 · 강 구간 물고기) · 개체 수
@@ -4888,9 +4888,8 @@ game.addFrameUpdater({
     badges.update(dt);
     labels.update(dt, cam.camera, window.innerWidth, window.innerHeight);
     frameLog.mark('글자표');
-    const info = renderer.info.render;
-    const st = buildings.stats();
-    debug.update(dt, {
+    // 통계는 창이 열려 있을 때만 셈한다
+    debug.update(dt, () => { const info = renderer.info.render, st = buildings.stats(); return {
       '입력': inputMode(),
       '드로우콜': info.calls,
       '삼각형': info.triangles.toLocaleString(),
@@ -4900,7 +4899,7 @@ game.addFrameUpdater({
       '사람': `${state.units.length + people.showcase.length} (그림 ${people.drawn} · 묶음 ${people.renderer.batchCount})`,
       '지면': hover,
       '팔도': cp ? `${cp.lastMs.toFixed(2)}ms · 부대 ${cp.c.armies.length}` : '-',
-    });
+    }; });
     frameLog.mark('측정 표시');
   },
 });

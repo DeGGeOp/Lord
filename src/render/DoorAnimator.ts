@@ -1,7 +1,10 @@
 import type { GameState } from '../core/GameState';
 import { DOOR_ANIM } from '../data/colliders';
+import type { UnitStateData } from '../entities/Unit';
 import type { ColliderSystem } from '../systems/ColliderSystem';
 import type { BuildingRenderer } from './BuildingRenderer';
+
+const NONE: UnitStateData[] = [];
 
 /**
  * 문짝 여닫기 (그리기만 — 시뮬레이션·저장과 무관).
@@ -9,8 +12,13 @@ import type { BuildingRenderer } from './BuildingRenderer';
  * 지붕은 언제나 그대로 보인다 (가까이서 감추기는 없앴다).
  */
 export class DoorAnimator {
-  private doors = new Map<string, { ang: number; hold: number }>();
+  private doors = new Map<number, { ang: number; hold: number }>();
   private push = new Map<number, number>();
+  // 장마다 다시 쓰는 것
+  private grid = new Map<number, UnitStateData[]>();
+  private pool: UnitStateData[][] = [];
+  private live = new Set<number>();
+  private pushNow = new Map<number, number>();
 
   constructor(private state: GameState, private colliders: ColliderSystem, private buildings: BuildingRenderer) {}
 
@@ -19,24 +27,28 @@ export class DoorAnimator {
   frame(dt: number, cx: number, cz: number) {
     const D = DOOR_ANIM;
     // 사람 칸 (2m)
-    const grid = new Map<number, { id: number; x: number; z: number }[]>();
+    const grid = this.grid, pool = this.pool;
+    for (const l of grid.values()) { l.length = 0; pool.push(l); }
+    grid.clear();
     const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
     for (const u of this.state.units) {
       if (Math.abs(u.x - cx) > D.doorDist + 4 || Math.abs(u.z - cz) > D.doorDist + 4) continue;
       const k = key(Math.floor(u.x / 2), Math.floor(u.z / 2));
-      let a = grid.get(k); if (!a) grid.set(k, (a = []));
-      a.push({ id: u.id, x: u.x, z: u.z });
+      let a = grid.get(k); if (!a) grid.set(k, (a = pool.pop() ?? []));
+      a.push(u);
     }
-    const pushNow = new Map<number, number>();
-    const live = new Set<string>();
+    const pushNow = this.pushNow;
+    pushNow.clear();
+    const live = this.live;
+    live.clear();
     for (const [uid] of this.colliders.all()) {
-      const v = this.buildings.visual(uid);
-      if (!v) continue;
       const b = this.state.building(uid);
       if (!b || Math.hypot(b.x - cx, b.z - cz) > D.doorDist) continue;
+      const v = this.buildings.visual(uid);
+      if (!v) continue;
       for (const e of this.colliders.entriesOf(uid)) {
         if (!e.hinged && !e.folding) continue;
-        const dk = uid + ':' + e.idx;
+        const dk = uid * 256 + e.idx;
         live.add(dk);
         let st = this.doors.get(dk);
         if (!st) this.doors.set(dk, (st = { ang: 0, hold: 0 }));
@@ -44,7 +56,7 @@ export class DoorAnimator {
         let best = 99, who = -1;
         const i0 = Math.floor(e.p[0] / 2), j0 = Math.floor(e.p[1] / 2);
         for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) {
-          for (const q of grid.get(key(i, j)) ?? []) {
+          for (const q of grid.get(key(i, j)) ?? NONE) {
             const d = Math.hypot(q.x - e.p[0], q.z - e.p[1]);
             if (d < best) { best = d; who = q.id; }
           }

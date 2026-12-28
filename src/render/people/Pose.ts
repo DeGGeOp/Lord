@@ -69,6 +69,10 @@ export function createPose(): Pose {
 
 export const POSE_KEYS = Object.keys(createPose()) as (keyof Pose)[];
 
+/** 빈 자세로 되돌린다 (새 자세를 만들지 않고) */
+const BLANK = createPose();
+export function resetPose(out: Pose): Pose { return copyPose(BLANK, out); }
+
 export function copyPose(src: Pose, out: Pose): Pose {
   for (const k of POSE_KEYS) out[k] = src[k];
   return out;

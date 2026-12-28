@@ -1,7 +1,7 @@
 import type { WaterPhase } from '../../entities/Unit';
 import { WATER } from '../../data/water';
 import { crouchPose, idlePose, noise1, walkPose } from './anim';
-import { createPose, type Pose } from './Pose';
+import { type Pose, resetPose } from './Pose';
 
 /**
  * 물 긷기 자세 (Pose만 계산 — 그릇 그리기는 waterGear). 동작 순서는 systems/WaterSystem.
@@ -64,7 +64,7 @@ export function pullProgress(f: number, dur: number): number {
  * jige = 물지게 (남자) — 그릇을 내리고 이는 자세가 다르다.
  */
 export function waterActPose(p: Pose, ph: WaterPhase, f: number, t: number, dur: number, seed: number, jige: boolean, head = true) {
-  Object.assign(p, createPose());
+  resetPose(p);
   const sty = jige ? 'jige' : 'head';
   switch (ph) {
     case 'take': case 'set': case 'put':

@@ -236,12 +236,25 @@ export class PeopleView {
     };
   }
 
+  private seen = new Set<number>();
+  private px = 1300;
+  /** 이 거리의 사람은 몇 장마다 자세를 셈하는가 */
+  private every(dist: number) {
+    const h = (PEOPLE_LOD.tall * this.px) / Math.max(1, dist);
+    for (const [p, n] of PEOPLE_LOD.rate) if (h >= p) return n;
+    return PEOPLE_LOD.out;
+  }
+
   frame(dt: number, camera: THREE.Camera) {
     this.t += dt;
     this.frameNo++;
     const cam = camera.position;
     const k = Math.min(1, dt * 10);
-    const seen = new Set<number>();
+    const seen = this.seen;
+    seen.clear();
+    // 1m 앞에서 1m가 몇 픽셀인가 (화면 키로 자세 간격을 정한다)
+    const pc = camera as THREE.PerspectiveCamera;
+    this.px = window.innerHeight / (2 * Math.tan(((pc.fov ?? 45) * Math.PI) / 360));
     this.renderer.aim(camera);
     for (const u of this.all()) {
       personDefaults(u);
@@ -276,9 +289,11 @@ export class PeopleView {
       if (moving) v.phase += (moved / ((running ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
       const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
       // 자세를 몇 프레임마다 셈하는가. 화면 밖은 서른 프레임마다 (들어올 때 어긋나 보이지 않게)
-      const inView = this.renderer.sees(v.x, v.y, v.z) && dist < PEOPLE_LOD.hide;
-      const stride = !inView ? 30 : dist > PEOPLE_LOD.slow ? PEOPLE_LOD.everyFar : dist > PEOPLE_LOD.simple ? PEOPLE_LOD.every : dist > 60 ? 2 : 1;
+      const inView = dist < PEOPLE_LOD.hide && this.renderer.sees(v.x, v.y, v.z);
+      const stride = inView ? this.every(dist) : PEOPLE_LOD.out;
       const posing = this.frameNo - v.posedAt >= stride;
+      v.far = dist;
+      if (posing) v.fresh = true;
       // 먼 사람·화면 밖 사람은 차례가 아니면 자리만 옮긴다
       if (!posing && (!inView || (dist > PEOPLE_LOD.simple && v.yInit))) { if (inView && moved > 1e-4) this.followY(v, dt, moved, u); continue; }
       this.followY(v, dt, moved, u);
@@ -579,7 +594,9 @@ export class PeopleView {
       v.y += (g - v.y) * Math.min(1, dt * 14);
       return;
     }
-    if (v.gy !== undefined && Math.abs(v.x - v.gx!) < 0.02 && Math.abs(v.z - v.gz!) < 0.02) g = v.gy;
+    // 멀면 화면에서 티 나지 않는 만큼은 그대로
+    const near = Math.max(0.02, Math.min(0.5, ((v.far ?? 0) * PEOPLE_LOD.follow) / this.px));
+    if (v.gy !== undefined && Math.abs(v.x - v.gx!) < near && Math.abs(v.z - v.gz!) < near) g = v.gy;
     else {
       g = this.terrain.heightAt(v.x, v.z);
       if (u) g = this.standY(u, v.x, v.z, g); else if (cart !== undefined) g = this.cartY(cart, v.x, v.z, g);
@@ -640,9 +657,9 @@ export class PeopleView {
     this.followY(v, dt, moved, undefined, id);
     if (moving) v.phase += (moved / (CYCLE_WALK * (v.look.scale ?? 1))) * Math.PI * 2;
     const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
-    const stride = dist > 110 ? 4 : dist > 60 ? 2 : 1;
-    const posing = this.frameNo - v.posedAt >= stride;
-    if (posing) v.posedAt = this.frameNo;
+    const posing = this.frameNo - v.posedAt >= this.every(dist);
+    v.far = dist;
+    if (posing) { v.posedAt = this.frameNo; v.fresh = true; }
     this.update(v, { male, jigeOwner: false, amt: 0, workT: 0, moving, running: false, time: this.t + id * 0.37, far: dist > ACT_DETAIL_DIST, pileFront: false, recompute: false }, dt, posing, oh);
   }
 

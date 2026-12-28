@@ -5,7 +5,12 @@ interface Label {
   pos: () => THREE.Vector3;
   until: number;   // Infinity = 계속
   born: number;
+  /** 마지막으로 적은 것 (바뀔 때만 다시 적는다) */
+  html?: string; cls?: string; x?: number; y?: number; shown?: boolean;
 }
+
+/** 화면 밖으로 이만큼(픽셀) 나가면 감춘다 · 이만큼 움직여야 자리를 다시 적는다 */
+const EDGE = 260, STEP = 0.5;
 
 /** 3D 위치에 붙는 HTML 라벨 ('자재 부족', '상량' 같은 표시) */
 export class WorldLabels {
@@ -39,8 +44,8 @@ export class WorldLabels {
       l = { el, pos, until: Infinity, born: this.time };
       this.labels.set(key, l);
     }
-    l.el.className = `wlabel ${cls}`;
-    if (l.el.innerHTML !== html) l.el.innerHTML = html;
+    if (l.cls !== cls) { l.cls = cls; l.el.className = `wlabel ${cls}`; }
+    if (l.html !== html) { l.html = html; l.el.innerHTML = html; }
     l.pos = pos;
   }
 
@@ -66,9 +71,12 @@ export class WorldLabels {
     for (const [k, l] of this.labels) {
       if (this.time > l.until) { l.el.remove(); this.labels.delete(k); continue; }
       this.v.copy(l.pos()).project(camera);
-      if (this.v.z > 1 || this.v.z < -1) { l.el.style.display = 'none'; continue; }
-      l.el.style.display = '';
-      l.el.style.transform = `translate(${((this.v.x + 1) / 2) * w}px, ${((1 - this.v.y) / 2) * h}px) translate(-50%, -100%)`;
+      const x = ((this.v.x + 1) / 2) * w, y = ((1 - this.v.y) / 2) * h;
+      const on = this.v.z <= 1 && this.v.z >= -1 && x > -EDGE && x < w + EDGE && y > -EDGE && y < h + EDGE;
+      if (on !== l.shown) { l.shown = on; l.el.style.display = on ? '' : 'none'; }
+      if (!on || (l.x !== undefined && Math.abs(x - l.x) < STEP && Math.abs(y - l.y!) < STEP)) continue;
+      l.x = x; l.y = y;
+      l.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
     }
   }
 }
