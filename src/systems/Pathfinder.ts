@@ -13,6 +13,9 @@ import type { RoadNetwork } from './RoadNetwork';
 export type Pt = [number, number];
 export interface BoatLink { uid: number; a: Pt; b: Pt; time: number; cart: boolean; owner: string }
 
+/** 굵은 찾기의 결과: 길 · 땅에 막혀 실패했는가(구간을 못 이은 것과 구별) · 새로 막힌 것으로 배운 칸이 있는가 */
+interface Coarse { path: Pt[] | null; miss: boolean; learnt: boolean }
+
 /** 지면 배율 (0 = 못 지나감) */
 /** 굵은 칸(16점)에 얕은 물 점이 이만큼이면 물을 건너는 칸으로 본다 */
 const COARSE_WADE = 4;
@@ -39,11 +42,16 @@ interface Page {
   tb: Uint8Array; sc: Float32Array; terrainOk: boolean;
   /** 모드·길 사용별 칸 비용 (Infinity = 막힘) */
   costs: Map<string, { ver: number; c: Float32Array }>;
-  /** A* 작업 칸 (세대 stamp로 지우지 않고 다시 쓴다) */
-  g: Float32Array; parent: CellArr; stamp: Uint32Array; closed: Uint32Array;
+  /** A* 작업 칸 (세대 stamp로 지우지 않고 다시 쓴다). 자리 둘: 0 = 그 자리에서 끝내는 찾기, 1 = 여러 틱에 나눠 하는 찾기 */
+  work: [Work, Work | null];
   /** 조각 번호 · 마지막으로 쓴 탐색 */
   k: number; used: number;
+  /** 미리 만들어만 두고 아직 아무 찾기도 쓰지 않았다 (없는 조각과 같이 여긴다: 땅이 바뀌어도 길 판을 올리지 않는다) */
+  warm: boolean;
 }
+interface Work { g: Float32Array; parent: CellArr; stamp: Uint32Array; closed: Uint32Array }
+/** 나눠 하는 찾기: 멈출 때마다 yield, 끝나면 값 */
+export type Search<T> = Generator<void, T, void>;
 /** 칸 번호 배열: 아주 큰 지도(칸 21억 넘음)에서는 32비트에 담기지 않는다 */
 type CellArr = Int32Array | Float64Array;
 
@@ -85,12 +93,16 @@ export class Pathfinder {
 
   // A* 힙 (모자라면 늘린다)
   private gen = 0;
+  /** 지금 도는 찾기의 작업 자리와 이번에 더 펼칠 수 있는 칸 수 */
+  private slot: 0 | 1 = 0;
+  private quota = Infinity;
+  /** 멈춰 있는 나눠 하는 찾기가 있는가 (그동안 조각을 버리지 않는다) */
+  private held = false;
   private Cells: new (n: number) => CellArr = Int32Array;
-  private heapC: CellArr;
+  private heaps: { c: CellArr; f: Float32Array }[];
   /** 조각을 버려 가며 쓰는 큰 지도인가 · 살아 있는 조각 */
   private big: boolean;
   private live: Page[] = [];
-  private heapF = new Float32Array(1 << 16);
 
   /** 나루 (systems/FerrySystem): 양쪽에서 배를 부르는 자리 · 건너는 데 드는 시간(초) · 달구지를 싣는가 · 어느 세력 것인가 */
   boats: () => readonly BoatLink[] = () => [];
@@ -108,21 +120,22 @@ export class Pathfinder {
     this.px = Math.ceil(this.n / PS);
     this.pages = new Array(this.px * this.px);
     if (this.n * this.n > 2 ** 31 - 1) this.Cells = Float64Array;
-    this.heapC = new this.Cells(1 << 16);
+    this.heaps = [0, 1].map(() => ({ c: new this.Cells(1 << 14), f: new Float32Array(1 << 14) }));
     this.big = this.n * this.n > WORLD.denseCells;
   }
 
   /** 만들어진 페이지 수 (디버그) */
   get pageCount() { return this.live.length; }
   /** 조각 메모리 (바이트) */
-  get bytes() { return this.live.reduce((a, p) => a + p.tb.byteLength + p.sc.byteLength + p.g.byteLength * 3 + p.parent.byteLength + p.costs.size * p.g.byteLength, this.pages.length * 4); }
+  get bytes() { return this.live.reduce((a, p) => a + p.tb.byteLength + p.sc.byteLength + p.work.reduce((q, w) => q + (w ? w.g.byteLength * 3 + w.parent.byteLength : 0), 0) + p.costs.size * p.sc.byteLength, this.pages.length * 4); }
   /** 큰 지도: 오래 안 쓴 조각을 버린다 (탐색을 시작하기 전에만) */
   private trim() {
-    if (!this.big || this.live.length <= WORLD.pathPages) return;
+    if (!this.big || this.held || this.live.length <= WORLD.pathPages) return;
     this.live.sort((a, b) => b.used - a.used);
     for (const p of this.live.splice(Math.floor(WORLD.pathPages * 0.7))) this.pages[p.k] = undefined;
   }
 
+  private newWork(): Work { const N = PS * PS; return { g: new Float32Array(N), parent: new this.Cells(N), stamp: new Uint32Array(N), closed: new Uint32Array(N) }; }
   /** 칸 (i, j)가 든 페이지 (없으면 만든다) */
   pageAt(i: number, j: number): Page {
     const k = (j >> PB) * this.px + (i >> PB);
@@ -132,12 +145,12 @@ export class Pathfinder {
       p = {
         i0: (i >> PB) << PB, j0: (j >> PB) << PB,
         tb: new Uint8Array(N), sc: new Float32Array(N), terrainOk: false, costs: new Map(),
-        g: new Float32Array(N), parent: new this.Cells(N), stamp: new Uint32Array(N), closed: new Uint32Array(N), k, used: 0,
+        work: [this.newWork(), null], k, used: 0, warm: false,
       };
       this.pages[k] = p;
       this.live.push(p);
     }
-    p.used = this.gen;
+    p.used = this.gen; p.warm = false;
     if (!p.terrainOk) this.paintTerrain(p);
     return p;
   }
@@ -175,13 +188,14 @@ export class Pathfinder {
     const all = !Number.isFinite(x0);
     let changed = false;
     for (const p of this.live) {
-      if (!all) {
+      if (!all && !p.warm) {
         const px0 = -this.half + p.i0 * this.cell, pz0 = -this.half + p.j0 * this.cell, L = PS * this.cell;
         if (px0 > x1 + 3 || px0 + L < x0 - 3 || pz0 > z1 + 3 || pz0 + L < z0 - 3) continue;
         const q = (v: number, o: number) => Math.max(0, Math.min(PM, Math.floor((v - o) / this.cell)));
         if (p.terrainOk) changed = this.paintTerrain(p, [q(x0 - 3, px0), q(z0 - 3, pz0), q(x1 + 3, px0), q(z1 + 3, pz0)]) || changed;
         continue;
       }
+      if (!all && p.warm && (p.i0 * this.cell - this.half > x1 + 5 || (p.i0 + PS) * this.cell - this.half < x0 - 5 || p.j0 * this.cell - this.half > z1 + 5 || (p.j0 + PS) * this.cell - this.half < z0 - 5)) continue;
       p.terrainOk = false;
     }
     this.coarseDirty(x0, z0, x1, z1);
@@ -324,7 +338,31 @@ export class Pathfinder {
    * 그 사이는 systems/FerrySystem이 태워 나른다. owner = 걷는 사람의 세력
    */
   find(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean, owner = '', speed = ECONOMY.walkSpeed): Pt[] | null {
-    const land = this.findLand(sx, sz, tx, tz, mode, useRoads), all = this.boats();
+    return this.now(this.search(sx, sz, tx, tz, mode, useRoads, owner, speed));
+  }
+  /** 찾기를 그 자리에서 끝까지 */
+  private now<T>(g: Search<T>): T {
+    const slot = this.slot, quota = this.quota;
+    this.slot = 0; this.quota = Infinity;
+    try { const r = g.next(); if (!r.done) throw new Error('끝까지 찾아야 하는데 멈춤'); return r.value; } finally { this.slot = slot; this.quota = quota; }
+  }
+  /**
+   * 나눠 하는 찾기를 cells칸만큼 잇는다. 끝났으면 값, 아니면 undefined. spent = 펼친 칸 수.
+   * slot 1은 한 번에 하나만 쓴다 (끝나거나 drop할 때까지). slot 0에서 멈춘 찾기는 이을 수 없으니 버린다.
+   */
+  resume<T>(g: Search<T>, slot: 0 | 1, cells: number): { value?: T; done: boolean; spent: number } {
+    this.slot = slot; this.quota = cells;
+    try {
+      const r = g.next();
+      if (slot) this.held = !r.done;
+      return { done: !!r.done, value: r.done ? r.value : undefined, spent: cells - this.quota };
+    } finally { this.slot = 0; this.quota = Infinity; }
+  }
+  /** 멈춰 둔 찾기를 그만둔다 */
+  drop() { this.held = false; }
+  /** 경로 찾기 (한 번에 다 못 펼치면 멈췄다 잇는다) */
+  *search(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean, owner = '', speed = ECONOMY.walkSpeed): Search<Pt[] | null> {
+    const ver = this.ver, land = yield* this.findLand(sx, sz, tx, tz, mode, useRoads), all = this.boats();
     if (!all.length) return land;
     const L = all.filter((b) => b.owner === owner && (mode !== 'cart' || b.cart));
     if (!L.length) return land;
@@ -342,19 +380,19 @@ export class Pathfinder {
       if (c.low >= bt) break;
       const pts: Pt[] = []; let t = 0, x = sx, z = sz, ok = true;
       for (const r of [...c.legs, null]) {
-        const [gx, gz] = r ? r.p : [tx, tz], leg = this.findLand(x, z, gx, gz, mode, useRoads);
+        const [gx, gz] = r ? r.p : [tx, tz], leg = yield* this.findLand(x, z, gx, gz, mode, useRoads);
         if (!leg || (t += this.timeOf(leg, mode, useRoads, speed) + (r?.b.time ?? 0)) >= bt) { ok = false; break; }
         pts.push(...leg);
         if (r) [x, z] = r.q;
       }
       if (ok) { best = pts; bt = t; }
     }
-    this.viaBoat.set(key, best);
+    if (ver === this.ver) this.viaBoat.set(key, best);
     return best ?? land;
   }
 
   /** 걸어서 가는 경로 (첫 점 = 출발, 끝 점 = 도착). 실패하면 null → 부르는 쪽이 직선 */
-  private findLand(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Pt[] | null {
+  private *findLand(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean): Search<Pt[] | null> {
     const cs = this.cellOf(sx, sz), ct = this.cellOf(tx, tz);
     if (cs < 0 || ct < 0) return null;
     this.sync();
@@ -366,45 +404,45 @@ export class Pathfinder {
       this.cache.set(key, hit);
       return hit ? fixEnds(hit, sx, sz, tx, tz) : null;
     }
-    this.stats.computed++;
+    this.stats.computed++; this.quota -= 64;
+    // 멈춘 사이 길·건물이 바뀌었으면 찾은 길은 쓰되(걷는 쪽이 걸리는지 본다) 적어 두지는 않는다
+    const ver = this.ver;
     let path: Pt[] | null = null;
     const d = Math.hypot(tx - sx, tz - sz);
     if (this.sealed(cs, ct, mode, useRoads)) { this.stats.failed++; this.cache.set(key, null); return null; }
-    if (useRoads && d > MOVEMENT.path.longDist && this.roads.roads.edges.length) path = this.viaRoads(sx, sz, tx, tz, mode);
+    if (useRoads && d > MOVEMENT.path.longDist && this.roads.roads.edges.length) path = yield* this.viaRoads(sx, sz, tx, tz, mode);
     const P = MOVEMENT.path, cost = this.costView(mode, useRoads);
     // 출발·도착이 건물 안(마당·문 앞)이면 건물 밖 가장 가까운 칸까지 나와서 잇는다
-    const fine = (max: number): Pt[] | null => {
-      const es = this.exitCell(cs, cost), et = this.exitCell(ct, cost);
-      if (es === cs && et === ct) return this.grid(cs, ct, mode, useRoads, sx, sz, tx, tz, max);
-      const [ax, az] = es === cs ? [sx, sz] : this.center(es);
-      const [bx, bz] = et === ct ? [tx, tz] : this.center(et);
-      const mid = es === et ? [[ax, az], [bx, bz]] as Pt[] : this.grid(es, et, mode, useRoads, ax, az, bx, bz, max);
+    // eslint-disable-next-line typescript/no-this-alias -- 생성기 함수는 화살표로 쓸 수 없다
+    const self = this, fine = function* (max: number): Search<Pt[] | null> {
+      const es = self.exitCell(cs, cost), et = self.exitCell(ct, cost);
+      if (es === cs && et === ct) return yield* self.grid(cs, ct, mode, useRoads, sx, sz, tx, tz, max);
+      const [ax, az] = es === cs ? [sx, sz] : self.center(es);
+      const [bx, bz] = et === ct ? [tx, tz] : self.center(et);
+      const mid = es === et ? [[ax, az], [bx, bz]] as Pt[] : yield* self.grid(es, et, mode, useRoads, ax, az, bx, bz, max);
       return mid && [[sx, sz], ...mid, [tx, tz]];
     };
     // 가까운 길은 좁게 먼저 → 굵은 격자(돌아가는 길) → 굵은 격자로는 이어지는데 못 이은 때만 넓게
-    if (!path && d <= P.coarseDist) path = fine(P.legExpand);
+    if (!path && d <= P.coarseDist) path = yield* fine(P.legExpand);
     if (!path) {
       const ck = this.coarseKey(sx, sz, tx, tz, mode);
       if (!this.noWay.has(ck)) {
-        path = this.viaCoarse(sx, sz, tx, tz, mode, useRoads);
+        let c = yield* this.viaCoarse(sx, sz, tx, tz, mode, useRoads);
         // 굵은 칸으로는 이어지는데 실제로는 물·벼랑에 막힌 곳: 그 칸을 막힌 것으로 배우고 다시
-        for (let k = 0; !path && !this.coarseMiss && this.learnt && k < 12; k++) path = this.viaCoarse(sx, sz, tx, tz, mode, useRoads);
-        if (!path && this.coarseMiss) this.noWay.add(ck);
-        else if (!path) { path = fine(P.maxExpand); if (!path) this.noWay.add(ck); }
+        for (let k = 0; !c.path && !c.miss && c.learnt && k < 12; k++) c = yield* this.viaCoarse(sx, sz, tx, tz, mode, useRoads);
+        path = c.path;
+        if (!path && !c.miss) path = yield* fine(P.maxExpand);
+        if (!path && ver === this.ver) this.noWay.add(ck);
       }
     }
     if (!path) this.stats.failed++;
-    this.cache.set(key, path);
+    if (ver === this.ver) this.cache.set(key, path);
     if (this.cache.size > MOVEMENT.path.cacheSize) this.cache.delete(this.cache.keys().next().value!);
     return path ? fixEnds(path, sx, sz, tx, tz) : null;
   }
 
   /** 강·절벽에 막혀 이어지지 않는 굵은 칸 짝 (길·건물·지형이 바뀌면 비운다) */
   private noWay = new Set<string>();
-  /** 마지막 굵은 찾기가 땅에 막혀 실패했는가 (구간을 못 이은 것과 구별) */
-  private coarseMiss = false;
-  /** 마지막 굵은 찾기에서 새로 막힌 것으로 배운 칸이 있는가 */
-  private learnt = false;
   /** 굵은 격자에서 끊긴 땅 (끝까지 찾아 본 상자와 그 안에서 닿은 칸) — 지형이 바뀌면 비운다 */
   private islands: { mode: TravelMode; oi: number; oj: number; n: number; hit: Uint8Array }[] = [];
   /** 두 굵은 칸이 끊긴 땅으로 갈라져 있는가 */
@@ -424,20 +462,18 @@ export class Pathfinder {
     return this.apart(q(x0), q(z0), q(x1), q(z1), mode);
   }
   /** 배 없이 가는 길 (길 연결 판정용) */
-  byLand(a: Pt, b: Pt, mode: TravelMode) { return !!this.findLand(a[0], a[1], b[0], b[1], mode, true); }
+  byLand(a: Pt, b: Pt, mode: TravelMode) { return !!this.now(this.findLand(a[0], a[1], b[0], b[1], mode, true)); }
   /** 멀리 돌지 않고 배 없이 닿는가 (길 연결 판정용 — 몇 리를 돌아가야 닿으면 끊긴 것으로 치고, 그래서 셈도 가볍다) */
   nearLand(a: Pt, b: Pt, mode: TravelMode): boolean {
     this.sync();
     const P = MOVEMENT.path, cost = this.costView(mode, true), ca = this.exitCell(this.cellOf(...a), cost), cb = this.exitCell(this.cellOf(...b), cost);
     if (ca < 0 || cb < 0) return false;
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= P.leg && this.grid(ca, cb, mode, true, ...a, ...b, P.legExpand)) return true;
-    this.tight = true;
-    let p = this.viaCoarse(...a, ...b, mode, true);
-    for (let k = 0; !p && !this.coarseMiss && this.learnt && k < 12; k++) p = this.viaCoarse(...a, ...b, mode, true);
-    this.tight = false;
-    return !!p;
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= P.leg && this.now(this.grid(ca, cb, mode, true, ...a, ...b, P.legExpand))) return true;
+    const go = () => this.now(this.viaCoarse(...a, ...b, mode, true, 0, true));
+    let c = go();
+    for (let k = 0; !c.path && !c.miss && c.learnt && k < 12; k++) c = go();
+    return !!c.path;
   }
-  private tight = false;
   private coarseKey(sx: number, sz: number, tx: number, tz: number, mode: TravelMode) {
     if (this.sealVer !== this.ver) { this.sealVer = this.ver; this.seals.clear(); this.noWay.clear(); }
     const K = MOVEMENT.path.coarse * this.cell, q = (v: number) => Math.floor(v / K);
@@ -525,7 +561,9 @@ export class Pathfinder {
   private dead: Record<TravelMode, Set<number>> = { foot: new Set(), cart: new Set() };
   private coarseCost(ci: number, cj: number, mode: TravelMode): number {
     const C = this.coarseGrid(), k = cj * C.n + ci;
-    if (!C.ok.get(k)) this.paintCoarse(ci, cj);
+    // 2 = 미리 칠해 두고 처음 쓰는 칸
+    const ok = C.ok.get(k);
+    if (ok === 2) C.ok.set(k, 1); else if (!ok) this.paintCoarse(ci, cj);
     // 얕은 물이 든 칸: 1 = 개울, 2 = 여울
     const wade = C.wade.get(k), br = this.spans.get(k);
     if (br && !this.dead[mode].has(k) && br.some((d) => (mode === 'foot' || d.cart) && !(d.floodShut && this.flood))) return 1;
@@ -578,6 +616,21 @@ export class Pathfinder {
     this.dead.foot.delete(k); this.dead.cart.delete(k);
     if (blocked || some) this.partly.set(k, true); else this.partly.delete(k);
   }
+  /** 이 자리(m)를 품은 굵은 칸을 미리 칠한다. 이미 칠했으면 거짓 (값은 쓸 때 칠하는 것과 같다) */
+  warmCoarse(x: number, z: number): boolean {
+    const C = this.coarseGrid(), K = MOVEMENT.path.coarse * this.cell, i = Math.floor((x + this.half) / K), j = Math.floor((z + this.half) / K);
+    const k = j * C.n + i;
+    if (i < 0 || j < 0 || i >= C.n || j >= C.n || C.ok.get(k) || this.partly.has(k)) return false;
+    this.paintCoarse(i, j); C.ok.set(k, 2); return true;
+  }
+  /** 이 자리를 품은 0.5m 격자 조각을 미리 만든다. 이미 있으면 거짓 */
+  warmFine(x: number, z: number): boolean {
+    const i = Math.floor((x + this.half) / this.cell), j = Math.floor((z + this.half) / this.cell);
+    if (i < 0 || j < 0 || i >= this.n || j >= this.n || this.pages[(j >> PB) * this.px + (i >> PB)]?.terrainOk) return false;
+    const old = this.pages[(j >> PB) * this.px + (i >> PB)], p = this.pageAt(i, j);
+    if (!old) p.warm = true;
+    return true;
+  }
   /** 지형이 바뀐 범위의 굵은 칸을 다시 계산하게 */
   private coarseDirty(x0: number, z0: number, x1: number, z1: number) {
     const C = this.coarse;
@@ -586,6 +639,11 @@ export class Pathfinder {
     const K = MOVEMENT.path.coarse * this.cell;
     const i0 = Math.max(0, Math.floor((x0 + this.half) / K)), i1 = Math.min(C.n - 1, Math.floor((x1 + this.half) / K));
     const j0 = Math.max(0, Math.floor((z0 + this.half) / K)), j1 = Math.min(C.n - 1, Math.floor((z1 + this.half) / K));
+    // 미리 칠해 두고 아무도 안 쓴 칸은 처음부터 안 칠한 것으로 (기울기는 옆 정점까지 보므로 한 칸 더)
+    for (let j = Math.max(0, j0 - 1); j <= Math.min(C.n - 1, j1 + 1); j++) for (let i = Math.max(0, i0 - 1); i <= Math.min(C.n - 1, i1 + 1); i++) {
+      const k = j * C.n + i;
+      if (C.ok.get(k) === 2) { this.partly.delete(k); C.ok.set(k, 0); }
+    }
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const k = j * C.n + i;
       // 물·벼랑이 든 칸이 바뀌면 끊긴 땅이 이어졌을 수 있다
@@ -594,25 +652,36 @@ export class Pathfinder {
     }
   }
 
+  /** 굵은 찾기의 작업 칸 (찾을 때마다 새로 만들지 않고 다시 쓴다) */
+  private cw = [0, 1].map(() => ({ g: new Float32Array(0), par: new Int32Array(0), closed: new Uint8Array(0), local: new Float32Array(0) }));
+  private coarseWork(N: number) {
+    if (this.cw[this.slot].g.length < N) this.cw[this.slot] = { g: new Float32Array(N), par: new Int32Array(N), closed: new Uint8Array(N), local: new Float32Array(N) };
+    const w = this.cw[this.slot];
+    w.g.fill(Infinity, 0, N); w.par.fill(-1, 0, N); w.closed.fill(0, 0, N); w.local.fill(-1, 0, N);
+    return w;
+  }
+
   /**
    * 먼 길: 굵은 격자 A*로 큰 경로 → leg(m)마다 끊은 점을 0.5m 격자 A*로 잇는다.
    * 한 구간이라도 못 이으면 null (부르는 쪽이 0.5m 격자 전체로 다시).
    */
-  private viaCoarse(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean, wide = 0): Pt[] | null {
-    this.coarseMiss = this.learnt = false;
+  private *viaCoarse(sx: number, sz: number, tx: number, tz: number, mode: TravelMode, useRoads: boolean, wide = 0, tight = false): Search<Coarse> {
+    const MISS: Coarse = { path: null, miss: true, learnt: false }, ver = this.ver;
     const P = MOVEMENT.path, K = P.coarse * this.cell, all = this.coarseGrid().n, W = WORLD.coarse, far = Math.hypot(tx - sx, tz - sz);
-    if (this.big && far > W.maxDist) { this.coarseMiss = true; return null; }
+    if (this.big && far > W.maxDist) return MISS;
     const cOf = (x: number, z: number) => [Math.min(all - 1, Math.max(0, Math.floor((x + this.half) / K))), Math.min(all - 1, Math.max(0, Math.floor((z + this.half) / K)))];
-    { const [a, b] = cOf(sx, sz), [c, d] = cOf(tx, tz); if (this.apart(a, b, c, d, mode)) { this.coarseMiss = true; return null; } }
+    { const [a, b] = cOf(sx, sz), [c, d] = cOf(tx, tz); if (this.apart(a, b, c, d, mode)) return MISS; }
     // 큰 지도는 출발·도착을 감싸는 상자 안에서만 찾는다 (칸 번호는 상자 왼쪽 위 (oi, oj)에서)
     const [si0, sj0] = cOf(sx, sz), [ti0, tj0] = cOf(tx, tz), pad = this.big ? Math.ceil((wide ? (W.pad + far * W.padK) * wide : W.tight + far * W.tightK) / K) : all;
     const oi = Math.max(0, Math.min(si0, ti0) - pad), oj = Math.max(0, Math.min(sj0, tj0) - pad);
     const n = Math.max(Math.min(all, Math.max(si0, ti0) + pad + 1) - oi, Math.min(all, Math.max(sj0, tj0) + pad + 1) - oj);
     const si = si0 - oi, sj = sj0 - oj, ti = ti0 - oi, tj = tj0 - oj;
-    const costAt = (i: number, j: number) => (i + oi >= all || j + oj >= all ? Infinity : this.coarseCost(i + oi, j + oj, mode));
-    // 작은 A* (굵은 칸은 많아야 수만 개)
-    const N = n * n;
-    const g = new Float32Array(N).fill(Infinity), par = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+    // 작은 A* (굵은 칸은 많아야 수십만 개). 칸 값은 상자 안에서 한 번만 읽어 둔다 (-1 = 아직)
+    const N = n * n, W0 = this.coarseWork(N), { g, par, closed, local } = W0;
+    const costAt = (i: number, j: number) => {
+      const q = j * n + i, v = local[q];
+      return v >= 0 ? v : (local[q] = i + oi >= all || j + oj >= all ? Infinity : this.coarseCost(i + oi, j + oj, mode));
+    };
     const heap: number[] = [], hf: number[] = [];
     const push = (c: number, f: number) => {
       let i = heap.length; heap.push(c); hf.push(f);
@@ -631,11 +700,12 @@ export class Pathfinder {
     const h = (i: number, j: number) => { const dx = Math.abs(i - ti), dz = Math.abs(j - tj); return (Math.max(dx, dz) + 0.41421 * Math.min(dx, dz)) * P.greedy; };
     const s0 = sj * n + si, t0 = tj * n + ti;
     g[s0] = 0; push(s0, h(si, sj));
-    let found = false;
+    let found = false, spent = 0;
     while (heap.length) {
       const c = pop();
       if (closed[c]) continue;
       closed[c] = 1;
+      if ((++spent & 63) === 0 && (this.quota -= 64) <= 0) yield;
       if (c === t0) { found = true; break; }
       const ci = c % n, cj = (c / n) | 0;
       const cc = c === s0 ? 1 : costAt(ci, cj);
@@ -655,9 +725,9 @@ export class Pathfinder {
       }
     }
     // 상자 안에 길이 없으면(멀리 돌아가는 산골) 한 번 넓혀 본다
-    if (!found && this.tight) { this.coarseMiss = true; return null; }
-    if (!found && (!this.big || wide >= W.widen)) { this.coarseMiss = true; this.islands.push({ mode, oi, oj, n, hit: closed }); if (this.islands.length > 12) this.islands.shift(); }
-    if (!found) return this.big && wide < W.widen ? this.viaCoarse(sx, sz, tx, tz, mode, useRoads, wide ? W.widen : 1) : null;
+    if (!found && tight) return MISS;
+    if (!found && (!this.big || wide >= W.widen) && ver === this.ver) { this.islands.push({ mode, oi, oj, n, hit: closed.slice(0, N) }); if (this.islands.length > 12) this.islands.shift(); }
+    if (!found) return this.big && wide < W.widen ? yield* this.viaCoarse(sx, sz, tx, tz, mode, useRoads, wide ? W.widen : 1) : MISS;
     const chain: Pt[] = [];
     for (let c = t0; c !== -1; c = par[c]) chain.push([-this.half + ((c % n) + oi + 0.5) * K, -this.half + (((c / n) | 0) + oj + 0.5) * K]);
     chain.reverse();
@@ -689,37 +759,39 @@ export class Pathfinder {
     for (let i = 0; i + 1 < marks.length; i++) {
       const [ax, az] = marks[i], [bx, bz] = marks[i + 1];
       const ca = this.cellOf(ax, az), cb = this.cellOf(bx, bz);
-      if (ca < 0 || cb < 0) return null;
+      if (ca < 0 || cb < 0) return { path: null, miss: false, learnt: false };
       const cost = this.costView(mode, useRoads);
       // 끊은 점이 건물 안에 떨어지면 건물 밖으로 (가운데 점은 땅만 보고 잡았다)
       const built = (c: number) => this.occ.ownerOf(c) > 0 || !!this.colliders?.block.get(c);
       const ea = i === 0 || built(ca) ? this.exitCell(ca, cost) : ca, eb = i + 2 === marks.length || built(cb) ? this.exitCell(cb, cost) : cb;
-      const leg = this.grid(ea, eb, mode, useRoads, ea === ca ? ax : this.center(ea)[0], ea === ca ? az : this.center(ea)[1], eb === cb ? bx : this.center(eb)[0], eb === cb ? bz : this.center(eb)[1], P.legExpand);
+      const leg = yield* this.grid(ea, eb, mode, useRoads, ea === ca ? ax : this.center(ea)[0], ea === ca ? az : this.center(ea)[1], eb === cb ? bx : this.center(eb)[0], eb === cb ? bz : this.center(eb)[1], P.legExpand);
       if (!leg) {
+        let learnt = false;
         const C = this.coarseGrid(), steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
         for (const [cx, cz] of chain) {
           if (Math.min(Math.hypot(cx - ax, cz - az), Math.hypot(cx - bx, cz - bz)) > steps) continue;
           const [ci, cj] = cOf(cx, cz), kk = cj * C.n + ci;
-          if (this.partly.get(kk) && this.coarseCost(ci, cj, mode) !== Infinity) { this.dead[mode].add(kk); this.learnt = true; }
+          if (ver === this.ver && this.partly.get(kk) && this.coarseCost(ci, cj, mode) !== Infinity) { this.dead[mode].add(kk); learnt = true; }
         }
-        return null;
+        return { path: null, miss: false, learnt };
       }
       out.push(...(out.length ? leg.slice(1) : leg));
     }
     out[0] = [sx, sz];
     out.push([tx, tz]);
-    return out;
+    return { path: out, miss: false, learnt: false };
   }
 
   // ── 격자 A* ──────────────────────
 
-  private grid(cs: number, ct: number, mode: TravelMode, useRoads: boolean, sx: number, sz: number, tx: number, tz: number, max = MOVEMENT.path.maxExpand): Pt[] | null {
+  private *grid(cs: number, ct: number, mode: TravelMode, useRoads: boolean, sx: number, sz: number, tx: number, tz: number, max = MOVEMENT.path.maxExpand): Search<Pt[] | null> {
     if (cs === ct) return [[sx, sz], [tx, tz]];
     const cost = this.costView(mode, useRoads);
     const n = this.n;
     const hk = MOVEMENT.path.greedy / this.maxMult(mode, useRoads);
     this.trim();
-    const gen = ++this.gen;
+    const gen = ++this.gen, slot = this.slot, H = this.heaps[slot];
+    const workOf = (p: Page) => p.work[slot] ?? (p.work[slot] = this.newWork());
     const [gx, gz] = [ct % n, (ct / n) | 0];
     const h = (i: number, j: number) => {
       const dx = Math.abs(i - gx), dz = Math.abs(j - gz);
@@ -733,11 +805,11 @@ export class Pathfinder {
     };
     let size = 0;
     const push = (c: number, f: number) => {
-      if (size >= this.heapC.length) {
-        const C = new this.Cells(this.heapC.length * 2); C.set(this.heapC); this.heapC = C;
-        const F = new Float32Array(this.heapF.length * 2); F.set(this.heapF); this.heapF = F;
+      if (size >= H.c.length) {
+        const C = new this.Cells(H.c.length * 2); C.set(H.c); H.c = C;
+        const F = new Float32Array(H.f.length * 2); F.set(H.f); H.f = F;
       }
-      const hc = this.heapC, hf = this.heapF;
+      const hc = H.c, hf = H.f;
       let i = size++;
       while (i > 0) {
         const q = (i - 1) >> 1;
@@ -747,7 +819,7 @@ export class Pathfinder {
       hf[i] = f; hc[i] = c;
     };
     const pop = () => {
-      const hc = this.heapC, hf = this.heapF;
+      const hc = H.c, hf = H.f;
       const top = hc[0];
       const lf = hf[--size], lc = hc[size];
       let i = 0;
@@ -762,7 +834,7 @@ export class Pathfinder {
       return top;
     };
     {
-      const si = cs % n, sj = (cs / n) | 0, P = this.pageAt(si, sj), o = ((sj & PM) << PB) | (si & PM);
+      const si = cs % n, sj = (cs / n) | 0, P = workOf(this.pageAt(si, sj)), o = ((sj & PM) << PB) | (si & PM);
       P.g[o] = 0; P.stamp[o] = gen; P.parent[o] = -1;
       push(cs, h(si, sj));
     }
@@ -770,11 +842,12 @@ export class Pathfinder {
     while (size > 0) {
       const c = pop();
       const ci = c % n, cj = (c / n) | 0;
-      const P = this.pageAt(ci, cj), po = ((cj & PM) << PB) | (ci & PM);
+      const P = workOf(this.pageAt(ci, cj)), po = ((cj & PM) << PB) | (ci & PM);
       if (P.closed[po] === gen) continue;
       P.closed[po] = gen;
       if (c === ct) { found = true; break; }
       if (++expanded > max) break;
+      if ((expanded & 63) === 0 && (this.quota -= 64) <= 0) yield;
       const gc = P.g[po];
       const cc = cellCost(ci, cj);
       for (let dj = -1; dj <= 1; dj++) {
@@ -784,7 +857,7 @@ export class Pathfinder {
           if (!di && !dj) continue;
           const ni = ci + di;
           if (ni < 0 || ni >= n) continue;
-          const Q = this.pageAt(ni, nj), qo = ((nj & PM) << PB) | (ni & PM);
+          const Q = workOf(this.pageAt(ni, nj)), qo = ((nj & PM) << PB) | (ni & PM);
           if (Q.closed[qo] === gen) continue;
           const k = cellCost(ni, nj);
           if (k === Infinity) continue;
@@ -804,7 +877,7 @@ export class Pathfinder {
     for (let c = ct; c !== -1;) {
       cells.push(c);
       const i = c % n, j = (c / n) | 0;
-      c = this.pageAt(i, j).parent[((j & PM) << PB) | (i & PM)];
+      c = workOf(this.pageAt(i, j)).parent[((j & PM) << PB) | (i & PM)];
     }
     cells.reverse();
     return this.smooth(cells, cost, cs, ct, sx, sz, tx, tz);
@@ -927,7 +1000,7 @@ export class Pathfinder {
     return out;
   }
 
-  private viaRoads(sx: number, sz: number, tx: number, tz: number, mode: TravelMode): Pt[] | null {
+  private *viaRoads(sx: number, sz: number, tx: number, tz: number, mode: TravelMode): Search<Pt[] | null> {
     const vs = this.buildGraph();
     const P = MOVEMENT.path;
     const gCost = 1 / speedMult(mode, 'ground');
@@ -970,12 +1043,10 @@ export class Pathfinder {
     chain.reverse();
     const entry = vs[v], exitV = vs[best];
     const road: Pt[] = this.roundJunctions(chain.flat());
-    const leg = (ax: number, az: number, bx: number, bz: number): Pt[] | null => {
-      const ca = this.cellOf(ax, az), cb = this.cellOf(bx, bz);
-      return (ca >= 0 && cb >= 0 && this.grid(ca, cb, mode, true, ax, az, bx, bz, P.legExpand)) || null;
-    };
-    const a = leg(sx, sz, entry.x, entry.z);
-    const b = a && leg(exitV.x, exitV.z, tx, tz);
+    const ca = this.cellOf(sx, sz), cb = this.cellOf(tx, tz), ea = this.cellOf(entry.x, entry.z), eb = this.cellOf(exitV.x, exitV.z);
+    if (ca < 0 || cb < 0 || ea < 0 || eb < 0) return null;
+    const a = yield* this.grid(ca, ea, mode, true, sx, sz, entry.x, entry.z, P.legExpand);
+    const b = a && (yield* this.grid(eb, cb, mode, true, exitV.x, exitV.z, tx, tz, P.legExpand));
     // 길 끝까지 못 가면(강 건너 길 등) 굵은 격자로
     if (!a || !b) return null;
     return [...a, ...road.slice(1), ...b.slice(1)];

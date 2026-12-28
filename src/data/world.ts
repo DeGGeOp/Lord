@@ -14,6 +14,11 @@ export const WORLD = {
   heightPages: 1500,
   /** 길찾기 조각(32m)을 들고 있는 수 — 넘으면 오래 안 쓴 것부터 버린다 */
   pathPages: 1200,
+  /**
+   * 길찾기 표 미리 만들기 (systems/PathWarm): 고을 가운데에서 이 거리(m)까지 굵은 칸을, fine까지는 0.5m 칸 조각도.
+   * 불러오기 화면 뒤에서 first(m)까지 만들고(길어도 waitMs), 나머지는 한 장에 ms씩 — 앞 장이 busy(ms)보다 길었으면 slowMs만.
+   */
+  warm: { radius: 1000, fine: 220, first: 330, waitMs: 2500, inflight: 3, ms: 2, slowMs: 0.7, busy: 24 },
   /** 먼 길의 굵은 길찾기: 먼저 tight만큼만 넓힌 좁은 상자로 찾고, 없으면 출발·도착을 감싸는 상자를 이만큼(m, 또는 거리 × 값) 넓혀 찾는다 · 이보다 먼 길(m)은 못 찾는다 */
   coarse: { tight: 40, tightK: 0.15, pad: 300, padK: 0.4, maxDist: 4000, widen: 2.5 },
 };

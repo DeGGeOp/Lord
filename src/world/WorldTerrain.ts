@@ -64,6 +64,17 @@ export class WorldTerrain extends Terrain {
     this.keep(k, p);
   }
 
+  /** 그 자리의 높이 조각 (고을 좌표 → 조각 번호, 지도 밖이면 -1) */
+  pageKey(x: number, z: number): number {
+    const i = Math.floor((x + this.half) / this.cell) >> PB, j = Math.floor((z + this.half) / this.cell) >> PB;
+    return i < 0 || j < 0 || i >= this.px || j >= this.px ? -1 : j * this.px + i;
+  }
+  /** 조각의 왼쪽 위 (고을 좌표) */
+  pageAt(k: number): [number, number] { const i = k % this.px, j = (k - i) / this.px; return [i * PS * this.cell - this.half, j * PS * this.cell - this.half]; }
+  hasPage(k: number) { return this.pages.has(k); }
+  /** 작업자가 만든 처음 높이 조각을 받는다 (page가 셈하는 값과 같다) */
+  adoptPage(k: number, h: Float32Array) { if (!this.pages.has(k) && h.length === PS * PS) this.keep(k, h); }
+
   private split(k: number): [number, number] { const i = k % this.res, j = (k - i) / this.res; return [(j >> PB) * this.px + (i >> PB), ((j & PM) << PB) | (i & PM)]; }
   override vertexHeight(i: number, j: number): number {
     i = clamp(i, 0, this.res - 1); j = clamp(j, 0, this.res - 1);

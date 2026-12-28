@@ -8,6 +8,9 @@ export interface OverlayShape { pts: readonly P2[]; color: number; fill: boolean
  * 땅 위 다각형 표시 (고스트 점유·디버그 오버레이): 변은 지형을 따라 0.5m마다 꺾인 선, 면은 반투명 삼각형.
  * 깊이 검사 없이 위에 그려서 경사에서 묻히지 않는다.
  */
+/** 도형 하나를 땅에 붙인 조각 (선 · 면의 자리와 색) */
+export interface OverlayPiece { lp: number[]; lc: number[]; fp: number[]; fc: number[] }
+
 export class PolyOverlay {
   readonly group = new THREE.Group();
   private lines: THREE.LineSegments;
@@ -20,7 +23,10 @@ export class PolyOverlay {
     this.lines.renderOrder = 4;
   }
 
-  set(shapes: readonly OverlayShape[]) {
+  set(shapes: readonly OverlayShape[]) { this.put([this.piece(shapes)]); }
+
+  /** 도형들을 땅에 붙인다 (그리지는 않는다 — put에 넘긴다) */
+  piece(shapes: readonly OverlayShape[]): OverlayPiece {
     const t = this.terrain, lift = this.lift;
     const lp: number[] = [], lc: number[] = [], fp: number[] = [], fc: number[] = [];
     const col = new THREE.Color();
@@ -53,14 +59,26 @@ export class PolyOverlay {
       };
       for (const [i, j, k] of tris) emit(s.pts[i] as P2, s.pts[j] as P2, s.pts[k] as P2, 0);
     }
-    const put = (g: THREE.BufferGeometry, p: number[], c: number[]) => {
-      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-      g.computeBoundingSphere();
-    };
-    put(this.lines.geometry, lp, lc);
-    put(this.fills.geometry, fp, fc);
+    return { lp, lc, fp, fc };
+  }
+
+  /** 조각들을 모아 그린다 (차례가 겹쳐 칠하는 차례) */
+  put(list: readonly OverlayPiece[]) {
+    fillGeo(this.lines.geometry, list, 'lp', 'lc');
+    fillGeo(this.fills.geometry, list, 'fp', 'fc');
   }
 
   clear() { this.set([]); }
+}
+
+type Key<T> = { [K in keyof T]: T[K] extends number[] ? K : never }[keyof T];
+/** 조각들의 자리·색을 이어 붙여 형상에 넣는다 */
+export function fillGeo<T>(g: THREE.BufferGeometry, list: readonly T[], pos: Key<T>, col: Key<T>) {
+  const join = (k: Key<T>) => {
+    let n = 0; for (const q of list) n += (q[k] as number[]).length;
+    const a = new Float32Array(n); n = 0;
+    for (const q of list) { const v = q[k] as number[]; a.set(v, n); n += v.length; }
+    return new THREE.BufferAttribute(a, 3);
+  };
+  g.setAttribute('position', join(pos)); g.setAttribute('color', join(col));
 }

@@ -3,7 +3,10 @@ import { PLOT_RULES, plotType } from '../data/plots';
 import type { P2, PlotState } from '../entities/Plot';
 import type { PlotDraft, PlotHandle, PlotSystem } from '../systems/PlotSystem';
 import type { Terrain } from '../world/Terrain';
-import { PolyOverlay, type OverlayShape } from './PolyOverlay';
+import { fillGeo, PolyOverlay, type OverlayPiece, type OverlayShape } from './PolyOverlay';
+
+interface PlotPiece { type: string; poly: P2[]; verts: P2[]; ys: number[]; pos: number[]; col: number[]; fill?: OverlayPiece }
+const samePoly = (a: readonly P2[], b: readonly P2[]) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);
 
 /** 표시 고리 종류 */
 export type DrawMark = 'start' | 'vertex' | 'edge' | 'road' | 'bad';
@@ -124,31 +127,64 @@ export class PlotRenderer {
     }
   }
 
-  /** 부지가 바뀜 */
-  changed() {
-    const pos: number[] = [], col: number[] = [];
-    const c = new THREE.Color();
+  /** 부지마다 만들어 둔 조각 (모양이나 종류, 밑의 땅이 바뀐 부지만 다시 만든다) */
+  private made = new Map<number, PlotPiece>();
+  /** 마지막 갱신에서 다시 만든 부지 수 · 바닥 표시를 다시 만든 부지 수 (성능 예산 시험) */
+  readonly rebuilt = { line: 0, fill: 0 };
+
+  /** 부지가 바뀜 (id = 바뀐 부지, 0·없음 = 모두 살펴본다) */
+  changed(id = 0) {
+    if (id) this.made.delete(id);
+    this.rebuilt.line = this.rebuilt.fill = 0;
+    const c = new THREE.Color(), white = new THREE.Color(0xffffff), live = new Set<number>(), list: PlotPiece[] = [];
     let ns = 0;
     for (const p of this.plots.plots) {
-      c.set(plotType(p.type).color).lerp(new THREE.Color(0xffffff), 0.35);
-      this.outline(p.poly, c, pos, col);
-      for (const [x, z] of p.verts) {
-        if (ns >= this.stakes.instanceMatrix.count) break;
-        this.m.makeScale(1, PLOT_RULES.stakeHeight, 1).setPosition(x, this.terrain.heightAt(x, z), z);
+      live.add(p.id);
+      let q = this.made.get(p.id);
+      if (!q || q.type !== p.type || !samePoly(q.poly, p.poly) || !samePoly(q.verts, p.verts)) {
+        q = { type: p.type, poly: p.poly.map((v) => [v[0], v[1]]), verts: p.verts.map((v) => [v[0], v[1]]), ys: p.verts.map(([x, z]) => this.terrain.heightAt(x, z)), pos: [], col: [] };
+        this.outline(p.poly, c.set(plotType(p.type).color).lerp(white, 0.35), q.pos, q.col);
+        this.made.set(p.id, q);
+        this.rebuilt.line++;
+      }
+      list.push(q);
+      for (let i = 0; i < q.verts.length && ns < this.stakes.instanceMatrix.count; i++) {
+        this.m.makeScale(1, PLOT_RULES.stakeHeight, 1).setPosition(q.verts[i][0], q.ys[i], q.verts[i][1]);
         this.stakes.setMatrixAt(ns++, this.m);
       }
     }
+    for (const k of this.made.keys()) if (!live.has(k)) this.made.delete(k);
     this.lines.geometry.dispose();
     this.lines.geometry = new THREE.BufferGeometry();
-    this.lines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.lines.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    fillGeo(this.lines.geometry, list, 'pos', 'col');
     this.stakes.count = ns;
     this.stakes.instanceMatrix.needsUpdate = true;
-    this.overlay.set(this.plots.plots.map((p) => ({ pts: p.poly, color: plotType(p.type).color, fill: true })));
+    if (this.overlayOn) this.fill();
     this.select(this.selected);
   }
 
-  setOverlay(on: boolean) { this.overlayOn = on; this.overlay.group.visible = on; this.sel.group.visible = !on; }
+  /** 바닥 표시 (켜져 있을 때만): 새로 만든 조각만 땅에 붙이고 나머지는 이어 쓴다 */
+  private fill() {
+    this.overlay.put(this.plots.plots.map((p) => {
+      const q = this.made.get(p.id)!;
+      if (!q.fill) { q.fill = this.overlay.piece([{ pts: q.poly, color: plotType(p.type).color, fill: true }]); this.rebuilt.fill++; }
+      return q.fill;
+    }));
+  }
+
+  /** 땅이 바뀜: 그 범위에 걸친 부지는 다음에 다시 땅에 붙인다 */
+  terrainChanged(x0: number, z0: number, x1: number, z1: number) {
+    for (const [k, q] of this.made) {
+      let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+      for (const [x, z] of q.poly) { a = Math.min(a, x); b = Math.min(b, z); c = Math.max(c, x); d = Math.max(d, z); }
+      if (c >= x0 && a <= x1 && d >= z0 && b <= z1) this.made.delete(k);
+    }
+  }
+
+  setOverlay(on: boolean) {
+    if (on && !this.overlayOn) { this.overlayOn = true; this.changed(); }
+    this.overlayOn = on; this.overlay.group.visible = on; this.sel.group.visible = !on;
+  }
 
   select(id: number | null) {
     this.selected = id;

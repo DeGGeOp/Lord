@@ -13,6 +13,7 @@ import { EarthBar, EarthTool } from './ui/EarthTool';
 import { GENTRY } from './data/gentry';
 import { MAP } from './data/map';
 import { bootParams, isLobby, lobbyKind, perfMode, reboot } from './core/Boot';
+import { PathWarm } from './systems/PathWarm';
 import { frameLog } from './core/FrameLog';
 import { gpuName } from './core/perfProbe';
 import { VERSION } from './core/version';
@@ -856,7 +857,7 @@ const plotTypeName = (p: PlotState) => plotType(p.type).name.replace(' 부지', 
 game.bus.on('plots:changed', ({ id }) => {
   // 이웃 부지와 맞댄 변이 달라진 담장 (한 줄만 짓기)
   walls.plotsChanged();
-  plotView.changed(); wallView.changed(); fieldView.changed(); link.invalidate(); plotLabels();
+  plotView.changed(id); wallView.changed(); fieldView.changed(); link.invalidate(); plotLabels();
   // 논·밭 자리의 나무·바위는 치운다
   for (const p of plots.plots) {
     if ((id && p.id !== id) || !plotType(p.type).field) continue;
@@ -897,6 +898,7 @@ function plotAround(b: BuildingState, type: PlotTypeId): PlotState {
 // 지형이 바뀌면 (길 아래 평탄화) 메시·길찾기·길 띠를 다시
 game.bus.on('terrain:changed', ({ x0, z0, x1, z1, look }) => {
   terrainMesh?.changed(x0, z0, x1, z1);
+  plotView.terrainChanged(x0, z0, x1, z1);
   if (korea && world) korea.tiles.changed(x0 + world.home.ox, z0 + world.home.oz, x1 + world.home.ox, z1 + world.home.oz);
   if (look) return;
   pathfinder.refreshTerrain(x0, z0, x1, z1);
@@ -4798,8 +4800,10 @@ game.addFrameUpdater({
     frameLog.mark('땅·나무');
     if (korea) koreaFrame(dt);
     frameLog.mark('한반도 지도');
-    if (world) world.step(3);
-    frameLog.mark('행군로 만들기');
+    // 불러오기 화면 뒤에서 못 마친 것은 틈날 때만 조금씩 (바쁜 장에는 아주 조금)
+    const spare = dt * 1000 > WORLD.warm.busy ? WORLD.warm.slowMs : WORLD.warm.ms;
+    if (world?.step(spare)) pathWarm?.step(spare);
+    frameLog.mark('길 미리 살피기');
     buildings.frame(dt, state.buildings);
     frameLog.mark('건물');
     damageView.update(state.buildings);
@@ -5719,6 +5723,17 @@ function campaignDebug(act: string): boolean {
   return true;
 }
 
+// 길찾기 표: 고을 둘레는 불러오기 화면 뒤에서, 나머지는 게임이 도는 동안 틈틈이 (systems/PathWarm)
+const pathWarm = world && korea ? new PathWarm(world.terrain, pathfinder, (x, z, size, prio, done) => korea.w.ask('height', x + world.home.ox, z + world.home.oz, size, () => prio, (o) => done(o && o.k === 'height' ? o.h : null)), START[0], START[1]) : null;
+if (pathWarm) {
+  await loading.step(0.9, '길을 살피는 중');
+  // 높이 조각을 작업자가 만드는 동안 이쪽은 팔도의 행군 길을 만든다
+  let near = false, march = false;
+  for (const t0 = performance.now(); performance.now() - t0 < WORLD.warm.waitMs && !(near && march);) {
+    korea!.w.pump(); near ||= pathWarm.step(20, WORLD.warm.first); march ||= world!.step(20);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
 await loading.step(0.95, '사람들이 모이는 중');
 if (!IN_LOBBY && bootParams().action !== 'load') showTitleCard();
 game.bus.emit('world:ready', { seed: SEED });
@@ -5807,7 +5822,7 @@ Object.assign(window as object, {
     mover.timed = false;
     for (let t = 0; t < sec - 1e-6; t += chunk) { game.advance(chunk); campaignTick(chunk); }
   },
-  simRngState,
+  simRngState, pathWarm,
   korea, world, descend, towns, armyView, crossView, crossLink, crossNotes: () => (cp ? crossNotes(cp) : []), cpLive: cp, armyAt,
   /** 나루 자리 (사진용) · 나루 시험 */
   ferrySpots: (boat: BoatId = 'small', n = 3) => ferrySpots(ferries, terrain, WORLD.home / 2, boat, n),

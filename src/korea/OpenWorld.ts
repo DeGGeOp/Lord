@@ -73,8 +73,15 @@ export class OpenWorld implements CoarseWorld {
     if (!b) { const w = this.towns[region]; this.shores.set(region, (b = new Banks(this.t, w.ox, w.oz, w.hall, (x, z) => this.owns(region, x, z)))); }
     return b;
   }
-  /** 틈날 때 조금씩: 행군 길을 다 만들면 강 양쪽 땅을 한 번에 한 고을씩 */
-  step(ms: number) { if (this.marches.step(ms)) { const r = REGIONS.find((q) => !this.shores.has(q.id)); if (r) this.shore(r.id); } }
+  /** 틈날 때 조금씩: 행군 길을 다 만들면 강 양쪽 땅을 한 번에 한 고을씩. 다 했으면 참 */
+  step(ms: number): boolean {
+    if (this.ready) return true;
+    if (!this.marches.step(ms)) return false;
+    const r = REGIONS.find((q) => !this.shores.has(q.id));
+    if (r) this.shore(r.id); else this.ready = true;
+    return this.ready;
+  }
+  private ready = false;
   /** 국경을 맞댄 지역: 지역 격자에서 이웃한 칸이 충분히 많은 짝 (섬은 뱃길로 이어진 곳) */
   private borders() {
     const { reg, w, h } = this.t.p, n = new Map<number, number>();

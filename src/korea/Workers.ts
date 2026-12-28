@@ -1,7 +1,7 @@
 import type { KoreaPrep } from './KoreaTerrain';
-import type { Job, NatureOut, TileOut } from './worker';
+import type { HeightOut, Job, NatureOut, TileOut } from './worker';
 
-type Out = TileOut | NatureOut;
+type Out = TileOut | NatureOut | HeightOut;
 type Want = Extract<Job, { id: number }>;
 
 /** 작업자 묶음: 급한 일(값이 작은 것)부터 몇 개씩만 맡긴다 */

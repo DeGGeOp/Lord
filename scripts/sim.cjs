@@ -19,7 +19,7 @@ const PARTS = {
         for (let k = 0; k < 6; k++) {
           for (let i = 0; i < 10; i++) { game.advance(5); await new Promise((r) => setTimeout(r, 0)); }
           const d = JSON.parse(JSON.stringify(serialize(state))), { units, buildings, plots, households } = d;
-          for (const q of ['units', 'buildings', 'plots', 'households', 'savedAt', 'date', 'cam']) delete d[q];
+          for (const q of ['units', 'buildings', 'plots', 'households', 'savedAt', 'date', 'cam', 'game']) delete d[q];
           out.push(`사람 ${hash(units)} 건물 ${hash(buildings)} 부지 ${hash(plots)} 가구 ${hash(households)} 나머지 ${hash(d)} 난수 ${hash(simRngState())}`);
         }
         return out;

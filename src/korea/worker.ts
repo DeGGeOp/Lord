@@ -1,6 +1,7 @@
 import { Color } from 'three';
 import { Noise2D, clamp, mulberry32, smoothstep } from '../core/rng';
 import { KOREA } from '../data/koreaWorld';
+import { WORLD } from '../data/world';
 import { PALETTE } from '../render/palette';
 import { groundSlope, pineLand, seedOf, worldNature } from '../world/NatureGen';
 import { KoreaTerrain, type KoreaPrep, type Pad } from './KoreaTerrain';
@@ -10,8 +11,11 @@ export type Job =
   | { k: 'init'; prep: KoreaPrep }
   | { k: 'pads'; pads: Pad[] }
   | { k: 'tile'; id: number; x: number; z: number; size: number }
+  /** 길찾기가 쓸 처음 땅 높이 한 조각 (size m 안을 2m 간격으로, 색 없이) */
+  | { k: 'height'; id: number; x: number; z: number; size: number }
   | { k: 'nature'; id: number; x: number; z: number; size: number }
   | { k: 'clump'; id: number; x: number; z: number; size: number };
+export interface HeightOut { k: 'height'; id: number; h: Float32Array }
 export interface TileOut { k: 'tile'; id: number; pos: Float32Array; col: Uint8Array; lo: number; hi: number }
 /** 나무·바위: [x, y, z, 크기, 돌림, 밝기] × n */
 export interface NatureOut { k: 'nature' | 'clump'; id: number; kinds: Float32Array[]; lo: number; hi: number }
@@ -91,5 +95,9 @@ self.onmessage = (e: MessageEvent<Job>) => {
   const m = e.data;
   if (m.k === 'init') { T = new KoreaTerrain(m.prep); top = m.prep.top; } else if (m.k === 'pads') T.p.pads = m.pads;
   else if (m.k === 'tile') tile(m.id, m.x, m.z, m.size);
-  else nature(m.k, m.id, m.x, m.z, m.size);
+  else if (m.k === 'height') {
+    const n = m.size / WORLD.cell, h = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = T.heightAt(m.x + i * WORLD.cell, m.z + j * WORLD.cell);
+    post({ k: 'height', id: m.id, h } satisfies HeightOut, [h.buffer]);
+  } else nature(m.k, m.id, m.x, m.z, m.size);
 };
