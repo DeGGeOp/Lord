@@ -1,8 +1,40 @@
 // 통합 시험 (화면 없이 게임 규칙만 돌린다): 한 마을 · 같은 시드 같은 결과 · 팔도 10년 · 공성 · 저장 왕복 · 저장 칸 · 다리 장면 · AI의 다리 전쟁 · 고을을 오가는 다리
-// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots|bridge|aiwar|travel]
+// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots|bridge|aiwar|travel|same3k]
+//       최적화 패치의 전후 비교: --part same3k [--only mid|late] [--write] (3,000틱 상태 지문을 tests/baseline/same3k.json과 맞춘다. 오래 걸려서 그냥 부르면 돌지 않는다)
 const { spawn } = require('child_process');
 const { serve, openGame, arg } = require('./lib/browser.cjs');
 const PARTS = {
+  // 최적화 전후 비교: 중반 마을과 후반 공성에서 시계 예산을 끄고 3,000틱 — 500틱마다의 상태 지문이 적어 둔 것과 같다
+  async same3k(url, ok) {
+    const fs = require('fs'), file = require('path').join(__dirname, '../tests/baseline/same3k.json');
+    const only = arg('--only', null), list = only ? [only] : ['mid', 'late'], errors = [], got = {};
+    await Promise.all(list.map(async (id) => {
+      const g = await openGame(url, { region: 'honam', q: '&perf=scene' });
+      await g.p.waitForFunction(() => window.perf);
+      got[id] = await g.p.evaluate(async (id) => {
+        const hash = (v) => { const s = JSON.stringify(v); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+        // 사냥감이 서는 자리는 화면 쪽이 Math.random으로 고른다 → 시험에서는 그것도 정해 둔다
+        let seed = 1; Math.random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+        mover.timed = false; const out = [perf.build(id)];
+        for (let k = 0; k < 6; k++) {
+          for (let i = 0; i < 10; i++) { game.advance(5); await new Promise((r) => setTimeout(r, 0)); }
+          const d = JSON.parse(JSON.stringify(serialize(state))), { units, buildings, plots, households } = d;
+          for (const q of ['units', 'buildings', 'plots', 'households', 'savedAt', 'date', 'cam']) delete d[q];
+          out.push(`사람 ${hash(units)} 건물 ${hash(buildings)} 부지 ${hash(plots)} 가구 ${hash(households)} 나머지 ${hash(d)} 난수 ${hash(simRngState())}`);
+        }
+        return out;
+      }, id);
+      errors.push(...g.errors); await g.close();
+    }));
+    const was = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    if (process.argv.includes('--write')) { fs.writeFileSync(file, `${JSON.stringify({ ...was, ...got }, null, 1)}\n`); console.log('    지문을 새로 적음'); }
+    else for (const id of list) {
+      const at = got[id].findIndex((v, i) => v !== was[id]?.[i]);
+      if (at >= 0) console.log(`    ${at * 500}틱: ${was[id]?.[at]}\n       지금: ${got[id][at]}`);
+      ok(at < 0, `${id}: 3,000틱 뒤까지 적어 둔 것과 같음`);
+    }
+    return { errors, close() {} };
+  },
   // 마을 하나를 처음부터: 막히거나 장부가 어긋나거나 사람이 끼이지 않는다
   async village(url, ok) {
     const g = await openGame(url), days = Number(arg('--days', 14));
@@ -172,7 +204,7 @@ const PARTS = {
   if (!part) {
     const sv = await serve(), t = Date.now(); let bad = 0;
     // 한 번에 셋씩 (컴퓨터가 버겁지 않게)
-    const list = Object.keys(PARTS), one = async () => { while (list.length) { const k = list.shift(); await new Promise((done) => { const c = spawn(process.execPath, [__filename, '--url', sv.url, '--part', k]); let o = ''; c.stdout.on('data', (d) => (o += d)); c.stderr.on('data', (d) => (o += d)); c.on('close', (e) => { process.stdout.write(o); if (e) bad++; done(); }); }); } };
+    const list = Object.keys(PARTS).filter((k) => k !== 'same3k'), one = async () => { while (list.length) { const k = list.shift(); await new Promise((done) => { const c = spawn(process.execPath, [__filename, '--url', sv.url, '--part', k]); let o = ''; c.stdout.on('data', (d) => (o += d)); c.stderr.on('data', (d) => (o += d)); c.on('close', (e) => { process.stdout.write(o); if (e) bad++; done(); }); }); } };
     await Promise.all([one(), one(), one()]);
     sv.stop(); console.log(`통합 시험 ${bad ? `실패 ${bad}` : '모두 통과'} · ${Math.round((Date.now() - t) / 1000)}초`); process.exit(bad ? 1 : 0);
   }
