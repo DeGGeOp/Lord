@@ -74,10 +74,16 @@ export class LaborSystem implements System {
 
   /** 이 사람이 이 일을 하는 효율 (0 = 못 한다) — 데이터 기본값을 수정자 labor.<종류>.<나이대>.<성별>에 통과 */
   efficiency(u: UnitStateData, kind: LaborKind): number {
-    const g = this.ageGroup(u), sex = u.sex ?? 'm';
+    const g = this.ageGroup(u), sex = u.sex ?? 'm', who = (g === 'child' ? 2 : 0) + (sex === 'f' ? 1 : 0);
+    let row: (number | undefined)[] | undefined;
+    if (this.memo) { row = this.memo.get(kind); if (!row) this.memo.set(kind, (row = [])); const hit = row[who]; if (hit !== undefined) return hit; }
     const base = LABOR.kinds[kind].who.some((r) => (!r.age || r.age === g) && (!r.sex || r.sex === sex)) ? 1 : 0;
-    return Math.max(0, this.faction.apply(`labor.${kind}.${g}.${sex}`, base));
+    const v = Math.max(0, this.faction.apply(`labor.${kind}.${g}.${sex}`, base));
+    if (row) row[who] = v;
+    return v;
   }
+  /** 인원을 맞추는 동안만 쓰는 효율 표 (그 사이에는 수정자가 바뀌지 않는다) */
+  private memo: Map<LaborKind, (number | undefined)[]> | null = null;
 
   can(u: UnitStateData, kind: LaborKind): boolean { return this.efficiency(u, kind) > LABOR.minEfficiency; }
   canAny(u: UnitStateData, kinds: readonly LaborKind[]): boolean { return kinds.some((k) => this.can(u, k)); }
@@ -195,7 +201,7 @@ export class LaborSystem implements System {
       const k = this.keyOf(u);
       if (k === job.key || !this.canAny(u, job.kinds)) continue;
       const busy = k ? jobs.get(k) : undefined;
-      const hh = this.state.households.find((h) => h.id === u.household);
+      const hh = this.state.household(u.household);
       out.push({ u, busy, household: hh ? hh.surname + HOUSEHOLD.nameSuffix : '-', s: (busy ? 1000 : 0) + (load.get(u.household)?.ratio ?? 0) * 100 + Math.hypot(u.x - job.x, u.z - job.z) * 0.01 });
     }
     return out.sort((a, b) => a.s - b.s);
@@ -339,6 +345,10 @@ export class LaborSystem implements System {
 
   /** 자격·인원 맞추기 → 모자란 자리 채우기 */
   reconcile(): { released: number; filled: number } {
+    this.memo = new Map();
+    try { return this.match(); } finally { this.memo = null; }
+  }
+  private match(): { released: number; filled: number } {
     if (this.rest()) {
       // 밤: 일꾼은 일을 놓고 집으로 (원하는 인원은 그대로 — 아침에 다시 채운다)
       let n = 0;
@@ -411,10 +421,11 @@ export class LaborSystem implements System {
         let best = -1, bs = Infinity;
         for (let q = 0; q < pool.length; q++) {
           const u = pool[q];
-          if (!this.canAny(u, job.kinds) || !this.underCap(u, load) || !reachable(u, job.x, job.z)) continue;
+          if (!this.canAny(u, job.kinds) || !this.underCap(u, load)) continue;
           const l = load.get(u.household!)!;
           const s = (l.n / l.cap) * 1000 + (stage && !this.can(u, stage) ? 500 : 0) + Math.hypot(u.x - job.x, u.z - job.z);
-          if (s < bs) { bs = s; best = q; }
+          // 갈 수 있는 곳인지는 더 나은 사람일 때만 묻는다 (묻는 값이 비싸다)
+          if (s < bs && reachable(u, job.x, job.z)) { bs = s; best = q; }
         }
         if (best < 0) { open.splice(i, 1); continue; }
         const u = pool.splice(best, 1)[0];

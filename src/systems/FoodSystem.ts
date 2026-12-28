@@ -93,7 +93,7 @@ export class FoodSystem implements System {
     let left = need - this.eatOwn(h, need);
     if (left <= 1e-6) return need;
     // 가구 집(부지 가운데)에서 가까운 창고부터 꺼낸다
-    const p = this.state.plots.find((q) => q.id === h.plot);
+    const p = this.state.plot(h.plot);
     const near: [number, number] | undefined = p ? [p.poly.reduce((a, v) => a + v[0], 0) / p.poly.length, p.poly.reduce((a, v) => a + v[1], 0) / p.poly.length] : undefined;
     let kinds = FOOD_KINDS.filter((k) => this.stock.availableTotal(k) > 1e-3);
     for (let round = 0; round < 3 && left > 1e-6 && kinds.length; round++) {

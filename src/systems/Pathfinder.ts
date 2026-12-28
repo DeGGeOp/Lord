@@ -62,9 +62,13 @@ class CostView {
     const n = this.pf.n;
     if (i < 0 || j < 0 || i >= n || j >= n) return Infinity;
     const p = this.pf.pageAt(i, j);
+    return this.cells(p)[((j & PM) << PB) | (i & PM)];
+  }
+  /** 조각 하나의 칸 비용 (한 조각 안에서 거듭 볼 때는 이것을 쥐고 쓴다) */
+  cells(p: Page): Float32Array {
     let t = p.costs.get(this.key);
     if (!t || t.ver !== this.pf.ver) t = this.pf.paintPage(p, this);
-    return t.c[((j & PM) << PB) | (i & PM)];
+    return t.c;
   }
   at(c: number): number { const n = this.pf.n; return this.atIJ(c % n, (c / n) | 0); }
 }
@@ -494,7 +498,8 @@ export class Pathfinder {
       const ct = this.exitCell(ct0, cost), n = this.n, seen = new Set<number>([ct, ct0]), q = [ct];
       for (let h = 0; h < q.length && seen.size < MOVEMENT.path.sealMax; h++) {
         const i = q[h] % n, j = Math.floor(q[h] / n);
-        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        for (let e = 0; e < 4; e++) {
+          const di = e === 0 ? 1 : e === 1 ? -1 : 0, dj = e === 2 ? 1 : e === 3 ? -1 : 0;
           const k = (j + dj) * n + i + di;
           if (!seen.has(k) && cost.atIJ(i + di, j + dj) !== Infinity) { seen.add(k); q.push(k); }
         }
@@ -845,14 +850,16 @@ export class Pathfinder {
     while (size > 0) {
       const c = pop();
       const ci = c % n, cj = (c / n) | 0;
-      const P = workOf(this.pageAt(ci, cj)), po = ((cj & PM) << PB) | (ci & PM);
+      const page = this.pageAt(ci, cj), P = workOf(page), pi = ci & PM, pj = cj & PM, po = (pj << PB) | pi;
       if (P.closed[po] === gen) continue;
       P.closed[po] = gen;
       if (c === ct) { found = true; break; }
       if (++expanded > max) break;
       if ((expanded & 63) === 0 && (this.quota -= 64) <= 0) yield;
       const gc = P.g[po];
-      const cc = cellCost(ci, cj);
+      const A = cost.cells(page), k0 = A[po], cc = (c === cs || c === ct) && k0 > 3 ? 3 : k0;
+      // 조각 안쪽 칸은 이웃도 같은 조각이라 바로 읽는다
+      const inner = pi > 0 && pi < PM && pj > 0 && pj < PM;
       for (let dj = -1; dj <= 1; dj++) {
         const nj = cj + dj;
         if (nj < 0 || nj >= n) continue;
@@ -860,13 +867,22 @@ export class Pathfinder {
           if (!di && !dj) continue;
           const ni = ci + di;
           if (ni < 0 || ni >= n) continue;
-          const Q = workOf(this.pageAt(ni, nj)), qo = ((nj & PM) << PB) | (ni & PM);
+          const Q = inner ? P : workOf(this.pageAt(ni, nj)), qo = ((nj & PM) << PB) | (ni & PM);
           if (Q.closed[qo] === gen) continue;
-          const k = cellCost(ni, nj);
-          if (k === Infinity) continue;
+          let k: number;
           const diag = di && dj;
-          // 대각선은 양옆이 막혀 있으면 못 간다 (모서리 끼임 방지)
-          if (diag && (cellCost(ni, cj) === Infinity || cellCost(ci, nj) === Infinity)) continue;
+          if (inner) {
+            k = A[qo];
+            const q = nj * n + ni;
+            if (k > 3 && (q === cs || q === ct)) k = 3;
+            if (k === Infinity) continue;
+            // 대각선은 양옆이 막혀 있으면 못 간다 (모서리 끼임 방지)
+            if (diag && ((A[po + di] === Infinity && c + di !== cs && c + di !== ct) || (A[po + dj * PS] === Infinity && c + dj * n !== cs && c + dj * n !== ct))) continue;
+          } else {
+            k = cellCost(ni, nj);
+            if (k === Infinity) continue;
+            if (diag && (cellCost(ni, cj) === Infinity || cellCost(ci, nj) === Infinity)) continue;
+          }
           const ng = gc + (diag ? 1.41421 : 1) * (cc + k) * 0.5;
           if (Q.stamp[qo] === gen && Q.g[qo] <= ng) continue;
           Q.stamp[qo] = gen; Q.g[qo] = ng; Q.parent[qo] = c;

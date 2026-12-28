@@ -59,7 +59,7 @@ export class MilitarySystem implements System, MilitaryCommands {
 
   camps(): BuildingState[] { return this.state.buildings.filter((b) => !!Registry.building(b.defId).training); }
   private unit(id: number | undefined) { return this.state.unit(id); }
-  private clsOf(u: UnitStateData) { const h = u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined; return classOf(h?.class); }
+  private clsOf(u: UnitStateData) { const h = u.household != null ? this.state.household(u.household) : undefined; return classOf(h?.class); }
   private campOf(uid: number) { const b = this.state.building(uid); return b?.camp ? b : undefined; }
 
   // ── 자격 ──
@@ -85,7 +85,7 @@ export class MilitarySystem implements System, MilitaryCommands {
   isTrainee(id: number) { return this.camps().some((b) => b.camp?.trainees.includes(id)); }
   isInstructor(id: number) { return this.camps().some((b) => b.camp?.instructor === id); }
   /** 일반 노동에서 뺄 사람 (훈련생·교관·포졸) */
-  reserved(u: UnitStateData) { return !!u.unitType || this.isTrainee(u.id) || this.isInstructor(u.id); }
+  reserved(u: UnitStateData) { return !!u.unitType || this.state.buildings.some((b) => !!b.camp && (b.camp.instructor === u.id || b.camp.trainees.includes(u.id))); }
 
   candidates(campUid: number, instructor = false): UnitStateData[] {
     const b = this.campOf(campUid);
@@ -485,7 +485,7 @@ export class MilitarySystem implements System, MilitaryCommands {
           if (nb) { nb.parent = b.uid; nb.plot = b.plot; list.push(nb.uid); }
         }
       } else if (def.plotWall?.afterAnnexes && b.plot != null && list.every((u) => this.state.building(u)?.status === 'complete')) {
-        const p = this.state.plots.find((q) => q.id === b.plot);
+        const p = this.state.plot(b.plot);
         if (p && p.wall.type === 'none') this.wall(p.id, def.plotWall.type);
       }
     }

@@ -64,7 +64,7 @@ export class SpeedTest implements System {
 
   update(dt: number): void {
     this.lanes.forEach((l, i) => {
-      const u = this.state.units.find((x) => x.id === l.uid);
+      const u = this.state.unit(l.uid);
       if (!u) return;
       if (l.rest > 0) {
         l.rest -= dt;

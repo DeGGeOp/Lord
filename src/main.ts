@@ -893,7 +893,7 @@ placer.roadRot = (x, z, fp) => {
 function plotAround(b: BuildingState, type: PlotTypeId): PlotState {
   const fp = occupancy.footprint(Registry.building(b.defId), b.variantId, b.seed ?? b.uid, b.x, b.z, b.rot);
   const p = plots.create(type, plots.autoShape(fp), true);
-  b.plot = p.id;
+  b.plot = p.id; plots.tidy();
   return p;
 }
 
@@ -1103,7 +1103,7 @@ school.onKnowledge = (k) => research.gain(k);
 research.daily = () => school.dailyEstimate();
 school.busyElsewhere = (u) => military.reserved(u);
 military.busyElsewhere = (u) => school.enrolled(u.id);
-labor.reserved = (u) => military.reserved(u) || offices.reserved(u) || u.duty === 'exam' || u.wounded != null || !!u.fallen || !!state.alarm;
+labor.reserved = (u) => !!state.alarm || offices.reserved(u) || u.duty === 'exam' || u.wounded != null || !!u.fallen || military.reserved(u);
 school.blocked = military.blocked = (u) => colliders.blockedAt(u.x, u.z, 0.3);
 military.onRelease = (u) => { labor.release(u); };
 military.classOf = (u) => state.households.find((h) => h.id === u.household)?.class ?? 'unassigned';
@@ -2389,7 +2389,7 @@ function placeBuilding(p: Placement): BuildingState {
   // 부지: 들어간 부지 / 부지 없이 놓은 생산 건물은 자동 생산 부지
   if (p.fit?.plot) b.plot = p.fit.plot.id;
   else if (p.fit?.auto) b.plot = plots.create(p.fit.autoType ?? 'work', p.fit.auto, true).id;
- 
+  plots.tidy();
   // 부지 담장 (서당 싸리 울타리 등 — 연무장은 부속 건물이 다 지어진 뒤: systems/AnnexSystem)
   const pw = Registry.building(p.defId).plotWall;
   if (pw && b.plot && !pw.afterAnnexes) { const pp = plots.plot(b.plot); if (pp && pp.wall.type === 'none') setWall(pp, pw.type); }

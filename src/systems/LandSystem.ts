@@ -73,7 +73,7 @@ export class LandSystem implements System {
   constructor(private state: GameState, private stock: Stockpile, private faction: FactionController, private labor: LaborSystem) {}
 
   fields(): PlotState[] { return this.state.plots.filter(isField); }
-  field(id: number) { const f = this.state.plots.find((p) => p.id === id); return f && isField(f) ? f : undefined; }
+  field(id: number) { const f = this.state.plot(id); return f && isField(f) ? f : undefined; }
   parcel(id: number | undefined) { return id == null ? undefined : this.state.parcels.find((p) => p.id === id); }
   parcelsIn(fieldId: number) { return this.state.parcels.filter((p) => p.field === fieldId); }
   parcelsOf(hid: number) { return this.state.parcels.filter((p) => p.owner === hid); }
@@ -82,7 +82,7 @@ export class LandSystem implements System {
   kindOf(f: PlotState): 'paddy' | 'dryfield' { return f.type === 'paddy' ? 'paddy' : 'dryfield'; }
 
   /** 가구 집 자리 (부지 가운데) */
-  homeOf(h: Household): P2 | null { const p = this.state.plots.find((q) => q.id === h.plot); return p ? centroid(p.poly) : null; }
+  homeOf(h: Household): P2 | null { const p = this.state.plot(h.plot); return p ? centroid(p.poly) : null; }
   distance(h: Household, poly: readonly P2[]): number { const a = this.homeOf(h), c = centroid(poly); return a ? Math.hypot(a[0] - c[0], a[1] - c[1]) : Infinity; }
 
   /** 이 구역을 떼어 줄 수 있는가 (안 되면 까닭) */
@@ -211,7 +211,7 @@ export class LandSystem implements System {
     const need = this.parcelNeed(p);
     if (p.grow < need) return;
     p.grow = 0;
-    const h = this.state.households.find((q) => q.id === p.owner);
+    const h = this.state.household(p.owner);
     if (!h) return;
     const amt = this.expected(p, h);
     p.harvested = (p.harvested ?? 0) + amt;
@@ -303,7 +303,7 @@ export class LandSystem implements System {
       }
       if (!night) {
         for (const [hid, ps] of byH) {
-          const h = this.state.households.find((q) => q.id === hid);
+          const h = this.state.household(hid);
           if (!h) continue;
           let i = 0;
           for (const id of h.members) {
@@ -330,7 +330,7 @@ export class LandSystem implements System {
           if (u.tx !== undefined && u.tz !== undefined && walk(u, u.tx, u.tz, dt)) { u.state = 'work'; u.timer = 0; }
           break;
         case 'work': {
-          const h = this.state.households.find((q) => q.id === p.owner);
+          const h = this.state.household(p.owner);
           const eff = ACTIONS[u.action ?? '']?.work ? Math.max(0.2, this.labor.efficiency(u, 'farming')) * this.faction.apply('farm.speed', 1) * (h ? this.farmSpeedOf(h) : 1) : 0;
           u.timer += dt * (eff || 1);
           if (eff) this.parcelWork(p, dt * eff);

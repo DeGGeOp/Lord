@@ -60,7 +60,7 @@ export class SchoolSystem implements System {
   schools(): BuildingState[] { return this.state.buildings.filter((b) => Registry.building(b.defId).role.type === 'school'); }
 
   private unit(id: number | undefined) { return this.state.unit(id); }
-  private clsOf(u: UnitStateData) { const h = u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined; return classOf(h?.class); }
+  private clsOf(u: UnitStateData) { const h = u.household != null ? this.state.household(u.household) : undefined; return classOf(h?.class); }
 
   /** 자격 규칙 하나라도 맞으면 1 → 수정자 (서당 개방 같은 제도가 평민 아이를 연다) */
   attendEff(u: UnitStateData): number {
@@ -78,8 +78,8 @@ export class SchoolSystem implements System {
   }
 
   private homeXZ(u: UnitStateData): [number, number] {
-    const h = u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined;
-    const p = h ? this.state.plots.find((q) => q.id === h.plot) : undefined;
+    const h = u.household != null ? this.state.household(u.household) : undefined;
+    const p = h ? this.state.plot(h.plot) : undefined;
     if (p?.verts?.length) { let x = 0, z = 0; for (const v of p.verts) { x += v[0]; z += v[1]; } return [x / p.verts.length, z / p.verts.length]; }
     return [u.x, u.z];
   }
@@ -90,7 +90,7 @@ export class SchoolSystem implements System {
   rank(u: UnitStateData) { const i = EDUCATION.priority.indexOf(this.clsOf(u)); return i < 0 ? 99 : i; }
   /** 계절마다 내는 수업료 (신분별 — 0이면 없음) */
   fee(u: UnitStateData) { return EDUCATION.tuition.perSeason[this.clsOf(u) as ClassId] ?? 0; }
-  private household(u: UnitStateData) { return u.household != null ? this.state.households.find((x) => x.id === u.household) : undefined; }
+  private household(u: UnitStateData) { return u.household != null ? this.state.household(u.household) : undefined; }
   /** 가구 곳간에 수업료가 있는가 */
   canPay(u: UnitStateData) { const f = this.fee(u); return f <= 0 || (this.household(u)?.store?.[EDUCATION.tuition.resource] ?? 0) >= f - 1e-6; }
   /** 이번 계절 번호 (수업료 · 30일마다) */

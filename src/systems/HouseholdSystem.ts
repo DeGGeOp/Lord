@@ -80,7 +80,7 @@ export class HouseholdSystem implements System {
   ) {}
 
   get list(): Household[] { return this.state.households; }
-  get(id: number | undefined) { return id == null ? undefined : this.list.find((h) => h.id === id); }
+  get(id: number | undefined) { return this.state.household(id); }
   ofPlot(plotId: number) { return this.list.find((h) => h.plot === plotId); }
   name_(h: Household) { return h.surname + (h.class === 'gentry' ? GENTRY.nameSuffix : HOUSEHOLD.nameSuffix); }
   className(h: Household) { return className(h.class); }
@@ -139,6 +139,7 @@ export class HouseholdSystem implements System {
   }
 
   update(dt: number): void {
+    this.plots.tidy();
     const days = ((dt * this.daySpeed) / DAY.length) * this.speed;
     // 가구 살피기는 1초(게임)마다: 사람·집이 많으면 매 틱은 무겁다
     if ((this.careT += dt) >= 1) { this.careT = 0; this.found(); this.adoptOrphans(); this.cleanup(); this.relocate(); }
@@ -325,13 +326,12 @@ export class HouseholdSystem implements System {
     for (const h of this.list) {
       const p = this.plots.plot(h.plot)!;
       if (plotType(p.type).temporary) continue;
-      const cap = this.capacity(p);
       for (const c of h.couples) {
         c.since += days;
         c.wait -= days;
         if (c.wait > 0) continue;
         c.wait = H.birthInterval;
-        if (h.members.length >= cap) continue;
+        if (h.members.length >= this.capacity(p)) continue;
         const f = this.unit(c.f);
         if (!f || (f.age ?? 0) > H.maxMotherAge) continue;
         const chance = this.faction.apply('birth.chance', H.birthChance) * this.foodFactor(h) * this.satisfactionOf(h) * this.birthMul(h);

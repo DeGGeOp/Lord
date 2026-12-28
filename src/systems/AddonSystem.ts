@@ -34,7 +34,7 @@ export class AddonSystem implements System {
 
   constructor(private state: GameState) {}
 
-  private plotOf(h: Household): PlotState | undefined { return this.state.plots.find((p) => p.id === h.plot); }
+  private plotOf(h: Household): PlotState | undefined { return this.state.plot(h.plot); }
   /** 부지 안 부속 건물 (완공만 · 전부) */
   inPlot(plotId: number, all = false): BuildingState[] {
     return this.state.buildings.filter((b) => b.plot === plotId && !!Registry.building(b.defId).addon && (all || b.status === 'complete'));

@@ -12,10 +12,10 @@ import { getLayout, localToWorld, type Entry, type Layout } from '../entities/Bu
 import type { UnitStateData } from '../entities/Unit';
 import type { Occupancy } from './Occupancy';
 
-type WShape =
+type WShape = { /** 이미 살핀 표시 (near) */ mark?: number } & (
   | { k: 'circle'; x: number; z: number; r: number; uid: number; box: Box; edge?: false }
   | { k: 'seg'; ax: number; az: number; bx: number; bz: number; hw: number; uid: number; box: Box; edge?: boolean }
-  | { k: 'poly'; pts: P2[]; uid: number; box: Box; edge?: false };
+  | { k: 'poly'; pts: P2[]; uid: number; box: Box; edge?: false });
 
 export interface WFloor { pts: P2[]; y: number; ramp: number; box: Box; kind: LFloor['kind']; slope?: { ox: number; oz: number; nx: number; nz: number; len: number; y0: number } }
 
@@ -45,7 +45,11 @@ export interface StaticSet {
   box: Box;
 }
 
+/** 충돌체를 만들 때의 건물 자리 */
+const place = (b: BuildingState) => ({ defId: b.defId, variantId: b.variantId, seed: b.seed, x: b.x, z: b.z, rot: b.rot, baseY: b.baseY, run: b.podium?.run });
+
 interface BEntry {
+  at?: ReturnType<typeof place>;
   key: string;
   ver: number;
   complete: boolean;
@@ -150,10 +154,11 @@ export class ColliderSystem {
       alive.add(b.uid);
       const src = this.idsOf(b);
       const e = this.per.get(b.uid);
-      const key = `${b.defId}|${b.variantId}|${b.seed}|${b.x}|${b.z}|${b.rot}|${b.baseY}|${b.podium?.run ?? ''}`;
       const complete = b.status === 'complete';
       if (!src) { if (e) this.drop(b.uid); continue; }
-      if (e && e.key === key && e.ver === src.ver && e.complete === complete) continue;
+      if (e && e.ver === src.ver && e.complete === complete && e.at && e.at.defId === b.defId && e.at.variantId === b.variantId && e.at.seed === b.seed && e.at.x === b.x && e.at.z === b.z && e.at.rot === b.rot && e.at.baseY === b.baseY && e.at.run === b.podium?.run) continue;
+      const key = `${b.defId}|${b.variantId}|${b.seed}|${b.x}|${b.z}|${b.rot}|${b.baseY}|${b.podium?.run ?? ''}`;
+      if (e && e.key === key && e.ver === src.ver && e.complete === complete) { e.at = place(b); continue; }
       this.rebuild(b, src.ver, src.ids(), key, complete);
     }
     for (const uid of [...this.per.keys()]) if (!alive.has(uid)) this.drop(uid);
@@ -314,16 +319,18 @@ export class ColliderSystem {
 
   // ── 질의 ───────────────────────────
 
+  private mark = 0;
   private near(x: number, z: number, r: number, fn: (s: WShape) => void) {
     const B = COLLIDE.bucket;
     const i0 = Math.floor((x - r) / B), i1 = Math.floor((x + r) / B), j0 = Math.floor((z - r) / B), j1 = Math.floor((z + r) / B);
-    const seen = i0 !== i1 || j0 !== j1 ? new Set<WShape>() : null;
+    // 여러 칸에 걸친 것은 이번 살피기에서 한 번만 (표시 번호로 가른다)
+    const many = i0 !== i1 || j0 !== j1, mark = ++this.mark;
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
       const l = this.hash.get(hkey(i, j));
       if (!l) continue;
       for (const s of l) {
         if (s.box.x0 > x + r || s.box.x1 < x - r || s.box.z0 > z + r || s.box.z1 < z - r) continue;
-        if (seen) { if (seen.has(s)) continue; seen.add(s); }
+        if (many) { if (s.mark === mark) continue; s.mark = mark; }
         fn(s);
       }
     }
@@ -401,6 +408,10 @@ export class ColliderSystem {
     return this.onBoat(u.id) || u.state === 'sit' || !!u.align || !!u.vehicle || u.role === 'cart' || u.role === 'test' || !!u.direct || u.tunnel !== undefined;
   }
 
+  /** 사람 해시와 다 쓴 칸 목록 (틱마다 다시 쓴다) */
+  private crowd = new Map<number, UnitStateData[]>();
+  private pool: UnitStateData[][] = [];
+
   private resolveAll(dt: number) {
     const t0 = performance.now();
     this.tick++;
@@ -408,11 +419,13 @@ export class ColliderSystem {
     const [fx, fz] = this.focus();
     const C = COLLIDE;
     // 사람 해시 (1m)
-    const grid = new Map<number, UnitStateData[]>();
+    const grid = this.crowd, pool = this.pool;
+    for (const l of grid.values()) { l.length = 0; pool.push(l); }
+    grid.clear();
     for (const u of units) {
       const k = hkey(Math.floor(u.x), Math.floor(u.z));
       let l = grid.get(k);
-      if (!l) grid.set(k, (l = []));
+      if (!l) grid.set(k, (l = pool.pop() ?? []));
       l.push(u);
     }
     const doorWait = this.doorGrid();
@@ -497,7 +510,7 @@ export class ColliderSystem {
         }
       } else this.inT.delete(u.id);
     }
-    for (const u of units) this.prev.set(u.id, [u.x, u.z]);
+    for (const u of units) { const p = this.prev.get(u.id); if (p) { p[0] = u.x; p[1] = u.z; } else this.prev.set(u.id, [u.x, u.z]); }
     if (this.tick % 50 === 0) {
       const alive = new Set(units.map((u) => u.id));
       for (const id of this.prev.keys()) if (!alive.has(id)) { this.prev.delete(id); this.waitT.delete(id); }

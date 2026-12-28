@@ -151,6 +151,12 @@ export class GameState {
   private uLen = 0;
   private uLast: number | undefined;
 
+  /** 부지·가구 찾기. 적어 둔 자리에 그것이 있는지 늘 확인하므로 목록이 어떻게 바뀌어도 맞다 */
+  plot(id: number | undefined): PlotState | undefined { return id ? at(this.plots, id, this.pAt) : undefined; }
+  household(id: number | undefined): Household | undefined { return id == null ? undefined : at(this.households, id, this.hAt); }
+  private pAt = new Map<number, number>();
+  private hAt = new Map<number, number>();
+
   pit(uid: number): PitState | undefined {
     return this.pits.find((p) => p.uid === uid);
   }
@@ -226,4 +232,12 @@ export interface BanditState {
     nextRaid: number;
     note?: string;
   };
+}
+
+/** 번호로 찾기: 지난번 자리를 먼저 보고, 아니면 훑어서 자리를 다시 적는다 */
+function at<T extends { id: number }>(list: readonly T[], id: number, seen: Map<number, number>): T | undefined {
+  const k = seen.get(id);
+  if (k !== undefined && list[k]?.id === id) return list[k];
+  for (let i = 0; i < list.length; i++) if (list[i].id === id) { seen.set(id, i); return list[i]; }
+  return undefined;
 }

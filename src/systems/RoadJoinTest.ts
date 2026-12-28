@@ -132,7 +132,7 @@ export class RoadJoinTest implements System {
 
   update(dt: number): void {
     for (const r of this.runners) {
-      const u = this.state.units.find((x) => x.id === r.uid);
+      const u = this.state.unit(r.uid);
       if (!u) continue;
       if (r.rest > 0) { r.rest -= dt; continue; }
       if (walk(u, r.to[0], r.to[1], dt)) {

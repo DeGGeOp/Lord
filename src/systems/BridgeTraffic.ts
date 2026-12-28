@@ -102,7 +102,7 @@ export class BridgeTraffic implements System {
   private may(l: Lane, end: End, other: Wait[]) {
     for (const [id, p] of l.pass) {
       if (p.end !== end) return false;
-      const u = this.state.units.find((x) => x.id === id), g = end ? l.S.b : l.S.a;
+      const u = this.state.unit(id), g = end ? l.S.b : l.S.a;
       if (u && (!p.on || Math.hypot(u.x - g[0], u.z - g[1]) < L.follow)) return false;
     }
     return !(other.some((w) => w.held) && l.last === end && l.run >= L.batch);

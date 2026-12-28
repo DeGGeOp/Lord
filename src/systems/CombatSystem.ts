@@ -217,6 +217,7 @@ export class CombatSystem implements System {
     const cent = new Map<number, [number, number]>();
     for (const s of squads) cent.set(s.id, this.military.centroid(s));
     this.engaged.clear();
+    this.folk = null;
     for (const s of squads) {
       const c = cent.get(s.id)!;
       if (s.rout) { this.routTick(s, c, dt, cent); continue; }
@@ -250,11 +251,14 @@ export class CombatSystem implements System {
       if (this.raider(s) && tg && !s.withdraw && (s.raidT = (s.raidT ?? 0) + COMBAT.tick) > COMBAT.raiders.maxSec) { s.target = undefined; s.withdraw = true; }
       if (s.withdraw) this.withdrawTick(s, c);
       // 적 부대 찾기
-      const foes = squads.filter((e) => e !== s && hostile(e.faction, s.faction) && e.members.length && !(s.noPursuit && e.rout));
-      const near = foes.filter((e) => {
-        const ec = cent.get(e.id)!;
-        return Math.hypot(ec[0] - c[0], ec[1] - c[1]) <= COMBAT.engageRadius + s.width * 0.5 || (tg?.kind === 'squad' && tg.id === e.id && Math.hypot(ec[0] - c[0], ec[1] - c[1]) <= COMBAT.engageRadius * 1.6);
-      });
+      const near: SquadState[] = [], R = COMBAT.engageRadius + s.width * 0.5, Rt = tg?.kind === 'squad' ? COMBAT.engageRadius * 1.6 : 0, far = Math.max(R, Rt);
+      for (const e of squads) {
+        if (e === s || !e.members.length || !hostile(e.faction, s.faction) || (s.noPursuit && e.rout)) continue;
+        const ec = cent.get(e.id)!, dx = ec[0] - c[0], dz = ec[1] - c[1];
+        if (Math.abs(dx) > far || Math.abs(dz) > far) continue;
+        const d = Math.hypot(dx, dz);
+        if (d <= R || (Rt > 0 && tg!.id === e.id && d <= Rt)) near.push(e);
+      }
       const bld = tg?.kind === 'building' ? this.state.building(tg.id) : undefined;
       if (near.length || bld) this.engaged.add(s.id);
       this.assign(s, near, bld);
@@ -272,6 +276,8 @@ export class CombatSystem implements System {
   }
 
   /** 부대원마다 적 한 명(또는 건물) 고르기 */
+  /** 이번 판정에서 칠 수 있는 백성 (부대마다 온 마을을 다시 훑지 않게) */
+  private folk: UnitStateData[] | null = null;
   private assign(s: SquadState, near: SquadState[], bld?: BuildingState) {
     const foes: UnitStateData[] = [];
     for (const e of near) for (const id of e.members) { const u = this.unit(id); if (this.alive(u)) foes.push(u); }
@@ -279,7 +285,7 @@ export class CombatSystem implements System {
     const civ: UnitStateData[] = [];
     if (s.members.length) {
       const c = this.military.centroid(s), R = COMBAT.searchRadius + COMBAT.civilian.radius + s.width;
-      for (const u of this.state.units) if (this.civilian(u) && hostile(u.faction, s.faction) && Math.abs(u.x - c[0]) < R && Math.abs(u.z - c[1]) < R) civ.push(u);
+      for (const u of this.folk ??= this.state.units.filter((q) => this.civilian(q))) if (hostile(u.faction, s.faction) && Math.abs(u.x - c[0]) < R && Math.abs(u.z - c[1]) < R) civ.push(u);
     }
     const load = new Map<number, number>();
     for (const f of this.fighters.values()) if (f.foe != null) load.set(f.foe, (load.get(f.foe) ?? 0) + 1);

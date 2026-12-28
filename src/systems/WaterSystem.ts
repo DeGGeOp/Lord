@@ -321,7 +321,7 @@ export class WaterSystem implements System {
 
   private step(u: UnitStateData, w: WaterTrip, dt: number, taken: Map<number, Map<number, number>>) {
     const well = this.state.building(w.well);
-    const h = this.state.households.find((x) => x.id === w.hh);
+    const h = this.state.household(w.hh);
     if (!h || !h.members.includes(u.id)) { this.release(u); return; }
     // 우물이 없어졌으면: 아직 물을 안 길었으면 그만두고, 길었으면 집으로
     if (!well || well.status !== 'complete') {
@@ -460,9 +460,12 @@ export class WaterSystem implements System {
   fetcherOf(h: Household): UnitStateData | undefined { return this.state.units.find((u) => u.role === 'water' && u.water?.hh === h.id); }
 
   /** 물통 충돌체 (작은 원) */
+  private jarSpots: JarSpot[] = [];
   private syncJars() {
     const spots: JarSpot[] = [];
     for (const h of this.state.households) { const j = this.jar(h); if (j && j.house >= 0) spots.push(j); }
+    if (spots.length === this.jarSpots.length && spots.every((s, i) => s === this.jarSpots[i])) return;
+    this.jarSpots = spots;
     const key = spots.map((s) => `${s.x.toFixed(2)},${s.z.toFixed(2)}`).join('|');
     if (key === this.jarKey) return;
     this.jarKey = key;

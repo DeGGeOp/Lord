@@ -47,7 +47,7 @@ export class ExamSystem implements System {
   constructor(private state: GameState, private faction: FactionController) {}
 
   private unit(id: number | undefined) { return this.state.unit(id); }
-  private household(u: UnitStateData) { return u.household != null ? this.state.households.find((h) => h.id === u.household) : undefined; }
+  private household(u: UnitStateData) { return u.household != null ? this.state.household(u.household) : undefined; }
   private clsOf(u: UnitStateData): ClassId { return classOf(this.household(u)?.class); }
   private hall(): BuildingState | undefined { return this.state.buildings.find((b) => b.defId === 'gwana' && b.status === 'complete'); }
   rule() { return this.state.rules.junginRule ?? 'exam'; }

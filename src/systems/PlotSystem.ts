@@ -48,6 +48,8 @@ const lines = (n: number) => Array.from({ length: n }, () => ({ k: 'line' }) as 
  * - 꼭짓점·변 가운데를 끌어 고치고, 점을 찍어 자유롭게 그릴 수도 있다 (한 변은 길에 닿아야 함)
  * - 판정은 모두 다각형: 자기 교차·최소 폭·넓이(신발끈)·다른 부지·건물·길·물
  */
+const NONE: readonly BuildingState[] = [];
+
 export class PlotSystem {
   private boxes = new WeakMap<P2[], Box>();
   private linkCache = new Map<number, { ver: number; poly: P2[]; on: boolean }>();
@@ -55,8 +57,22 @@ export class PlotSystem {
   constructor(private state: GameState, private terrain: Terrain, private occ: Occupancy, private net: RoadNetwork, private bus: EventBus) {}
 
   get plots() { return this.state.plots; }
-  plot(id: number | undefined) { return id ? this.state.plots.find((p) => p.id === id) : undefined; }
-  buildingsIn(id: number): BuildingState[] { return this.state.buildings.filter((b) => b.plot === id); }
+  plot(id: number | undefined) { return this.state.plot(id); }
+  /** 부지 안의 건물 (목록 순서). 표는 건물이 서거나 헐릴 때, 그리고 틱마다 한 번(tidy) 다시 만든다 — 돌려준 배열은 고치지 말 것 */
+  buildingsIn(id: number): readonly BuildingState[] {
+    const bs = this.state.buildings;
+    if (this.inList !== bs || this.inLen !== bs.length) {
+      this.inPlot.clear();
+      for (const b of bs) { if (b.plot === undefined) continue; const l = this.inPlot.get(b.plot); if (l) l.push(b); else this.inPlot.set(b.plot, [b]); }
+      this.inList = bs; this.inLen = bs.length;
+    }
+    return this.inPlot.get(id) ?? NONE;
+  }
+  private inPlot = new Map<number, BuildingState[]>();
+  private inList: BuildingState[] | null = null;
+  private inLen = 0;
+  /** 건물의 부지가 바뀌었다 (b.plot을 고친 곳에서) → 표를 다시 */
+  tidy() { this.inList = null; }
 
   box(p: P2[]) {
     let b = this.boxes.get(p);
