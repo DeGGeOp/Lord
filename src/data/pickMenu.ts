@@ -57,7 +57,7 @@ export const DOCK = [
   { id: 'road', name: '길', icon: 'road', key: 'menuRoad', text: '길과 다리, 나루' },
   { id: 'build', name: '건축', icon: 'build', key: 'menuBuild', text: '집터와 집, 논밭, 일터, 성벽' },
   { id: 'map', name: '지도', icon: 'map', key: 'menuMap', text: '팔도 지도와 땅 위에 겹쳐 보기' },
-  { id: 'book', name: '사전', icon: 'book', key: 'help', text: '조작법 · 발전표 · 지난 소식' },
+  { id: 'book', name: '사전', icon: 'book', key: 'help', text: '건물 · 자원 · 일 · 신분 · 조작법, 발전표와 지난 소식' },
   { id: 'gear', name: '설정', icon: 'gear', key: 'menuGear', text: '소리와 화면, 글쇠' },
 ] as const;
 export type DockId = (typeof DOCK)[number]['id'];

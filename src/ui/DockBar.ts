@@ -17,6 +17,8 @@ export class DockBar {
   }
   private at(id: DockId) { return this.el.querySelector<HTMLElement>(`[data-dock="${id}"]`)!; }
   setOpen(id: DockId | null) { for (const d of DOCK) this.at(d.id).classList.toggle('on', d.id === id); }
+  /** 단추 귀퉁이의 작은 점 (읽지 않은 소식) */
+  setNew(id: DockId, on: boolean) { this.at(id).querySelector('[data-dot]')!.classList.toggle('new', on); }
   /** 단추 귀퉁이의 수 (읽지 않은 서찰 등). 0이면 숨김 */
   setDot(id: DockId, n: number) { const e = this.at(id).querySelector<HTMLElement>('[data-dot]')!; const t = n ? String(n) : ''; if (e.textContent !== t) e.textContent = t; }
 }

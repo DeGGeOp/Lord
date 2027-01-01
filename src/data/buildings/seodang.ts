@@ -10,7 +10,7 @@ import type { BuildingDef } from './types';
 const def: BuildingDef = {
   id: 'seodang',
   name: '서당',
-  description: '양반가 남자아이들이 훈장에게 글을 배우는 곳. 공부하는 학생 수만큼 학식이 쌓인다.',
+  description: '양반·중인·상민 집 남자아이들이 훈장에게 글을 배우는 곳. 공부하는 학생 수만큼 학식이 쌓인다.',
   footprint: [5, 2],
   tags: ['education'],
   stages: [

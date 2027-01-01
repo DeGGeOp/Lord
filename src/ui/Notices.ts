@@ -15,6 +15,9 @@ export class Notices {
   readonly el: HTMLElement;
   private stack: HTMLElement;
   private list: Entry[] = [];
+  private unread = false;
+  /** 읽지 않은 소식이 생기거나 다 읽었을 때 */
+  onUnread: (on: boolean) => void = () => {};
 
   constructor(root: HTMLElement, private date: () => string) {
     this.stack = passthrough(document.createElement('div'));
@@ -51,10 +54,11 @@ export class Notices {
       if (it.el) it.el.style.opacity = '0';
       it.timer = window.setTimeout(() => this.drop(it), 450);
     }, sec * 1000);
-    if (isShown(this.el)) this.render();
+    if (isShown(this.el)) this.render(); else this.mark(true);
   }
+  private mark(on: boolean) { if (on !== this.unread) { this.unread = on; this.onUnread(on); } }
 
-  toggle(on = !isShown(this.el)) { if (on) this.render(); setShown(this.el, on); }
+  toggle(on = !isShown(this.el)) { if (on) { this.render(); this.mark(false); } setShown(this.el, on); }
   get open() { return isShown(this.el); }
   /** 지난 소식 (새것부터 — 오류 보고서·시험) */
   get entries(): readonly { html: string; n: number; date: string }[] { return this.list; }

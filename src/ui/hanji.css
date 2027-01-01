@@ -86,17 +86,6 @@ html, body {
 .btn:hover { background: rgba(142,47,37,.08); }
 .btn.on { background: var(--accent); color: #f6efe0; border-color: var(--accent); }
 
-/* ── 조작법 ─────────────────────────── */
-.help {
-  position: absolute; left: 10px; bottom: 10px; padding: 10px 14px;
-  font-size: 12.5px; line-height: 1.5; width: 330px;
-}
-.help h3 { margin: 0 0 4px; font-size: 13px; color: var(--accent); letter-spacing: .1em; }
-.help kbd {
-  font-family: var(--font); font-size: 11px; padding: 0 4px;
-  border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 2px; background: #f8f2e4;
-}
-
 /* ── 디버그 ─────────────────────────── */
 .debug {
   position: absolute; right: 10px; bottom: 10px; padding: 8px 12px;
@@ -305,9 +294,8 @@ html, body {
 .tut-blink { animation: tut-blink 1.5s ease-in-out infinite; }
 @keyframes tut-blink { 50% { box-shadow: 0 0 0 3px rgba(196,120,40,.55); background-color: rgba(232,190,110,.55); } }
 /* 창·글자 크기 설정 (화면 위 이름표처럼 자리를 재는 것은 빼고, 창만) · 작은 화면에서 창이 밖으로 나가지 않게 */
-.help, .bpanel, .settings, .news, .tut, .toasts, .siegepanel, .squad-bar, .dlg { zoom: var(--ui); }
+.bpanel, .settings, .news, .tut, .toasts, .siegepanel, .squad-bar, .dlg { zoom: var(--ui); }
 .bpanel { max-height: calc((var(--fh) - var(--hud-h) - var(--bar-h) - 34px) / var(--ui)); overflow-y: auto; }
-.help { max-width: calc((var(--fw) - 20px) / var(--ui)); }
 .settings { max-width: calc((var(--fw) - 16px) / var(--ui)); }
 .set-row { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 2px; gap: 8px; }
 .set-row .seg { display: flex; gap: 3px; }
@@ -401,7 +389,44 @@ html, body {
 .tip-mats span { display: inline-flex; align-items: center; gap: 3px; } .tip-mats .ico { width: 20px; height: 20px; }
 .tip-mats em { font-style: normal; color: var(--ink-soft); } .tip-mats .lack, .tip-why { color: #a8281b; font-weight: 700; }
 .tip-why { margin-top: 5px; font-size: 12.5px; }
-.help-go { display: flex; gap: 6px; margin: 4px 0 8px; }
+
+.dot.new { display: block; min-width: 0; width: 18px; height: 18px; padding: 0; right: 2px; top: 2px; border: 2px solid #f6efdd; }
+
+/* ── 사전 창 (가운데, 1920×1080 기준) ── */
+.book { position: absolute; left: 50%; top: calc((var(--hud-h) + (var(--fh) - var(--hud-h) - var(--bar-h)) / 2) / var(--s)); transform: translate(-50%, -50%); zoom: var(--s); --min: calc(12px / var(--s));
+  width: min(1180px, calc((var(--fw) - 24px) / var(--s))); height: min(780px, calc((var(--fh) - var(--hud-h) - var(--bar-h) - 20px) / var(--s))); display: flex; flex-direction: column; z-index: 9; font-size: max(18px, var(--min)); line-height: 1.5; }
+.book.hidden { display: none; }
+/* 알림이 찾기 칸을 가리지 않게: 사전을 보는 동안은 지난 소식에만 쌓이고 점으로 알린다 */
+.book:not(.hidden) ~ .toasts { display: none; }
+.book button, .book input { font: inherit; color: inherit; }
+.book .ico { width: 34px; height: 34px; flex: none; }
+.bk-top { display: flex; align-items: center; gap: 12px; padding: 14px 18px 10px; }
+.bk-title { font-size: 28px; color: var(--accent); }
+.bk-find { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border: 1.5px solid var(--border); border-radius: 5px; background: #fffaf0; outline: none; }
+.bk-find:focus { border-color: var(--accent); }
+.bk-top .btn { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; white-space: nowrap; }
+.book kbd { padding: 0 7px; font-family: var(--font); font-size: max(15px, var(--min)); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 3px; background: #f8f2e4; color: var(--ink); }
+.bk-top .dot.new { display: none; right: -7px; top: -7px; } .bk-top .dot.new.on { display: block; }
+.bk-x { width: 40px; height: 40px; border: 0; background: none; cursor: pointer; font-size: 24px !important; color: var(--ink-soft) !important; }
+.bk-tabs { display: flex; gap: 8px; padding: 0 18px; border-bottom: 1.5px solid var(--border); }
+.bk-tab { display: inline-flex; align-items: center; gap: 8px; height: 50px; padding: 0 20px; margin-bottom: -1.5px; border: 1.5px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; background: none; cursor: pointer; font-weight: 700 !important; }
+.bk-tab:hover { background: rgba(255,250,240,.6); } .bk-tab.on { background: #fffaf0; border-color: var(--border); color: var(--accent); }
+.bk-main { flex: 1; min-height: 0; display: flex; }
+.bk-list { flex: 0 0 310px; overflow-y: auto; padding: 8px 10px; border-right: 1px solid var(--border); background: rgba(120,100,70,.08); }
+.bk-group { margin: 10px 6px 4px; color: var(--accent); font-weight: 700; font-size: max(16px, var(--min)); }
+.bk-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 8px; border: 1.5px solid transparent; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
+.bk-item img { width: 52px; height: 38px; object-fit: cover; } .bk-item .ico { margin: 0 9px; }
+.bk-item:hover { background: rgba(255,250,240,.8); } .bk-item.on { background: #fffaf0; border-color: var(--accent); font-weight: 700; }
+.bk-none { padding: 12px; color: var(--ink-soft); }
+.bk-page { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 26px 22px; }
+.bk-pic { float: right; margin: 0 0 12px 20px; width: 340px; padding: 6px; border: 1.5px solid var(--border); border-radius: 6px; background: #fffaf0; }
+.bk-pic img { display: block; width: 100%; } .bk-pic.art { width: 190px; display: grid; place-items: center; } .bk-pic.art .ico { width: 150px; height: 150px; }
+.bk-page h2 { margin: 0 0 6px; font-size: 32px; line-height: 1.3; } .bk-page p { margin: 0 0 14px; word-break: keep-all; }
+.bk-row { display: flex; gap: 14px; padding: 8px 0; border-top: 1px dashed var(--border); overflow: hidden; }
+.bk-row > span { flex: 0 0 8.2em; color: var(--ink-soft); } .bk-row small { display: block; font-size: max(15px, var(--min)); } .bk-row > div { flex: 1; min-width: 0; word-break: keep-all; }
+.bk-link { display: inline-flex; align-items: center; gap: 5px; margin: 0 6px 5px 0; padding: 1px 9px; min-height: 34px; border: 1.5px solid var(--border); border-radius: 4px; background: rgba(255,250,240,.7); cursor: pointer; }
+.bk-link .ico { width: 26px; height: 26px; } .bk-link:hover { border-color: var(--accent); background: #fffaf0; }
+.bk-keys { display: grid; grid-template-columns: max-content 1fr; gap: 9px 18px; align-items: center; } .bk-keys kbd { text-align: center; min-width: 7em; padding: 2px 10px; }
 
 /* ── 마우스를 올리면 뜨는 설명 ── */
 .res-tip {

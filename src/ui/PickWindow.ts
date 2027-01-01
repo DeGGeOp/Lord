@@ -6,10 +6,9 @@ import { fixJosa } from '../core/josa';
 import { keyName } from '../core/Keys';
 import { tipText, type HoverTip } from './HoverTip';
 import { icon, type IconId } from './icons';
+import { cardOf } from './cards';
 import { setShown } from './visibility';
 
-/** 건물 카드 그림 (npm run cards로 만든다) */
-const CARDS = import.meta.glob<string>('./cards/*.webp', { eager: true, query: '?url', import: 'default' });
 export type MenuId = TagDef['menu'];
 interface Item extends PickDef { card?: string }
 
@@ -17,7 +16,7 @@ interface Item extends PickDef { card?: string }
 function itemOf(d: BuildingDef): Item {
   const mats: Partial<Record<ResourceId, number>> = {};
   for (const s of d.stages) for (const [k, v] of Object.entries(s.materials) as [ResourceId, number][]) mats[k] = (mats[k] ?? 0) + (v ?? 0);
-  return { id: `building:${d.id}`, tag: menuTag(d).id, name: d.name, icon: menuTag(d).icon, text: d.description, mats, card: CARDS[`./cards/${d.id}.webp`] };
+  return { id: `building:${d.id}`, tag: menuTag(d).id, name: d.name, icon: menuTag(d).icon, text: d.description, mats, card: cardOf(d.id) };
 }
 
 /**

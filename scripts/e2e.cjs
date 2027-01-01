@@ -224,8 +224,23 @@ async function clickGwana(p, label) {
     });
     ok(!menu.bad.length && menu.n === 53, `선택 창 카드 ${menu.n}개가 모두 작동${menu.bad.length ? ': ' + menu.bad.slice(0, 5).join(' / ') : ''}`);
     for (const d of ['road', 'build', 'map', 'book', 'gear']) await p.locator(`[data-dock="${d}"]`).click();
-    ok(await p.evaluate(() => document.querySelectorAll('.dock .on').length === 1 && settingsPanel.open && help.classList.contains('hidden') && document.querySelector('.pick').classList.contains('hidden')), '둥근 단추의 창은 한 번에 하나만');
+    ok(await p.evaluate(() => document.querySelectorAll('.dock .on').length === 1 && settingsPanel.open && !book.open && document.querySelector('.pick').classList.contains('hidden')), '둥근 단추의 창은 한 번에 하나만');
     await p.locator('[data-dock="gear"]').click(); ok(await p.evaluate(() => !settingsPanel.open && !document.querySelector('.dock .on')), '다시 누르면 닫힘');
+    // 사전: 글쇠 셋, 갈래, 찾기(치는 글자가 단축키로 새지 않게), 링크, 새 소식 점
+    const at = () => p.evaluate(() => ({ book: book.open, tab: book.showing, news: notices.open, tech: researchPanel.open, title: document.querySelector('.bk-page h2')?.textContent, speed: game.speed, dot: document.querySelector('[data-dock="book"] .dot').classList.contains('new') })), bb = [];
+    const want = async (o, why) => { const a = await at(); for (const k in o) if (a[k] !== o[k]) bb.push(`${why}: ${k} ${a[k]}`); };
+    await p.evaluate(() => toast('<b>시험</b> 새 소식', 0.1)); await want({ dot: true }, '새 소식');
+    await p.keyboard.press('h'); await want({ book: true, tab: 'keys' }, 'H'); if (await p.evaluate(() => document.querySelector('.toasts').offsetHeight)) bb.push('알림이 사전을 가림');
+    await p.keyboard.press('t'); await want({ book: false, tech: true }, 'T'); await p.keyboard.press('Escape'); await want({ tech: false }, 'T Esc');
+    await p.keyboard.press('n'); await want({ news: true, dot: false }, 'N'); await p.keyboard.press('n'); await want({ news: false }, 'N 다시');
+    await p.locator('[data-dock="book"]').click(); await p.locator('[data-booktab="building"]').click(); await want({ book: true, tab: 'building' }, '건물 갈래');
+    const sp = (await at()).speed; await p.locator('[data-find]').click(); await p.keyboard.type('채석'); await want({ title: '채석장', book: true, speed: sp }, '찾기');
+    await p.locator('.bk-page [data-link="resource:stone"]').first().click(); await want({ title: '석재', tab: 'resource' }, '링크');
+    await p.locator('[data-find]').click(); await p.keyboard.type('bt1'); await want({ book: true, tech: false, speed: sp }, '찾는 글이 단축키로 샘');
+    await p.keyboard.press('Escape'); await want({ book: true }, '찾기 Esc'); await p.keyboard.press('Escape'); await want({ book: false }, '사전 Esc');
+    for (const [b, k] of [['research', 'tech'], ['news', 'news']]) { await p.locator('[data-dock="book"]').click(); await p.locator(`.book [data-${b}]`).click(); await want({ book: false, [k]: true }, `사전 위쪽 ${b}`); await p.keyboard.press('Escape'); }
+    const blank = await p.evaluate(() => { openMenu('book'); const out = []; for (const t of document.querySelectorAll('[data-booktab]')) { t.click(); for (const id of [...document.querySelectorAll('[data-entry]')].map((e) => e.dataset.entry)) { document.querySelector(`[data-entry="${id}"]`).click(); const g = document.querySelector('.bk-page'); if (!g.querySelector('h2')?.textContent || g.scrollWidth > g.clientWidth + 1) out.push(id); } } openMenu(null); return out; });
+    ok(!bb.length && !blank.length, `사전: H·T·N, 찾기, 링크, 새 소식 점, 모든 항목${[...bb, ...blank].length ? ': ' + [...bb, ...blank].slice(0, 6).join(' / ') : ''}`);
     await p.locator('[data-s="4"]').click();
     ok((await p.evaluate(() => game.speed)) === 4, '4배속 단추로 속도 4');
     await p.keyboard.press('3'); ok((await p.evaluate(() => game.speed)) === 8, '글쇠 3으로 속도 8');
@@ -271,7 +286,7 @@ async function clickGwana(p, label) {
       }
       // 창: 설정·소식·조작법 → Esc로 닫힘, 그다음 Esc는 멈춤 메뉴
       settingsPanel.toggle(true); notices.toggle(true); key('KeyH'); key('Escape');
-      if (settingsPanel.open || notices.open || !help.classList.contains('hidden')) bad.push('Esc로 창이 안 닫힘');
+      if (settingsPanel.open || notices.open || book.open) bad.push('Esc로 창이 안 닫힘');
       if (pause.isOpen) bad.push('창을 닫는 Esc가 멈춤 메뉴까지 엶');
       key('KeyA', { ctrlKey: true }); if (cam.keys.has('KeyA')) bad.push('Ctrl+A가 화면을 옮김');
       // 알림 묶기
@@ -296,12 +311,12 @@ async function clickGwana(p, label) {
     for (const [w, h, ui] of [[W, H, 1], [1024, 640, 1], [1280, 720, 1.3], [1920, 1080, 1.3], [3440, 1440, 1]]) {
       await p.setViewportSize({ width: w, height: h });
       fits.push(...await p.evaluate(async ([w, h, ui]) => {
-        setSetting('uiScale', ui); settingsPanel.toggle(true); notices.toggle(true); help.classList.remove('hidden');
+        setSetting('uiScale', ui); settingsPanel.toggle(true); notices.toggle(true); openMenu('book'); settingsPanel.toggle(true); notices.toggle(true);
         const b = state.buildings.find((q) => !q.faction); if (b) select(b.uid);
         await new Promise((r) => setTimeout(r, 250));
         const out = [];
-        for (const q of ['.hud-top', '.hud-date', '.settings', '.news', '.help', '.bpanel:not(.hidden)', '.dock', '.pick']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
-        select(null); settingsPanel.toggle(false); notices.toggle(false); help.classList.add('hidden'); setSetting('uiScale', 1);
+        for (const q of ['.hud-top', '.hud-date', '.settings', '.news', '.book', '.bpanel:not(.hidden)', '.dock', '.pick']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
+        select(null); settingsPanel.toggle(false); notices.toggle(false); openMenu(null); setSetting('uiScale', 1);
         return out;
       }, [w, h, ui]));
     }

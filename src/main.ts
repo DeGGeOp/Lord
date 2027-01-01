@@ -262,10 +262,11 @@ import { Tutorial } from './ui/Tutorial';
 import { PickWindow } from './ui/PickWindow';
 import { DockBar } from './ui/DockBar';
 import { HoverTip } from './ui/HoverTip';
-import { setShown } from './ui/visibility';
 import type { DockId } from './data/pickMenu';
+import type { BookTab } from './data/book';
 import { Notices } from './ui/Notices';
-import { createHelp, DebugOverlay, showTitleCard } from './ui/Overlays';
+import { BookPanel } from './ui/BookPanel';
+import { DebugOverlay, showTitleCard } from './ui/Overlays';
 import { BuildingPanel } from './ui/BuildingPanel';
 import { ConstructionDebug } from './ui/ConstructionDebug';
 import { WorkerBadges } from './ui/WorkerBadges';
@@ -1104,7 +1105,7 @@ rig.scene.add(mineView.group);
 mineView.dust = (x, y, z, m) => people.renderer.dust.burst(x, y, z, 'dust', m);
 gather.mineDust = (b) => mineView.dustAt(b);
 const settingsPanel = new SettingsPanel(frame, state, faction);
-const help = createHelp(frame);
+const book = new BookPanel(frame, Registry.buildings());
 const debug = new DebugOverlay(ui);
 const panel = new BuildingPanel(frame, construction, gather, stock, labor, faction);
 panel.roadInfo = (b) => ({ connected: link.info(b).connected, cut: link.info(b).cut, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
@@ -4470,27 +4471,29 @@ pickWin.lockOf = (i) => {
 };
 /** 둥근 단추의 창은 한 번에 하나만 (다시 누르거나 Esc로 닫는다) */
 let opened: DockId | null = null, turning = false;
-function openMenu(id: DockId | null) {
+function openMenu(id: DockId | null, tab?: BookTab) {
   if (turning) return;
   turning = true;
   if (id !== opened) dropTools();
   opened = id;
   pickWin.open(id === 'road' || id === 'build' || id === 'map' ? id : null);
   settingsPanel.toggle(id === 'gear');
-  setShown(help, id === 'book');
-  if (id) notices.toggle(false);
+  book.toggle(id === 'book', tab);
+  if (id) { notices.toggle(false); researchPanel.toggle(false); }
   dock.setOpen(id);
   turning = false;
 }
 const toggleMenu = (id: DockId) => { if (opened === id) { dropTools(); openMenu(null); } else openMenu(id); };
 dock.onPick = toggleMenu;
 settingsPanel.onShow = (on) => { if (on) openMenu('gear'); else if (opened === 'gear') openMenu(null); };
-help.addEventListener('click', (e) => {
-  const t = e.target as HTMLElement;
-  if (t.closest('.close')) openMenu(null);
-  else if (t.closest('[data-research]')) { openMenu(null); researchPanel.toggle(true); }
-  else if (t.closest('[data-news]')) { openMenu(null); notices.toggle(true); }
-});
+book.onClose = () => openMenu(null);
+book.techName = techName;
+/** 발전표 · 지난 소식은 사전 위쪽 단추와 글쇠가 같은 곳으로 (다른 창은 닫는다) */
+const openResearch = (on = !researchPanel.open) => { openMenu(null); notices.toggle(false); researchPanel.toggle(on); };
+const openNews = (on = !notices.open) => { openMenu(null); notices.toggle(on); };
+book.onResearch = () => openResearch(true);
+book.onNews = () => openNews(true);
+notices.onUnread = (on) => { dock.setNew('book', on); book.setNews(on); };
 /** 답을 기다리는 서찰 수 (지도 단추와 팔도 지도 카드) */
 function setLetters(n: number) { dock.setDot('map', n); pickWin.setBadge('map:korea', n); }
 
@@ -4558,13 +4561,13 @@ window.addEventListener('keydown', (e) => {
   else if (isKey(e, 'speed1')) setSpeed(FRAME.speeds[0]);
   else if (isKey(e, 'speed2')) setSpeed(FRAME.speeds[1]);
   else if (isKey(e, 'speed3')) setSpeed(FRAME.speeds[2]);
-  else if (isKey(e, 'help')) toggleMenu('book');
+  else if (isKey(e, 'help')) openMenu(opened === 'book' && book.showing === 'keys' ? null : 'book', 'keys');
   else if (isKey(e, 'menuRoad')) toggleMenu('road');
   else if (isKey(e, 'menuBuild')) toggleMenu('build');
   else if (isKey(e, 'menuMap')) toggleMenu('map');
   else if (isKey(e, 'menuGear')) toggleMenu('gear');
-  else if (isKey(e, 'news')) notices.toggle();
-  else if (isKey(e, 'research')) researchPanel.toggle();
+  else if (isKey(e, 'news')) openNews();
+  else if (isKey(e, 'research')) openResearch();
   else if (isKey(e, 'allSquads')) { e.preventDefault(); squadUi.selectAll(); }
   else if (isKey(e, 'debug')) { e.preventDefault(); setSetting('showDebug', !debug.el.classList.toggle('hidden')); }
   else if (isKey(e, 'dev')) { e.preventDefault(); setSetting('showDev', !dev.el.classList.toggle('hidden')); }
@@ -5998,7 +6001,7 @@ Object.assign(window as object, { autoQuality,
   camp: () => cp, campaignMap, campaignTest, campaignCalibrate, switchRegion, marching, marchDialog,
   alarm, bandits, waegu, waeguShip, weaponCheck, weaponGallery, sound, arrowFx,
   buildingsView: buildings, BUILDING_LOD,
-  advice, errorReport, reportFailure, tutorial, seen, pick, pickWin, dock, openMenu, notices, settingsPanel, help, pause, TOOLS, resetInput, toast, setSetting, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
+  advice, errorReport, reportFailure, tutorial, seen, pick, pickWin, dock, openMenu, notices, settingsPanel, book, pause, TOOLS, resetInput, toast, setSetting, school, exams, offices, eduTest, research, military, combat, squadUi, researchPanel, gentryTest, saveToSlot, inputMode, classes, land, addons, landTool, landArt, landTest,
   buildTest,
   labor, buildCrew, roofGrainCheck, wallJointCheck, integrity, jointCheck, jointSum, debugView, DEBUG_VIEWS, mines, mineScene, veinCheck, veinView, mineView, grainView, generateHanok, wellTest, waterSys, dev, farms, colTest, doors, colView,
   ferries, ferryTool, ferryView, waterways, flood, waterView, bridges, bridgeTool, bridgeView, bridgePicker, bridgeCrew, bridgeWear, bridgeWar, bridgePanel, selectBridge, drift, dockFor, eco, animals, ecoView, setEcoOverlay, huntTest, fishTest, foodSys, hud, docks, dockOf, fishing, game, state, Registry, build, terrain, renderer, rig, pits, forest, forestTest, clayTest, labels, select, pitTool, areaTool, pitView, panel, quarryGhost, occTest, placementPerf, occView, plots, plotView, plotEdit, plotTool, plotPanel, homes, autoSave, readSlot, exportSlot, importFile, bootSlot, saveProblem, listSlots, loadGame, serialize, walls, wallView, setWall, wallTop, siege, siegeView, siegePanel, siegeTest, siegeAttack, siegeTowns, clipLog, siegeMath: { odds, oddsReady, defSide, assailOf, autoResolve, wallToAbstract, wallMul, SIEGE_WAR, hallSite }, forts, fortView, fortTool, fortPanel, fortCrew, selectFort, earth, earthView, earthTool, earthCrew, swidden, roadNet, pathfinder, mover, link, carts, speedTest, joinTest, roadView, roadTool, construction, crew, occupancy, gather, haul, stock, faction, natureMesh, people, villagers, autoPlace, cam, buildings, placer, colliders,
