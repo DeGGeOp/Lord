@@ -63,6 +63,8 @@ export class Tutorial {
     if (to === this.lit && (!to || to.classList.contains('tut-blink'))) return;
     this.lit?.classList.remove('tut-blink');
     to?.classList.add('tut-blink');
+    // 선택 창에서 옆으로 밀려 안 보이는 카드면 보이게 넘긴다
+    if (to?.closest('.pk-items')) to.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     this.lit = to;
   }
 }

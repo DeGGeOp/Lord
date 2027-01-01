@@ -1,6 +1,8 @@
 import { isKey } from '../core/Keys';
 import * as THREE from 'three';
 import { FORT_ORDER, FORT_PARTS, FORT_RULES, fortDef, type FortId } from '../data/walls';
+import { pickDef } from '../data/pickMenu';
+import { icon } from './icons';
 import { RES_BY_ID, type ResourceId } from '../data/resources';
 import type { FortLine, P2 } from '../entities/Fort';
 import type { FortRenderer } from '../render/FortRenderer';
@@ -10,16 +12,6 @@ import type { Terrain } from '../world/Terrain';
 import type { WorldLabels } from './WorldLabels';
 
 export type FortMode = FortId | FortAdd | 'demolish';
-export const FORT_ADDS: { id: FortAdd; name: string; tech?: string; tip: string }[] = [
-  { id: 'gate', name: '성문', tip: '성벽을 클릭해 성문을 더 낸다 (길이 지나는 곳에는 저절로)' },
-  { id: 'ongseong', name: '옹성', tech: FORT_PARTS.ongseong.tech, tip: '토성·석축 성문을 클릭 — 문 앞을 감싸는 반원 성벽' },
-  { id: 'chi', name: '치', tech: FORT_PARTS.chi.tech, tip: '성벽 밖으로 튀어나온 네모 — 벽에 붙은 적을 옆에서 친다' },
-  { id: 'stair', name: '등성 계단', tip: '성벽 위로 오르내리는 계단 (성문 곁에는 저절로)' },
-  { id: 'mangru', name: '망루', tip: '성벽 안쪽 나무 대 — 둘레 수비병의 활 사거리가 는다' },
-  { id: 'moat', name: '해자', tech: FORT_PARTS.moat.tech, tip: '성벽 둘레에 도랑 — 수레 공성 무기가 메우기 전에는 못 건넌다' },
-  { id: 'stakes', name: '목익', tech: FORT_PARTS.moat.tech, tip: '해자 바닥에 말뚝을 박는다 (해자가 없으면 함께 판다)' },
-  { id: 'nokgak', name: '녹각', tip: '성벽 둘레에 가시 나무 장애물 — 지나는 적이 느려진다' },
-];
 export const matText = (m: Mat) => Object.entries(m).filter(([, v]) => (v ?? 0) >= 0.5).map(([k, v]) => `${RES_BY_ID[k as ResourceId].name} ${Math.round(v!)}`).join(' · ') || '없음';
 
 /**
@@ -84,7 +76,7 @@ export class FortTool {
     if (!hit) { this.flash('성벽을 클릭'); return; }
     if (this.mode === 'demolish') { this.faction.demolishFort(hit.line.id); this.refresh(); return; }
     const err = this.faction.addFortPart(hit.line.id, this.mode, hit.s);
-    this.flash(err ?? `${FORT_ADDS.find((a) => a.id === this.mode)!.name} 자리를 잡았습니다`, err ? 'warn' : 'info');
+    this.flash(err ?? `${pickDef(`fort:${this.mode}`)!.name} 자리를 잡았습니다`, err ? 'warn' : 'info');
     this.refresh();
   }
   dblclick() { if (this.isType(this.mode)) this.confirm(); }
@@ -139,9 +131,9 @@ export class FortTool {
     const pos = new THREE.Vector3(h.x, this.terrain.heightAt(h.x, h.z) + 4, h.z);
     if (!this.isType(m)) {
       this.view.hidePlan();
-      const hit = this.pick(h.x, h.z), a = FORT_ADDS.find((q) => q.id === m);
+      const hit = this.pick(h.x, h.z), a = pickDef(`fort:${m}`);
       const what = hit ? `${fortDef(hit.line.type).name} ${this.fort.geo(hit.line).len.toFixed(0)}m` : '성벽을 클릭';
-      this.labels.set('fort', m === 'demolish' ? `<b>성벽 허물기</b><span>${what} · 자재 일부를 되찾는다 · Esc 끝내기</span>` : `<b>${a!.name}</b><span>${what} · ${a!.tip} · Esc 끝내기</span>`, hit ? 'ghost' : 'ghost bad', () => pos);
+      this.labels.set('fort', m === 'demolish' ? `<b>성벽 허물기</b><span>${what} · 자재 일부를 되찾는다 · Esc 끝내기</span>` : `<b>${a!.name}</b><span>${what} · ${a!.text} · Esc 끝내기</span>`, hit ? 'ghost' : 'ghost bad', () => pos);
       return;
     }
     const pts = this.points(), d = fortDef(m);
@@ -159,48 +151,17 @@ export class FortTool {
   }
 }
 
-/** 화면 아래 성벽 도구 막대 (길 막대 위에 펼쳐진다) */
-export class FortBar {
-  readonly el: HTMLDivElement;
-  readonly toggle: HTMLButtonElement;
-  onPick: (m: FortMode) => void = () => {};
+/** 성벽을 고른 뒤의 선택지: 치를 저절로 둘지 (토성·석축) */
+export class FortOptions {
+  readonly el = document.createElement('label');
   onAuto: (on: boolean) => void = () => {};
-  unlocked: (tech?: string) => boolean = () => true;
-  techName: (id: string) => string = (id) => id;
-
-  constructor(root: HTMLElement, bars: HTMLElement) {
-    const wrap = document.createElement('div');
-    wrap.className = 'roadbar hanji';
-    this.toggle = document.createElement('button');
-    this.toggle.className = 'btn'; this.toggle.textContent = '성벽'; this.toggle.title = '목책·토성·석축 성벽과 성문·치·해자';
-    this.toggle.dataset.fort = '1';
-    wrap.appendChild(this.toggle);
-    // 길 막대 바로 옆
-    bars.insertBefore(wrap, bars.children[1] ?? null);
-    this.el = document.createElement('div');
-    this.el.className = 'roadbar fortbar hanji hidden';
-    root.appendChild(this.el);
-    this.toggle.addEventListener('click', () => this.show(this.el.classList.contains('hidden')));
-    this.el.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-m]');
-      if (b && !b.disabled) this.onPick(b.dataset.m as FortMode);
-    });
-    this.el.addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.dataset.auto) this.onAuto(i.checked); });
+  constructor() {
+    this.el.className = 'opt hidden';
+    this.el.innerHTML = `<input type="checkbox" checked>${icon('f_chi')}치 자동`;
+    this.el.title = `성벽을 그을 때 치를 약 ${FORT_PARTS.chi.spacing}m마다 저절로`;
+    this.el.querySelector('input')!.addEventListener('change', (e) => this.onAuto((e.target as HTMLInputElement).checked));
   }
-  onHide: () => void = () => {};
-  show(on: boolean) { this.el.classList.toggle('hidden', !on); this.toggle.classList.toggle('on', on); if (on) { this.render(); this.el.dispatchEvent(new Event('shown')); } else this.onHide(); }
-  private act: FortMode | null = null;
-  private auto = true;
-  render() {
-    const lock = (tech: string | undefined) => (this.unlocked(tech) ? '' : ` disabled title="발전표 '${this.techName(tech!)}' 연구가 필요"`);
-    this.el.innerHTML = `<span class="rb-title">성벽</span>`
-      + FORT_ORDER.map((id) => { const d = fortDef(id), l = lock(d.tech); return `<button class="btn${this.act === id ? ' on' : ''}" data-m="${id}"${l || ` title="높이 ${d.height}m · 1m당 ${matText(d.mat)}"`}>${d.name}</button>`; }).join('')
-      + `<label title="석축·토성을 그을 때 치를 약 ${FORT_PARTS.chi.spacing}m마다 저절로"><input type="checkbox" data-auto="1" ${this.auto ? 'checked' : ''}> 치 자동</label><span class="hud-sep"></span>`
-      + FORT_ADDS.map((a) => { const l = lock(a.tech); return `<button class="btn${this.act === a.id ? ' on' : ''}" data-m="${a.id}"${l || ` title="${a.tip}"`}>${a.name}</button>`; }).join('')
-      + `<span class="hud-sep"></span><button class="btn${this.act === 'demolish' ? ' on' : ''}" data-m="demolish">허물기</button>`;
-  }
-  setAuto(v: boolean) { this.auto = v; }
-  setActive(m: FortMode | null) { this.act = m; if (!this.el.classList.contains('hidden')) this.render(); }
+  set(m: FortMode | null) { this.el.classList.toggle('hidden', m !== 'toseong' && m !== 'seokseong'); }
 }
 
 /** 고른 성벽 정보 패널 */

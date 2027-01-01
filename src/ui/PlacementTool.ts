@@ -32,6 +32,8 @@ export type { Placement } from '../systems/Placement';
 export class PlacementTool {
   active = false;
   private def: BuildingDef | null = null;
+  /** 놓고 있는 건물 */
+  get defId() { return this.def?.id ?? null; }
   private variantId = '';
   private seed = 1;
   private rot = 0;

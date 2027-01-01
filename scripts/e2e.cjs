@@ -185,10 +185,47 @@ async function clickGwana(p, label) {
     ok(!wr.bad.length && Object.keys(wr.헐기).length >= 4, `다리 전쟁: ${JSON.stringify(wr)}`);
 
     console.log('4. HUD 단추');
-    await p.locator('[data-water]').click();
+    await p.locator('[data-dock="map"]').click(); await p.locator('[data-tab="view"]').click(); await p.locator('[data-pick="view:river"]').click();
     ok(await p.evaluate(() => waterView.on && waterView.group.visible && waterView.group.children.length === 2), '물길 단추로 물길 보기가 켜짐');
-    await p.locator('[data-water]').click();
+    await p.locator('[data-pick="view:river"]').click();
     ok(!(await p.evaluate(() => waterView.group.visible)), '물길 보기가 꺼짐');
+    // 선택 창: 표에 있던 단추가 모두 카드로 있고, 누르면 그 도구가 켜지며 한 줄로 접힌다. Esc로 다시 펼쳐진다
+    const menu = await p.evaluate(async () => {
+      const want = {
+        roads: 'road:small road:medium road:large road:upgrade road:demolish', bridges: 'bridge:build building:ferry building:ferry_large bridge:demolish',
+        housing: 'plot:commoner plot:gentry building:choga_house building:anchae building:sarangchae', farming: 'plot:dryfield plot:paddy plot:hwajeon earth:terrace earth:grade earth:demolish',
+        production: 'plot:work building:lumber_camp building:quarry building:clay_pit building:hunting_lodge building:fishing_hut building:mine', storage: 'building:storehouse building:granary', public: 'plot:public building:well building:seodang',
+        military: 'building:yeonmujang fort:mokchaek fort:mokchaekEarth fort:toseong fort:seokseong fort:gate fort:ongseong fort:chi fort:stair fort:mangru fort:moat fort:stakes fort:nokgak fort:demolish',
+        korea: 'map:korea', view: 'view:land view:fish view:river view:vein view:owner view:plots',
+      }, bad = []; let n = 0;
+      const q = (s) => document.querySelector(s), key = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }));
+      const lock = pickWin.lockOf; pickWin.lockOf = () => '';
+      for (const m of ['road', 'build', 'map']) {
+        openMenu(m);
+        for (const tab of [...document.querySelectorAll('.pk-tab')].map((e) => e.dataset.tab)) {
+          q(`[data-tab="${tab}"]`).click();
+          const ids = [...document.querySelectorAll('.pk-card')].map((e) => e.dataset.pick);
+          if (ids.join(' ') !== want[tab]) bad.push(`${tab}: ${ids.join(' ')}`);
+          for (const id of ids) {
+            n++;
+            if (id === 'map:korea') { q(`[data-pick="${id}"]`).click(); if (!campaignMap.on) bad.push('팔도 지도가 안 열림'); campaignMap.hide(); openMenu(m); continue; }
+            if (id.startsWith('view:')) { for (const on of [true, false]) { q(`[data-pick="${id}"]`).click(); if (q(`[data-pick="${id}"]`).classList.contains('on') !== on) bad.push(`${id} ${on}`); } continue; }
+            q(`[data-pick="${id}"]`).click();
+            const on = Object.keys(TOOLS).filter((k) => TOOLS[k].active);
+            if (on.length !== 1 || pickWin.active !== id || q('.pk-line').classList.contains('hidden') || !q('.pk-body').classList.contains('hidden')) bad.push(`${id}: ${on.join('+')} ${pickWin.active}`);
+            key('Escape');
+            if (pickWin.active || q('.pk-body').classList.contains('hidden')) bad.push(`${id}: Esc 뒤 안 펼쳐짐`);
+          }
+        }
+        key('Escape'); if (!q('.pick').classList.contains('hidden') || pause.isOpen) bad.push(`${m}: Esc로 안 닫힘`);
+      }
+      pickWin.lockOf = lock;
+      return { bad, n };
+    });
+    ok(!menu.bad.length && menu.n === 53, `선택 창 카드 ${menu.n}개가 모두 작동${menu.bad.length ? ': ' + menu.bad.slice(0, 5).join(' / ') : ''}`);
+    for (const d of ['road', 'build', 'map', 'book', 'gear']) await p.locator(`[data-dock="${d}"]`).click();
+    ok(await p.evaluate(() => document.querySelectorAll('.dock .on').length === 1 && settingsPanel.open && help.classList.contains('hidden') && document.querySelector('.pick').classList.contains('hidden')), '둥근 단추의 창은 한 번에 하나만');
+    await p.locator('[data-dock="gear"]').click(); ok(await p.evaluate(() => !settingsPanel.open && !document.querySelector('.dock .on')), '다시 누르면 닫힘');
     await p.locator('[data-s="4"]').click();
     ok((await p.evaluate(() => game.speed)) === 4, '4배속 단추로 속도 4');
     await p.keyboard.press('3'); ok((await p.evaluate(() => game.speed)) === 8, '글쇠 3으로 속도 8');
@@ -220,8 +257,8 @@ async function clickGwana(p, label) {
       const key = (code, o = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, ...o }));
       const on = () => Object.keys(TOOLS).filter((k) => TOOLS[k].active);
       const start = {
-        road: () => roadBar.onPick('large'), plot: () => plotBar.onPick('commoner'), fort: () => fortBar.onPick('mokchaek'), earth: () => earthBar.onPick('terrace'),
-        demolish: () => roadBar.onPick('demolish'), place: () => placer.start('well'),
+        road: () => pick('road:large'), plot: () => pick('plot:commoner'), fort: () => pick('fort:mokchaek'), earth: () => pick('earth:terrace'),
+        demolish: () => pick('road:demolish'), place: () => placer.start('well'),
       };
       const bad = [], ids = Object.keys(start);
       for (const a of ids) for (const b of ids) {
@@ -263,7 +300,7 @@ async function clickGwana(p, label) {
         const b = state.buildings.find((q) => !q.faction); if (b) select(b.uid);
         await new Promise((r) => setTimeout(r, 250));
         const out = [];
-        for (const q of ['.hud-top', '.hud-date', '.settings', '.news', '.help', '.bpanel:not(.hidden)', '.toolbars']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
+        for (const q of ['.hud-top', '.hud-date', '.settings', '.news', '.help', '.bpanel:not(.hidden)', '.dock', '.pick']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
         select(null); settingsPanel.toggle(false); notices.toggle(false); help.classList.add('hidden'); setSetting('uiScale', 1);
         return out;
       }, [w, h, ui]));

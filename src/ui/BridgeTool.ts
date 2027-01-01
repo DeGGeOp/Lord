@@ -1,12 +1,14 @@
 import * as THREE from 'three';
-import { isKey } from '../core/Keys';
-import { BRIDGES, BRIDGE_RULES, bridgeDef, type BridgeId } from '../data/bridges';
+import { isKey, keyName } from '../core/Keys';
+import { BRIDGE_RULES, bridgeDef, type BridgeId } from '../data/bridges';
 import { RES_BY_ID, type ResourceId } from '../data/resources';
 import type { P2 } from '../entities/BridgeGeom';
 import type { BridgeRenderer } from '../render/BridgeRenderer';
 import type { BridgeOption, BridgeSystem, RoadCross } from '../systems/BridgeSystem';
 import type { FactionController } from '../systems/FactionController';
 import type { Terrain } from '../world/Terrain';
+import { tipText, type HoverTip } from './HoverTip';
+import { icon, type IconId } from './icons';
 import type { WorldLabels } from './WorldLabels';
 
 const mats = (o: BridgeOption) => Object.entries(o.mats).map(([r, v]) => `${RES_BY_ID[r as ResourceId].name} ${v}`).join(' · ');
@@ -18,39 +20,44 @@ export const optionText = (o: BridgeOption) => {
   return `길이 ${o.len.toFixed(0)}m · ${pier} · ${mats(o)} · ${o.short ? '모자란 자재는 들어오는 대로 · ' : ''}지금 인부로 약 ${o.days}일 · ${crossersOf(o.kind)} · ${d.twoLane ? '두 줄' : '한 줄'}${d.floodShut ? ' · 큰물에 잠김' : ''}`;
 };
 
-/** 다리 고르개: 이 물에 맞는 종류만 누를 수 있고, 나머지는 까닭을 붉게 적는다. 길 도구와 다리 도구가 함께 쓴다 */
+/** 다리 고르개 (선택 창의 한 줄 안): 이 물에 맞는 종류만 누를 수 있고, 나머지는 마우스를 올리면 까닭이 나온다. 길 도구와 다리 도구가 함께 쓴다 */
 export class BridgePicker {
-  readonly el: HTMLDivElement;
+  readonly el = document.createElement('span');
   onPick: (id: BridgeId) => void = () => {};
   onSnap: (on: boolean) => void = () => {};
   onBuild: () => void = () => {};
   private sig = '';
+  private now: RoadCross | null = null;
+  private note = '';
 
-  constructor(root: HTMLElement, private sys: BridgeSystem) {
-    this.el = document.createElement('div');
-    this.el.className = 'bridge-pick hanji hidden';
-    root.appendChild(this.el);
+  constructor(private sys: BridgeSystem, tip: HoverTip) {
+    this.el.className = 'opt-set bridge-pick hidden';
     this.el.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
-      if (!b || b.disabled) return;
-      if (b.dataset.bridge) this.onPick(b.dataset.bridge as BridgeId); else if (b.dataset.lay) this.onBuild();
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+      if (!b || b.classList.contains('off')) return;
+      if (b.dataset.bridge) this.onPick(b.dataset.bridge as BridgeId);
+      else if (b.dataset.snap) { this.sys.snap = !this.sys.snap; this.onSnap(this.sys.snap); }
+      else if (b.dataset.lay) this.onBuild();
     });
-    this.el.addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.dataset.snap) { this.sys.snap = i.checked; this.onSnap(i.checked); } });
+    tip.within(this.el, '[data-bridge]', (b) => {
+      const o = this.now?.options.find((q) => q.kind === b.dataset.bridge);
+      return o ? tipText(bridgeDef(o.kind).name, '', bridgeDef(o.kind).desc) + (o.ok ? `<div class="sec">${optionText(o)}</div>` : `<div class="tip-why">${o.why}</div>`) : '';
+    });
+    tip.within(this.el, '[data-snap]', () => tipText('직각 맞춤', '', '물길에 직각이 되게 방향을 맞춘다'));
+    tip.within(this.el, '[data-lay]', () => tipText('놓기', keyName('confirm'), this.now?.pick ? optionText(this.now.pick) : '') + (this.note ? `<div class="tip-why">${this.note}</div>` : ''));
   }
-  /** 열릴 때 (같은 자리에 뜨는 건물 목록을 닫는다) */
-  onOpen: () => void = () => {};
   get shown() { return !this.el.classList.contains('hidden'); }
   hide() { this.el.classList.add('hidden'); this.sig = ''; }
   show(c: RoadCross, note: string, canBuild: boolean) {
-    if (!this.shown) this.onOpen();
     this.el.classList.remove('hidden');
-    const sig = JSON.stringify([c.cross.wet.toFixed(1), c.cross.depth.toFixed(1), c.pick?.kind, c.options.map((o) => o.why), c.pick && optionText(c.pick), note, canBuild, this.sys.snap]);
+    this.now = c; this.note = note || (c.pick ? '' : c.cross.why || '놓을 수 있는 다리가 없음');
+    const sig = JSON.stringify([c.pick?.kind, c.options.map((o) => o.ok), c.pick && optionText(c.pick), this.note, canBuild, this.sys.snap]);
     if (sig === this.sig) return;
     this.sig = sig;
-    this.el.innerHTML = `<div class="bk-head"><b>다리 고르기</b><span>${c.cross.wet ? `물 폭 ${c.cross.wet.toFixed(1)}m · 깊이 ${c.cross.depth.toFixed(1)}m` : ''}</span>`
-      + `<label title="물길에 직각이 되게 방향을 맞춘다"><input type="checkbox" data-snap="1"${this.sys.snap ? ' checked' : ''}> 직각 맞춤</label></div>`
-      + `<div class="bk-list">${c.options.map((o) => { const d = bridgeDef(o.kind); return `<button class="btn${c.pick?.kind === o.kind ? ' on' : ''}" data-bridge="${o.kind}"${o.ok ? '' : ' disabled'} title="${d.desc}"><b>${d.name}</b><small${o.ok ? '' : ' class="no"'}>${o.ok ? crossersOf(o.kind) : o.why}</small></button>`; }).join('')}</div>`
-      + `<div class="bk-foot"><span>${c.pick ? optionText(c.pick) : c.cross.why || '놓을 수 있는 다리가 없음'}</span>${note ? `<em>${note}</em>` : ''}<button class="btn" data-lay="1"${canBuild ? '' : ' disabled'}>놓기</button></div>`;
+    this.el.innerHTML = c.options.map((o) => `<button class="opt${c.pick?.kind === o.kind ? ' on' : ''}${o.ok ? '' : ' off'}" data-bridge="${o.kind}">${bridgeDef(o.kind).name}</button>`).join('')
+      + `<button class="opt${this.sys.snap ? ' on' : ''}" data-snap="1">${icon('o_square')}</button>`
+      + (c.pick ? `<span class="opt-mats">${Object.entries(c.pick.mats).map(([r, v]) => `${icon(r as IconId)}${v}`).join(' ')} · ${c.pick.days}일</span>` : '')
+      + `<button class="opt lay${canBuild ? '' : ' off'}" data-lay="1">놓기</button>`;
   }
 }
 
@@ -135,17 +142,6 @@ export class BridgeTool {
     const show = pick ?? options.find((o) => o.kind === this.want) ?? options[1];
     this.view.preview(c.why ? [] : [{ kind: show.kind, a: show.a, b: show.b, ok: !!pick }]);
     this.picker.show(this.now, this.b ? '' : '건너편 물가를 클릭', !!pick && !!this.b);
-    say(`<b>${pick ? bridgeDef(pick.kind).name : '다리'} ${show.len.toFixed(0)}m</b><span>${!pick ? c.why || '놓을 수 있는 다리가 없음' : this.b ? '놓기 단추 · Enter 확정' : '건너편 물가를 클릭'} · Backspace 되돌리기</span>`, !pick);
+    say(`<b>${pick ? bridgeDef(pick.kind).name : '다리'} ${show.len.toFixed(0)}m</b><span>${pick ? `${mats(pick)} · ` : ''}${!pick ? c.why || '놓을 수 있는 다리가 없음' : this.b ? '놓기 단추 · Enter 확정' : '건너편 물가를 클릭'} · Backspace 되돌리기</span>`, !pick);
   }
-}
-
-/** 길 막대 안의 다리 단추 둘 */
-export function bridgeButtons(bar: HTMLElement, onPick: (m: BridgeMode) => void): (m: BridgeMode | null) => void {
-  const wrap = document.createElement('span');
-  wrap.className = 'rb-bridge';
-  wrap.innerHTML = `<span class="hud-sep"></span><button class="btn" data-bridge-mode="build" title="양쪽 물가를 찍어 놓기 — ${BRIDGES.length}가지">다리</button><button class="btn" data-bridge-mode="demolish" title="다리를 클릭해 허물기">다리 허물기</button>`;
-  bar.appendChild(wrap);
-  const bs = [...wrap.querySelectorAll<HTMLButtonElement>('button')];
-  for (const b of bs) b.addEventListener('click', () => onPick(b.dataset.bridgeMode as BridgeMode));
-  return (m) => { for (const b of bs) b.classList.toggle('on', b.dataset.bridgeMode === m); };
 }

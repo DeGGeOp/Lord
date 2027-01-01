@@ -103,22 +103,3 @@ export class EarthTool {
     say(`<b>${K.name}${this.lift ? ` (높이 ${this.lift > 0 ? '+' : ''}${this.lift.toFixed(2)}m)` : ''}</b>${info}<span>${p.ok ? '클릭하면 공사 시작' : p.reason} · 휠 높이 · 우클릭 한 점 취소 · Esc</span>`, p.ok);
   }
 }
-
-/** 화면 아래 '비탈' 도구 막대 */
-export class EarthBar {
-  readonly el: HTMLDivElement;
-  onPick: (m: EarthMode) => void = () => {};
-  constructor(bars: HTMLElement) {
-    this.el = document.createElement('div');
-    this.el.className = 'roadbar earthbar hanji';
-    const tip: Record<EarthMode, string> = {
-      terrace: `비탈 아래에 돌벽을 쌓고 뒤를 채워 평평한 터를 만든다 (높이 ${R.terrace.maxWall}m까지)`,
-      grade: '높은 곳을 깎아 낮은 곳을 메운다 — 돌이 들지 않는다. 남는 흙은 창고로',
-      demolish: '축대나 깎은 터를 되돌린다',
-    };
-    this.el.innerHTML = '<span class="rb-title">비탈</span>' + (['terrace', 'grade', 'demolish'] as EarthMode[]).map((m) => `<button class="btn" data-m="${m}" title="${tip[m]}">${m === 'demolish' ? '되돌리기' : R[m].name}</button>`).join('');
-    bars.appendChild(this.el);
-    this.el.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-m]'); if (b) this.onPick(b.dataset.m as EarthMode); });
-  }
-  setActive(m: EarthMode | null) { this.el.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.classList.toggle('on', b.dataset.m === m)); }
-}

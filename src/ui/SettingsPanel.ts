@@ -97,15 +97,16 @@ export function settingsView(): HTMLElement {
 export class SettingsPanel {
   readonly el: HTMLDivElement;
 
-  constructor(root: HTMLElement, button: HTMLElement, state: GameState, cmd: FactionController) {
+  constructor(root: HTMLElement, state: GameState, cmd: FactionController) {
     game = state; orders = cmd;
     this.el = document.createElement('div');
     this.el.className = 'settings hanji hidden';
     root.appendChild(this.el);
-    button.addEventListener('click', () => this.toggle());
     this.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.close')) this.toggle(false); });
   }
 
+  /** 열리고 닫힐 때 (둥근 단추 표시) */
+  onShow: (on: boolean) => void = () => {};
   get open() { return isShown(this.el); }
   toggle(on = !this.open) {
     if (on) {
@@ -113,5 +114,6 @@ export class SettingsPanel {
       this.el.appendChild(settingsView());
     }
     setShown(this.el, on);
+    this.onShow(on);
   }
 }

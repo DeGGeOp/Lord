@@ -8,9 +8,9 @@ export function createHelp(root: HTMLElement): HTMLElement {
   const el = document.createElement('div');
   el.className = 'help hanji hidden';
   el.innerHTML = `<span class="close" title="닫기 (${keyName('help')})">✕</span><h3>조작법</h3>
+    <div class="help-go"><button class="btn" data-research>발전표 (${keyName('research')})</button><button class="btn" data-news>지난 소식 (${keyName('news')})</button></div>
     <div class="keys"><div class="key-group">마우스</div>${MOUSE.map(([a, b]) => `<div class="key-row"><kbd>${a}</kbd><span>${b}</span></div>`).join('')}${keyTable()}</div>`;
   root.appendChild(el);
-  el.querySelector('.close')!.addEventListener('click', () => el.classList.add('hidden'));
   return el;
 }
 

@@ -1,7 +1,10 @@
+import { keyName } from '../core/Keys';
+import { tipText, type HoverTip } from './HoverTip';
+import { icon } from './icons';
 import type { FactionController } from '../systems/FactionController';
 import { isKey } from '../core/Keys';
 import * as THREE from 'three';
-import { PICKABLE_PLOTS, PLOT_RULES, plotType, type PlotTypeId } from '../data/plots';
+import { PLOT_RULES, plotType, type PlotTypeId } from '../data/plots';
 import { roadGrade } from '../data/roads';
 import { nearestOnPoly } from '../entities/Road';
 import type { PlotRenderer } from '../render/PlotRenderer';
@@ -339,59 +342,41 @@ export class PlotTool {
   }
 }
 
-/** 화면 아래 부지 막대: 종류 · [그리기 (4점)][빠른 그리기][곡선 길 맞춤] · (빠른 그리기) 자동 분할·폭 · 오버레이 */
-export class PlotBar {
-  readonly el: HTMLDivElement;
-  onPick: (t: PlotTypeId) => void = () => {};
+/** 부지를 고른 뒤의 선택지: 그리기(4점) · 빠른 그리기(자동 분할과 폭) · 곡선 길 맞춤 */
+export class PlotOptions {
+  readonly el = document.createElement('span');
   onSplit: (on: boolean) => void = () => {};
   onWidth: (w: number) => void = () => {};
-  onOverlay: (on: boolean) => void = () => {};
   onMode: (m: 'draw' | 'quick') => void = () => {};
   onFollow: (on: boolean) => void = () => {};
-  private widthIn: HTMLInputElement;
-  private widthOut: HTMLElement;
-  private quickBox: HTMLElement;
+  private q = <T extends HTMLElement>(s: string) => this.el.querySelector<T>(s)!;
 
-  constructor(root: HTMLElement) {
+  constructor(tip: HoverTip) {
     const S = PLOT_RULES.split;
-    this.el = document.createElement('div');
-    this.el.className = 'roadbar plotbar hanji';
-    this.el.innerHTML = `<span class="rb-title">부지</span>`
-      + PICKABLE_PLOTS.map((t) => `<button class="btn" data-p="${t.id}" title="최소 ${t.minArea}㎡">${t.name.replace(' 부지', '')}</button>`).join('')
-      + `<span class="hud-sep"></span><button class="btn on" data-m="draw" title="꼭짓점 4개를 찍으면 닫혀서 확정">그리기 (4점)</button>`
-      + `<button class="btn" data-m="quick" title="길을 따라 끌어 정면, 놓고 깊이">빠른 그리기</button>`
-      + `<button class="btn" data-follow title="같은 길 가장자리 두 점 사이 변이 길 곡선을 따라감 (C)">곡선 길 맞춤</button>`
-      + `<span data-quick class="hidden"><label class="pb-split"><input type="checkbox" data-split> 자동 분할</label>`
-      + `<input type="range" min="${S.min}" max="${S.max}" step="${S.step}" value="${S.width}" data-width><b data-wv>${S.width}m</b></span>`
-      + `<span class="hud-sep"></span><button class="btn" data-ov title="부지 경계·종류·넓이">오버레이</button>`;
-    root.appendChild(this.el);
-    this.el.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((b) => b.addEventListener('click', () => this.onPick(b.dataset.p as PlotTypeId)));
-    this.el.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.addEventListener('click', () => this.onMode(b.dataset.m as 'draw' | 'quick')));
-    const fb = this.el.querySelector<HTMLButtonElement>('[data-follow]')!;
-    fb.addEventListener('click', () => this.onFollow(!fb.classList.contains('on')));
-    this.el.querySelector<HTMLInputElement>('[data-split]')!.addEventListener('change', (e) => this.onSplit((e.target as HTMLInputElement).checked));
-    this.quickBox = this.el.querySelector<HTMLElement>('[data-quick]')!;
-    this.widthIn = this.el.querySelector<HTMLInputElement>('[data-width]')!;
-    this.widthOut = this.el.querySelector<HTMLElement>('[data-wv]')!;
-    this.widthIn.addEventListener('input', () => this.onWidth(+this.widthIn.value));
-    const ov = this.el.querySelector<HTMLButtonElement>('[data-ov]')!;
-    ov.addEventListener('click', () => { ov.classList.toggle('on'); this.onOverlay(ov.classList.contains('on')); });
+    this.el.className = 'opt-set hidden';
+    this.el.innerHTML = `<button class="opt" data-m="draw">${icon('o_draw')}그리기</button><button class="opt" data-m="quick">${icon('o_quick')}빠른 그리기</button>`
+      + `<button class="opt" data-follow>${icon('o_follow')}곡선 길 맞춤</button>`
+      + `<span data-quick class="opt-set hidden"><label class="opt"><input type="checkbox" data-split>${icon('o_split')}자동 분할</label>`
+      + `<label class="opt" data-w><input type="range" min="${S.min}" max="${S.max}" step="${S.step}" value="${S.width}" data-width><b data-wv>${S.width}m</b></label></span>`;
+    for (const b of this.el.querySelectorAll<HTMLElement>('[data-m]')) b.addEventListener('click', () => this.onMode(b.dataset.m as 'draw' | 'quick'));
+    this.q('[data-follow]').addEventListener('click', () => this.onFollow(!this.q('[data-follow]').classList.contains('on')));
+    this.q<HTMLInputElement>('[data-split]').addEventListener('change', (e) => this.onSplit((e.target as HTMLInputElement).checked));
+    this.q<HTMLInputElement>('[data-width]').addEventListener('input', (e) => this.onWidth(Number((e.target as HTMLInputElement).value)));
+    const T: [string, string, string, string][] = [
+      ['[data-m="draw"]', '그리기 (4점)', '', '꼭짓점 네 개를 찍으면 닫혀서 확정된다'], ['[data-m="quick"]', '빠른 그리기', '', '길을 따라 끌어 앞쪽을 정하고, 놓은 뒤 깊이를 정한다'],
+      ['[data-follow]', '곡선 길 맞춤', keyName('follow'), '같은 길 가장자리의 두 점 사이 변이 길의 곡선을 따라간다'], ['[data-w]', '나눌 폭', '', '자동 분할에서 부지 하나의 폭'],
+    ];
+    for (const [s, n, k, t] of T) tip.add(this.q(s), () => tipText(n, k, t));
   }
-
-  setActive(t: PlotTypeId | null) {
-    this.el.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === t));
-  }
-
-  /** 모드·곡선 길 맞춤 표시 */
+  show(on: boolean) { this.el.classList.toggle('hidden', !on); }
+  /** 그리는 방식 · 곡선 길 맞춤 표시 */
   setMode(m: 'draw' | 'quick', follow: boolean) {
-    this.el.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
-    const fb = this.el.querySelector<HTMLButtonElement>('[data-follow]')!;
-    fb.classList.toggle('on', follow);
-    fb.classList.toggle('hidden', m !== 'draw');
-    this.quickBox.classList.toggle('hidden', m !== 'quick');
+    for (const b of this.el.querySelectorAll<HTMLElement>('[data-m]')) b.classList.toggle('on', b.dataset.m === m);
+    this.q('[data-follow]').classList.toggle('on', follow);
+    this.q('[data-follow]').classList.toggle('hidden', m !== 'draw');
+    this.q('[data-quick]').classList.toggle('hidden', m !== 'quick');
   }
-
-  setWidth(w: number) { this.widthIn.value = String(w); this.widthOut.textContent = `${w}m`; }
+  setWidth(w: number) { this.q<HTMLInputElement>('[data-width]').value = String(w); this.q('[data-wv]').textContent = `${w}m`; }
 }
 
 /**

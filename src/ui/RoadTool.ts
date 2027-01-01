@@ -1,7 +1,7 @@
 import type { FactionController } from '../systems/FactionController';
 import { isKey } from '../core/Keys';
 import * as THREE from 'three';
-import { ROAD_ORDER, ROAD_RULES, ROAD_GRADES, roadGrade, type RoadGradeId } from '../data/roads';
+import { ROAD_ORDER, ROAD_RULES, roadGrade, type RoadGradeId } from '../data/roads';
 import type { RoadEdge } from '../entities/Road';
 import type { RoadRenderer } from '../render/RoadRenderer';
 import { subPoly, type RoadNetwork, type Snap } from '../systems/RoadNetwork';
@@ -259,25 +259,5 @@ export class RoadTool {
   private nextGrade(e: RoadEdge): RoadGradeId | null {
     const i = ROAD_ORDER.indexOf(e.grade);
     return i < ROAD_ORDER.length - 1 ? ROAD_ORDER[i + 1] : null;
-  }
-}
-
-/** 화면 아래 길 도구 막대 */
-export class RoadBar {
-  readonly el: HTMLDivElement;
-  onPick: (m: RoadMode) => void = () => {};
-
-  constructor(root: HTMLElement) {
-    this.el = document.createElement('div');
-    this.el.className = 'roadbar hanji';
-    this.el.innerHTML = `<span class="rb-title">길</span>`
-      + ROAD_GRADES.map((g) => `<button class="btn" data-m="${g.id}" title="폭 ${g.width}m · ${g.allows.includes('cart') ? '사람·수레' : '사람만'}">${g.name}</button>`).join('')
-      + `<span class="hud-sep"></span><button class="btn" data-m="upgrade" title="소로 → 중로 → 대로">올리기</button><button class="btn" data-m="demolish">철거</button>`;
-    root.appendChild(this.el);
-    this.el.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.addEventListener('click', () => this.onPick(b.dataset.m as RoadMode)));
-  }
-
-  setActive(m: RoadMode | null) {
-    this.el.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
   }
 }
