@@ -12,6 +12,9 @@ const SPEED_KEY = ['speed1', 'speed2', 'speed3'] as const;
 /** 계절 둘레 줄의 길이 (반지름 44) */
 const RING = 2 * Math.PI * 44;
 
+/** 막대의 수량: 만이 넘으면 '1.2만' (자세한 수는 설명에) */
+const amount = (v: number) => v < 10000 ? String(Math.floor(v)) : `${(Math.floor(v / 1000) / 10).toFixed(v < 1e6 ? 1 : 0)}만`;
+
 export class HUD {
   readonly el = document.createElement('div');
   readonly date = document.createElement('div');
@@ -41,10 +44,11 @@ export class HUD {
       const id = e.dataset.rr!;
       this.cells.set(id, { box: e, v: e.querySelector('[data-v]')!, d: e.querySelector('[data-d]')!, x: e.querySelector('[data-x]')! });
       this.tip.add(e, id === 'people' ? () => tipText('인구', '', this.workers) + this.popTip()
-        : id === 'know' ? () => tipText('학식', '', '서당에서 생긴다 — 발전표 연구에만 쓴다') : () => this.tipFor(id));
+        : id === 'know' ? () => tipText('학식', '', `쌓인 학식 ${this.know.toLocaleString('ko')} · 서당에서 생긴다 — 발전표 연구에만 쓴다`) : () => this.tipFor(id));
     }
     const day = this.date.querySelector<HTMLElement>('[data-date]')!;
     for (const e of [this.date.querySelector<HTMLElement>('[data-season]')!, day]) this.tip.add(e, () => this.dateTip());
+    window.addEventListener('ui-fit', () => this.refit());
     this.speedBtns = [...this.date.querySelectorAll<HTMLButtonElement>('[data-s]')];
     this.speedBtns.forEach((b, i) => {
       const s = Number(b.dataset.s);
@@ -65,26 +69,52 @@ export class HUD {
   /** 툴팁이 떠 있으면 내용 갱신 */
   refreshTip() { this.tip.refresh(); }
 
-  private put(e: HTMLElement, t: string) { if (e.textContent !== t) e.textContent = t; }
+  private put(e: HTMLElement, t: string) {
+    if (e.textContent === t) return;
+    const wider = e.textContent!.length !== t.length;
+    e.textContent = t;
+    if (wider) this.refit();
+  }
+  private tone(e: HTMLElement, up: boolean) { const k = up ? 'up' : 'down'; if (e.className !== k) e.className = k; }
+  private fitting = false;
+  /** 글자 수가 달라졌을 때만: 수량이 길어 막대를 넘치면 그림과 글자를 함께 줄인다 (글자는 12px까지) */
+  private refit() {
+    if (this.fitting) return;
+    this.fitting = true;
+    queueMicrotask(() => {
+      this.fitting = false;
+      let fit = 1;
+      for (let i = 0; i < 6; i++) {
+        this.el.style.setProperty('--fit', fit.toFixed(3));
+        const box = this.el.getBoundingClientRect(), pad = box.width * 0.013;
+        let need = pad * 2;
+        for (const c of this.el.children) need += c.getBoundingClientRect().width;
+        if (need <= box.width) break;
+        fit *= Math.max(0.6, box.width / need - 0.005);
+      }
+    });
+  }
   /** 하루 증감 (0이면 숨김) */
   setDelta(id: string, d: number) {
     const c = this.cells.get(id);
     if (!c) return;
     const r = Math.round(d), t = r === 0 ? '' : `${r > 0 ? '▲' : '▼'}${Math.abs(r)}`;
-    if (c.d.textContent !== t) { c.d.textContent = t; c.d.className = r > 0 ? 'up' : 'down'; }
+    this.put(c.d, t); this.tone(c.d, r >= 0);
   }
   /** 건설 현장에서 기다리는 자원 — 그림이 붉게 깜빡인다 */
   setShort(id: string, on: boolean) { this.cells.get(id)?.box.classList.toggle('short', on); }
-  setResource(id: string, v: number) { const c = this.cells.get(id); if (c) this.put(c.v, String(Math.floor(v))); }
+  setResource(id: string, v: number) { const c = this.cells.get(id); if (c) this.put(c.v, amount(v)); }
   /** 총량에 넣지 않는 곳에 있는 양 (생산 건물의 임시 저장) — 빈 문자열이면 숨김 */
   setExtra(id: string, text: string) { const c = this.cells.get(id); if (c) this.put(c.x, text); }
   /** 학식: 쌓인 양 · 하루 증가 */
   setKnowledge(v: number, perDay: number) {
     const c = this.cells.get('know')!;
-    this.put(c.v, String(Math.floor(v)));
+    this.know = Math.floor(v);
+    this.put(c.v, amount(v));
     this.put(c.d, perDay > 0.05 ? `▲${perDay.toFixed(perDay < 10 ? 1 : 0)}` : '');
-    c.d.className = 'up';
+    this.tone(c.d, true);
   }
+  private know = 0;
   private workers = '';
   /** 인구 = 가구 주민 / 거주 최대. 일하는 사람 수는 설명에 */
   setPopulation(n: number, cap: number, workers = 0) {

@@ -50,6 +50,8 @@ jobs:
           - e2e.cjs --part sizes
           - e2e.cjs --part tutorial
           - e2e.cjs --part perf
+          - e2e.cjs --part look
+          - e2e.cjs --part hands
           - budget.cjs
           - visual.cjs --part buildings,people,land
     env:

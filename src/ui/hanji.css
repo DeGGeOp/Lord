@@ -61,11 +61,11 @@ html, body {
 /* 크기는 1920×1080 기준으로 적고 --st(위쪽 상자 배율)로 함께 늘이고 줄인다. 글자는 실제 12px 아래로 내려가지 않게 */
 .hud-top, .hud-date { position: absolute; top: 16px; height: 96px; zoom: var(--st); --min: calc(12px / var(--st)); }
 .hud-top { left: 24px; width: var(--bar-w); display: flex; align-items: center; justify-content: space-between; padding: 0 18px; }
-.hr { display: flex; align-items: center; gap: 5px; white-space: nowrap; cursor: default; border-radius: 4px; padding: 6px 3px; }
-.hr .ico { width: 46px; height: 46px; flex: none; }
-.hr-t { display: flex; flex-direction: column; min-width: 44px; line-height: 1.1; }
-.hr-t b { font-size: 26px; font-variant-numeric: tabular-nums; }
-.hr-t small { font-size: max(16px, var(--min)); height: 1.15em; display: flex; gap: 4px; color: var(--ink-soft); }
+.hr { display: flex; align-items: center; gap: calc(5px * var(--fit, 1)); white-space: nowrap; cursor: default; border-radius: 4px; padding: 6px 3px; }
+.hr .ico { width: calc(46px * var(--fit, 1)); height: calc(46px * var(--fit, 1)); flex: none; }
+.hr-t { display: flex; flex-direction: column; min-width: calc(44px * var(--fit, 1)); line-height: 1.1; }
+.hr-t b { font-size: max(calc(26px * var(--fit, 1)), var(--min)); font-variant-numeric: tabular-nums; }
+.hr-t small { font-size: max(calc(16px * var(--fit, 1)), var(--min)); height: 1.15em; display: flex; gap: 4px; color: var(--ink-soft); }
 .hr-t i { font-style: normal; }
 .hr-t i.up { color: #3f6b3a; } .hr-t i.down { color: var(--accent); }
 .hr.short .ico { animation: resblink 1s steps(2, start) infinite; border-radius: 6px; }
@@ -369,7 +369,7 @@ html, body {
 .pk-card:hover { background: #fffaf0; border-color: var(--accent); }
 .pk-card.on { background: #e9c9a8; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .pk-img { flex: 1; width: 100%; min-height: 0; display: grid; place-items: center; overflow: hidden; }
-.pk-img img { width: 140%; height: 100%; object-fit: cover; }
+.pk-img img { width: 107%; height: 100%; object-fit: contain; }
 .pk-img .ico { width: 84px; height: 84px; }
 .pk-name { font-size: max(17px, var(--min)); font-weight: 700; line-height: 1.2; text-align: center; word-break: keep-all; }
 .pk-card.off { cursor: not-allowed; } .pk-card.off .pk-img { opacity: .38; filter: grayscale(.7); } .pk-card.off .pk-name { opacity: .5; }

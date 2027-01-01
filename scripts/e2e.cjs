@@ -79,7 +79,7 @@ async function clickGwana(p, label) {
   // --part가 없으면 세 부분을 저마다 다른 브라우저로 나란히 돌리고 결과를 차례로 찍는다
   if (arg('--part', 'all') === 'all') {
     // 한꺼번에 둘까지만: 더 띄우면 CI에서 프레임 하나가 5초씩 걸려 누른 글쇠를 놓친다
-    const parts = ['lobby', 'game', 'open', 'korea', 'tutorial', 'sizes'], runs = [], one = (part) => new Promise((done) => {
+    const parts = ['lobby', 'game', 'open', 'korea', 'tutorial', 'sizes', 'look', 'hands'], runs = [], one = (part) => new Promise((done) => {
       const c = spawn(process.execPath, [__filename, '--url', URL, '--part', part]); let out = '';
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => done({ out, code }));
@@ -481,6 +481,14 @@ async function clickGwana(p, label) {
         await p2.waitForFunction(() => !lobbyInk.ink && !document.querySelector('.ink-back canvas')); ok(await p2.locator('.ink-back img').isVisible(), '움직임 끄기: 곧바로 정지 그림');
       })()]);
       ok(!bad.length, `게임 지도 자료·일꾼 프로그램을 받지 않음 ${bad.join()}`);
+    }
+    if (part === 'look' || part === 'hands') {
+      console.log(part === 'look' ? '화면 배치' : '마우스로 짓기');
+      await p.setViewportSize({ width: 1920, height: 1080 });
+      await p.goto(`${URL}?open=50&region=honam&seed=4242&hold=1`); ok(await waitGame(p), '새 게임이 열림');
+      // 누를 자리는 셈으로 찾으므로 그리기는 멈춘다 (CPU로 그리면 한 장에 몇 초)
+      await p.evaluate(() => { renderer.render = () => {}; setSetting('tutorial', false); tutorial.stop(); game.speed = 0; });
+      await require('./lib/accept.cjs')[part](p, ok);
     }
     if (part === 'korea') {
     console.log('7. 한반도 지도 초안');
