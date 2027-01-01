@@ -48,7 +48,7 @@ export class SquadInput {
   /** 가리키기를 기다리는 일 */
   private armed: WarJob | null = null;
 
-  constructor(root: HTMLElement, private state: GameState, private mil: MilitarySystem, private faction: FactionController,
+  constructor(root: HTMLElement, bars: HTMLElement, private state: GameState, private mil: MilitarySystem, private faction: FactionController,
     private cam: CameraController, private heightAt: (x: number, z: number) => number, scene: THREE.Scene) {
     this.layer = document.createElement('div');
     this.layer.className = 'squad-layer';
@@ -61,7 +61,7 @@ export class SquadInput {
     root.appendChild(this.box);
     this.bar = document.createElement('div');
     this.bar.className = 'squad-bar hanji hidden';
-    root.appendChild(this.bar);
+    bars.appendChild(this.bar);
     this.bar.addEventListener('pointerdown', (e) => {
       const a = (e.target as HTMLElement).closest<HTMLElement>('[data-sq]')?.dataset.sq;
       if (!a) return;

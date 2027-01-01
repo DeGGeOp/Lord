@@ -119,7 +119,7 @@ export class PerfScenes {
 
   measure(name: string, sec: number) { return measure(this.h, name, sec); }
 
-  /** 장면 전부를 차례로 재서 화면에 표로 (장면마다 1배속·3배속) */
+  /** 장면 전부를 차례로 재서 화면에 표로 (장면마다 PERF_RUN.speeds) */
   async run(el: HTMLElement, info: () => PerfInfo): Promise<PerfResult[]> {
     const out: PerfResult[] = [], T = new PerfTable(el, info), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     for (const id of Object.keys(PERF.scenes) as PerfSceneId[]) {

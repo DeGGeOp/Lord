@@ -245,11 +245,14 @@ export class PeopleView {
     return PEOPLE_LOD.out;
   }
 
+  /** 지금 배속 (몸이 셈의 자리를 그만큼 바짝 따르고, 일 동작도 그만큼 빨라진다) */
+  pace = 1;
+
   frame(dt: number, camera: THREE.Camera) {
     this.t += dt;
     this.frameNo++;
     const cam = camera.position;
-    const k = Math.min(1, dt * 10);
+    const pace = Math.max(1, this.pace), k = Math.min(1, dt * 10 * pace), gait = dt * PEOPLE_LOD.cadence;
     const seen = this.seen;
     seen.clear();
     // 1m 앞에서 1m가 몇 픽셀인가 (화면 키로 자세 간격을 정한다)
@@ -283,10 +286,10 @@ export class PeopleView {
       if (face !== null) {
         let d = face - v.heading;
         d = Math.atan2(Math.sin(d), Math.cos(d));
-        v.heading += d * Math.min(1, dt * 9);
+        v.heading += d * Math.min(1, dt * 9 * pace);
       }
       const running = moving && !!u.run;
-      if (moving) v.phase += (moved / ((running ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
+      if (moving) v.phase += Math.min(gait, moved / ((running ? CYCLE_RUN : CYCLE_WALK) * scale)) * Math.PI * 2;
       const dist = Math.hypot(v.x - cam.x, v.z - cam.z);
       // 자세를 몇 프레임마다 셈하는가. 화면 밖은 서른 프레임마다 (들어올 때 어긋나 보이지 않게)
       const inView = dist < PEOPLE_LOD.hide && this.renderer.sees(v.x, v.y, v.z);
@@ -295,8 +298,8 @@ export class PeopleView {
       v.far = dist;
       if (posing) v.fresh = true;
       // 먼 사람·화면 밖 사람은 차례가 아니면 자리만 옮긴다
-      if (!posing && (!inView || (dist > PEOPLE_LOD.simple && v.yInit))) { if (inView && moved > 1e-4) this.followY(v, dt, moved, u); continue; }
-      this.followY(v, dt, moved, u);
+      if (!posing && (!inView || (dist > PEOPLE_LOD.simple && v.yInit))) { if (inView && moved > 1e-4) this.followY(v, dt * pace, moved, u); continue; }
+      this.followY(v, dt * pace, moved, u);
       const far = dist > ACT_DETAIL_DIST;
       const worker = u.role === 'gather' || u.role === 'haul' || (u.role === 'build' && u.task === 'haul');
       let work: string | undefined;
@@ -313,7 +316,7 @@ export class PeopleView {
       let gDraw = false;
       if (gk && u.state === 'work' && u.action) {
         if (v.wAct !== u.action || Math.abs(v.wT - u.timer) > 0.6) { v.wAct = u.action; v.wT = u.timer; }
-        else { v.wT += dt; v.wT += (u.timer - v.wT) * Math.min(1, dt * 2); }
+        else { v.wT += dt * Math.max(0, this.pace); v.wT += (u.timer - v.wT) * Math.min(1, dt * 2 * pace); }
       }
       const gAct = gk && u.state === 'work' ? u.action : undefined;
       const digSquat = gAct === 'dig' && hash01(Math.floor(v.wT / 5) + v.seed * 3, 41) < 0.4;

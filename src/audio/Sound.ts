@@ -103,6 +103,9 @@ export class Sound {
     this.voices = this.voices.filter((v) => v.end > now);
   }
 
+  /** 지금 배속: 빠르면 같은 소리의 간격을 그만큼 벌려 한꺼번에 쏟아지지 않게 */
+  pace = 1;
+
   /** 소리 하나 (x,y,z 월드 자리). vol·rate는 곱하기 */
   play(id: SfxId, x: number, y: number, z: number, vol = 1, rate = 1) {
     if (!this.ready || this.muted) return;
@@ -115,7 +118,7 @@ export class Sound {
       return;
     }
     if (dist > SOUND.maxDist) return;
-    if (now - (this.last.get(id) ?? -9) < d.minGap) { this.stats.dropped++; return; }
+    if (now - (this.last.get(id) ?? -9) < d.minGap * Math.max(1, this.pace)) { this.stats.dropped++; return; }
     const same = this.voices.filter((v) => v.id === id);
     if (same.length >= d.cap) {
       const far = same.reduce((a, b) => (b.dist > a.dist ? b : a));

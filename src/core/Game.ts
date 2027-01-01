@@ -21,9 +21,15 @@ export interface FrameUpdatable {
 export class Game {
   readonly bus = new EventBus();
   readonly tickRate = 10;
-  /** 0 = 일시정지, 1/2/3 = 배속 */
+  /** 0 = 일시정지, 1·4·8 = 배속 (틱 길이는 그대로, 틱 수만 는다 → 몇 배속이든 같은 결과) */
   speed = 1;
   tick = 0;
+  /** 실제로 흐른 배속 (못 따라가면 speed보다 작다) */
+  pace = 1;
+  private paceTicks = 0;
+  private paceT = 0;
+  /** 놀이가 흐를 때 틱마다 한 번: 짐승·팔도처럼 시스템 밖에 있는 셈 (화면 없이 앞으로 돌리는 advance에서는 부르지 않는다) */
+  onLive: (dt: number) => void = () => {};
 
   /** 프레임 나눠 재기 (성능 시험 때만) */
   prof?: { sim: number; frame: number; draw: number };
@@ -56,6 +62,10 @@ export class Game {
     frameLog.mark('tick');
     this.stepping = false;
   }
+  /** 놀이의 한 틱 */
+  liveStep() { const step = 1 / this.tickRate; this.stepOnce(step); try { this.onLive(step); } catch (e) { this.onError('놀이 틱', e); } }
+  /** 화면 갱신 한 장 (시험용: 시간을 정해 준다) */
+  drawFrame(dt: number) { for (const f of this.frameUpdaters) { try { f.frame(dt, 0); } catch (e) { this.onError('화면 갱신', e); } } }
   /** 화면 없이 셈만 앞으로 (시험용): sec초어치 틱 */
   advance(sec: number) { for (let n = Math.round(sec * this.tickRate); n > 0; n--) this.stepOnce(1 / this.tickRate); }
 
@@ -73,7 +83,8 @@ export class Game {
     this.acc += frameDt * this.speed;
     let left = FRAME.maxTicks;
     const t0 = this.prof ? performance.now() : 0;
-    while (this.acc >= step && left-- > 0) { this.stepOnce(step); this.acc -= step; }
+    while (this.acc >= step && left-- > 0) { this.liveStep(); this.acc -= step; this.paceTicks++; }
+    this.measurePace(now);
     // 못 따라잡은 셈은 버린다 (쌓아 두면 다음 장이 더 길어진다)
     if (this.acc >= step) this.acc %= step;
     const alpha = this.acc / step;
@@ -82,4 +93,13 @@ export class Game {
     if (this.prof) { const t2 = performance.now(); this.prof.sim += t1 - t0; this.prof.frame += t2 - t1; }
     requestAnimationFrame(this.loop);
   };
+
+  /** 실제 배속: 정해진 시간마다 돈 틱 수로 */
+  private paceAt = -1;
+  private measurePace(now: number) {
+    if (this.paceAt !== this.speed) { this.paceAt = this.speed; this.pace = this.speed; this.paceT = now; this.paceTicks = 0; return; }
+    const sec = (now - this.paceT) / 1000;
+    if (sec < FRAME.paceSec) return;
+    this.pace = Math.min(this.speed, this.paceTicks / this.tickRate / sec); this.paceT = now; this.paceTicks = 0;
+  }
 }

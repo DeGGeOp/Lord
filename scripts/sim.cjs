@@ -1,5 +1,5 @@
 // 통합 시험 (화면 없이 게임 규칙만 돌린다): 한 마을 · 같은 시드 같은 결과 · 팔도 10년 · 공성 · 저장 왕복 · 저장 칸 · 다리 장면 · AI의 다리 전쟁 · 고을을 오가는 다리
-// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots|bridge|aiwar|travel|same3k]
+// 사용: node scripts/sim.cjs [--url <이미 띄운 주소>] [--part village|same|campaign|siege|save|slots|bridge|aiwar|travel|speed|same3k]
 //       최적화 패치의 전후 비교: --part same3k [--only mid|late] [--write] (3,000틱 상태 지문을 tests/baseline/same3k.json과 맞춘다. 오래 걸려서 그냥 부르면 돌지 않는다)
 const { spawn } = require('child_process');
 const { serve, openGame, arg } = require('./lib/browser.cjs');
@@ -13,8 +13,6 @@ const PARTS = {
       await g.p.waitForFunction(() => window.perf);
       got[id] = await g.p.evaluate(async (id) => {
         const hash = (v) => { const s = JSON.stringify(v); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
-        // 사냥감이 서는 자리는 화면 쪽이 Math.random으로 고른다 → 시험에서는 그것도 정해 둔다
-        let seed = 1; Math.random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
         const out = [perf.build(id)];
         for (let k = 0; k < 6; k++) {
           for (let i = 0; i < 10; i++) { game.advance(5); await new Promise((r) => setTimeout(r, 0)); }
@@ -33,6 +31,21 @@ const PARTS = {
       if (at >= 0) console.log(`    ${at * 500}틱: ${was[id]?.[at]}\n       지금: ${got[id][at]}`);
       ok(at < 0, `${id}: 3,000틱 뒤까지 적어 둔 것과 같음`);
     }
+    return { errors, close() {} };
+  },
+  // 배속: 화면 한 장에 틱을 하나씩(정배속쯤) 돌리든 넷씩(8배속이 밀릴 때) 돌리든 끝 상태가 같다
+  async speed(url, ok) {
+    const errors = [], run = async (k) => {
+      const g = await openGame(url, { region: 'honam', q: '&perf=scene' }); await g.p.waitForFunction(() => window.perf);
+      const r = await g.p.evaluate(async (k) => {
+        const hash = (v) => { const s = JSON.stringify(v); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+        perf.build('mid'); const out = {}, days = () => JSON.parse(JSON.stringify(serialize(state)));
+        for (let i = 1; i <= 1200; i++) { game.liveStep(); if (i % k === 0) game.drawFrame(1 / 60); if (i % 100 === 0) await new Promise((r) => setTimeout(r, 0)); if (i % 400 === 0) { const d = days(); for (const q of ['savedAt', 'cam', 'game']) delete d[q]; for (const [n, v] of Object.entries(d)) out[`${i} ${n}`] = hash(v); out[`${i} 난수`] = hash(simRngState()); } }
+        return out;
+      }, k); errors.push(...g.errors); await g.close(); return r;
+    };
+    const [a, b] = await Promise.all([run(1), run(4)]), bad = Object.keys(a).filter((k) => a[k] !== b[k]);
+    ok(!bad.length, `한 장에 틱 1번 · 4번 → 1,200틱 뒤 같은 상태${bad.length ? `: ${bad.slice(0, 12).join(', ')}` : ''}`);
     return { errors, close() {} };
   },
   // 마을 하나를 처음부터: 막히거나 장부가 어긋나거나 사람이 끼이지 않는다

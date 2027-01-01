@@ -21,7 +21,7 @@ export const PERF = {
 /** 주소에 ?perf=1만 붙였을 때 세우는 판 (지도 1/50 · 호남) */
 export const PERF_BOOT = { open: 50, region: 'honam', seed: 4242 };
 /** 재는 배속 · [지금 마을 재기]의 길이(초) · 세는 한계(ms) */
-export const PERF_RUN = { speeds: [1, 3], hereSec: 10, slow: 33, jam: 100 };
+export const PERF_RUN = { speeds: [1, 4, 8], hereSec: 10, slow: 33, jam: 100 };
 /** 끊김 기록: 이보다 긴 장(ms)을 · 최근 몇 개 · 이보다 짧은 조각은 빼고 · 한 장에 적는 조각 수 */
 export const FRAME_LOG = { over: 50, keep: 30, part: 1, top: 6 };
 /** 끊김 기록에 적는 셈의 이름 */

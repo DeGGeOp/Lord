@@ -16,7 +16,7 @@ export const TUTORIAL = {
     { id: 'plot', title: '집터 잡기', text: '부지에서 민가를 고르고 길가에 꼭짓점 네 개를 찍으세요. 첫 변이 길에 닿게 합니다. 잘못 찍으면 {글쇠:undo}로 되돌립니다.', want: [['plot:commoner', 1]], more: true, point: ['.plotbar [data-p="commoner"]'] },
     { id: 'house', title: '초가집 짓기', text: '건물에서 초가집을 골라 집터 안에 놓으세요. {글쇠:rotate}로 돌립니다. 터 닦기부터 지붕 덮기까지 아홉 단계를 마을 사람이 자재를 날라 짓습니다.', want: [['building:choga_house', 1]], point: ['[data-b="choga_house"]', '[data-build]'] },
     { id: 'lumber', title: '벌목장', text: '나무가 가장 빨리 떨어집니다. 숲 가까이에 벌목장을 놓으세요.', want: [['building:lumber_camp', 1]], point: ['[data-b="lumber_camp"]', '[data-build]'] },
-    { id: 'worker', title: '일꾼 보내기', text: '벌목장이 다 되면 눌러서 패널을 열고, 머리 아이콘 옆 더하기를 눌러 일꾼을 보내세요. 기다리는 동안 {글쇠:speed3}으로 시간을 빠르게 할 수 있습니다.', want: [['worker:lumber_camp', 1]], point: ['.bpanel:not(.hidden) [data-wrole="gather"] [data-wdelta="1"]', '.hud-speed [data-s="3"]'] },
+    { id: 'worker', title: '일꾼 보내기', text: '벌목장이 다 되면 눌러서 패널을 열고, 머리 아이콘 옆 더하기를 눌러 일꾼을 보내세요. 기다리는 동안 {글쇠:speed3}으로 시간을 빠르게 할 수 있습니다.', want: [['worker:lumber_camp', 1]], point: ['.bpanel:not(.hidden) [data-wrole="gather"] [data-wdelta="1"]', '.hd-speed [data-s="8"]'] },
     { id: 'store', title: '자재 창고', text: '관아의 임시 창고는 금방 찹니다. 자재 창고를 지으면 목재와 돌을 넉넉히 쌓아 둡니다.', want: [['building:storehouse', 1]], point: ['[data-b="storehouse"]', '[data-build]'] },
     { id: 'field', title: '밭 일구기', text: '부지에서 밭이나 논을 골라 길가에 그리세요. 씨 뿌리고 거두는 일은 마을 사람이 알아서 합니다.', want: [['field', 1]], more: true, point: ['.plotbar [data-p="dryfield"]'] },
     { id: 'granary', title: '식량 창고', text: '거둔 곡식을 둘 식량 창고를 지으세요. 겨울에는 농사가 거의 되지 않으니 가을까지 서른 날치를 모아야 합니다.', want: [['building:granary', 1]], point: ['[data-b="granary"]', '[data-build]'] },

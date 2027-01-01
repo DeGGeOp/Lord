@@ -13,6 +13,8 @@ import type { Terrain } from '../world/Terrain';
  *  → flee 놀라 숲 쪽으로 달아나다 멀어지면 사라짐
  */
 export interface HuntTarget {
+  /** 지난 틱의 자리 (그릴 때 사이를 잇는다) */
+  ox?: number; oz?: number;
   hunter: number;
   zone: number;
   sp: string;
@@ -178,6 +180,9 @@ export class AnimalRenderer {
   private arrows: Arrow[] = [];
   private arrowMesh: THREE.InstancedMesh;
   private seedN = 1;
+  /** 놀이 결과에 닿는 난수 (사냥감이 서는 자리): 화면 장수나 배속과 상관없이 같은 차례로 나온다 */
+  private rs = 1;
+  private rnd() { this.rs = (this.rs * 48271) % 2147483647; return this.rs / 2147483647; }
   /** 이 점이 건물·충돌체에 막혔는가 (main이 잇는다) */
   blocked: (x: number, z: number) => boolean = () => false;
 
@@ -222,8 +227,8 @@ export class AnimalRenderer {
     const E = ECOLOGY;
     const toward = Math.atan2(z.cz - hz, z.cx - hx);
     for (let k = 0; k < 40; k++) {
-      const a = toward + (Math.random() * 2 - 1) * (0.5 + k * 0.04);
-      const d = E.targetDist[0] + Math.random() * (E.targetDist[1] - E.targetDist[0]);
+      const a = toward + (this.rnd() * 2 - 1) * (0.5 + k * 0.04);
+      const d = E.targetDist[0] + this.rnd() * (E.targetDist[1] - E.targetDist[0]);
       const x = hx + Math.cos(a) * d, zz = hz + Math.sin(a) * d;
       if (!this.standable(z, x, zz)) continue;
       // 나무 뒤에서: 짐승 자리 가까운 나무 중 사냥꾼보다 먼 쪽 → 그 나무 뒤 1m에서 출발
@@ -298,20 +303,20 @@ export class AnimalRenderer {
   }
 
   /** 다 지운다 (불러오기·새 장면) */
-  reset() { this.targets.clear(); this.arrows.length = 0; }
+  reset() { this.targets.clear(); this.arrows.length = 0; this.rs = 1; this.seedN = 1; }
 
-  /** hunters: 사냥꾼 위치 (alert 짐승이 그쪽을 본다) */
-  update(dt: number, hunterPos: (id: number) => [number, number] | undefined) {
+  /** 사냥감의 한 틱 (사냥꾼이 보고 쏘는 자리라 놀이의 틱마다). hunterPos: 사냥꾼 위치 (alert 짐승이 그쪽을 본다) */
+  step(dt: number, hunterPos: (id: number) => [number, number] | undefined) {
     const E = ECOLOGY;
     for (const [id, a] of [...this.targets]) {
       const s = speciesOf(a.sp);
-      a.t += dt;
+      a.t += dt; a.ox = a.x; a.oz = a.z;
       const z = this.zoneOf(a.zone);
       switch (a.mode) {
         case 'enter': {
           a.life = Math.min(1, a.life + dt / E.fade);
           const done = this.stepTo(a, a.tx, a.tz, (s.walkSpeed ?? 0.8) * 1.2, dt, 3);
-          if (done) { a.mode = 'graze'; a.t = 0; a.dur = 2 + Math.random() * 3; }
+          if (done) { a.mode = 'graze'; a.t = 0; a.dur = 2 + this.rnd() * 3; }
           break;
         }
         case 'idle': case 'graze': {
@@ -326,9 +331,9 @@ export class AnimalRenderer {
           if (a.t > a.dur) {
             // 제자리 근처에서 한두 걸음
             a.mode = a.mode === 'graze' ? 'idle' : 'graze';
-            a.t = 0; a.dur = 1.5 + Math.random() * 3.5;
-            if (z && Math.random() < 0.35) {
-              const nx = a.x + (Math.random() * 2 - 1) * 1.2, nz = a.z + (Math.random() * 2 - 1) * 1.2;
+            a.t = 0; a.dur = 1.5 + this.rnd() * 3.5;
+            if (z && this.rnd() < 0.35) {
+              const nx = a.x + (this.rnd() * 2 - 1) * 1.2, nz = a.z + (this.rnd() * 2 - 1) * 1.2;
               if (this.standable(z, nx, nz)) { a.tx = nx; a.tz = nz; }
             }
           }
@@ -354,11 +359,15 @@ export class AnimalRenderer {
         }
       }
     }
+  }
+
+  /** 화면 한 장: 화살을 날리고 그린다 (alpha = 다음 틱까지 지난 정도) */
+  frame(dt: number, alpha: number) {
     for (const r of this.arrows) {
       if (r.t < r.dur) r.t += dt; else r.stuck += dt;
     }
     this.arrows = this.arrows.filter((r) => r.stuck < 6);
-    this.draw();
+    this.draw(alpha);
   }
 
   /** 직선 걸음 (방향을 틀며). 닿으면 true */
@@ -375,10 +384,10 @@ export class AnimalRenderer {
     return d - step < 0.05;
   }
 
-  private draw() {
+  private draw(alpha: number) {
     const counts = new Map<string, number>();
     for (const a of this.targets.values()) {
-      const M = this.meshes.get(a.sp);
+      const M = this.meshes.get(a.sp), ax = (a.ox ?? a.x) + (a.x - (a.ox ?? a.x)) * alpha, az = (a.oz ?? a.z) + (a.z - (a.oz ?? a.z)) * alpha;
       if (!M) continue;
       const k = counts.get(a.sp) ?? 0;
       if (k >= MAX) continue;
@@ -393,10 +402,10 @@ export class AnimalRenderer {
       // 쓰러짐: 옆으로 눕는다 (몸통 축으로 굴림) · 가라앉기
       const roll = (a.mode === 'fall' || a.mode === 'down' || a.mode === 'gone' ? Math.sin((a.mode === 'fall' ? a.fall : 1) * Math.PI / 2) : 0) * 1.45;
       const sink = a.mode === 'gone' ? (1 - a.life) * 0.25 : 0;
-      const y = this.terrain.heightAt(a.x, a.z) - sink;
+      const y = this.terrain.heightAt(ax, az) - sink;
       _q.setFromEuler(_e.set(pitch, a.heading, roll, 'YXZ'));
       _s.set(sc, sc, sc);
-      _m.compose(_p.set(a.x, y + bob * sc + (roll > 0 ? 0.12 * sc * (roll / 1.45) : 0), a.z), _q, _s);
+      _m.compose(_p.set(ax, y + bob * sc + (roll > 0 ? 0.12 * sc * (roll / 1.45) : 0), az), _q, _s);
       M.body.setMatrixAt(k, _m);
       const t = a.t + a.seed;
       const down = a.mode === 'fall' || a.mode === 'down' || a.mode === 'gone';

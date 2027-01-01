@@ -183,6 +183,55 @@ export class BuildingRenderer {
 
   private frameNo = 0;
   private alive = new Set<number>();
+  /** 놀이가 한 번이라도 흘렀는가 (흐른 뒤로는 저장량을 틱에서만 맞춘다) */
+  private live = false;
+  private ticks = 0;
+  private done = new Set<number>();
+  /**
+   * 틱마다: 짓는 건물의 나온 부재와 창고 더미를 맞춘다.
+   * 벽·기둥·더미의 충돌체가 여기서 나오므로, 화면 장수나 배속과 상관없이 같은 틱에 바뀌어야 한다
+   */
+  tick(buildings: BuildingState[]) {
+    this.live = true;
+    const turn = ++this.ticks;
+    for (const b of buildings) {
+      const v = this.visuals.get(b.uid) ?? this.create(b), complete = b.status === 'complete';
+      if (!complete) this.done.delete(b.uid);
+      else if (this.done.has(b.uid) && (turn + b.uid) % BUILDING_LOD.stockTicks !== 0) continue;
+      else this.done.add(b.uid);
+      this.fit(b, v);
+    }
+  }
+  /** 저장량만큼의 더미와 지은 만큼의 부재 */
+  private fit(b: BuildingState, v: BuildingVisual) {
+    for (const [res, f] of this.stock) v.setStock(res, f);
+    // 임시 저장이 있는 건물: 그 자원 더미는 이 건물의 저장량을 따른다 (비면 받침목만)
+    const buf = bufferOf(v.def, b.variantId);
+    if (buf) {
+      const amt = b.buffer?.[buf.resource] ?? 0;
+      v.setStock(buf.resource, amt / buf.capacity);
+      if (buf.byproduct) v.setStock(buf.byproduct.resource, (b.buffer?.[buf.byproduct.resource] ?? 0) / buf.byproduct.capacity);
+    }
+    // 건물마다 따로 정하는 더미 (가구 곳간 볏섬 = 가구 곳간 쌀 · 계절 나무·박·멍석)
+    this.extraStock?.(b, (k, f) => v.setStock(k, f));
+    // 창고: 마당 더미는 자원별 저장량(자원별 상한 대비)을 따른다
+    const role = storageOf(v.def);
+    if (role && b.status === 'complete') {
+      for (const r of RESOURCES) v.setStock(r.id, (b.store?.[r.id] ?? 0) / (role.caps?.[r.id] ?? role.capacity));
+      // 포장 구역 더미: 그 포장을 쓰는 자원들의 저장량 합 / 상한 합
+      for (const pk of PACKAGING_ORDER) {
+        let have = 0, cap = 0;
+        for (const id of resourcesOfPackaging(pk)) {
+          const c = role.caps?.[id];
+          if (c === undefined) continue;
+          have += b.store?.[id] ?? 0; cap += c;
+        }
+        if (cap > 0) v.setStock(`pack:${pk}`, have / cap);
+      }
+    }
+    v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
+  }
+
   frame(dt: number, buildings: BuildingState[]) {
     const alive = this.alive, turn = ++this.frameNo;
     alive.clear();
@@ -196,13 +245,9 @@ export class BuildingRenderer {
       }
       // 다 지어 굽기까지 끝난 건물은 몇 장에 한 번만 저장량·모습을 맞춘다 (건물마다 차례를 흩는다)
       if (b.status === 'complete' && v.settled && (turn + b.uid) % BUILDING_LOD.settledEvery !== 0) continue;
-      for (const [res, f] of this.stock) v.setStock(res, f);
-      // 임시 저장이 있는 건물: 그 자원 더미는 이 건물의 저장량을 따른다 (비면 받침목만)
       const buf = bufferOf(v.def, b.variantId);
       if (buf) {
         const amt = b.buffer?.[buf.resource] ?? 0;
-        v.setStock(buf.resource, amt / buf.capacity);
-        if (buf.byproduct) v.setStock(buf.byproduct.resource, (b.buffer?.[buf.byproduct.resource] ?? 0) / buf.byproduct.capacity);
         const fk = `full${b.uid}`;
         if (b.status === 'complete' && amt >= buf.capacity - 1e-6) {
           const none = this.noStore(buf.resource);
@@ -211,24 +256,7 @@ export class BuildingRenderer {
             : `<b>저장 공간 가득 참</b><span>${resName[buf.resource]} ${Math.floor(amt)}/${buf.capacity} · 창고로 날라야 함</span>`, 'stall', () => v.group.localToWorld(v.model.top.clone()));
         } else this.labels.remove(fk);
       }
-      // 건물마다 따로 정하는 더미 (가구 곳간 볏섬 = 가구 곳간 쌀 · 계절 나무·박·멍석)
-      this.extraStock?.(b, (k, f) => v.setStock(k, f));
-      // 창고: 마당 더미는 자원별 저장량(자원별 상한 대비)을 따른다
-      const role = storageOf(v.def);
-      if (role && b.status === 'complete') {
-        for (const r of RESOURCES) v.setStock(r.id, (b.store?.[r.id] ?? 0) / (role.caps?.[r.id] ?? role.capacity));
-        // 포장 구역 더미: 그 포장을 쓰는 자원들의 저장량 합 / 상한 합
-        for (const pk of PACKAGING_ORDER) {
-          let have = 0, cap = 0;
-          for (const id of resourcesOfPackaging(pk)) {
-            const c = role.caps?.[id];
-            if (c === undefined) continue;
-            have += b.store?.[id] ?? 0; cap += c;
-          }
-          if (cap > 0) v.setStock(`pack:${pk}`, have / cap);
-        }
-      }
-      v.sync(b.stageIndex, this.construction.stageFraction(b), this.construction.siteStock(b));
+      if (!this.live || b.status !== 'complete') this.fit(b, v);
       v.frame(dt);
       // 자재 부족 표시
       const key = `stall${b.uid}`;

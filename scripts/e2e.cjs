@@ -189,10 +189,14 @@ async function clickGwana(p, label) {
     ok(await p.evaluate(() => waterView.on && waterView.group.visible && waterView.group.children.length === 2), '물길 단추로 물길 보기가 켜짐');
     await p.locator('[data-water]').click();
     ok(!(await p.evaluate(() => waterView.group.visible)), '물길 보기가 꺼짐');
-    await p.locator('[data-s="2"]').click();
-    ok((await p.evaluate(() => game.speed)) === 2, 'HUD 2× 단추로 속도 2');
+    await p.locator('[data-s="4"]').click();
+    ok((await p.evaluate(() => game.speed)) === 4, '4배속 단추로 속도 4');
+    await p.keyboard.press('3'); ok((await p.evaluate(() => game.speed)) === 8, '글쇠 3으로 속도 8');
+    const top = await p.evaluate(() => { const g = (q) => document.querySelector(q).textContent; return { date: g('.hd-text'), res: document.querySelectorAll('.hud-top .hr').length, art: document.querySelectorAll('.hd-season .season-art').length }; });
+    ok(/^\d+년 \d+월$/.test(top.date) && top.res === 11 && top.art === 1, `위쪽 상자: ${JSON.stringify(top)}`);
+    await p.hover('[data-rr="wood"]'); ok(/목재|나무/.test(await p.locator('.res-tip h4').first().textContent()), '자원에 올리면 이름이 크게');
     await p.locator('[data-s="1"]').click({ force: true });
-    ok((await p.evaluate(() => game.speed)) === 1, 'HUD 1× 단추로 속도 1');
+    ok((await p.evaluate(() => game.speed)) === 1, '정배속 단추로 속도 1');
 
     console.log('5. 건물 고스트 → Esc');
     // F4 개발 도구 (닫혀 있으면 F4로 연다 — 키보드 입력 확인을 겸한다)
@@ -252,14 +256,14 @@ async function clickGwana(p, label) {
     ok(auto.first === 'auto' && auto.kept === 2 && auto.out === '1/2048/200 → 1/2048/200 → 1/1024/200 → 1/1024/130 → 1/1024/200 → 1/2048/200', `자동 화질: 처음 값 ${auto.first}, 기억한 단계 ${auto.kept}, ${auto.out}`);
     // 작은 화면·큰 글자에서도 창이 화면 안에
     const fits = [];
-    for (const [w, h, ui] of [[W, H, 1], [1024, 640, 1], [1280, 720, 1.3]]) {
+    for (const [w, h, ui] of [[W, H, 1], [1024, 640, 1], [1280, 720, 1.3], [1920, 1080, 1.3], [3440, 1440, 1]]) {
       await p.setViewportSize({ width: w, height: h });
       fits.push(...await p.evaluate(async ([w, h, ui]) => {
         setSetting('uiScale', ui); settingsPanel.toggle(true); notices.toggle(true); help.classList.remove('hidden');
         const b = state.buildings.find((q) => !q.faction); if (b) select(b.uid);
         await new Promise((r) => setTimeout(r, 250));
         const out = [];
-        for (const q of ['.hud-top', '.settings', '.news', '.help', '.bpanel:not(.hidden)', '.toolbars']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
+        for (const q of ['.hud-top', '.hud-date', '.settings', '.news', '.help', '.bpanel:not(.hidden)', '.toolbars']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
         select(null); settingsPanel.toggle(false); notices.toggle(false); help.classList.add('hidden'); setSetting('uiScale', 1);
         return out;
       }, [w, h, ui]));
@@ -492,7 +496,7 @@ async function clickGwana(p, label) {
     console.log('10. 오류 창');
     const e0 = await p.evaluate(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms)), until = async (f) => { for (let i = 0; i < 600 && !f(); i++) await wait(100); }, txt = (q) => document.querySelector(q)?.textContent ?? '';
-      const out = {}; document.querySelector('.hud-speed [data-s="2"]').click(); faction.setPriority(1, 'high');
+      const out = {}; document.querySelector('.hd-speed [data-s="4"]').click(); faction.setPriority(1, 'high');
       const bad = { name: '시험 시스템', n: 0, update() { this.n++; throw new Error('일부러 낸 오류'); } }; game.addSystem(bad);
       await until(() => document.querySelector('.err-win')); out.title = txt('.err-win h2'); out.held = game.speed; out.kind = txt('.err-what'); out.btn = [...document.querySelectorAll('.err-foot button')].map((b) => b.textContent); out.report = errorReport();
       document.querySelector('.err-foot button').click(); await until(() => bad.n > 3 && document.querySelector('.err-banner')); out.after = { speed: game.speed, win: !!document.querySelector('.err-win'), banner: txt('.err-banner'), n: bad.n };
@@ -500,7 +504,7 @@ async function clickGwana(p, label) {
     });
     ok(e0.title === '문제가 생겼습니다' && e0.kind === '시험 시스템' && e0.held === 0, `시스템 오류에 창이 뜨고 시간이 멈춤 (${e0.kind})`);
     ok(e0.btn.length === 3 && e0.btn[1].startsWith('마지막 저장 불러오기'), `단추: ${e0.btn.join(' · ')}`);
-    ok(e0.after.speed === 2 && !e0.after.win && /되풀이/.test(e0.after.banner) && e0.after.n > 3 && e0.again, `계속하면 다시 흐르고 되풀이는 띠로 (${e0.after.banner})`);
+    ok(e0.after.speed === 4 && !e0.after.win && /되풀이/.test(e0.after.banner) && e0.after.n > 3 && e0.again, `계속하면 다시 흐르고 되풀이는 띠로 (${e0.after.banner})`);
     ok(['버전: 0.', '브라우저:', '지도 크기: 1/100', '지역: gyeonggi', '시드: 4242', '날짜: 1년', '일부러 낸 오류', 'setPriority 1 high'].every((w) => e0.report.includes(w)), `보고서에 판 정보·오류·명령 (${e0.report.length}자)`);
     }
     if (part === 'sizes') {

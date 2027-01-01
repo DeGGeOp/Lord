@@ -21,7 +21,7 @@ export const BUILDING_LOD = {
   /** 터 흙더미 깊이를 이 칸(m)으로 올려 맞춘다 (형상을 함께 쓰려고) */
   padStep: 0.5,
   /** 다 지은 건물의 더미·글자표를 몇 장마다 맞추는가 */
-  settledEvery: 12,
+  settledEvery: 12, stockTicks: 5,
 };
 
 /** 사람 그리기 단계: 이 거리(m)보다 멀면 부위마다 면 20개짜리 통 모양으로 · hide보다 멀면 (한 점도 안 되므로) 그리지 않는다
@@ -31,6 +31,8 @@ export const PEOPLE_LOD = {
   simple: 75, hide: 520, tall: 1.6,
   rate: [[35, 1], [28, 2], [16, 3], [9, 6], [0, 10]] as [number, number][],
   out: 30, follow: 0.7,
+  /** 빠른 배속에서 다리를 움직이는 한도 (초당 걸음 주기) — 넘으면 다리가 떨려 보인다 */
+  cadence: 3.2,
 };
 
 /** 먼 모양 만들기 (render/hanok/farShape) */

@@ -256,6 +256,7 @@ import { recordCalls } from './core/CommandLog';
 import { HUD } from './ui/HUD';
 import { isKey } from './core/Keys';
 import { DISPLAY } from './data/display';
+import { UiFrame } from './ui/frame';
 import { calendarText, seasonOf } from './data/calendar';
 import { Tutorial } from './ui/Tutorial';
 import { BuildBar } from './ui/BuildBar';
@@ -295,6 +296,8 @@ await loading.step(0.05, '땅을 고르는 중');
 
 const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
+/** 창과 단추는 가운데 16:9 틀 안에 (화면을 다 덮는 것과 땅 위 이름표는 ui에 바로) */
+const uiFrame = new UiFrame(ui), frame = uiFrame.el;
 
 // ── 월드 ─────────────────────────────
 const game = new Game();
@@ -505,7 +508,7 @@ const applyDisplay = () => {
   const q = quality();
   cam.panSpeed = MAP.camera.panSpeed * userSettings.camSpeed;
   cam.edgeScroll = userSettings.edgeScroll;
-  document.documentElement.style.setProperty('--ui', String(userSettings.uiScale));
+  uiFrame.setUser(userSettings.uiScale);
   const pr = Math.min(window.devicePixelRatio, q.pixelRatio);
   if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
   const sh = rig.sun.shadow, size = IN_LOBBY ? Math.min(LOBBY.shadowMap, q.shadow) : q.shadow;
@@ -519,6 +522,7 @@ const vehicles = new VehicleRenderer(terrain, state, people);
 rig.scene.add(vehicles.group);
 
 const labels = new WorldLabels(ui);
+ui.appendChild(frame);   // 이름표 위에
 const buildings = new BuildingRenderer(terrain, construction, labels);
 buildings.camPos = cam.camera.position;
 applyFar = (m) => { buildings.veryFar = m; };
@@ -565,7 +569,7 @@ placer.heightAt = (x, z) => terrain.heightAt(x, z);
 const roadTool = new RoadTool(faction, roadNet, roadView, terrain, labels, rig.scene);
 const toolbars = document.createElement('div');
 toolbars.className = 'toolbars';
-ui.appendChild(toolbars);
+frame.appendChild(toolbars);
 const roadBar = new RoadBar(toolbars);
 roadBar.onPick = (m) => {
   dropTools('road');
@@ -659,7 +663,7 @@ ferryView.fraction = (b) => construction.stageFraction(b);
 const ferryTool = new FerryTool(faction, ferries, ferryView, ghost, terrain, labels);
 ferryTool.onBuilt = (uid) => select(uid);
 ferryTool.onChange = (b) => buildBar.setActive(b ? FerrySystem.defOf(b) : null);
-const bridgePicker = new BridgePicker(ui, bridges);
+const bridgePicker = new BridgePicker(frame, bridges);
 const bridgeTool = new BridgeTool(faction, bridges, bridgeView, bridgePicker, terrain, labels);
 roadTool.bridges = { sys: bridges, view: bridgeView, picker: bridgePicker };
 bridgePicker.onPick = (id) => { if (bridgeTool.active) bridgeTool.pick(id); else roadTool.pickBridge(id); };
@@ -966,13 +970,13 @@ game.bus.on('tree:changed', () => { nodeDirty = true; });
 
 // ── UI ───────────────────────────────
 // HUD 자원 줄: 식량(쌀·생선·고기)은 '식량' 한 칸으로 합친다 (첫 식량 자리에)
-const HUD_FOOD = { id: 'food', name: '식량', icon: '식' };
+const HUD_FOOD = { id: 'food', name: '식량' };
 // 광석 세 가지(구리·철·금)도 한 칸 '광석'으로 묶는다 (툴팁에 종류별)
 const ORE_KINDS = ORE_ORDER.map((o) => ORES[o].resource);
-const HUD_ORE = { id: 'ore', name: '광석', icon: '광' };
+const HUD_ORE = { id: 'ore', name: '광석' };
 const HUD_RES = RESOURCES.flatMap((r) => (FOOD_KINDS.includes(r.id) ? (r.id === RESOURCES.find((q) => FOOD_KINDS.includes(q.id))!.id ? [HUD_FOOD] : [])
   : ORE_KINDS.includes(r.id) ? (r.id === RESOURCES.find((q) => ORE_KINDS.includes(q.id))!.id ? [HUD_ORE] : []) : [r]));
-const hud = new HUD(ui, HUD_RES);
+const hud = new HUD(frame, HUD_RES);
 // 생태 그림: 보이는 동물 · 물결 · 오버레이 (동물 · 물고기 단추)
 const animals = new AnimalRenderer(terrain, () => state.nodes, (id) => eco.zone(id));
 animals.blocked = (x, z) => occupancy.blockedNear(x, z, 1.2, ['core', 'eave', 'clear', 'wall']) || colliders.blockedAt(x, z, 0.5);
@@ -1100,13 +1104,12 @@ const mineView = new MineView(labels, (id) => state.vein(id));
 rig.scene.add(mineView.group);
 mineView.dust = (x, y, z, m) => people.renderer.dust.burst(x, y, z, 'dust', m);
 gather.mineDust = (b) => mineView.dustAt(b);
-// 상단 줄이 두 줄이 되면 아래 창들도 그만큼 내려간다
-new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', `${Math.round(innerHeight - toolbars.getBoundingClientRect().top)}px`)).observe(toolbars);
-new ResizeObserver(() => document.documentElement.style.setProperty('--hud-h', `${Math.round(hud.el.getBoundingClientRect().bottom + 10)}px`)).observe(hud.el);
-const settingsPanel = new SettingsPanel(ui, hud.settingsButton, state, faction);
-const help = createHelp(ui);
+// 아래 도구 막대가 두 줄이 되면 그 위의 것들도 그만큼 올라간다
+new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', `${Math.round(frame.getBoundingClientRect().bottom - toolbars.getBoundingClientRect().top)}px`)).observe(toolbars);
+const settingsPanel = new SettingsPanel(frame, hud.settingsButton, state, faction);
+const help = createHelp(frame);
 const debug = new DebugOverlay(ui);
-const panel = new BuildingPanel(ui, construction, gather, stock, labor, faction);
+const panel = new BuildingPanel(frame, construction, gather, stock, labor, faction);
 panel.roadInfo = (b) => ({ connected: link.info(b).connected, cut: link.info(b).cut, efficiency: link.efficiency(b.uid), required: Registry.building(b.defId).requiresRoad !== false });
 const dev = new ConstructionDebug(ui, construction, crew);
 debug.el.classList.toggle('hidden', !userSettings.showDebug);
@@ -1381,8 +1384,8 @@ mover.barrier = (x0, z0, x1, z1) => !!forts.crosses(x0, z0, x1, z1);
 const fortTool = new FortTool(forts, fortView, faction, terrain, labels);
 fortTool.eye = () => cam.camera.position;
 combatSounds.yOf = (u) => combat.yOf(u);
-const fortBar = new FortBar(ui, toolbars);
-const buildBar = new BuildBar(ui, toolbars, Registry.buildings());
+const fortBar = new FortBar(frame, toolbars);
+const buildBar = new BuildBar(frame, toolbars, Registry.buildings());
 buildBar.onPick = (id) => {
   const role = Registry.building(id).role;
   // 나루는 양쪽 물가를 찍는 도구로
@@ -1399,7 +1402,7 @@ fortBar.onPick = (m) => { dropTools('fort'); if (fortTool.mode === m) fortTool.c
 fortBar.onAuto = (on) => { fortTool.autoChi = on; fortBar.setAuto(on); };
 fortBar.onHide = () => fortTool.cancel();
 fortTool.onChange = (m) => fortBar.setActive(m);
-const fortPanel = new FortPanel(ui, forts, faction, (msg) => toast(msg, 3.5));
+const fortPanel = new FortPanel(frame, forts, faction, (msg) => toast(msg, 3.5));
 fortPanel.unlocked = researched;
 fortPanel.techName = fortBar.techName;
 fortPanel.onClose = () => selectFort(null);
@@ -1504,7 +1507,7 @@ game.bus.on('bridge:down', ({ id, why, gone }) => {
 });
 game.bus.on('bridge:worn', ({ id }) => { const b = bridges.get(id); if (b && !IN_LOBBY) toast(`<b>${bridgeDef(b.kind).name}</b>가 낡아 수레가 건너지 못합니다 — 고쳐야 합니다`, 6); });
 game.bus.on('bridge:season', ({ what, ids }) => { if (!IN_LOBBY) toast(what === 'stow' ? `곧 여름 큰물 — <b>섶다리 ${ids.length}곳</b>을 걷어 두면 통나무를 챙길 수 있습니다 (다리를 눌러 [걷어 두기])` : `<b>섶다리를 다시 놓을 때</b>입니다 — ${ids.length}곳 (다리 자리를 눌러 [다시 놓기])`, 9); });
-const bridgePanel = new BridgePanel(ui, bridges, faction, (msg) => toast(msg, 3.5));
+const bridgePanel = new BridgePanel(frame, bridges, faction, (msg) => toast(msg, 3.5));
 bridgePanel.onClose = () => selectBridge(null);
 bridgePanel.waiting = (id) => { const w = traffic.waiting(id); return w[0] + w[1]; };
 bridgePanel.flooded = () => !!waterways?.flood;
@@ -1602,7 +1605,7 @@ function fieldNote(p: PlotState): string {
   if (s.s !== 'ok') return row(s.s === 'cut' ? '나무 베어 말리기' : '태우기', `<b>${Math.floor(s.t * 100)}%</b>`);
   return row('땅심', `<b>${Math.round(s.fert * 100)}%</b>${s.fert < SWIDDEN.tired ? ' · 지친 땅' : ''}`) + '<div class="bp-sub">거둘 때마다 줄고, 일꾼을 빼 묵히면 돌아온다</div>';
 }
-const siegePanel = new SiegePanel(ui, siege, forts, faction, (m) => toast(m, 3.5));
+const siegePanel = new SiegePanel(frame, siege, forts, faction, (m) => toast(m, 3.5));
 siegePanel.unlocked = researched;
 siegePanel.techName = fortBar.techName;
 siegePanel.onLook = (x, z) => { cam.lookAt(x, z); cam.setView({ distance: 60 }); };
@@ -1742,7 +1745,7 @@ game.bus.on('waegu:left', ({ loot, men, back }) => {
 game.addSystem(waegu);
 const alarmBar = document.createElement('div');
 alarmBar.className = 'alarm-bar';
-ui.appendChild(alarmBar);
+frame.appendChild(alarmBar);
 let alarmKey = '';
 function updateAlarmBar() {
   if (!state.alarm) { if (alarmKey) { alarmBar.classList.remove('on'); alarmKey = ''; } return; }
@@ -1912,7 +1915,7 @@ function tutorialFacts(k: string): number {
   const own = state.buildings.filter((b) => b.defId === id && !b.faction);
   return what === 'worker' ? state.units.filter((u) => u.role === 'gather' && own.some((b) => b.uid === u.home)).length : own.length;
 }
-const tutorial = new Tutorial(ui, tutorialFacts, (i) => { state.tutorial = i; }, () => { if (userSettings.tutorial) setSetting('tutorial', false); });
+const tutorial = new Tutorial(frame, tutorialFacts, (i) => { state.tutorial = i; }, () => { if (userSettings.tutorial) setSetting('tutorial', false); });
 let tutorialOn = userSettings.tutorial;
 onSettings(() => {
   if (userSettings.tutorial === tutorialOn || IN_LOBBY) return;
@@ -1929,7 +1932,7 @@ function tutorialFrame(dt: number) {
   tutorial.frame(dt);
 }
 let mapWas = false;
-const notices = new Notices(ui, () => dateText(state.time));
+const notices = new Notices(frame, () => dateText(state.time));
 hud.onNews = () => notices.toggle();
 function toast(html: string, sec = 3.2) { notices.add(html, sec); }
 game.bus.on('advice', ({ title, text, urgent }) => toast(`<b${urgent ? ' style="color:var(--accent)"' : ''}>${title}</b><br>${text}`, 8));
@@ -1965,7 +1968,7 @@ panel.onExtra = (d, uid) => {
   }
 };
 panel.hpInfo = (b) => ({ ratio: combat.hpRatio(b), hp: combat.hpOf(b), max: combat.maxHp(b), eff: combat.condition(b), repair: b.repair ? Math.min(1, b.stageWork / Math.max(1e-6, b.repair.work)) : null });
-const squadUi = new SquadInput(ui, state, military, faction, cam, (x, z) => terrain.heightAt(x, z), rig.scene);
+const squadUi = new SquadInput(ui, frame, state, military, faction, cam, (x, z) => terrain.heightAt(x, z), rig.scene);
 squadUi.pickBuilding = (x, z) => buildings.pick(x, z, state.buildings);
 squadUi.moraleOf = (s) => combat.moraleOf(s);
 squadUi.pickWall = (gx, gz) => { const q = fortTool.pick(gx, gz); return q ? { line: q.line.id, s: q.s } : null; };
@@ -2072,7 +2075,7 @@ pitTool.onConfirm = (d) => {
 };
 
 /** 부지 고르기 → 부지 패널 */
-const plotPanel = new PlotPanel(ui, plots, walls, homes, labor, faction);
+const plotPanel = new PlotPanel(frame, plots, walls, homes, labor, faction);
 plotPanel.water = waterSys;
 plotPanel.food = foodSys;
 // ── 우물: 고스트 사용 반경 · 반경 안 가구 부지 강조 · 길 안내 · 패널 ──
@@ -2163,7 +2166,7 @@ plotPanel.recordsHtml = (h) => {
 hud.onLandView = (on) => { landArt.overlay = on; };
 hud.popTip = () => {
   const rows = classes.census().filter((c) => c.households > 0 || c.cls === 'jungin').map((c) => `<div class="tip-row">${classBadge(c.cls)} <span>${c.households}가구 · ${c.people}명</span></div>`).join('');
-  return `<b>인구 (신분별)</b>${rows || '<div class="muted">가구 없음</div>'}`;
+  return `<div class="sec">신분별</div>${rows || '<div class="muted">가구 없음</div>'}`;
 };
 /** 가구 고르기: 이름 · 신분 · 지금 땅 · 상민 체크리스트 · 거리 (멀면 경고 또는 막음) */
 function pickHousehold(f: PlotState, poly: [number, number][]) {
@@ -4506,9 +4509,9 @@ window.addEventListener('keydown', (e) => {
   if (isKey(e, 'map') && cp) campaignMap.show();
   else if (isKey(e, 'variant')) e.preventDefault();
   else if (isKey(e, 'pause')) { e.preventDefault(); if (game.speed) { lastSpeed = game.speed; setSpeed(0); } else setSpeed(lastSpeed); }
-  else if (isKey(e, 'speed1')) setSpeed(1);
-  else if (isKey(e, 'speed2')) setSpeed(2);
-  else if (isKey(e, 'speed3')) setSpeed(3);
+  else if (isKey(e, 'speed1')) setSpeed(FRAME.speeds[0]);
+  else if (isKey(e, 'speed2')) setSpeed(FRAME.speeds[1]);
+  else if (isKey(e, 'speed3')) setSpeed(FRAME.speeds[2]);
   else if (isKey(e, 'help')) help.classList.toggle('hidden');
   else if (isKey(e, 'news')) notices.toggle();
   else if (isKey(e, 'research')) researchPanel.toggle();
@@ -4682,7 +4685,7 @@ function foodTip(): string {
   const need = foodSys.dailyNeed();
   const days = need > 0 ? total / need : Infinity;
   const fed = state.households.filter((h) => (h.hunger ?? 0) > 0.05).length;
-  return `<h4>식 식량</h4>
+  return `<h4>식량</h4>
     <div class="sec">쌀·생선·고기를 가구가 골고루 나눠 먹는다 (여러 가지를 먹으면 만족도가 오른다)</div>
     <div class="sec">종류별: 창고 (+생산 건물) · 최근 하루 생산 / 소비</div>${rows(kinds)}
     <div class="sec">식량 보관 (${stock.hasRealStore('food') ? '가구는 가까운 식량 창고에서 가져간다' : '식량 창고 없음 — 관아가 임시로 맡는다'})</div>${rows(fstores.length ? fstores : [['보관할 곳 없음', '-']])}
@@ -4697,7 +4700,7 @@ function oreTip(): string {
     return [`${ORES[o].name} 광석`, `${Math.floor(s)}${buf >= 1 ? ` (+${Math.floor(buf)})` : ''} · 하루 +${d.produced.toFixed(1)}`] as [string, string];
   });
   const veins = state.veins.map((v) => [`${ORES[v.ore].name} 광맥 #${v.id}`, `${Math.floor(v.left)} / ${v.max} · ${veinBand(v.left, v.max)}`] as [string, string]);
-  return `<h4>광 광석</h4>
+  return `<h4>광석</h4>
     <div class="sec">광산에서 캔다 · 쓰는 곳: 아직 없음 (제련은 나중에)</div>
     <div class="sec">종류별: 창고 (+광산 더미) · 최근 하루 채광</div>${rows(kinds)}
     <div class="sec">광맥 (남은 매장량 — 다하면 다시 생기지 않는다)</div>${rows(veins.length ? veins : [['광맥 없음', '-']])}`;
@@ -4720,7 +4723,7 @@ hud.tipFor = (id) => {
   const prod = flows.filter((f) => f.amt > 0).slice(0, 5).map((f) => [`${bName(f.uid)} · ${f.why}`, `+${f.amt.toFixed(1)}`] as [string, string]);
   const cons = flows.filter((f) => f.amt < 0).slice(0, 5).map((f) => [`${bName(f.uid)} · ${f.why}`, `${f.amt.toFixed(1)}`] as [string, string]);
   const rv = stock.resv.summary(res);
-  return `<h4>${r.icon} ${r.name}</h4>
+  return `<h4>${r.name}</h4>
     <div class="sec">얻는 곳: ${r.source} · 쓰는 곳: ${r.use}</div>
     <div class="sec">${CATEGORY_NAME[cat]} 보관 (${cat === 'food' ? '식량 창고' : '자재 창고'}${stock.hasRealStore(cat) ? '' : ' 없음 — 관아가 임시로 맡는다'})</div>${rows(stores.length ? stores : [['보관할 곳 없음', '-']])}
     ${bufs.length ? `<div class="sec">생산 건물 (창고로 나르기 전)</div>${rows(bufs)}` : ''}
@@ -4757,11 +4760,12 @@ function updateBufferHud(dt: number) {
 }
 
 /** 날짜·시각 (하루 = data/daynight DAY.length 초, 30일 = 한 철) */
-let clockShown = '';
+let dayShown = -1;
+hud.clock = () => `${clockText(state.clock)} · ${isNight(state.clock) ? '밤' : '낮'}`;
+hud.realSpeed = () => game.pace;
 function updateClock() {
   const d = Math.floor(state.time);
-  const txt = `${calendarText(d)} ${clockText(state.clock)}${isNight(state.clock) ? ' 밤' : ''}`;
-  if (txt !== clockShown) { clockShown = txt; hud.setDate(txt); }
+  if (d !== dayShown) { dayShown = d; hud.setDay(d); }
 }
 // ── 한반도 한 장: 확대·축소에 따라 지도 보기로 ──
 /** 지도에서 고른 곳으로 내려간다 (고을 좌표) */
@@ -4772,7 +4776,8 @@ function setupOpenView(k: KoreaScene, w: OpenWorld) {
   const { ox, oz } = w.home, H = terrain.homeHalf;
   k.tiles.ground = w.terrain;
   k.mini.el.classList.add('in-game');
-  ui.prepend(k.labels.el, k.mini.el);
+  ui.prepend(k.labels.el);
+  frame.prepend(k.mini.el);
   // 고을 둘레의 숲은 자원으로 그린다. 그 밖은 화면용 — 건물·길이 놓이면 치운다
   const home = (x: number, z: number) => Math.abs(x - ox) < H && Math.abs(z - oz) < H;
   k.nature.skip = (x, z, s) => x >= ox - H && z >= oz - H && x + s <= ox + H && z + s <= oz + H;
@@ -4811,7 +4816,7 @@ function koreaFrame(dt: number) {
 }
 // ── 프레임 ───────────────────────────
 game.addFrameUpdater({
-  frame(dt) {
+  frame(dt, alpha) {
     if (IN_LOBBY) lobbyFrame(dt);
     // 재는 동안·안 보이는 탭에서는 화질을 바꾸지 않는다
     if (autoOn()) { if (measuring || document.hidden) autoQuality.reset(); else autoQuality.frame(performance.now(), frameLog.gap, frameLog.busy); }
@@ -4833,11 +4838,11 @@ game.addFrameUpdater({
     frameLog.mark('건물');
     damageView.update(state.buildings);
     updateAlarmBar();
-    sound.frame(dt, cam.camera, cam.distance);
+    sound.pace = game.speed; sound.frame(dt, cam.camera, cam.distance);
     combatSounds.frame(dt);
     arrowFx.frame(dt);
     waeguShip.update(dt, waegu.shipPose(), waegu.raid?.dx ?? 0, waegu.raid?.dz ?? 1);
-    if (cp) { campaignTick(dt); campaignMap.update(dt); }
+    if (cp) campaignMap.update(dt);
     frameLog.mark('팔도');
     autoSaveTick();
     frameLog.mark('자동 저장');
@@ -4850,12 +4855,12 @@ game.addFrameUpdater({
       }
     }
     landArt.frame(dt);
-    doors.frame(dt, cam.target.x, cam.target.z);
+    doors.frame(dt * Math.max(1, game.speed), cam.target.x, cam.target.z);
     frameLog.mark('문');
     colView.frame(dt, cam.target.x, cam.target.z);
     natureMesh.update(dt * game.speed);
     docks.update(state.buildings);
-    animals.update(dt * game.speed, (id) => { const u = state.unit(id); return u ? [u.x, u.z] : undefined; });
+    animals.frame(dt * game.speed, alpha);
     ripples.update(dt * game.speed, cam.target);
     fishing.update(dt * game.speed, state.units, isFisher, cam.target);
     ecoView.update(dt);
@@ -4866,7 +4871,7 @@ game.addFrameUpdater({
     if (cueDirty) { cueDirty = false; veinCues.build(state.veins); }
     pitView.frame(dt * game.speed);
     frameLog.mark('짐승·물·구덩이');
-    people.frame(dt, cam.camera);
+    people.pace = game.speed; people.frame(dt, cam.camera);
     frameLog.mark('사람');
     wellRingFrame(dt);
     vehicles.frame(dt, cam.camera);
@@ -5530,7 +5535,14 @@ function marchTick(dt: number) {
   }
 }
 
-/** 1초마다: 침입 · 공성 · 출정 */
+/** 놀이의 틱마다: 사냥감, 짓는 건물의 충돌체, 그리고 게임 시간 1초마다 팔도 (배속·화면 장수와 상관없이 같은 차례로 흐른다) */
+let liveN = 0;
+game.onLive = (dt) => {
+  animals.step(dt, (id) => { const u = state.unit(id); return u ? [u.x, u.z] : undefined; });
+  buildings.tick(state.buildings);
+  if (++liveN >= game.tickRate) { liveN = 0; campaignTick(1); }
+};
+/** 게임 시간 1초마다: 침입 · 공성 · 출정 */
 let campAcc = 0;
 function campaignTick(dt: number) {
   if (!cp) return;

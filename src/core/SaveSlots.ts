@@ -15,7 +15,7 @@ export interface SlotMeta {
   region?: string;
   /** 지도 크기 (없으면 '크게') */
   world?: { size: string; den: number };
-  /** 게임 안 날짜 글 (예: 1년 봄 3일) */
+  /** 게임 안 날짜 글 (예: 1년 3월 5일) */
   date: string;
   population: number;
 }
