@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { Registry } from '../core/Registry';
 import { variantsOf, type BuildingDef } from '../data/buildings/types';
 import type { AppearanceDef } from '../data/appearance/types';
+import { BOATS } from '../data/ferries';
+import { boatMesh } from '../render/FerryRenderer';
 import { BuildingVisual } from '../render/BuildingVisual';
 import { generateHanok } from '../render/hanok/HanokGenerator';
 import type { PeopleView } from '../render/people/PeopleView';
@@ -60,6 +62,52 @@ export class Sheets {
     const all = Registry.buildings().flatMap((def) => variantsOf(def).map((v) => ({ def, v }))), { c, x } = this.board(all.length);
     const labels = all.map(({ def, v }, k) => { const off = this.building(def, v.id, 99, 1, back), l = `${def.name} ${v.name ?? v.id}`; this.shoot(x, k, l); off(); return l; });
     return this.out(back ? 'buildings_back' : 'buildings', c, labels);
+  }
+  /** 카드 한 장의 장면: 건물 + 딸린 것(연무장의 마당과 세 채, 나루의 배) */
+  private scene3(def: BuildingDef) {
+    const all = new THREE.Group(), made: BuildingVisual[] = [], extra: THREE.Mesh[] = [];
+    const put = (d: BuildingDef, x = 0, z = 0, rot = 0) => {
+      const v = new BuildingVisual(d, generateHanok(d, { seed: 7, padDepth: 0.3, variantId: variantsOf(d)[0].id }));
+      // 나무는 꽃이나 열매 가운데 하나만 (감나무는 감, 나머지는 꽃)
+      v.setStock(d.id === 'gamnamu' ? 'season:flower' : 'season:fruit', 0);
+      v.sync(99, 1, {}); for (let i = 0; i < 40; i++) v.frame(0.5);
+      v.group.position.set(x, 0, z); v.group.rotation.y = (rot * Math.PI) / 180; all.add(v.group); made.push(v); return v;
+    };
+    const main = put(def), s = main.model.site;
+    for (const a of def.annexes ?? []) put(Registry.building(a.defId), a.x, a.z, a.rot);
+    if (def.annexes) { const yard = new THREE.Mesh(new THREE.BoxGeometry(s.x1 - s.x0 + 3, 0.12, s.z1 - s.z0 + 3), new THREE.MeshLambertMaterial({ color: 0xc2a47a })); yard.position.set((s.x0 + s.x1) / 2, -0.05, (s.z0 + s.z1) / 2); yard.receiveShadow = true; extra.push(yard); }
+    if (def.role.type === 'ferry') {
+      const B = BOATS[def.role.boat], boat = boatMesh(B), sea = new THREE.Mesh(new THREE.BoxGeometry(Math.max(B.len + 1, s.x1 - s.x0), 0.1, B.width + 1.6), new THREE.MeshLambertMaterial({ color: 0x86aebb }));
+      sea.position.set((s.x0 + s.x1) / 2, 0, s.z1 + B.width / 2 + 0.6); boat.position.set((s.x0 + s.x1) / 2, 0.06, sea.position.z); boat.castShadow = true; extra.push(sea, boat);
+    }
+    if (extra.length) all.add(...extra);
+    this.scene.add(all); all.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(all), c = b.getCenter(new THREE.Vector3()), z = b.getSize(new THREE.Vector3());
+    this.aim(c.x, c.y, c.z, Math.hypot(z.x, z.y, z.z) * 1.05, 0.6, def.annexes ? 0.62 : 0.42);
+    return () => { this.scene.remove(all); for (const v of made) { v.dispose(); for (const g of v.model.geoms.values()) g.dispose(); } for (const m of extra) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } };
+  }
+  /** 메뉴·사전 카드: 완공 모습을 비스듬히, 배경 없이 그림자만 (scripts/building-cards.cjs가 파일로 둔다) */
+  card(id: string, w = 264, h = 198, k0 = 3): string {
+    const def = Registry.building(id), off = this.scene3(def), ground = this.scene.children[0] as THREE.Mesh, g0 = ground.material, bg = this.scene.background;
+    const shade = new THREE.ShadowMaterial({ opacity: 0.28 }), rt = new THREE.WebGLRenderTarget(w * k0, h * k0, { colorSpace: THREE.SRGBColorSpace, samples: 4 });
+    ground.material = shade; this.scene.background = null;
+    const a0 = this.r.getClearAlpha(), c0 = this.r.getClearColor(new THREE.Color()); this.r.setClearColor(0x000000, 0);
+    this.r.setRenderTarget(rt); this.r.clear(); this.r.render(this.scene, this.cam);
+    const buf = new Uint8Array(w * h * k0 * k0 * 4); this.r.readRenderTargetPixels(rt, 0, 0, w * k0, h * k0, buf); this.r.setRenderTarget(null);
+    this.r.setClearColor(c0, a0); ground.material = g0; this.scene.background = bg; shade.dispose(); rt.dispose(); off();
+    // 그린 데만 남겨 두 배 그림으로 (투명도에 곱해진 색을 되돌린다)
+    const W2 = w * k0, H2 = h * k0, big = document.createElement('canvas'); big.width = W2; big.height = H2;
+    const x = big.getContext('2d')!, img = x.createImageData(W2, H2); let x0 = W2, x1 = 0, y0 = H2, y1 = 0;
+    for (let y = 0; y < H2; y++) for (let u = 0; u < W2; u++) {
+      const i = ((H2 - 1 - y) * W2 + u) * 4, k = (y * W2 + u) * 4, a = buf[i + 3];
+      for (let c = 0; c < 3; c++) img.data[k + c] = a ? Math.min(255, (buf[i + c] * 255) / a) : 0;
+      img.data[k + 3] = a; if (a > 100) { x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    }
+    x.putImageData(img, 0, 0);
+    // 건물이 칸에 꽉 차게 (여백 4%)
+    const c = document.createElement('canvas'), o = c.getContext('2d')!, k = Math.min((w * 0.92) / (x1 - x0 + 1), (h * 0.92) / (y1 - y0 + 1)); c.width = w; c.height = h; o.imageSmoothingQuality = 'high';
+    o.translate(w / 2, h / 2); o.scale(k, k); o.drawImage(big, -(x0 + x1) / 2, -(y0 + y1) / 2);
+    return c.toDataURL('image/webp', 0.86);
   }
   /** 짓는 단계마다 (대표 건물) */
   stages(ids: string[]): Sheet {

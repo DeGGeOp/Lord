@@ -5808,6 +5808,8 @@ const integrity = {
   async bridges() { const m = await import('./debug/Integrity'); return m.bridges({ terrain, net: roadNet, list: bridges.list.filter((b) => bridges.done(b)).map((b) => ({ id: b.id, kind: b.kind, name: bridgeDef(b.kind).name, shape: bridges.shape(b.id)! })) }); },
   /** 지금 서 있는 마을·길·성벽 */
   async land() { const m = await import('./debug/Integrity'); for (let i = 0; i < 60; i++) { roadView.frame(0.25); fortView.frame(0.25); } return m.land({ state, terrain, net: roadNet, forts, roads: roadView.group, walls: fortView.group, padDepth: (b) => buildings.padDepth(b) }); },
+  /** 메뉴·사전에 쓰는 건물 카드 그림 (scripts/building-cards.cjs) */
+  async cards() { const { Sheets } = await import('./debug/Sheets'), s = new Sheets(renderer); return Registry.buildings().map((d) => ({ id: d.id, name: d.name, url: s.card(d.id) })); },
   async sheets() {
     const { Sheets } = await import('./debug/Sheets'), s = new Sheets(renderer), x = cam.target.x, z = cam.target.z;
     return [s.buildings(), s.buildings(true), s.stages(['choga_house', 'storehouse', 'well']), s.people(people, galleryLooks(), { x, y: terrain.heightAt(x, z), z })];

@@ -65,6 +65,9 @@ function coverParts(B: BoatDef): Part[] {
 const FLAT = { a: [0, 0], dir: [1, 0] } as unknown as BridgeShape;
 
 /** 나루 그리기: 선착장은 나루마다 메시 하나(짓는 만큼만), 배와 노는 크기마다 InstancedMesh */
+/** 배 한 척 (건물 카드 그림용) */
+export const boatMesh = (B: BoatDef) => new THREE.Mesh(partsGeometry(FLAT, [...hullParts(B), ...oarParts(B)], 3), new THREE.MeshLambertMaterial({ vertexColors: true }));
+
 export class FerryRenderer {
   readonly group = new THREE.Group();
   private mat = new THREE.MeshLambertMaterial({ vertexColors: true });

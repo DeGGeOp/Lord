@@ -48,4 +48,6 @@
 - 결과물 크기: `korea.bin` 767KB (1km 격자 860×1230: 높이·해안 거리·지역, 압축), `korea.json` 49KB (압축하면 18KB: 국경 14줄, 강 179줄기).
 - 로비 지형 `src/lobby/data/lobby.bin` 378KB: 위 결과물을 1.2km 칸으로 줄인 것 (`node tools/korea/lobby.mjs`). 새로 받은 자료는 없다.
 - 로비 정지 그림 `src/lobby/stills/*.webp`: 우리 로비 장면을 구운 것 (`npm run lobby:still`). 밖에서 가져온 그림이 아니다.
+- 화면 그림 `src/ui/icons.ts`: 모두 이 저장소에서 직접 그린 SVG. 한 장에 모아 보기는 `node scripts/icon-sheet.mjs 나올파일.png`.
+- 건물 카드 `src/ui/cards/*.webp`: 우리 건물 모델을 찍은 것 (`npm run cards`). 밖에서 가져온 그림이 아니다.
 - 고개·나루·산·산줄기의 자리는 글로 적은 대략의 동경·북위다 (`src/data/koreaWorld.ts`). 설한령·아호비령·자비령은 추정이다.
