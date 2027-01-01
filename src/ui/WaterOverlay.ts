@@ -23,13 +23,13 @@ export class WaterOverlay {
   private at: [number, number] | null = null;
   on = false;
 
-  constructor(private water: Waterways, private look: KoreaUniforms, private labels: WorldLabels, root: HTMLElement, private origin: { x: number; z: number }) {
+  constructor(private water: Waterways, private look: KoreaUniforms, private labels: WorldLabels, root: HTMLElement, legendAt: HTMLElement, private origin: { x: number; z: number }) {
     this.group.visible = false;
     this.tip = document.createElement('div');
     this.tip.className = 'res-tip eco-tip hanji';
     this.legend = document.createElement('div');
     this.legend.className = 'water-legend hanji passthrough';
-    for (const e of [this.tip, this.legend]) { e.style.display = 'none'; root.appendChild(e); }
+    this.tip.style.display = this.legend.style.display = 'none'; root.appendChild(this.tip); legendAt.appendChild(this.legend);
   }
 
   set(on: boolean) {

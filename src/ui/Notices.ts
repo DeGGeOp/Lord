@@ -19,12 +19,12 @@ export class Notices {
   /** 읽지 않은 소식이 생기거나 다 읽었을 때 */
   onUnread: (on: boolean) => void = () => {};
 
-  constructor(root: HTMLElement, private date: () => string) {
+  constructor(root: HTMLElement, toasts: HTMLElement, private date: () => string) {
     this.stack = passthrough(document.createElement('div'));
     this.stack.className += ' toasts';
     this.el = document.createElement('div');
     this.el.className = 'news hanji hidden';
-    root.append(this.stack, this.el);
+    toasts.appendChild(this.stack); root.appendChild(this.el);
     this.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.close')) this.toggle(false); });
   }
 

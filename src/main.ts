@@ -1056,7 +1056,7 @@ const ecoView = new EcoOverlay(terrain, eco, labels, ui);
 rig.scene.add(ecoView.group);
 let ecoAuto = false;
 // 물길: 강 종류·깊이·물살·여울 보기, 여름 큰물 (한반도 지도)
-const waterView = korea && waterways ? new WaterOverlay(waterways, korea.u, labels, ui, koreaAt) : null;
+const waterView = korea && waterways ? new WaterOverlay(waterways, korea.u, labels, ui, uiFrame.mid, koreaAt) : null;
 if (korea && waterView) korea.group.add(waterView.group);
 else pickWin.hideItem('view:river');
 game.bus.on('water:flood', ({ until }) => {
@@ -1590,7 +1590,7 @@ function fieldNote(p: PlotState): string {
   if (s.s !== 'ok') return row(s.s === 'cut' ? '나무 베어 말리기' : '태우기', `<b>${Math.floor(s.t * 100)}%</b>`);
   return row('땅심', `<b>${Math.round(s.fert * 100)}%</b>${s.fert < SWIDDEN.tired ? ' · 지친 땅' : ''}`) + '<div class="bp-sub">거둘 때마다 줄고, 일꾼을 빼 묵히면 돌아온다</div>';
 }
-const siegePanel = new SiegePanel(frame, siege, forts, faction, (m) => toast(m, 3.5));
+const siegePanel = new SiegePanel(uiFrame.right, siege, forts, faction, (m) => toast(m, 3.5));
 siegePanel.unlocked = researched;
 siegePanel.techName = techName;
 siegePanel.onLook = (x, z) => { cam.lookAt(x, z); cam.setView({ distance: 60 }); };
@@ -1730,7 +1730,7 @@ game.bus.on('waegu:left', ({ loot, men, back }) => {
 game.addSystem(waegu);
 const alarmBar = document.createElement('div');
 alarmBar.className = 'alarm-bar';
-frame.appendChild(alarmBar);
+uiFrame.mid.prepend(alarmBar);
 let alarmKey = '';
 function updateAlarmBar() {
   if (!state.alarm) { if (alarmKey) { alarmBar.classList.remove('on'); alarmKey = ''; } return; }
@@ -1899,7 +1899,7 @@ function tutorialFacts(k: string): number {
   const own = state.buildings.filter((b) => b.defId === id && !b.faction);
   return what === 'worker' ? state.units.filter((u) => u.role === 'gather' && own.some((b) => b.uid === u.home)).length : own.length;
 }
-const tutorial = new Tutorial(frame, tutorialFacts, (i) => { state.tutorial = i; }, () => { if (userSettings.tutorial) setSetting('tutorial', false); });
+const tutorial = new Tutorial(uiFrame.right, tutorialFacts, (i) => { state.tutorial = i; }, () => { if (userSettings.tutorial) setSetting('tutorial', false); });
 let tutorialOn = userSettings.tutorial;
 onSettings(() => {
   if (userSettings.tutorial === tutorialOn || IN_LOBBY) return;
@@ -1916,7 +1916,7 @@ function tutorialFrame(dt: number) {
   tutorial.frame(dt);
 }
 let mapWas = false;
-const notices = new Notices(frame, () => dateText(state.time));
+const notices = new Notices(uiFrame.right, uiFrame.mid, () => dateText(state.time));
 function toast(html: string, sec = 3.2) { notices.add(html, sec); }
 game.bus.on('advice', ({ title, text, urgent }) => toast(`<b${urgent ? ' style="color:var(--accent)"' : ''}>${title}</b><br>${text}`, 8));
 game.bus.on('research:completed', ({ name }) => { cp?.syncTech(); toast(`<b>${name}</b> 연구를 마쳤습니다`); });

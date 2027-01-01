@@ -306,6 +306,27 @@ async function clickGwana(p, label) {
       return { first, kept, out: out.join(' → ') };
     });
     ok(auto.first === 'auto' && auto.kept === 2 && auto.out === '1/2048/200 → 1/2048/200 → 1/1024/200 → 1/1024/130 → 1/1024/200 → 1/2048/200', `자동 화질: 처음 값 ${auto.first}, 기억한 단계 ${auto.kept}, ${auto.out}`);
+    // 창을 모두 띄워도 서로 겹치거나 잘리지 않고, 글자는 12px 이상 (16:9와 넓은 화면)
+    const laps = [];
+    await p.evaluate(() => { const b = state.buildings.find((q) => !q.faction); select(b.uid); tutorial.go(1); const Q = (s) => document.querySelector(s); window.siege0 = [Q('.siegepanel').firstChild.innerHTML, Q('.squad-bar').innerHTML];
+      Q('.siegepanel').classList.remove('hidden'); Q('.siegepanel').firstChild.innerHTML = '<div class="bp-row"><span>비제</span><b>만드는 중</b></div>'.repeat(9); Q('.squad-bar').classList.remove('hidden'); Q('.squad-bar').innerHTML = '<b>1분대</b>' + '<button class="btn">돌아가기</button>'.repeat(7); });
+    for (const [w, h, ui] of [[1280, 720, 1], [1920, 1080, 1], [2560, 1440, 1], [3440, 1440, 1], [1920, 1080, 1.3]]) {
+      await p.setViewportSize({ width: w, height: h });
+      laps.push(...await p.evaluate(async ([w, h, ui]) => {
+        const out = []; setSetting('uiScale', ui);
+        for (const m of ['', 'build', 'line', 'book']) {
+          openMenu(m === 'line' ? null : m || null); if (m === 'line') pick('plot:commoner'); if (m !== 'book') notices.toggle(true); document.querySelector('.alarm-bar').classList.add('on'); for (const t of ['가', '나', '다']) toast(`<b>${t}</b> 알림 ${t.repeat(12)}`, 60);
+          await new Promise((r) => setTimeout(r, 120));
+          const R = ['.hud-top', '.hud-date', ...(m === 'book' ? ['.book'] : ['.bpanel:not(.hidden)', '.tut', '.news', '.siegepanel']), '.korea-mini', '.dock', '.pick', '.squad-bar', '.alarm-bar', '.toasts'].map((q) => [q, document.querySelector(q)?.getBoundingClientRect()]).filter(([, r]) => r?.width && r.height);
+          for (const [q, r] of R) if (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1) out.push(`${w}×${h} ${ui} ${m}: ${q} 밖`);
+          R.forEach(([q, a], i) => R.slice(i + 1).forEach(([k, b]) => { if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${w}×${h} ${ui} ${m}: ${q}와 ${k}`); }));
+          for (const e of document.querySelectorAll('.ui-frame *')) if (e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && parseFloat(getComputedStyle(e).fontSize) * (e.currentCSSZoom ?? 1) < 11.9) { out.push(`${w}×${h} ${ui} ${m}: 작은 글자 ${e.className || e.tagName} "${e.textContent.slice(0, 8)}"`); break; }
+        }
+        return out;
+      }, [w, h, ui]));
+    }
+    await p.evaluate(() => { setSetting('uiScale', 1); openMenu(null); notices.toggle(false); tutorial.stop(); select(null); const Q = (s) => document.querySelector(s); Q('.alarm-bar').classList.remove('on'); Q('.siegepanel').classList.add('hidden'); Q('.squad-bar').classList.add('hidden'); [Q('.siegepanel').firstChild.innerHTML, Q('.squad-bar').innerHTML] = window.siege0; });
+    ok(!laps.length, `창이 서로 겹치지 않음 (다섯 크기)${laps.length ? ': ' + laps.slice(0, 6).join(' / ') : ''}`);
     // 작은 화면·큰 글자에서도 창이 화면 안에
     const fits = [];
     for (const [w, h, ui] of [[W, H, 1], [1024, 640, 1], [1280, 720, 1.3], [1920, 1080, 1.3], [3440, 1440, 1]]) {

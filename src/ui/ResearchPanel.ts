@@ -16,6 +16,8 @@ export class ResearchPanel {
   private tip: HTMLDivElement;
   private tab: TreeId = 'tech';
   private zoom = 1;
+  /** 창과 글자 크기 배율 (ui/frame) */
+  private get ui() { return Number(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1; }
   private pan = { x: 20, y: 10 };
   private drag: { x: number; y: number; px: number; py: number; moved: boolean } | null = null;
   private acc = 1;
@@ -88,7 +90,7 @@ export class ResearchPanel {
   get open() { return isShown(this.el); }
   toggle(on = !this.open) { setShown(this.el, on); if (on) this.render(true); }
 
-  private applyT() { this.inner.style.transform = `translate(${this.pan.x}px, ${this.pan.y}px) scale(${this.zoom})`; }
+  private applyT() { this.inner.style.transform = `translate(${this.pan.x}px, ${this.pan.y}px) scale(${this.zoom * this.ui})`; }
 
   /** 칸 배치: 시대 → 시대 안 깊이(선행 단계) → 분류별 줄 */
   private layout(tree: TreeId) {
@@ -160,7 +162,7 @@ export class ResearchPanel {
         const mx = (x0 + x1) / 2;
         const done = R.done.includes(q);
         const d = `M${x0},${y0} C${mx},${y0} ${mx},${y1} ${x1 - 4},${y1}`;
-        lines.push(`<path d="${d}" class="ink ${done ? 'on' : ''}"/><path d="${d}" class="ink2 ${done ? 'on' : ''}"/>`);
+        lines.push(`<path d="${d}" class="rl ${done ? 'on' : ''}"/><path d="${d}" class="rl2 ${done ? 'on' : ''}"/>`);
       }
     }
     const eraHead = ERAS.map((e) => {
@@ -197,9 +199,9 @@ export class ResearchPanel {
   }
   private placeTip(e: PointerEvent) {
     if (this.tip.style.display === 'none') return;
-    const r = this.el.getBoundingClientRect();
-    this.tip.style.left = `${Math.min(r.width - 280, e.clientX - r.left + 16)}px`;
-    this.tip.style.top = `${Math.min(r.height - 160, e.clientY - r.top + 12)}px`;
+    const r = this.el.getBoundingClientRect(), k = this.ui;
+    this.tip.style.left = `${Math.min(r.width - 280 * k, e.clientX - r.left + 16) / k}px`;
+    this.tip.style.top = `${Math.min(r.height - 160 * k, e.clientY - r.top + 12) / k}px`;
   }
   private fillTip() {
     const rs = this.rs, id = this.hover!;

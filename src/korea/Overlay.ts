@@ -119,7 +119,8 @@ export class Minimap {
     }
     c.putImageData(d, 0, 0);
     this.el.appendChild(this.cv);
-    this.cv.addEventListener('mousedown', (e) => { const b = this.cv.getBoundingClientRect(); onPick(((e.clientX - b.left) / k + x0) * t.km, ((e.clientY - b.top) / k + z0) * t.km); });
+    document.documentElement.style.setProperty('--mini0', `${H + 12}px`);
+    this.cv.addEventListener('mousedown', (e) => { const b = this.cv.getBoundingClientRect(), s = b.height / h; onPick(((e.clientX - b.left) / s + x0) * t.km, ((e.clientY - b.top) / s + z0) * t.km); });
   }
   /** view = 화면 네 귀퉁이가 닿는 땅 자리 */
   draw(at: THREE.Vector3, view: [number, number][]) {

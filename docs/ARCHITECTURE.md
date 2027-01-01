@@ -97,6 +97,9 @@ serialize(state) → SaveData(JSON) → writeSlot → IndexedDB
 
 ## 8. 입력
 
+- 화면의 창과 단추는 `ui/frame.ts`의 가운데 16:9 틀 안에 둔다. 크기는 1920×1080 기준으로 `data/layout.ts`에 적고, 틀이 배율을 css 변수(`--s` 아래쪽, `--st` 위쪽 상자, `--ui` 글 창)로 준다. 글자는 `max(Npx, calc(12px / var(--배율)))`로 12px 아래로 내려가지 않게 한다.
+- 자리: 위 왼쪽 자원 막대, 위 오른쪽 날짜와 배속, 그 아래 오른쪽 줄(`UiFrame.right`: 길잡이·지난 소식·공성 창), 가운데 위 줄(`UiFrame.mid`: 경보·색 풀이·알림), 왼쪽 건물·부지·성벽·다리 창, 아래 둥근 단추와 선택 창, 오른쪽 아래 작은 지도.
+- 둥근 단추의 창은 `main.ts openMenu()`가 한 번에 하나만 연다. 선택 창의 항목은 `data/pickMenu.ts`와 건물 정의에서, 사전의 글은 `data/book.ts`가 데이터 정의에서 만든다.
 - 글쇠는 `data/keys.ts` 표 하나에만 있다. 코드에서는 `isKey(e, 'rotate')`처럼 이름으로 묻는다.
 - 도구는 한 번에 하나만 켜진다. `main.ts`의 `TOOLS` 목록과 `dropTools()`가 맡는다.
 - Esc는 도구 → 창 → 고른 것 → 멈춤 메뉴 차례로 하나씩 닫는다.

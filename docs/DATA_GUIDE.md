@@ -27,7 +27,7 @@ const def: BuildingDef = {
   role: { type: 'housing', capacity: 8 },
   visual: { roof: 'paljak' },              // choga 초가 · matbae 맞배 · paljak 팔작
   allowedPlots: ['commoner'],
-  buildable: true,                         // '건물' 막대에 보인다
+  buildable: true,                         // 건축 창과 사전에 저절로 나온다
 };
 export default def;
 ```

@@ -1,6 +1,7 @@
 import type { BuildingDef } from '../data/buildings/types';
 import { BUILDING_TAGS, MENU_ORDER, inMenu, menuTag, type TagDef } from '../data/buildingTags';
 import { PICKS, type PickDef } from '../data/pickMenu';
+import { LAYOUT } from '../data/layout';
 import { RES_BY_ID, type ResourceId } from '../data/resources';
 import { fixJosa } from '../core/josa';
 import { keyName } from '../core/Keys';
@@ -75,7 +76,12 @@ export class PickWindow {
     tip.within(this.tabRow, '[data-tab]', (b) => tipText(BUILDING_TAGS.find((t) => t.id === b.dataset.tab)!.name));
     tip.within(this.list, '[data-pick]', (b) => this.tipOf(this.items.find((i) => i.id === b.dataset.pick)!));
     tip.within(this.el, '[data-quit]', () => tipText('그만두기', keyName('escape')));
-    new ResizeObserver(() => document.documentElement.style.setProperty('--pick-h', `${Math.ceil(this.el.getBoundingClientRect().height)}px`)).observe(this.el);
+    // 부대 막대는 늘 이 창 위로. 창이 넓어 왼쪽 건물 창이나 오른쪽 줄의 자리까지 오면 그쪽도 이 창 위에서 끝난다
+    const css = document.documentElement.style, fit = () => {
+      const r = this.el.getBoundingClientRect(), v = getComputedStyle(document.documentElement), side = (e: Element | null) => e?.getBoundingClientRect(), left = (side(root)?.left ?? 0) + parseFloat(v.getPropertyValue('--side')) + LAYOUT.leftPanel * parseFloat(v.getPropertyValue('--ui')), right = side(root.querySelector('.col-right'))?.left ?? Infinity;
+      css.setProperty('--pick-h', `${Math.ceil(r.height)}px`); css.setProperty('--pick-left', r.height && r.left < left + 8 ? `${Math.ceil(r.height)}px` : '0px'); css.setProperty('--pick-right-b', r.height && r.right > right - 8 ? `${Math.ceil((side(root)?.bottom ?? 0) - r.top) + 8}px` : '0px');
+    };
+    new ResizeObserver(fit).observe(this.el); window.addEventListener('ui-fit', fit);
   }
 
   /** 도구의 선택지 (한 줄에 놓는다 — 언제 보일지는 선택지가 정한다) */

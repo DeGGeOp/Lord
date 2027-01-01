@@ -12,7 +12,7 @@ import { LABOR, buildRuleOf, type BuildLaborRule } from '../data/labor';
 /** 게임 규칙을 바꿀 수 있는 판 (로비에서는 없다) */
 let game: GameState | null = null, orders: FactionController | null = null;
 
-/** 단축키 목록 (조작법 창과 설정이 같이 쓴다) */
+/** 단축키 목록 (설정) */
 export const keyTable = () => keyGroups().filter((g) => g.name !== '개발').map((g) =>
   `<div class="key-group">${g.name}</div>${g.keys.map((k) => `<div class="key-row"><kbd>${keyName(k.id as KeyId)}</kbd><span>${k.name}</span></div>`).join('')}`).join('');
 
