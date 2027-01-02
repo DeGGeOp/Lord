@@ -91,6 +91,14 @@ async function clickGwana(p, label) {
   }
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const p = await browser.newPage({ viewport: { width: 1200, height: 760 } });
+  // 창 크기를 바꾼 뒤 화면 틀(ui/frame)이 그 크기에 맞고 장이 세 번 지날 때까지 (부대 막대 자리는 크기 관찰로 한 장 뒤에 정해진다).
+  // CPU로 그리는 CI는 1초에 두 장이라 정한 시간만 기다리면 옛 자리를 잰다. 10초 안에 안 맞으면 까닭을 돌려준다
+  await p.addInitScript(() => { window.settled = async (w, h) => {
+    const t = performance.now(), ms = () => Math.round(performance.now() - t), fw = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fw')), want = Math.min(w, h * 16 / 9);
+    while (Math.abs(fw() - want) > 2) { if (ms() > 10000) return `${w}×${h}: 화면 틀이 창 크기를 안 따라감 (${fw()}, 창 ${innerWidth}×${innerHeight})`; await new Promise((r) => setTimeout(r, 20)); }
+    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    window.settleMax = Math.max(window.settleMax ?? 0, ms()); return '';
+  }; });
   p.setDefaultTimeout(90000);   // 화면을 CPU로 그리는 CI에서는 한 번 누르는 데 30초를 넘기기도 한다
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
@@ -308,15 +316,16 @@ async function clickGwana(p, label) {
     ok(auto.first === 'auto' && auto.kept === 2 && auto.out === '1/2048/200 → 1/2048/200 → 1/1024/200 → 1/1024/130 → 1/1024/200 → 1/2048/200', `자동 화질: 처음 값 ${auto.first}, 기억한 단계 ${auto.kept}, ${auto.out}`);
     // 창을 모두 띄워도 서로 겹치거나 잘리지 않고, 글자는 12px 이상 (16:9와 넓은 화면)
     const laps = [];
+    await p.evaluate(() => { window.render0 = renderer.render; renderer.render = () => {}; });   // 자리를 재는 동안은 3D를 쉰다 (큰 창을 CPU로 그리면 한 장에 몇 초)
     await p.evaluate(() => { const b = state.buildings.find((q) => !q.faction); select(b.uid); tutorial.go(1); const Q = (s) => document.querySelector(s); window.siege0 = [Q('.siegepanel').firstChild.innerHTML, Q('.squad-bar').innerHTML];
       Q('.siegepanel').classList.remove('hidden'); Q('.siegepanel').firstChild.innerHTML = '<div class="bp-row"><span>비제</span><b>만드는 중</b></div>'.repeat(9); Q('.squad-bar').classList.remove('hidden'); Q('.squad-bar').innerHTML = '<b>1분대</b>' + '<button class="btn">돌아가기</button>'.repeat(7); });
     for (const [w, h, ui] of [[1280, 720, 1], [1920, 1080, 1], [2560, 1440, 1], [3440, 1440, 1], [1920, 1080, 1.3]]) {
       await p.setViewportSize({ width: w, height: h });
       laps.push(...await p.evaluate(async ([w, h, ui]) => {
-        const out = []; setSetting('uiScale', ui);
+        const out = []; setSetting('uiScale', ui); const late = await settled(w, h); if (late) return [late];
         for (const m of ['', 'build', 'line', 'book']) {
           openMenu(m === 'line' ? null : m || null); if (m === 'line') pick('plot:commoner'); if (m !== 'book') notices.toggle(true); document.querySelector('.alarm-bar').classList.add('on'); for (const t of ['가', '나', '다']) toast(`<b>${t}</b> 알림 ${t.repeat(12)}`, 60);
-          await new Promise((r) => setTimeout(r, 120));
+          await settled(w, h);
           const R = ['.hud-top', '.hud-date', ...(m === 'book' ? ['.book'] : ['.bpanel:not(.hidden)', '.tut', '.news', '.siegepanel']), '.korea-mini', '.dock', '.pick', '.squad-bar', '.alarm-bar', '.toasts'].map((q) => [q, document.querySelector(q)?.getBoundingClientRect()]).filter(([, r]) => r?.width && r.height);
           for (const [q, r] of R) if (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1) out.push(`${w}×${h} ${ui} ${m}: ${q} 밖`);
           R.forEach(([q, a], i) => R.slice(i + 1).forEach(([k, b]) => { if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${w}×${h} ${ui} ${m}: ${q}와 ${k}`); }));
@@ -334,13 +343,14 @@ async function clickGwana(p, label) {
       fits.push(...await p.evaluate(async ([w, h, ui]) => {
         setSetting('uiScale', ui); settingsPanel.toggle(true); notices.toggle(true); openMenu('book'); settingsPanel.toggle(true); notices.toggle(true);
         const b = state.buildings.find((q) => !q.faction); if (b) select(b.uid);
-        await new Promise((r) => setTimeout(r, 250));
-        const out = [];
+        const late = await settled(w, h), out = late ? [late] : [];
         for (const q of ['.hud-top', '.hud-date', '.settings', '.news', '.book', '.bpanel:not(.hidden)', '.dock', '.pick']) { const e = document.querySelector(q); if (!e) continue; const r = e.getBoundingClientRect(); if (r.width && (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1)) out.push(`${w}×${h} ${ui}: ${q} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); }
         select(null); settingsPanel.toggle(false); notices.toggle(false); openMenu(null); setSetting('uiScale', 1);
         return out;
       }, [w, h, ui]));
     }
+    console.log(`  창 크기를 바꾸고 맞춰지기까지 가장 길게 ${await p.evaluate(() => window.settleMax)}ms`);
+    await p.evaluate(() => { renderer.render = window.render0; });
     await p.setViewportSize({ width: W, height: H });
     ok(!fits.length, `창이 모두 화면 안에 (1024×640, 글자 130%)${fits.length ? ': ' + fits.join(' / ') : ''}`);
     await p.mouse.move(W / 2, H / 2);

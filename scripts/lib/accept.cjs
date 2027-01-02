@@ -8,7 +8,8 @@ async function look(p, ok) {
     await p.setViewportSize({ width: w, height: h });
     bad.push(...await p.evaluate(async ([L, w, h]) => {
       const out = [], at = `${w}×${h}`, k = Math.min(w / 1920, h / 1080), ox = (w - 1920 * k) / 2, oy = (h - 1080 * k) / 2;
-      await new Promise((r) => setTimeout(r, 200)); openMenu('build');
+      const late = await settled(w, h); if (late) return [late];
+      openMenu('build'); await settled(w, h);
       const want = { ...L }; ['road', 'build', 'map', 'book', 'gear'].forEach((d, i) => { want[`[data-dock="${d}"]`] = [722 + 100 * i, 984, 76, 76]; });
       for (const q in want) { const b = document.querySelector(q).getBoundingClientRect(), r = [(b.left - ox) / k, (b.top - oy) / k, b.width / k, b.height / k]; if (r.some((v, i) => Math.abs(v - want[q][i]) > 5)) out.push(`${at} ${q} ${r.map(Math.round)}`); }
       openMenu(null);
@@ -20,7 +21,7 @@ async function look(p, ok) {
       for (const u of [1, 1.3]) {
         setSetting('uiScale', u);
         for (const c of hud.cells.keys()) { hud.setResource(c, 12345); hud.setDelta(c, -1234); } hud.setPopulation(1234, 1250);
-        await new Promise((r) => setTimeout(r, 50));
+        await settled(w, h);
         const B = document.querySelector('.hud-top').getBoundingClientRect(); let prev = B.left;
         for (const e of document.querySelectorAll('.hud-top .hr')) { const r = e.getBoundingClientRect(); if (r.left < prev - 1 || r.right > B.right + 1) out.push(`${at} ${u} ${e.dataset.rr} 넘침`); prev = r.right; }
       }
