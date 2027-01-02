@@ -95,7 +95,10 @@ async function hands(p, ok) {
   await check(plot, '부지를 네 점으로 그림');
   if (plot) {
     const a = await n(); await card('build', 'housing', 'building:choga_house');
-    const spot = await p.evaluate(([x, z]) => { const v = cam.target.clone(); for (let r = 0; r < 9; r += 0.5) for (let a = 0; a < 6.28; a += 0.4) { v.set(x + Math.cos(a) * r, 0, z + Math.sin(a) * r); placer.move(v); if (placer.last.ev.ok) return [v.x, v.z]; } return null; }, plot);
+    // 집 모양은 판마다 다르게 나온다: 이 부지에 안 맞으면 Tab으로 다음 모양
+    const find = () => p.evaluate(([x, z]) => { const v = cam.target.clone(); for (let r = 0; r < 9; r += 0.5) for (let a = 0; a < 6.28; a += 0.4) { v.set(x + Math.cos(a) * r, 0, z + Math.sin(a) * r); placer.move(v); if (placer.last.ev.ok) return [v.x, v.z]; } return null; }, plot);
+    let spot = await find();
+    for (let k = 0; !spot && k < 6; k++) { await p.keyboard.press('Tab'); spot = await find(); }
     if (spot) await hit(...spot); await T(150); await check((await n()).건물 > a.건물, '부지 안에 초가집을 지음');
   }
   { const a = await n(); let y = false; await card('build', 'public', 'building:well'); for (const t of [0.2, 0.4, 0.6, 0.8]) for (const o of [5, 7, -5, -7]) if (!y) { await see(by(t, o)); await hit(...by(t, o)); y = (await n()).건물 > a.건물; } await check(y, '우물을 지음'); }
